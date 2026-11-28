@@ -13,17 +13,19 @@ use musiton_devices::polysynth::id as ps;
 
 // ---- harmony and melody --------------------------------------------------------------
 
-/// Chord voicings: overtone stacks over a root in A1–E2 (each chord is tuned to its own
-/// root by the synth).
-const D_MAJ9: &[u8] = &[38, 45, 52, 61, 66, 69, 76]; // Dmaj9
-const D_M9: &[u8] = &[38, 45, 52, 60, 65, 69, 76]; // Dm9
-const A_7: &[u8] = &[33, 40, 47, 55, 61, 64, 71]; // A7
-const A_7SUS2: &[u8] = &[33, 40, 47, 55, 59, 64, 71]; // A7sus2
-const BB_MAJ9: &[u8] = &[34, 41, 48, 57, 62, 65, 72]; // Bbmaj9
-const C_9: &[u8] = &[36, 43, 50, 58, 64, 67, 74]; // C9
-const B_M9: &[u8] = &[35, 42, 49, 57, 62, 66, 73]; // Bm9
-const E_9: &[u8] = &[40, 47, 54, 62, 68, 71, 76]; // E9
-const EB_MAJ9_S11: &[u8] = &[39, 46, 53, 62, 67, 69, 74]; // Ebmaj9#11
+/// Chord voicings in the measured Raw shapes (see `RAW_B` … in `templates.rs`): major
+/// chords as RAW_B (root, fifth, tenth, major seventh, ninth, third, seventh), dominants as
+/// RAW_CS (with the natural seventh on top), minor and sus chords as the same stack with a
+/// minor third or a second; roots in A1–E2 as written (moved by [`TRANSPOSE`]).
+const D_MAJ9: &[u8] = &[38, 45, 54, 61, 64, 66, 73]; // Dmaj9
+const D_M9: &[u8] = &[38, 45, 50, 53, 57, 60, 64]; // Dm9
+const A_7: &[u8] = &[33, 40, 47, 54, 59, 61, 67]; // A7
+const A_7SUS2: &[u8] = &[33, 40, 45, 47, 52, 55, 59]; // A7sus2
+const BB_MAJ9: &[u8] = &[34, 41, 50, 57, 60, 62, 69]; // Bbmaj9
+const C_9: &[u8] = &[36, 43, 50, 57, 62, 64, 70]; // C9
+const B_M9: &[u8] = &[35, 42, 47, 50, 54, 57, 61]; // Bm9
+const E_9: &[u8] = &[40, 47, 54, 61, 66, 68, 74]; // E9
+const EB_MAJ9_S11: &[u8] = &[39, 46, 55, 62, 65, 67, 74]; // Ebmaj9#11
 
 /// The chords one after another: (voicing, sixteenths).
 const HARMONY: &[(&[u8], i64)] = &[
@@ -212,8 +214,8 @@ const CHORDS_DB: [f32; 80] = [
     -16.0,
 ];
 const SUB_DB: [f32; 80] = [
-    -60.0, -60.0, -60.0, -60.0, -6.0, -6.0, -6.0, -6.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0,
-    -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0,
+    -6.0, -6.0, -6.0, -6.0, -6.0, -6.0, -6.0, -6.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0,
+    -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0,
     -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -8.0,
     -8.0, -8.0, -8.0, -8.0, -8.0, -8.0, -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -3.0, -3.0, -4.0, -5.0, -7.0, -9.0, -60.0, -60.0,
@@ -247,40 +249,21 @@ enum Strikes {
     Bars(&'static [&'static [(i64, i64, u8)]]),
 }
 
-/// Verse flow: long and short strikes.
-const FLOW: &[&[(i64, i64, u8)]] = &[
-    &[(0, 10, 112), (10, 6, 96)],
-    &[(0, 6, 112), (6, 4, 92), (10, 6, 100)],
-];
-/// The drops: 1-1-2 sixteenths, then a 3+3+2 push, without gaps.
-const DROP_GATE: &[&[(i64, i64, u8)]] = &[
-    &[
-        (0, 1, 118),
-        (1, 1, 72),
-        (2, 2, 96),
-        (4, 1, 112),
-        (5, 1, 72),
-        (6, 2, 96),
-        (8, 1, 118),
-        (9, 1, 72),
-        (10, 2, 96),
-        (12, 1, 112),
-        (13, 1, 72),
-        (14, 2, 96),
-    ],
-    &[
-        (0, 2, 118),
-        (2, 1, 78),
-        (3, 2, 108),
-        (5, 1, 78),
-        (6, 2, 96),
-        (8, 2, 118),
-        (10, 1, 78),
-        (11, 2, 108),
-        (13, 1, 78),
-        (14, 2, 96),
-    ],
-];
+/// The Raw gate: 1-1-2 sixteenths without gaps, the first of each beat accented.
+const RAW_GATE: &[&[(i64, i64, u8)]] = &[&[
+    (0, 1, 127),
+    (1, 1, 113),
+    (2, 2, 113),
+    (4, 1, 127),
+    (5, 1, 113),
+    (6, 2, 113),
+    (8, 1, 127),
+    (9, 1, 113),
+    (10, 2, 113),
+    (12, 1, 127),
+    (13, 1, 113),
+    (14, 2, 113),
+]];
 const QUARTERS: &[&[(i64, i64, u8)]] = &[&[(0, 4, 90), (4, 4, 70), (8, 4, 80), (12, 4, 70)]];
 const EIGHTHS: &[&[(i64, i64, u8)]] = &[&[
     (0, 2, 100),
@@ -329,24 +312,18 @@ const RISE_2: &[&[(i64, i64, u8)]] = &[&[
     (15, 1, 127),
 ]];
 
-/// Chords: (from bar, strikes, glide in s).
+/// Chords: (from bar, strikes, glide in s): the Raw gate everywhere but the build.
 const CHORD_PLAN: &[(i64, Strikes, f32)] = &[
-    (0, Strikes::Held, 0.3),
-    (8, Strikes::Held, 0.2),
-    (16, Strikes::Bars(FLOW), 0.15),
+    (0, Strikes::Bars(RAW_GATE), 0.06),
     (24, Strikes::Held, 0.1),
     (26, Strikes::Bars(QUARTERS), 0.05),
     (28, Strikes::Bars(EIGHTHS), 0.05),
     (30, Strikes::Bars(RISE_1), 0.05),
     (31, Strikes::Bars(RISE_2), 0.05),
-    (32, Strikes::Bars(DROP_GATE), 0.06),
-    (48, Strikes::Held, 0.4),
-    (56, Strikes::Bars(DROP_GATE), 0.06),
-    (72, Strikes::Held, 0.3),
+    (32, Strikes::Bars(RAW_GATE), 0.06),
     (80, Strikes::Off, 0.0),
 ];
 
-const SUB_KICK: &[&[(i64, i64, u8)]] = &[&[(0, 8, 100), (10, 6, 100)]];
 const SUB_QUARTERS: &[&[(i64, i64, u8)]] =
     &[&[(0, 3, 100), (4, 3, 100), (8, 3, 100), (12, 3, 100)]];
 const SUB_EIGHTHS: &[&[(i64, i64, u8)]] = &[&[
@@ -360,20 +337,16 @@ const SUB_EIGHTHS: &[&[(i64, i64, u8)]] = &[&[
     (14, 1, 100),
 ]];
 
-/// Sub: (from bar, strikes); it leaves the bar before each drop empty.
+/// Sub: (from bar, strikes): held like in Raw, pulsing in the build, silent in the bar
+/// before each drop.
 const SUB_PLAN: &[(i64, Strikes)] = &[
-    (0, Strikes::Off),
-    (4, Strikes::Held),
-    (16, Strikes::Bars(SUB_KICK)),
-    (24, Strikes::Held),
+    (0, Strikes::Held),
     (28, Strikes::Bars(SUB_QUARTERS)),
     (30, Strikes::Bars(SUB_EIGHTHS)),
     (31, Strikes::Off),
-    (32, Strikes::Bars(SUB_KICK)),
-    (48, Strikes::Held),
+    (32, Strikes::Held),
     (55, Strikes::Off),
-    (56, Strikes::Bars(SUB_KICK)),
-    (72, Strikes::Held),
+    (56, Strikes::Held),
     (78, Strikes::Off),
 ];
 
@@ -381,91 +354,19 @@ const SUB_PLAN: &[(i64, Strikes)] = &[
 type Hits = &'static [(u8, i64, u8)];
 const K: u8 = key::KICK;
 const S: u8 = key::SNARE;
-const C: u8 = key::CLAP;
 const H: u8 = key::HAT;
-const O: u8 = key::OPEN_HAT;
 
 const HATS_SOFT: Hits = &[(H, 2, 60), (H, 6, 48), (H, 10, 60), (H, 14, 48)];
 const PULSE: Hits = &[(K, 0, 90), (H, 2, 60), (H, 6, 48), (H, 10, 60), (H, 14, 48)];
+/// The Raw beat.
 const BEAT: Hits = &[
     (K, 0, 120),
-    (K, 10, 105),
+    (K, 10, 120),
     (S, 8, 110),
-    (H, 2, 85),
+    (H, 2, 70),
     (H, 6, 70),
-    (H, 10, 85),
+    (H, 10, 70),
     (H, 14, 70),
-];
-const BEAT_OPEN: Hits = &[
-    (K, 0, 120),
-    (K, 10, 105),
-    (S, 8, 110),
-    (H, 2, 85),
-    (H, 6, 70),
-    (H, 10, 85),
-    (O, 14, 72),
-];
-const BEAT_CLAP: Hits = &[
-    (K, 0, 120),
-    (K, 10, 105),
-    (S, 8, 110),
-    (C, 8, 80),
-    (H, 2, 85),
-    (H, 6, 70),
-    (H, 10, 85),
-    (H, 14, 70),
-];
-const BEAT_CLAP_OPEN: Hits = &[
-    (K, 0, 120),
-    (K, 10, 105),
-    (S, 8, 110),
-    (C, 8, 80),
-    (H, 2, 85),
-    (H, 6, 70),
-    (H, 10, 85),
-    (O, 14, 72),
-];
-const DROP: Hits = &[
-    (K, 0, 127),
-    (K, 10, 118),
-    (S, 8, 122),
-    (C, 8, 100),
-    (H, 2, 95),
-    (H, 6, 80),
-    (H, 10, 95),
-    (H, 14, 80),
-];
-const DROP_OPEN: Hits = &[
-    (K, 0, 127),
-    (K, 10, 118),
-    (S, 8, 122),
-    (C, 8, 100),
-    (H, 2, 95),
-    (H, 6, 80),
-    (H, 10, 95),
-    (O, 14, 85),
-];
-const DROP2_OPEN: Hits = &[
-    (K, 0, 127),
-    (K, 10, 118),
-    (S, 8, 122),
-    (C, 8, 105),
-    (H, 2, 95),
-    (H, 6, 80),
-    (H, 10, 95),
-    (O, 14, 85),
-];
-const DROP2_PUSH: Hits = &[
-    (K, 0, 127),
-    (K, 10, 118),
-    (K, 14, 92),
-    (S, 8, 122),
-    (C, 8, 105),
-    (H, 2, 95),
-    (H, 6, 80),
-    (H, 10, 95),
-    (O, 14, 85),
-    (H, 15, 55),
 ];
 const BUILD_HALF: Hits = &[
     (K, 0, 100),
@@ -550,102 +451,25 @@ const BUILD_ROLL: Hits = &[
     (S, 14, 123),
     (S, 15, 127),
 ];
-const BREAK_PULSE: Hits = &[(K, 0, 85), (H, 2, 65), (H, 6, 55), (H, 10, 65), (H, 14, 55)];
-const OUTRO_PULSE: Hits = PULSE;
 
-/// Drums: (from bar, bars taking turns).
+/// Drums: (from bar, bars taking turns): the plain Raw beat, built up before the drop.
 const DRUM_PLAN: &[(i64, &[Hits])] = &[
     (0, &[&[]]),
     (4, &[PULSE]),
-    (8, &[BEAT, BEAT_OPEN]),
-    (16, &[BEAT_CLAP, BEAT_CLAP_OPEN]),
+    (8, &[BEAT]),
     (24, &[BUILD_HALF]),
     (26, &[BUILD_FOUR]),
     (28, &[BUILD_5]),
     (29, &[BUILD_6]),
     (30, &[BUILD_7]),
     (31, &[BUILD_ROLL]),
-    (32, &[DROP, DROP_OPEN]),
+    (32, &[BEAT]),
     (48, &[&[]]),
     (52, &[HATS_SOFT]),
-    (54, &[BREAK_PULSE]),
-    (56, &[DROP, DROP_OPEN]),
-    (64, &[DROP2_OPEN, DROP2_PUSH]),
-    (72, &[BEAT]),
-    (76, &[OUTRO_PULSE]),
+    (54, &[PULSE]),
+    (56, &[BEAT]),
+    (76, &[PULSE]),
     (78, &[&[]]),
-];
-
-/// Fills: (bar, from step: the beat is muted from there, hits).
-const FILLS: &[(i64, i64, Hits)] = &[
-    (7, 12, &[(S, 12, 60), (S, 13, 70), (S, 14, 82), (S, 15, 96)]),
-    (15, 12, &[(S, 12, 80), (S, 14, 95)]),
-    (
-        23,
-        12,
-        &[(S, 12, 85), (S, 13, 95), (S, 14, 105), (S, 15, 115)],
-    ),
-    (
-        39,
-        12,
-        &[(S, 12, 80), (S, 13, 90), (S, 14, 105), (S, 15, 120)],
-    ),
-    (
-        47,
-        8,
-        &[
-            (S, 8, 122),
-            (C, 8, 100),
-            (S, 11, 90),
-            (S, 12, 95),
-            (S, 13, 100),
-            (S, 14, 110),
-            (S, 15, 120),
-        ],
-    ),
-    (
-        55,
-        8,
-        &[
-            (S, 8, 60),
-            (S, 9, 68),
-            (S, 10, 77),
-            (S, 11, 85),
-            (S, 12, 94),
-            (S, 13, 102),
-            (S, 14, 111),
-            (S, 15, 120),
-        ],
-    ),
-    (
-        63,
-        12,
-        &[(S, 12, 80), (S, 13, 90), (S, 14, 105), (S, 15, 120)],
-    ),
-    (
-        71,
-        12,
-        &[
-            (S, 12, 95),
-            (S, 13, 105),
-            (S, 14, 115),
-            (S, 15, 125),
-            (C, 15, 110),
-        ],
-    ),
-];
-
-/// Crash cymbals: (bar, velocity).
-const CRASHES: &[(i64, u8)] = &[
-    (8, 100),
-    (16, 80),
-    (24, 90),
-    (32, 127),
-    (40, 110),
-    (48, 110),
-    (56, 127),
-    (64, 118),
-    (72, 110),
 ];
 
 /// Semitones the written harmony and melody are moved (owner: "a bit deeper": B major).
@@ -759,16 +583,10 @@ fn drum_notes() -> Vec<Note> {
             .get(((bar - from) as usize) % bars.len())
             .copied()
             .unwrap_or(&[]);
-        let fill = FILLS.iter().find(|f| f.0 == bar);
-        let muted_from = fill.map_or(16, |f| f.1);
-        let hits = beat
-            .iter()
-            .filter(|h| h.1 < muted_from)
-            .chain(fill.map_or(&[][..], |f| f.2));
-        out.extend(hits.map(|&(k, st, v)| note(k, v, bar * BAR + st * STEP, STEP)));
-        if let Some(&(_, v)) = CRASHES.iter().find(|c| c.0 == bar) {
-            out.push(note(key::CRASH, v, bar * BAR, 4 * STEP));
-        }
+        out.extend(
+            beat.iter()
+                .map(|&(k, st, v)| note(k, v, bar * BAR + st * STEP, STEP)),
+        );
     }
     out
 }
