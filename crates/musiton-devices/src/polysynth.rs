@@ -441,6 +441,9 @@ pub struct Polysynth {
     played: [f32; 12],
     /// The root of the last chord with enough keys.
     root: Option<u8>,
+    /// The key the single-note bend last found: it stays bent while it rings out and no
+    /// key is held (between gapless re-struck chords).
+    bend_held: Option<u8>,
     controllers: Controllers,
     dirty: bool,
     /// Samples rendered so far (filter updates happen on fixed song-relative samples, so
@@ -481,6 +484,7 @@ impl Polysynth {
             wide_pos: 0,
             played: [0.0; 12],
             root: None,
+            bend_held: None,
             controllers: Controllers::default(),
             dirty: true,
             counter: 0,
@@ -826,7 +830,11 @@ impl Polysynth {
                     .filter(|&o| if from_top { o > k } else { o < k })
                     .count()
             };
-            keys().find(|&k| below(k) + 1 == bend_note)
+            let found = keys().find(|&k| below(k) + 1 == bend_note);
+            if found.is_some() {
+                self.bend_held = found;
+            }
+            self.bend_held
         };
         let width = self.v(id::WIDTH);
         let wide_k = 1.0 - (-std::f32::consts::TAU * WIDTH_HZ / sr).exp();
@@ -854,10 +862,11 @@ impl Polysynth {
                 v.drift += (v.drift_to - v.drift) * drift_k;
                 v.just_now += (v.just - v.just_now) * retune_k;
                 v.fresh = v.fresh.saturating_sub(1);
-                let bent = match bend_key {
-                    None => bend,
-                    Some(k) if v.key == Some(k) => bend,
-                    Some(_) => 0.0,
+                // A released voice keeps its bend while it rings out (no key reaches it).
+                let bent = match (bend_note, bend_key) {
+                    (0, _) => bend,
+                    (_, Some(k)) if v.key.map_or(v.target == f32::from(k), |key| key == k) => bend,
+                    _ => 0.0,
                 };
                 let p = v.pitch
                     + v.just_now
@@ -1856,6 +1865,27 @@ mod tests {
         let mut s = sine_just(&[(id::BEND_RANGE, 2.0)]);
         let x = render(&mut s, &[bend_up, on(0, 60)], 24_000);
         assert!(magnitude(&x[4_800..], 293.7) > 10.0 * magnitude(&x[4_800..], 261.6));
+    }
+
+    #[test]
+    fn a_single_note_bend_stays_on_its_note_between_re_struck_chords() {
+        let bend_up = cc(0, crate::controllers::cc::PITCH_BEND, 1.0);
+        let mut s = sine_just(&[
+            (id::BEND_NOTE, 1.0),
+            (id::BEND_FROM, 1.0),
+            (id::BEND_RANGE, 2.0),
+            (id::AMP_R, 0.2),
+        ]);
+        // C4 + G4 held, then released: in the release the G stays bent, the C does not.
+        let off = |key| ev(12_000, EventKind::NoteOff { ch: 0, key });
+        let x = render(
+            &mut s,
+            &[bend_up, on(0, 60), on(0, 67), off(60), off(67)],
+            18_000,
+        );
+        let m = |hz| magnitude(&x[12_500..], hz);
+        assert!(m(441.0) > 10.0 * m(392.4), "G stays bent to A");
+        assert!(m(261.6) > 10.0 * m(293.7), "C is not bent");
     }
 
     #[test]
