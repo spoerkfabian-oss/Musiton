@@ -1,11 +1,12 @@
 //! "Raw song": an original 80-bar song (about 2:40) in the owner-approved Raw sound, in
-//! D major with chords borrowed from D minor; longing and dark. Harmony, melody and
+//! B major with chords borrowed from B minor (written in D, moved down by
+//! [`TRANSPOSE`]); longing and dark. Harmony, melody and
 //! arrangement were designed by two music-theory passes (see NOTES.md, "Raw song").
 //! Form: intro 8, verse 16, build 8, drop 16, break 8, drop 2 16, outro 8 bars.
 
 use super::{
-    assemble, automate, automate_volume, chord_velocity, drums, key, master_bus, note, preset,
-    raw_chord_part, raw_sub_part, Note, Part, Project, BAR, STEP,
+    assemble, automate, automate_volume, chord_velocity, drums, key, note, preset, raw_chord_part,
+    raw_sub_part, Note, Part, Project, BAR, STEP,
 };
 use musiton_devices::effects::{delay, reverb};
 use musiton_devices::polysynth::id as ps;
@@ -647,6 +648,18 @@ const CRASHES: &[(i64, u8)] = &[
     (72, 110),
 ];
 
+/// Semitones the written harmony and melody are moved (owner: "a bit deeper": B major).
+const TRANSPOSE: i8 = -3;
+/// The lead plays a further octave lower.
+const LEAD_TRANSPOSE: i8 = TRANSPOSE - 12;
+/// Lowest sub note (C1, about 33 Hz); a lower root gets its sub an octave higher.
+const SUB_FLOOR: u8 = 24;
+
+/// `pitch` moved by `by` semitones.
+fn shift(pitch: u8, by: i8) -> u8 {
+    pitch.saturating_add_signed(by)
+}
+
 /// Bars in the song.
 const BARS: i64 = 80;
 
@@ -708,6 +721,7 @@ fn chord_notes() -> Vec<Note> {
         let ((bar, s, _), (end, _, _)) = (w[0], w[1]);
         for (at, len, v, voicing) in pieces(&strikes(s, bar, end)) {
             for &p in voicing {
+                let p = shift(p, TRANSPOSE);
                 let vel = (u32::from(chord_velocity(p)) * u32::from(v) / 127).max(1) as u8;
                 out.push(note(p, vel, at * STEP, length(len)));
             }
@@ -722,7 +736,13 @@ fn sub_notes() -> Vec<Note> {
         let end = SUB_PLAN.get(i + 1).map_or(BARS, |n| n.0);
         for (at, len, v, voicing) in pieces(&strikes(s, bar, end)) {
             if let Some(&root) = voicing.first() {
-                out.push(note(root - 12, v, at * STEP, length(len)));
+                let root = shift(root, TRANSPOSE);
+                let sub = if root - 12 >= SUB_FLOOR {
+                    root - 12
+                } else {
+                    root
+                };
+                out.push(note(sub, v, at * STEP, length(len)));
             }
         }
     }
@@ -757,8 +777,14 @@ fn lead_notes() -> Vec<Note> {
     [(32, DROP_LEAD), (48, BREAK_LEAD), (56, DROP2_LEAD)]
         .iter()
         .flat_map(|&(bar, line)| {
-            line.iter()
-                .map(move |&(s, len, p, v, _)| note(p, v, bar * BAR + s * STEP, length(len)))
+            line.iter().map(move |&(s, len, p, v, _)| {
+                note(
+                    shift(p, LEAD_TRANSPOSE),
+                    v,
+                    bar * BAR + s * STEP,
+                    length(len),
+                )
+            })
         })
         .collect()
 }
@@ -828,7 +854,7 @@ pub fn raw_song() -> Project {
     // The lead's root follows the chords, switching half a sixteenth before each change.
     let mut root: Vec<(f64, f32)> = Vec::new();
     for (s, _, voicing) in timeline() {
-        let key = f32::from(voicing.first().copied().unwrap_or(0) % 12);
+        let key = f32::from(shift(voicing.first().copied().unwrap_or(36), TRANSPOSE) % 12);
         let t = (at(s) - 1.0 / 32.0).max(0.0);
         if let Some(&(_, previous)) = root.last() {
             root.push((t - 0.001, previous));
@@ -852,7 +878,5 @@ pub fn raw_song() -> Project {
         }
     }
     automate(&mut project, "Lead", 0, ps::GLIDE, &slide);
-    // Loud and dense like the reference (crest about 8 dB), without changing the sound.
-    master_bus(&mut project, 12.0, false);
     project
 }
