@@ -774,6 +774,22 @@ pub fn build(
     })
 }
 
+/// Controller number and value (0..1) of a clip's controller event. Pitch bend keeps its
+/// number, and its stored centre 64 becomes exactly 0.5 (no bend).
+fn clip_controller(controller: u8, value: u8) -> (u8, f32) {
+    let value = value.min(127);
+    if controller == musiton_engine::node::PITCH_BEND {
+        let val = if value <= 64 {
+            f32::from(value) / 128.0
+        } else {
+            0.5 + f32::from(value - 64) / 126.0
+        };
+        (controller, val)
+    } else {
+        (controller.min(127), f32::from(value) / 127.0)
+    }
+}
+
 /// All notes and controller changes of a track's MIDI clips on the timeline, cut to
 /// their clips.
 fn midi_data(t: &musiton_project::Track) -> MidiNotes {
@@ -787,11 +803,14 @@ fn midi_data(t: &musiton_project::Track) -> MidiNotes {
         ccs.extend(
             m.cc.iter()
                 .filter(|e| e.tick.0 >= 0 && e.tick.0 < m.length.0)
-                .map(|e| MidiCc {
-                    tick: Tick(m.start.0 + e.tick.0),
-                    cc: e.controller.min(127),
-                    val: f32::from(e.value.min(127)) / 127.0,
-                    ch: e.channel.min(15),
+                .map(|e| {
+                    let (cc, val) = clip_controller(e.controller, e.value);
+                    MidiCc {
+                        tick: Tick(m.start.0 + e.tick.0),
+                        cc,
+                        val,
+                        ch: e.channel.min(15),
+                    }
                 }),
         );
         for n in &m.notes {
@@ -1550,5 +1569,15 @@ mod tests {
                 .fold(0.0_f32, |m, (g, x)| m.max((g - x).abs()));
             assert!(worst <= 1e-4, "differs from golden by {worst}");
         }
+    }
+
+    #[test]
+    fn clip_pitch_bend_keeps_its_number_and_centre() {
+        let bend = musiton_engine::node::PITCH_BEND;
+        assert_eq!(clip_controller(bend, 64), (bend, 0.5));
+        assert_eq!(clip_controller(bend, 0), (bend, 0.0));
+        assert_eq!(clip_controller(bend, 127), (bend, 1.0));
+        assert_eq!(clip_controller(1, 127), (1, 1.0));
+        assert_eq!(clip_controller(200, 0).0, 127);
     }
 }
