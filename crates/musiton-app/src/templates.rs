@@ -87,7 +87,7 @@ pub const TEMPLATES: &[Template] = &[
     },
     Template {
         name: "Raw song",
-        description: "A whole original song in the Raw sound: D major with dark borrowed chords, lead melody with slides, 80 bars at 120 BPM",
+        description: "A whole original song in the Raw sound: B major with dark borrowed chords, a melody bent out of the top chord note (Aloboi style), 80 bars at 120 BPM",
         build: raw_song::raw_song,
     },
     Template {

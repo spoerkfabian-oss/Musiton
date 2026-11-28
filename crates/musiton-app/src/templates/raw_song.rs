@@ -5,11 +5,12 @@
 //! Form: intro 8, verse 16, build 8, drop 16, break 8, drop 2 16, outro 8 bars.
 
 use super::{
-    assemble, automate, automate_volume, chord_velocity, drums, key, note, preset, raw_chord_part,
-    raw_sub_part, Note, Part, Project, BAR, STEP,
+    assemble, automate, automate_volume, chord_velocity, drums, key, note, raw_chord_part,
+    raw_sub_part, Note, Project, BAR, STEP,
 };
-use musiton_devices::effects::{delay, reverb};
+use musiton_core::Tick;
 use musiton_devices::polysynth::id as ps;
+use musiton_project::{CcEvent, Clip};
 
 // ---- harmony and melody --------------------------------------------------------------
 
@@ -107,104 +108,84 @@ const HARMONY: &[(&[u8], i64)] = &[
     (D_MAJ9, 32),
 ];
 
-/// Lead melodies: (sixteenth from the section start, length, pitch, velocity, slide).
-const DROP_LEAD: &[(i64, i64, u8, u8, bool)] = &[
-    (0, 3, 76, 100, false),
-    (3, 3, 78, 96, false),
-    (6, 10, 81, 112, true),
-    (18, 4, 78, 90, false),
-    (24, 6, 79, 105, false),
-    (32, 3, 74, 100, false),
-    (35, 3, 77, 96, false),
-    (38, 10, 81, 110, false),
-    (50, 4, 77, 90, false),
-    (56, 4, 79, 100, false),
-    (60, 4, 76, 85, true),
-    (64, 3, 81, 105, false),
-    (67, 3, 78, 95, false),
-    (70, 10, 74, 100, false),
-    (82, 4, 73, 85, false),
-    (88, 3, 76, 95, false),
-    (91, 5, 80, 108, false),
-    (96, 14, 79, 110, true),
-    (112, 4, 74, 85, false),
-    (116, 4, 70, 80, false),
-    (120, 6, 73, 95, false),
-    (128, 3, 76, 104, false),
-    (131, 3, 78, 100, false),
-    (134, 10, 85, 118, false),
-    (146, 3, 81, 96, false),
-    (149, 3, 78, 92, false),
-    (152, 6, 79, 108, false),
-    (160, 3, 74, 104, false),
-    (163, 3, 77, 100, false),
-    (166, 10, 84, 115, false),
-    (178, 4, 81, 94, false),
-    (184, 4, 82, 104, false),
-    (188, 4, 79, 88, true),
-    (192, 3, 81, 108, false),
-    (195, 3, 78, 98, false),
-    (198, 10, 74, 104, false),
-    (210, 4, 71, 88, false),
-    (216, 3, 76, 98, false),
-    (219, 5, 80, 110, false),
-    (224, 14, 79, 112, true),
-    (240, 4, 77, 90, false),
-    (244, 4, 74, 86, false),
-    (248, 6, 69, 90, true),
-];
-const DROP2_LEAD: &[(i64, i64, u8, u8, bool)] = &[
-    (0, 3, 76, 100, false),
-    (3, 3, 78, 96, false),
-    (6, 10, 81, 112, true),
-    (18, 4, 78, 90, false),
-    (24, 6, 79, 105, false),
-    (32, 3, 74, 100, false),
-    (35, 3, 77, 96, false),
-    (38, 10, 81, 110, false),
-    (50, 4, 77, 90, false),
-    (56, 4, 79, 100, false),
-    (60, 4, 76, 85, true),
-    (64, 3, 81, 105, false),
-    (67, 3, 77, 95, false),
-    (70, 10, 74, 100, false),
-    (82, 4, 72, 85, false),
-    (88, 3, 76, 95, false),
-    (91, 5, 80, 108, false),
-    (96, 14, 79, 110, true),
-    (112, 4, 74, 85, false),
-    (116, 4, 70, 80, false),
-    (120, 6, 73, 95, false),
-    (128, 3, 76, 104, false),
-    (131, 3, 78, 100, false),
-    (134, 10, 85, 118, false),
-    (146, 3, 81, 96, false),
-    (149, 3, 78, 92, false),
-    (152, 6, 79, 108, false),
-    (160, 3, 74, 104, false),
-    (163, 3, 77, 100, false),
-    (166, 10, 84, 115, false),
-    (178, 4, 81, 94, false),
-    (184, 4, 82, 104, false),
-    (188, 4, 79, 88, true),
-    (192, 3, 81, 110, false),
-    (195, 3, 78, 100, false),
-    (198, 8, 74, 104, false),
-    (208, 4, 77, 100, false),
-    (212, 4, 81, 106, false),
-    (216, 4, 82, 112, false),
-    (220, 4, 84, 118, false),
-    (224, 18, 85, 124, true),
-    (244, 10, 81, 100, true),
-];
-const BREAK_LEAD: &[(i64, i64, u8, u8, bool)] = &[
-    (70, 12, 79, 82, false),
-    (84, 8, 74, 72, false),
-    (102, 14, 76, 80, false),
-    (118, 8, 71, 70, false),
+/// The melody, Aloboi style: the chord's top note bent by pitch bend (±2 semitones):
+/// (sixteenth from the song start, bend in semitones, slide time in sixteenths). The bend
+/// holds until the next event. A falling hook B–A#–G#–F# with varied answers; it first
+/// lands on the home note B at the climax of drop 2.
+const MELODY: &[(i64, f32, f32)] = &[
+    (256, 1.0, 1.0),
+    (264, 0.0, 1.0),
+    (272, -2.0, 2.0),
+    (280, -1.0, 0.0),
+    (288, 0.0, 0.0),
+    (312, 1.0, 4.0),
+    (320, 0.0, 0.0),
+    (368, -2.0, 4.0),
+    (376, 0.0, 0.0),
+    (512, 1.0, 1.0),
+    (520, 0.0, 1.0),
+    (528, -2.0, 2.0),
+    (536, 2.0, 0.0),
+    (544, 0.0, 0.0),
+    (572, 2.0, 2.0),
+    (576, 0.0, 0.0),
+    (584, 1.0, 2.0),
+    (600, 0.0, 0.0),
+    (604, 2.0, 2.0),
+    (608, 0.0, 0.0),
+    (624, -2.0, 4.0),
+    (632, 2.0, 0.0),
+    (640, 1.0, 0.0),
+    (648, 0.0, 1.0),
+    (656, -2.0, 2.0),
+    (664, 2.0, 0.0),
+    (672, 0.0, 0.0),
+    (700, 2.0, 2.0),
+    (704, 0.0, 0.0),
+    (712, -2.0, 4.0),
+    (728, 0.0, 0.0),
+    (732, 2.0, 2.0),
+    (736, 0.0, 0.0),
+    (752, 1.0, 4.0),
+    (760, 0.0, 0.0),
+    (784, 1.0, 2.0),
+    (792, 0.0, 4.0),
+    (816, 1.0, 4.0),
+    (824, 0.0, 4.0),
+    (848, -2.0, 4.0),
+    (856, 0.0, 2.0),
+    (880, 2.0, 4.0),
+    (896, 1.0, 0.0),
+    (904, 0.0, 1.0),
+    (912, -2.0, 2.0),
+    (920, 2.0, 0.0),
+    (928, 0.0, 0.0),
+    (956, 2.0, 2.0),
+    (960, 0.0, 0.0),
+    (968, 1.0, 2.0),
+    (984, 0.0, 0.0),
+    (988, 2.0, 2.0),
+    (992, 0.0, 0.0),
+    (1008, -2.0, 4.0),
+    (1016, 2.0, 0.0),
+    (1024, 1.0, 0.0),
+    (1032, 0.0, 1.0),
+    (1040, -2.0, 2.0),
+    (1048, 2.0, 0.0),
+    (1056, 0.0, 0.0),
+    (1084, 2.0, 2.0),
+    (1088, 0.0, 0.0),
+    (1096, 1.0, 2.0),
+    (1112, 2.0, 0.0),
+    (1120, 0.0, 0.0),
+    (1124, 1.0, 4.0),
+    (1136, 0.0, 4.0),
+    (1232, -2.0, 4.0),
+    (1256, 0.0, 4.0),
+    (1264, 1.0, 4.0),
 ];
 
-/// Level per bar (dB; −60 = silent) of chords, sub, lead and drums.
+/// Level per bar (dB; −60 = silent) of chords, sub and drums.
 const CHORDS_DB: [f32; 80] = [
     -9.0, -8.0, -7.0, -6.0, -6.0, -6.0, -6.0, -5.0, -4.0, -4.0, -4.0, -4.0, -4.0, -4.0, -4.0, -4.0,
     -4.0, -4.0, -4.0, -4.0, -4.0, -4.0, -4.0, -4.0, -5.0, -4.5, -4.0, -3.5, -3.0, -2.5, -2.0, -1.0,
@@ -219,14 +200,6 @@ const SUB_DB: [f32; 80] = [
     -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -8.0,
     -8.0, -8.0, -8.0, -8.0, -8.0, -8.0, -60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -3.0, -3.0, -4.0, -5.0, -7.0, -9.0, -60.0, -60.0,
-];
-const LEAD_DB: [f32; 80] = [
-    -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0,
-    -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -60.0,
-    -60.0, -60.0, -60.0, -60.0, -60.0, -60.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0,
-    -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -60.0, -60.0, -60.0, -60.0, -8.0, -8.0, -7.0, -6.0,
-    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -60.0, -60.0,
-    -60.0, -60.0, -60.0, -60.0, -60.0, -60.0,
 ];
 const DRUMS_DB: [f32; 80] = [
     -60.0, -60.0, -60.0, -60.0, -9.0, -9.0, -8.0, -7.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0, -3.0,
@@ -474,8 +447,6 @@ const DRUM_PLAN: &[(i64, &[Hits])] = &[
 
 /// Semitones the written harmony and melody are moved (owner: "a bit deeper": B major).
 const TRANSPOSE: i8 = -3;
-/// The lead plays a further octave lower.
-const LEAD_TRANSPOSE: i8 = TRANSPOSE - 12;
 /// Lowest sub note (C1, about 33 Hz); a lower root gets its sub an octave higher.
 const SUB_FLOOR: u8 = 24;
 
@@ -591,54 +562,31 @@ fn drum_notes() -> Vec<Note> {
     out
 }
 
-fn lead_notes() -> Vec<Note> {
-    [(32, DROP_LEAD), (48, BREAK_LEAD), (56, DROP2_LEAD)]
-        .iter()
-        .flat_map(|&(bar, line)| {
-            line.iter().map(move |&(s, len, p, v, _)| {
-                note(
-                    shift(p, LEAD_TRANSPOSE),
-                    v,
-                    bar * BAR + s * STEP,
-                    length(len),
-                )
-            })
-        })
-        .collect()
-}
-
-/// The lead: Raw stab with one saw an octave below and some echo. Its just-intonation root
-/// follows the chords by automation (it plays single notes, so it cannot find the root).
-fn lead_part() -> Part {
-    let mut params = preset(musiton_devices::POLYSYNTH, "Raw stab");
-    params.extend([
-        (ps::OSC2_LEVEL, 0.3),
-        (ps::JUST_ROOT, 2.0),
-        (ps::JUST_KEYS, 1.0),
-        (ps::AMP_A, 0.005),
-        (ps::AMP_R, 0.2),
-        (ps::GLIDE_MODE, 0.0),
-    ]);
-    Part {
-        name: "Lead",
-        color: [240, 200, 90],
-        trim_db: -3.0,
-        instrument: musiton_devices::POLYSYNTH,
-        params,
-        effects: vec![
-            ("delay", vec![(delay::id::MIX, 0.18)]),
-            (
-                "reverb",
-                vec![(reverb::id::MIX, 0.3), (reverb::id::DECAY, 2.0)],
-            ),
-        ],
-        notes: lead_notes(),
+/// Pitch-bend events (clip controller values, centre 64) for [`MELODY`]: slides as ramps.
+fn bend_events() -> Vec<CcEvent> {
+    let value = |semis: f32| {
+        let x = (semis / 2.0).clamp(-1.0, 1.0);
+        (64.0 + x * if x > 0.0 { 63.0 } else { 64.0 }).round() as u8
+    };
+    let mut out = Vec::new();
+    let mut from = 0.0;
+    for &(step, to, slide) in MELODY {
+        let start = step * STEP;
+        let ticks = (slide * STEP as f32) as i64;
+        // A point every 20 ticks (about 10 ms) along the slide.
+        let points = (ticks / 20).max(1);
+        for k in 1..=points {
+            let t = k as f32 / points as f32;
+            out.push(CcEvent {
+                tick: Tick(start + ticks * k / points),
+                controller: musiton_engine::node::PITCH_BEND,
+                value: value(from + (to - from) * t),
+                channel: 0,
+            });
+        }
+        from = to;
     }
-}
-
-/// Bars as automation positions.
-fn at(step: i64) -> f64 {
-    step as f64 / 16.0
+    out
 }
 
 /// Builds the song.
@@ -647,9 +595,17 @@ pub fn raw_song() -> Project {
         let mut sub = raw_sub_part(sub_notes(), 0.1);
         sub.trim_db -= 1.0;
         vec![
-            raw_chord_part(chord_notes(), 0.3),
+            {
+                let mut chords = raw_chord_part(chord_notes(), 0.3);
+                // The melody bends the top note (Alobend's single-note bend).
+                chords.params.extend([
+                    (ps::BEND_NOTE, 1.0),
+                    (ps::BEND_FROM, 1.0),
+                    (ps::BEND_RANGE, 2.0),
+                ]);
+                chords
+            },
             sub,
-            lead_part(),
             drums("Drums", "Punchy", drum_notes(), 6.0),
         ]
     });
@@ -657,7 +613,6 @@ pub fn raw_song() -> Project {
     for (name, db) in [
         ("Raw chords", CHORDS_DB),
         ("Sub", SUB_DB),
-        ("Lead", LEAD_DB),
         ("Drums", DRUMS_DB),
     ] {
         let points: Vec<(f64, f32)> = db.iter().enumerate().map(|(b, &v)| (b as f64, v)).collect();
@@ -669,32 +624,13 @@ pub fn raw_song() -> Project {
         .flat_map(|w| [(w[0].0 as f64, w[0].2), (w[1].0 as f64 - 0.01, w[0].2)])
         .collect();
     automate(&mut project, "Raw chords", 0, ps::GLIDE, &glide);
-    // The lead's root follows the chords, switching half a sixteenth before each change.
-    let mut root: Vec<(f64, f32)> = Vec::new();
-    for (s, _, voicing) in timeline() {
-        let key = f32::from(shift(voicing.first().copied().unwrap_or(36), TRANSPOSE) % 12);
-        let t = (at(s) - 1.0 / 32.0).max(0.0);
-        if let Some(&(_, previous)) = root.last() {
-            root.push((t - 0.001, previous));
-        }
-        root.push((t, key));
+    if let Some(Clip::Midi(clip)) = project
+        .tracks
+        .iter_mut()
+        .find(|t| t.name == "Raw chords")
+        .and_then(|t| t.clips.first_mut())
+    {
+        clip.cc = bend_events();
     }
-    automate(&mut project, "Lead", 0, ps::JUST_KEY, &root);
-    // Lead slides: glide only on the marked notes.
-    let mut slide = vec![(0.0, 0.0)];
-    for (bar, line) in [(32, DROP_LEAD), (48, BREAK_LEAD), (56, DROP2_LEAD)] {
-        for &(s, _, _, _, on) in line {
-            if on {
-                let t = bar as f64 + at(s);
-                slide.extend([
-                    (t - 0.04, 0.0),
-                    (t - 0.03, 0.12),
-                    (t + 0.05, 0.12),
-                    (t + 0.06, 0.0),
-                ]);
-            }
-        }
-    }
-    automate(&mut project, "Lead", 0, ps::GLIDE, &slide);
     project
 }
