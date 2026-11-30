@@ -206,7 +206,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Undo history, ghost notes, smooth follow, notice cards, open song folder, scale highlight and chords, arpeggiate / strum, export chime and loudness report
 - [x] Mallets instrument; more realistic e-piano, organ, strings, pluck; about 40 new presets
 - [x] Modulators; song as text (`--print-song`); music-theory review agents; developer skills; numbered architecture rules; device registry and folders; silent effects sleep; AI control over MCP (`--mcp`)
-- [ ] Live pictures in devices (each device draws what it does)
+- [x] Live pictures in devices (each device draws what it does)
 - [ ] Looper pads (8/16 pads, live loops that become clips)
 - [ ] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
 - [ ] Count-in, pause, discard-and-retry take

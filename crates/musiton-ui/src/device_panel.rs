@@ -757,6 +757,41 @@ fn param_knobs(
     } else {
         Vec::new()
     };
+    // What each knob is at now: automated, then moved by the modulators while playing.
+    let current = |p: &ParamInfo| {
+        let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
+        let v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
+        let Some(tick) =
+            playhead.filter(|_| !matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)))
+        else {
+            return v;
+        };
+        let target = ParamTarget::Device {
+            device: d.id,
+            param: p.id.0,
+        };
+        let moved: f32 = t
+            .modulators
+            .iter()
+            .filter_map(|m| Some(m.value_at(tick, tempo, &notes, true) * m.amount(target)?))
+            .sum();
+        if moved == 0.0 {
+            v
+        } else {
+            p.from_normalized((p.to_normalized(v) + moved).clamp(0.0, 1.0))
+        }
+    };
+    let tick = playhead.unwrap_or(0.0);
+    crate::device_picture::show(
+        ui,
+        &crate::device_picture::pictures(&crate::device_picture::Look {
+            type_id: ty.type_id,
+            params: ty.params,
+            value: &current,
+            bpm: tempo.bpm_at(tick) as f32,
+            time: playhead.map(|tick| tempo.tick_to_seconds(tick)),
+        }),
+    );
     ui.horizontal_wrapped(|ui| {
         for p in ty
             .params

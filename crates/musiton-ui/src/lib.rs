@@ -7,6 +7,7 @@ pub mod clip_edit;
 pub mod clip_view;
 pub mod comp;
 pub mod device_panel;
+pub mod device_picture;
 pub mod mixer;
 pub mod note_edit;
 pub mod piano_roll;

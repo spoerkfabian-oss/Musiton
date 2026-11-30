@@ -634,3 +634,7 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 
 ## CI maintenance (2026-11-30)
 - `actions/upload-artifact` moved from v4 (Node.js 20, deprecated) to v6 (Node.js 24). Same inputs; check the next installer and Windows-test runs.
+
+## Live pictures in devices (2026-11-30)
+- Built: `musiton-ui/src/device_picture.rs`. Each device draws a small picture from its current knob values (automation and modulators included while playing), chosen by type id or, for instruments, by parameter names (Attack/Decay/Sustain/Release → envelope, Cutoff + Resonance → filter curve). The pictures are drawn from the parameters, not measured from the sound; the formulas follow the devices (compressor curve, saturation shapes, −60 dB decay times) but are simplified (filter: a 2-pole response, squared for 24 dB). A measured gain-reduction meter needs a value from the audio thread and is left for later.
+

@@ -52,7 +52,7 @@ musiton/
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo
-│  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel, shortcuts
+│  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture: live pictures), shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances); the only crate allowed to use `unsafe`
 │  └─ musiton-app/          # the `musiton` binary: wires everything; settings, autosave, crash recovery,
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
