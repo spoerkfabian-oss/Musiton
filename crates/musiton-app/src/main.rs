@@ -17,7 +17,6 @@ mod command_search;
 mod demo;
 mod document;
 mod export_dialog;
-mod mcp;
 mod notices;
 mod pads;
 mod plugin_check;
@@ -39,7 +38,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use musiton_app::{assets, engine_graph, export, library, midi_record, settings, templates, warp};
+use musiton_app::{
+    assets, engine_graph, export, library, mcp, midi_record, settings, templates, warp,
+};
 use musiton_engine::EngineHandle;
 use musiton_io::audio::{self, AudioOutput, OutputRequest};
 use musiton_project::EXTENSION;

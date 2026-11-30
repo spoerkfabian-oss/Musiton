@@ -13,6 +13,10 @@ default-run = "musiton"
 name = "musiton"
 path = "src/main.rs"
 
+[[bin]]
+name = "musiton-mcp"
+path = "src/mcp_main.rs"
+
 [dependencies]
 musiton-core.workspace = true
 musiton-engine.workspace = true
@@ -56,6 +60,7 @@ out-dir = "../../target/packages"
 binaries = [
     { path = "musiton", main = true },
     { path = "musiraw", main = false },
+    { path = "musiton-mcp", main = false },
     { path = "ffmpeg", main = false },
 ]
 resources = [

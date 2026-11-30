@@ -18,7 +18,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use eframe::egui;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 /// Switch that turns the control port on.
@@ -30,16 +30,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// Largest request line accepted.
 const MAX_REQUEST: u64 = 1 << 20;
 
-/// Where the running app can be reached.
-#[derive(Debug, Serialize, Deserialize)]
-struct Endpoint {
-    port: u16,
-    token: String,
-}
-
-fn endpoint_file() -> Option<PathBuf> {
-    crate::settings::Settings::data_dir().map(|d| d.join("remote.json"))
-}
+use musiton_app::control::{endpoint_file, send, Endpoint};
 
 /// One command of the protocol.
 #[derive(Debug, Clone, Deserialize)]
@@ -269,30 +260,6 @@ pub fn client(command: &str) -> ! {
     std::process::exit(if ok { 0 } else { 1 })
 }
 
-/// Sends one command (a JSON object) to the running Musiton and returns its answer.
-pub fn send(mut request: Value) -> anyhow::Result<Value> {
-    let file = endpoint_file().ok_or_else(|| anyhow::anyhow!("no data folder"))?;
-    let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(&file).map_err(|e| {
-        anyhow::anyhow!(
-            "Musiton is not running with AI control (Options → Settings → \"Allow AI control\") \
-             or {SERVER_ARG} ({}: {e})",
-            file.display()
-        )
-    })?)?;
-    request
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("the command must be a JSON object"))?
-        .insert("token".into(), Value::String(endpoint.token));
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, endpoint.port)).map_err(|e| {
-        anyhow::anyhow!("Musiton is not running or its control port is closed ({e})")
-    })?;
-    stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
-    writeln!(stream, "{request}")?;
-    let mut answer = String::new();
-    BufReader::new(stream).read_line(&mut answer)?;
-    Ok(serde_json::from_str(&answer)?)
-}
-
 /// One frame's worth of fake input, and the answer to send once it was fed.
 struct Step {
     events: Vec<egui::Event>,
@@ -510,5 +477,33 @@ mod tests {
         assert!(serde_json::from_str::<Command>(r#"{"cmd":"fly"}"#).is_err());
         assert_eq!(new_token().len(), 32);
         assert_ne!(new_token(), new_token());
+    }
+
+    #[test]
+    fn every_mcp_tool_becomes_a_command_the_app_understands() {
+        use serde_json::json;
+        let args = json!({"track": "Bass", "bar": 1, "bars": 2, "notes": [], "bpm": 120,
+            "name": "x", "instrument": "polysynth", "effect": "eq", "device": 0, "param": "Gain",
+            "value": 1, "clip": 1, "path": "x.png", "template": "House"});
+        for name in [
+            "get_song",
+            "get_catalog",
+            "get_state",
+            "new_song",
+            "add_track",
+            "add_clip",
+            "set_tempo",
+            "undo",
+            "redo",
+            "play",
+            "stop",
+            "locate",
+            "save",
+            "screenshot",
+        ] {
+            let cmd = musiton_app::mcp::command(name, &args).unwrap();
+            let parsed: Result<Command, _> = serde_json::from_value(cmd);
+            assert!(parsed.is_ok(), "{name}: {parsed:?}");
+        }
     }
 }

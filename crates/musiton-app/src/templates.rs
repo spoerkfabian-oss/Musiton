@@ -17,6 +17,7 @@ pub const BAR: i64 = 4 * PPQ;
 /// A sixteenth note in ticks.
 pub const STEP: i64 = PPQ / 4;
 
+mod phonk_song;
 mod raw_song;
 
 /// General MIDI drum keys of the built-in drum synth.
@@ -90,6 +91,11 @@ pub const TEMPLATES: &[Template] = &[
         name: "Raw song",
         description: "A whole original song in the Raw sound: B major with dark borrowed chords, a melody bent out of the top chord note (Aloboi style), 80 bars at 120 BPM",
         build: raw_song::raw_song,
+    },
+    Template {
+        name: "Phonk song",
+        description: "A whole original drift-phonk song made to go viral: cowbell hook from second 0, the beat drops at 0:15 with a colour chord, 72 bars at 130 BPM in F# minor, loops into its start",
+        build: phonk_song::phonk_song,
     },
     Template {
         name: "Phonk",

@@ -92,7 +92,7 @@ fn list() -> Value {
 }
 
 /// The control-port command for a tool call, or `None` for an unknown tool.
-fn command(name: &str, args: &Value) -> Option<Value> {
+pub fn command(name: &str, args: &Value) -> Option<Value> {
     let (_, _, _, _, kind) = tools().into_iter().find(|t| t.0 == name)?;
     let mut fields = args.as_object().cloned().unwrap_or_default();
     Some(match kind {
@@ -153,6 +153,13 @@ fn handle(msg: &Value, send: &dyn Fn(Value) -> anyhow::Result<Value>) -> Option<
 
 /// Runs the server until stdin closes.
 pub fn run() -> ! {
+    // Shown in the assistant's server log (e.g. Claude Desktop's mcp-server-musiton.log).
+    eprintln!(
+        "musiton MCP server {} ready; it talks to the running Musiton ({})",
+        env!("CARGO_PKG_VERSION"),
+        crate::control::endpoint_file()
+            .map_or_else(|| "no data folder".into(), |f| f.display().to_string())
+    );
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -161,7 +168,7 @@ pub fn run() -> ! {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => handle(&msg, &crate::remote::send),
+            Ok(msg) => handle(&msg, &crate::control::send),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),
         };
@@ -209,8 +216,6 @@ mod tests {
         assert_eq!(cmd["cmd"], "edit");
         assert_eq!(cmd["edit"]["action"], "add_clip");
         assert_eq!(cmd["edit"]["track"], "Bass");
-        // The command parses as the app will parse it.
-        let _: crate::remote::Command = serde_json::from_value(cmd.clone()).unwrap();
         handle(
             &json!({"id": 4, "method": "tools/call", "params": {"name": "play"}}),
             &send,

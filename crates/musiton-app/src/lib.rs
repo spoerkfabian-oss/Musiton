@@ -3,9 +3,11 @@
 //! settings.
 
 pub mod assets;
+pub mod control;
 pub mod engine_graph;
 pub mod export;
 pub mod library;
+pub mod mcp;
 pub mod midi_record;
 pub mod settings;
 pub mod templates;

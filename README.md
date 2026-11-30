@@ -98,7 +98,9 @@ The result needs only DLLs that every Windows has. The official downloads are bu
 
 ### AI control (MCP)
 
-Options → Settings → "AI control: Allow an AI assistant to edit the song" opens a control port on this computer only. `musiton --mcp` is a Model Context Protocol server (stdin/stdout) that connects an assistant such as Claude Desktop or Claude Code to the running Musiton: it can read the song, list instruments and effects, add tracks, clips and notes, add effects, set parameters, mix and tempo, play, stop, save and undo. Every change is one undo step. Claude Code: `claude mcp add musiton -- <path to>/musiton --mcp`; Claude Desktop: add `{"mcpServers": {"musiton": {"command": "<path to>/musiton.exe", "args": ["--mcp"]}}}` to its config.
+Options → Settings → "AI control: Allow an AI assistant to edit the song" opens a control port on this computer only. `musiton-mcp` (`musiton-mcp.exe` next to `Musiton.exe`) is a Model Context Protocol server (stdin/stdout) that connects an assistant such as Claude Desktop or Claude Code to the running Musiton: it can read the song, list instruments and effects, start a song from a template, add tracks, clips and notes, add effects, set parameters, mix and tempo, play, stop, save and undo. Every change is one undo step. It is a small console program, so it also works where a window program cannot talk over stdin/stdout, and it writes a "ready" line to the assistant's server log; tool calls explain what is missing when Musiton is not running or AI control is off. `musiton --mcp` does the same.
+- Claude Desktop: add `"musiton": {"command": "C:\\…\\musiton-mcp.exe"}` under `"mcpServers"` in `%APPDATA%\Claude\claude_desktop_config.json`, quit the app completely (tray icon → Quit) and start a new chat.
+- Claude Code: `claude mcp add musiton -- "<path to>/musiton-mcp"`. Inside this repository Claude Code finds it by itself through `.mcp.json` (it runs `cargo run -p musiton-app --bin musiton-mcp`).
 
 ### Song as text
 

@@ -659,3 +659,13 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - Saving writes `<name>.musiraw` and `<name>.musiton` (plus Musiton's project subfolders) next to each other; edits made in Musiton do not flow back into the `.musiraw` file.
 - Checked in the window (Xvfb): chord bar, sections, replacing a chord, play. Not yet: sound heard on a real PC, the installer with both programs (the NSIS installer gets no Start-menu entry for MusiRaw yet).
 
+## MCP on both sides (2026-11-30)
+- The owner's Claude Desktop started `Musiton.exe --mcp` from an older portable build and saw no answer: the release `Musiton.exe` is a window program (no console) and builds before the MCP commit do not know `--mcp`. Now: `musiton-mcp` is its own console binary (`src/mcp_main.rs`), shipped in the installer and the portable folder; it logs a "ready" line to stderr. The control client (`control.rs`) and the MCP server (`mcp.rs`) moved into the `musiton_app` library; `musiton --mcp` still works.
+- `.mcp.json` at the repository root registers the server for Claude Code sessions in this repository (local or cloud); it talks to a Musiton running on the same machine. A cloud session cannot reach a Musiton on the owner's PC (only through Remote Control, which the owner's Windows app did not offer yet).
+- Checked in the container: `musiton-mcp` loaded the "Phonk song" template into the running app (`new_song`) and read it back (`get_song`).
+
+## Phonk song (2026-11-30)
+- The four music-theory agents designed it in three rounds (proposals, debate, merged spec): drift-phonk hybrid, 130 BPM, F# minor, 72 bars (2:13). Vote 4–0 for phonk (melody and harmony switched from slap house); switch at bar 9 (0:15) so a 15-second clip from the start contains hook and drop.
+- Hook: pitched "Phonk cowbell", 3-3-2 rhythm locked with the kick (steps 0, 3, 6), range F#4–F#5; the hole on steps 3–5 of every fourth hook bar (all drums and 808 rest); colour chord B major (D#) only from the switch, B minor before; loop F#m7 – Dmaj9 – B add9 – E add9; the only dominant (C#7sus4) at the end of the build; outro = intro, so the song loops.
+- Tracks: Kick (drums "Phonk", click 0.5, decay 0.35, saturation), Drums, 808 (glide 0.09, sidechain compressor from the kick, saturation, low-pass sweep), Cowbell (saturation, filter, dotted-eighth delay), Hook pluck, Stabs, Supersaw (final, octave up), Pad (ducker automated), Kalimba (break), Riser; master bus as the EDM templates. Built as the template "Phonk song" (`templates/phonk_song.rs`); not yet heard by the owner.
+
