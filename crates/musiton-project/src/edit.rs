@@ -4,7 +4,7 @@ use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{TempoMap, Tick, TimeSig};
 
 use crate::{
-    Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, OutputRoute, Project,
+    Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, Modulator, OutputRoute, Project,
     RecordSetup, Track, Video,
 };
 
@@ -180,6 +180,13 @@ pub enum Edit {
         /// New (after apply: old) lanes.
         lanes: Vec<AutomationLane>,
     },
+    /// Replace a track's modulators.
+    SetModulators {
+        /// Which track.
+        track: TrackId,
+        /// New (after apply: old) modulators.
+        modulators: Vec<Modulator>,
+    },
     /// Change the punch range.
     SetPunch(Option<(Tick, Tick)>),
     /// Add an audio file to the asset list.
@@ -232,6 +239,7 @@ impl Edit {
             Edit::SetRecord { .. } => "Record setup",
             Edit::SetDevices { .. } => "Devices",
             Edit::SetAutomation { .. } => "Automation",
+            Edit::SetModulators { .. } => "Modulators",
             Edit::SetDeviceParam { .. } => "Parameter change",
             Edit::SetPunch(_) => "Punch range",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),
@@ -244,7 +252,10 @@ impl Edit {
             (Edit::RenameTrack { id: a, .. }, Edit::RenameTrack { id: b, .. })
             | (Edit::SetTrackColor { id: a, .. }, Edit::SetTrackColor { id: b, .. }) => a == b,
             (Edit::SetStrip { track: a, .. }, Edit::SetStrip { track: b, .. }) => a == b,
-            (Edit::SetAutomation { track: a, .. }, Edit::SetAutomation { track: b, .. }) => a == b,
+            (Edit::SetAutomation { track: a, .. }, Edit::SetAutomation { track: b, .. })
+            | (Edit::SetModulators { track: a, .. }, Edit::SetModulators { track: b, .. }) => {
+                a == b
+            }
             (
                 Edit::SetDeviceParam {
                     track: a,
@@ -473,6 +484,10 @@ impl Edit {
                     .find(|a| a.id == *id)
                     .ok_or(EditError::NoAsset)?;
                 std::mem::swap(&mut a.file, file);
+            }
+            Edit::SetModulators { track, modulators } => {
+                let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
+                std::mem::swap(&mut t.modulators, modulators);
             }
             Edit::SetAutomation { track, lanes } => {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;

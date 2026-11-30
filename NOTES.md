@@ -611,5 +611,22 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
   - New presets: FM (Solid bass, Glass pad, Tubular bell, Clav, Pluck lead, Flute), wavetable (Vocal pad, Growl bass, Glass keys, Evolving texture, Pluck), polysynth (Soft lead, Square lead, Brass, Chiptune, Ambient pad, Lo-fi keys); every new preset is listed in the genre environments of its instrument (not Raw).
   - Plucked strings: tension (a hard pluck starts up to 0.3 semitones sharp and settles in 80 ms); presets Acoustic guitar, Palm muted, Koto, Banjo.
 
+## Owner decisions (2026-11-30, second batch)
+- Open points to build: looper pads, GM sound set, live pictures in devices, modulators.
+- Modulators: LFO, envelope and macro, draggable onto any knob, per track.
+- GM sound set: a free SoundFont (licence must allow redistribution), downloaded on demand like the sample libraries; needs an SF2 loader.
+- MusiRaw: a second program (`musiraw`) in the same workspace with its own simple Raw screen; engine, synths and export shared so every improvement lands in both. It should take away what is hard: setting up the synth (a few big controls instead of many knobs) and finding chords / voicings (click a chord, just intonation and the measured Raw voicing follow).
+
+## Ideas from the Nota repository (2026-11-30)
+- The owner asked to search the whole Nota repository (AGPL-3.0-only) for improvement ideas; ideas only, no code. Read: FEATURES.md, CHANGELOG.md, the spec titles. Not in Musiton yet, candidates:
+  - Workflow: freeze track; a sections lane over the ruler (move / duplicate / delete a section with its content); overview strip of the whole song; count-in, pause (Shift+Space), discard-and-retry take; consolidate; reverse audio clip; insert / duplicate time; ADSR per audio clip; clip-name display modes; track height resizing.
+  - Instruments / MIDI: MIDI effects (arpeggiator, chord, scale, velocity, random, note length); drum rack with choke groups and factory kits; an A/B morph synth; clip tools (rhythm, Euclidean, variations of a clip, ornaments, strum); audio to MIDI; MPE.
+  - Effects: bit crusher, vintage (tape / vinyl / VHS), beat repeat, tremolo / auto pan, vocoder, pitch correction, multiband dynamics, spectrum / scope analyzer, loudness leveler, convolution reverb, looper.
+  - Comfort: MIDI learn and controller auto-mapping, preset ‹ › stepping, A/B compare, device fold, UI scale and light theme, typed values, version history, smart samples (BPM / key detection, similar sounds), "fit to notes", Shift+wheel velocity, notes heard while editing.
+
+- Owner chose (2026-11-30): count-in / pause / discard-and-retry; clip tools (consolidate, reverse, insert / duplicate time, ADSR per audio clip); MIDI effects; drum rack with kits; A/B morph synth; note generators; bit crusher + vintage; beat repeat; analyzer; tremolo / vocoder / multiband; MIDI learn; preset ‹ › stepping + A/B; UI scale + light theme; smart samples (+ version history). Not chosen: freeze, sections lane.
+- Modulators built: per track, `Track::modulators` (new optional field, older files load unchanged); LFO (6 shapes, synced 1/16…8 bars or 0.01–40 Hz, phase), envelope (linear ADSR started by every note in the track's clips; it ignores live playing and rests while stopped), macro (0..1). Depth −100…+100 % of the knob's range, added in normalized units around the knob's setting or its automation lane, clamped. Only continuous knobs of built-in devices take a drop (not switches, choices or plugin parameters). Macros cannot be automated yet.
+- Order of work: finish modulators, then live pictures, looper pads, GM sound set, MusiRaw, then the Nota ideas above.
+
 ## Open: CI maintenance
 - GitHub warns that `actions/upload-artifact@v4` targets Node.js 20 (deprecated; forced to run on Node.js 24). Move `installer.yml` (and any other workflow using it) to a release of the action that targets Node.js 24 when convenient. Not urgent: the runs still pass.

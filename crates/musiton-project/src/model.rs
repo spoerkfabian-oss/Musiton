@@ -117,8 +117,13 @@ impl Project {
             devices.push((d.id, new));
             d.id = new;
         }
-        for lane in &mut t.automation {
-            if let ParamTarget::Device { device, .. } = &mut lane.target {
+        let targets = t.automation.iter_mut().map(|l| &mut l.target).chain(
+            t.modulators
+                .iter_mut()
+                .flat_map(|m| m.targets.iter_mut().map(|x| &mut x.target)),
+        );
+        for target in targets {
+            if let ParamTarget::Device { device, .. } = target {
                 if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
                     *device = *new;
                 }
@@ -349,6 +354,130 @@ pub struct Track {
     /// The folder track this track sits in (`None` = top level).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<TrackId>,
+    /// LFOs, envelopes and macros that move this track's knobs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modulators: Vec<Modulator>,
+}
+
+/// What a modulator produces.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum ModKind {
+    /// A repeating wave (−1..1, centred on the knob's setting).
+    Lfo {
+        /// Wave shape.
+        shape: musiton_core::modulation::LfoShape,
+        /// Speed.
+        rate: musiton_core::modulation::LfoRate,
+        /// Start offset in cycles (0..1).
+        phase: f32,
+    },
+    /// An envelope (0..1) started by every note in the track's clips.
+    Envelope(musiton_core::modulation::Adsr),
+    /// A hand-set value (0..1) that moves several knobs at once.
+    Macro {
+        /// Current value.
+        value: f32,
+    },
+}
+
+impl ModKind {
+    /// Short name ("LFO", "Envelope", "Macro").
+    pub fn label(&self) -> &'static str {
+        match self {
+            ModKind::Lfo { .. } => "LFO",
+            ModKind::Envelope(_) => "Envelope",
+            ModKind::Macro { .. } => "Macro",
+        }
+    }
+}
+
+/// A knob a modulator moves, and how far.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ModTarget {
+    /// The parameter.
+    pub target: ParamTarget,
+    /// Depth −1..1 of the parameter's range (full modulator output = this far from the setting).
+    pub amount: f32,
+}
+
+/// A modulator on a track.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Modulator {
+    /// Source.
+    pub kind: ModKind,
+    /// Knobs it moves.
+    pub targets: Vec<ModTarget>,
+}
+
+impl Modulator {
+    /// A new modulator that moves nothing yet.
+    pub fn new(kind: ModKind) -> Self {
+        Modulator {
+            kind,
+            targets: Vec::new(),
+        }
+    }
+
+    /// Output at song position `tick`: an LFO −1..1, an envelope or macro 0..1.
+    /// `notes` are the track's notes (see [`Track::note_spans`]); envelopes rest at 0
+    /// while the transport stands (`playing` false).
+    pub fn value_at(
+        &self,
+        tick: f64,
+        tempo: &TempoMap,
+        notes: &[(f64, f64)],
+        playing: bool,
+    ) -> f32 {
+        let secs = |t: f64| tempo.tick_to_seconds(t);
+        match self.kind {
+            ModKind::Lfo { shape, rate, phase } => {
+                musiton_core::modulation::lfo(shape, rate, phase, tick, secs(tick))
+            }
+            ModKind::Macro { value } => value,
+            ModKind::Envelope(adsr) => {
+                if !playing {
+                    return 0.0;
+                }
+                let i = notes.partition_point(|n| n.0 <= tick);
+                let Some(&(on, off)) = i.checked_sub(1).and_then(|i| notes.get(i)) else {
+                    return 0.0;
+                };
+                adsr.level(secs(tick) - secs(on), secs(off) - secs(on))
+            }
+        }
+    }
+
+    /// Depth on `target`, if it moves it.
+    pub fn amount(&self, target: ParamTarget) -> Option<f32> {
+        self.targets
+            .iter()
+            .find(|t| t.target == target)
+            .map(|t| t.amount)
+    }
+}
+
+impl Track {
+    /// Every note in the track's MIDI clips as (on, off) song ticks, sorted by `on`;
+    /// notes are cut at their clip's end.
+    pub fn note_spans(&self) -> Vec<(f64, f64)> {
+        let mut out: Vec<(f64, f64)> = self
+            .clips
+            .iter()
+            .filter_map(|c| match c {
+                Clip::Midi(m) => Some(m),
+                Clip::Audio(_) => None,
+            })
+            .flat_map(|m| {
+                let end = m.start.0 + m.length.0;
+                m.notes.iter().filter_map(move |n| {
+                    let on = m.start.0 + n.start.0;
+                    (on < end).then(|| (on as f64, (on + n.length.0).min(end) as f64))
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
 }
 
 /// Parameter scale of track-volume automation (−60…+6 dB).
@@ -587,6 +716,7 @@ impl Default for Track {
             devices: Vec::new(),
             automation: Vec::new(),
             parent: None,
+            modulators: Vec::new(),
         }
     }
 }

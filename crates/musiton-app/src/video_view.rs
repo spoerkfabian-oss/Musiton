@@ -18,7 +18,7 @@ pub enum VideoEvent {
     /// Change the project.
     Edit {
         /// The edit.
-        edit: Edit,
+        edit: Box<Edit>,
         /// Merge with the previous edit (dragging).
         merge: bool,
     },
@@ -183,17 +183,17 @@ impl VideoView {
             );
             if r.changed() {
                 events.push(VideoEvent::Edit {
-                    edit: Edit::SetVideo(Some(Video {
+                    edit: Box::new(Edit::SetVideo(Some(Video {
                         offset_secs: offset,
                         ..v.clone()
-                    })),
+                    }))),
                     merge: !r.drag_started(),
                 });
             }
             r.on_hover_text("Song time at which the video's first frame shows.");
             if ui.button("Remove video").clicked() {
                 events.push(VideoEvent::Edit {
-                    edit: Edit::SetVideo(None),
+                    edit: Box::new(Edit::SetVideo(None)),
                     merge: false,
                 });
             }

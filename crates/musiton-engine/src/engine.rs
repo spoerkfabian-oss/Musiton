@@ -82,6 +82,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         probe: None,
         midi_in: None,
         automation: None,
+        free_frames: 0,
         live: Vec::with_capacity(MAX_LIVE_EVENTS),
         audition: None,
     };
@@ -174,6 +175,8 @@ pub struct Engine {
     probe: Option<u64>,
     midi_in: Option<Box<rtrb::Consumer<[u8; 3]>>>,
     automation: Option<Box<crate::automation::Automation>>,
+    /// Frames rendered since start, for free-running LFOs while the transport stands.
+    free_frames: u64,
     /// Live MIDI for the next segment (cleared after it was handed to the graph).
     live: Vec<Event>,
     /// Sound being previewed and the next frame of it to play.
@@ -410,7 +413,7 @@ impl Engine {
     /// Renders a segment, split at multiples of [`AUTOMATION_BLOCK`] song samples when there
     /// is automation (parameters are updated at the start of each piece).
     fn render_segment(&mut self, out: &mut [f32], channels: usize, frames: usize) {
-        let has_automation = self.automation.as_ref().is_some_and(|a| !a.0.is_empty());
+        let has_automation = self.automation.as_ref().is_some_and(|a| !a.is_empty());
         if !has_automation {
             self.render_part(out, channels, frames, self.pos);
             return;
@@ -440,17 +443,25 @@ impl Engine {
         let (Some(auto), Some(graph)) = (self.automation.as_ref(), self.graph.as_mut()) else {
             return;
         };
-        let tick = self
-            .tempo
-            .sample_to_tick(pos as f64, f64::from(self.sample_rate));
-        for lane in &auto.0 {
-            if let Some(v) = lane.value_at(tick) {
-                graph.set_param(lane.node, lane.param, v);
-            }
-        }
+        let sr = f64::from(self.sample_rate);
+        let tick = self.tempo.sample_to_tick(pos as f64, sr);
+        let t = crate::automation::ModTime {
+            tick,
+            pos,
+            seconds: if self.playing {
+                pos as f64 / sr
+            } else {
+                self.free_frames as f64 / sr
+            },
+            playing: self.playing,
+            tempo: &self.tempo,
+            sample_rate: sr,
+        };
+        auto.apply(&t, |node, param, v| graph.set_param(node, param, v));
     }
 
     fn render_part(&mut self, out: &mut [f32], channels: usize, frames: usize, pos: u64) {
+        self.free_frames = self.free_frames.wrapping_add(frames as u64);
         let in_ch = self.read_input(frames);
         let sr = f64::from(self.sample_rate);
         let punch = self.punch.map(|(a, b)| {

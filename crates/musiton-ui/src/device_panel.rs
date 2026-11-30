@@ -57,6 +57,15 @@ pub struct FxDrag {
     pub device: DeviceId,
 }
 
+/// Drag payload: a track's modulator being dragged onto a knob.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModDrag {
+    /// The track.
+    pub track: TrackId,
+    /// Index into its modulators.
+    pub index: usize,
+}
+
 /// What an EQ displays: its response curve and the current spectrum (dB at `freqs`).
 #[derive(Debug, Clone, Default)]
 pub struct EqView {
@@ -319,6 +328,8 @@ impl DevicePanel {
             ui.strong(&t.name);
         }
         effects(ui, project, t, input, &mut actions);
+        ui.separator();
+        modulators(ui, t, input, &mut actions);
         actions
     }
 
@@ -502,12 +513,12 @@ impl DevicePanel {
             });
         }
         match &slot {
-            Some(d) => param_knobs(ui, t, input.playhead, d, ty, actions),
+            Some(d) => param_knobs(ui, &project.tempo, t, input.playhead, d, ty, actions),
             None => {
                 // No device yet: the first change creates it.
                 let d = DeviceSlot::builtin(slot_id, ty.type_id);
                 let mut pending = Vec::new();
-                param_knobs(ui, t, input.playhead, &d, ty, &mut pending);
+                param_knobs(ui, &project.tempo, t, input.playhead, &d, ty, &mut pending);
                 for a in pending {
                     if let UiAction::Edit {
                         edit: Edit::SetDeviceParam { param, value, .. },
@@ -669,7 +680,7 @@ fn effects(
                 eq_display(ui, view);
             }
             match ty {
-                Some(ty) => param_knobs(ui, t, input.playhead, d, ty, actions),
+                Some(ty) => param_knobs(ui, &project.tempo, t, input.playhead, d, ty, actions),
                 None => plugin_body(ui, d, input, actions),
             }
         });
@@ -729,9 +740,11 @@ pub fn automated_value(t: &Track, device: DeviceId, p: &ParamInfo, tick: f64) ->
         .map(|x| p.from_normalized(x))
 }
 
-/// Knobs (and switches/choices) for every parameter of device `d`.
+/// Knobs (and switches/choices) for every parameter of device `d`. Knobs take a
+/// modulator dropped on them and show how far modulators move them.
 fn param_knobs(
     ui: &mut Ui,
+    tempo: &musiton_core::TempoMap,
     t: &Track,
     playhead: Option<f64>,
     d: &DeviceSlot,
@@ -739,6 +752,11 @@ fn param_knobs(
     actions: &mut Vec<UiAction>,
 ) {
     let track = t.id;
+    let notes = if playhead.is_some() && !t.modulators.is_empty() {
+        t.note_spans()
+    } else {
+        Vec::new()
+    };
     ui.horizontal_wrapped(|ui| {
         for p in ty
             .params
@@ -747,7 +765,63 @@ fn param_knobs(
         {
             let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
             let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
-            let (changed, merge) = param_widget(ui, d.id, p, &mut v, auto.is_some());
+            let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
+            let target = ParamTarget::Device {
+                device: d.id,
+                param: p.id.0,
+            };
+            if matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)) {
+                // Steps are not modulated.
+            } else {
+                let depth: Vec<(usize, f32)> = t
+                    .modulators
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, m)| Some((i, m.amount(target)?)))
+                    .collect();
+                if !depth.is_empty() {
+                    let base = p.to_normalized(v);
+                    let live = playhead.map(|tick| {
+                        let moved: f32 = depth
+                            .iter()
+                            .filter_map(|&(i, a)| {
+                                Some(t.modulators.get(i)?.value_at(tick, tempo, &notes, true) * a)
+                            })
+                            .sum();
+                        (base + moved).clamp(0.0, 1.0)
+                    });
+                    let span: f32 = depth.iter().map(|(_, a)| *a).sum();
+                    mod_ring(ui, resp.rect, base, span, live);
+                }
+                if resp.dnd_hover_payload::<ModDrag>().is_some() {
+                    ui.painter().rect_stroke(
+                        resp.rect,
+                        4.0,
+                        Stroke::new(2.0, MOD_COLOR),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if let Some(drag) = resp.dnd_release_payload::<ModDrag>() {
+                    if drag.track == track {
+                        let mut mods = t.modulators.clone();
+                        if let Some(m) = mods.get_mut(drag.index) {
+                            if m.amount(target).is_none() {
+                                m.targets.push(musiton_project::ModTarget {
+                                    target,
+                                    amount: 0.25,
+                                });
+                                actions.push(UiAction::Edit {
+                                    edit: Edit::SetModulators {
+                                        track,
+                                        modulators: mods,
+                                    },
+                                    merge: false,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             if changed {
                 actions.push(UiAction::Edit {
                     edit: Edit::SetDeviceParam {
@@ -763,43 +837,295 @@ fn param_knobs(
     });
 }
 
-/// One parameter control; returns (changed, part of an ongoing drag).
+/// Display name of `target` on track `t` ("Polysynth: Cutoff").
+fn target_name(t: &Track, input: &PanelInput, target: ParamTarget) -> String {
+    match target {
+        ParamTarget::Volume => "Volume".to_owned(),
+        ParamTarget::Pan => "Pan".to_owned(),
+        ParamTarget::Device { device, param } => {
+            let Some((i, d)) = t.devices.iter().enumerate().find(|(_, d)| d.id == device) else {
+                return "?".to_owned();
+            };
+            let list = if i == 0 && t.kind == TrackKind::Instrument {
+                input.instruments
+            } else {
+                input.effects
+            };
+            list.iter()
+                .find(|x| x.type_id == d.type_id())
+                .and_then(|ty| {
+                    let p = ty.params.iter().find(|p| p.id.0 == param)?;
+                    Some(format!("{}: {}", ty.name, p.name))
+                })
+                .unwrap_or_else(|| format!("Parameter {param}"))
+        }
+    }
+}
+
+/// The track's modulators: add LFOs, envelopes and macros, set them, drag them onto knobs.
+fn modulators(ui: &mut Ui, t: &Track, input: &PanelInput, actions: &mut Vec<UiAction>) {
+    use musiton_core::modulation::{Adsr, LfoRate, LfoShape, SYNC_RATES};
+    use musiton_project::{ModKind, Modulator};
+    let mut mods = t.modulators.clone();
+    let changed = std::cell::Cell::new(false);
+    let merge = std::cell::Cell::new(false);
+    ui.horizontal(|ui| {
+        ui.strong("Modulators");
+        let add: [(&str, ModKind); 3] = [
+            (
+                "+ LFO",
+                ModKind::Lfo {
+                    shape: LfoShape::Sine,
+                    rate: LfoRate::Beats(1.0),
+                    phase: 0.0,
+                },
+            ),
+            ("+ Envelope", ModKind::Envelope(Adsr::default())),
+            ("+ Macro", ModKind::Macro { value: 0.0 }),
+        ];
+        for (label, kind) in add {
+            if ui.button(label).clicked() {
+                mods.push(Modulator::new(kind));
+                changed.set(true);
+            }
+        }
+        if !mods.is_empty() {
+            ui.weak("Drag a modulator's handle onto a knob.");
+        }
+    });
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, m) in mods.iter_mut().enumerate() {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(230.0);
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        let name = format!("⠿ {} {}", m.kind.label(), i + 1);
+                        ui.dnd_drag_source(
+                            egui::Id::unique(("mod-drag", t.id, i)),
+                            ModDrag {
+                                track: t.id,
+                                index: i,
+                            },
+                            |ui| ui.colored_label(MOD_COLOR, name),
+                        )
+                        .response
+                        .on_hover_text("Drag onto a knob to move it with this modulator");
+                        if ui.small_button("×").on_hover_text("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                    let drag = |r: egui::Response| {
+                        if r.changed() {
+                            changed.set(true);
+                            merge.set(merge.get() || (r.dragged() && !r.drag_started()));
+                        }
+                    };
+                    match &mut m.kind {
+                        ModKind::Lfo { shape, rate, phase } => {
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt(("mod-shape", t.id, i))
+                                    .width(80.0)
+                                    .selected_text(shape.name())
+                                    .show_ui(ui, |ui| {
+                                        for s in LfoShape::ALL {
+                                            if ui.selectable_value(shape, s, s.name()).clicked() {
+                                                changed.set(true);
+                                            }
+                                        }
+                                    });
+                                let mut sync = matches!(rate, LfoRate::Beats(_));
+                                if ui.checkbox(&mut sync, "Sync").changed() {
+                                    *rate = if sync {
+                                        LfoRate::Beats(1.0)
+                                    } else {
+                                        LfoRate::Hz(2.0)
+                                    };
+                                    changed.set(true);
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                match rate {
+                                    LfoRate::Beats(b) => {
+                                        let label = SYNC_RATES
+                                            .iter()
+                                            .find(|(x, _)| x == b)
+                                            .map_or("?", |(_, l)| l);
+                                        egui::ComboBox::from_id_salt(("mod-sync", t.id, i))
+                                            .width(80.0)
+                                            .selected_text(label)
+                                            .show_ui(ui, |ui| {
+                                                for (x, l) in SYNC_RATES {
+                                                    if ui.selectable_value(b, x, l).clicked() {
+                                                        changed.set(true);
+                                                    }
+                                                }
+                                            });
+                                    }
+                                    LfoRate::Hz(hz) => drag(
+                                        ui.add(
+                                            egui::DragValue::new(hz)
+                                                .range(0.01..=40.0)
+                                                .speed(0.02)
+                                                .suffix(" Hz"),
+                                        ),
+                                    ),
+                                }
+                                ui.label("Phase");
+                                drag(ui.add(
+                                    egui::DragValue::new(phase).range(0.0..=1.0).speed(0.005),
+                                ));
+                            });
+                        }
+                        ModKind::Envelope(e) => {
+                            ui.horizontal(|ui| {
+                                for (label, v, max) in [
+                                    ("A", &mut e.attack, 10.0),
+                                    ("D", &mut e.decay, 10.0),
+                                    ("S", &mut e.sustain, 1.0),
+                                    ("R", &mut e.release, 10.0),
+                                ] {
+                                    ui.label(label);
+                                    drag(ui.add(
+                                        egui::DragValue::new(v).range(0.0..=max).speed(0.005),
+                                    ));
+                                }
+                            });
+                            ui.weak("Starts with every note of the track's clips.");
+                        }
+                        ModKind::Macro { value } => {
+                            drag(ui.add(egui::Slider::new(value, 0.0..=1.0).text("Value")));
+                        }
+                    }
+                    let mut drop_target = None;
+                    for (k, x) in m.targets.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button("×")
+                                .on_hover_text("Stop moving it")
+                                .clicked()
+                            {
+                                drop_target = Some(k);
+                            }
+                            ui.add(
+                                egui::DragValue::new(&mut x.amount)
+                                    .range(-1.0..=1.0)
+                                    .speed(0.005)
+                                    .custom_formatter(|v, _| format!("{:+.0} %", v * 100.0))
+                                    .custom_parser(|s| {
+                                        s.trim_end_matches('%')
+                                            .trim()
+                                            .parse::<f64>()
+                                            .ok()
+                                            .map(|v| v / 100.0)
+                                    }),
+                            )
+                            .changed()
+                            .then(|| {
+                                changed.set(true);
+                                merge.set(true);
+                            });
+                            ui.small(target_name(t, input, x.target));
+                        });
+                    }
+                    if let Some(k) = drop_target {
+                        m.targets.remove(k);
+                        changed.set(true);
+                    }
+                    if m.targets.is_empty() {
+                        ui.weak("Moves nothing yet.");
+                    }
+                });
+            });
+        }
+    });
+    if let Some(i) = remove {
+        mods.remove(i);
+        changed.set(true);
+        merge.set(false);
+    }
+    if changed.get() {
+        actions.push(UiAction::Edit {
+            edit: Edit::SetModulators {
+                track: t.id,
+                modulators: mods,
+            },
+            merge: merge.get(),
+        });
+    }
+}
+
+/// Colour of everything modulation draws.
+const MOD_COLOR: Color32 = Color32::from_rgb(190, 120, 255);
+
+/// Draws the modulation range (from `base`, `span` of the range; negative goes down)
+/// outside a knob's arc, and the live value as a dot.
+fn mod_ring(ui: &Ui, rect: egui::Rect, base: f32, span: f32, live: Option<f32>) {
+    let painter = ui.painter_at(rect.expand(4.0));
+    let center = Pos2::new(rect.center().x, rect.top() + 28.0);
+    let r = 23.0;
+    let start = std::f32::consts::PI * 0.75;
+    let full = std::f32::consts::PI * 1.5;
+    let at = |x: f32| start + full * x.clamp(0.0, 1.0);
+    let (a, b) = (at(base), at(base + span));
+    let steps = 20;
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|i| {
+            let ang = a + (b - a) * i as f32 / steps as f32;
+            center + egui::vec2(ang.cos(), ang.sin()) * r
+        })
+        .collect();
+    painter.add(egui::Shape::line(pts, Stroke::new(2.0, MOD_COLOR)));
+    if let Some(x) = live {
+        let ang = at(x);
+        painter.circle_filled(
+            center + egui::vec2(ang.cos(), ang.sin()) * r,
+            3.0,
+            MOD_COLOR,
+        );
+    }
+}
+
+/// One parameter control; returns (changed, part of an ongoing drag, its response).
 fn param_widget(
     ui: &mut Ui,
     device: DeviceId,
     p: &ParamInfo,
     v: &mut f32,
     automated: bool,
-) -> (bool, bool) {
+) -> (bool, bool, egui::Response) {
     match p.kind {
         ParamKind::Toggle => {
             let mut on = *v > 0.5;
             let r = ui.checkbox(&mut on, p.name);
             *v = if on { 1.0 } else { 0.0 };
-            (r.changed(), false)
+            (r.changed(), false, r)
         }
         ParamKind::Choice(opts) => {
             let mut idx = v.round() as usize;
             let before = idx;
-            ui.vertical(|ui| {
-                ui.small(p.name);
-                egui::ComboBox::from_id_salt(("param", device, p.id))
-                    .width(80.0)
-                    .selected_text(opts.get(idx).copied().unwrap_or("?"))
-                    .show_ui(ui, |ui| {
-                        for (i, o) in opts.iter().enumerate() {
-                            ui.selectable_value(&mut idx, i, *o);
-                        }
-                    });
-            });
+            let r = ui
+                .vertical(|ui| {
+                    ui.small(p.name);
+                    egui::ComboBox::from_id_salt(("param", device, p.id))
+                        .width(80.0)
+                        .selected_text(opts.get(idx).copied().unwrap_or("?"))
+                        .show_ui(ui, |ui| {
+                            for (i, o) in opts.iter().enumerate() {
+                                ui.selectable_value(&mut idx, i, *o);
+                            }
+                        });
+                })
+                .response;
             *v = idx as f32;
-            (idx != before, false)
+            (idx != before, false, r)
         }
         _ => {
             let (r, c) = ui
                 .push_id((device, p.id), |ui| knob(ui, p, v, automated))
                 .inner;
-            (c, r.dragged() && !r.drag_started())
+            let merge = r.dragged() && !r.drag_started();
+            (c, merge, r)
         }
     }
 }

@@ -188,7 +188,7 @@ pub enum EngineCommand { Play, Stop, Locate(SamplePos), SetLoop(..), SetTempoMap
 ## 6. Signal flow per block
 
 1. Drain the command ring.
-2. Advance the transport. Split the block at loop boundaries and at 32-sample automation points aligned to the song position. Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size.
+2. Advance the transport. Split the block at loop boundaries and at 32-sample automation points aligned to the song position. Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size. Modulators (`Track::modulators`: LFO, envelope, macro; shapes in `musiton_core::modulation`) are part of the same `Automation` value: each `ModRoute` takes the knob's setting (or its lane's value) and adds every source times its depth, in normalized units. LFOs follow the song position while playing (free time while stopped); envelopes follow the track's clip notes and rest while stopped.
 3. Run the graph in topological order:
    1. **Per track:** clip audio, or MIDI events into the instrument.
    2. **Effects:** each in an `FxSlot`, which gives click-free bypass.

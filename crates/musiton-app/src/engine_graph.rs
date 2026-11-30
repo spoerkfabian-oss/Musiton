@@ -272,7 +272,33 @@ fn params(
     out
 }
 
+use musiton_project::ModKind;
 pub use musiton_project::{PAN_PARAM, VOLUME_PARAM};
+
+/// The static (unautomated) setting of `target` on track `t`, normalized 0..1.
+pub fn static_value(
+    t: &musiton_project::Track,
+    target: musiton_project::ParamTarget,
+    plugin_params: &PluginParams,
+) -> f32 {
+    use musiton_project::ParamTarget;
+    match target {
+        ParamTarget::Volume => VOLUME_PARAM.to_normalized(t.strip.gain_db),
+        ParamTarget::Pan => PAN_PARAM.to_normalized(t.strip.pan),
+        ParamTarget::Device { device, param } => {
+            let info = automation_targets(t, plugin_params)
+                .into_iter()
+                .find(|(x, _, _)| *x == target)
+                .map(|(_, _, i)| i);
+            let value = t
+                .devices
+                .iter()
+                .find(|d| d.id == device)
+                .and_then(|d| d.param(param));
+            info.map_or(0.0, |i| i.to_normalized(value.unwrap_or(i.default)))
+        }
+    }
+}
 
 /// Everything a track's lanes can automate: (target, display name, parameter scale).
 pub fn automation_targets(
@@ -362,14 +388,17 @@ impl GraphInfo {
     }
 
     /// Engine automation for all lanes that play back, except those in `skip`
-    /// (lanes being recorded right now).
+    /// (lanes being recorded right now), and the modulation of every modulator.
     pub fn automation(
         &self,
         project: &Project,
         skip: &[(TrackId, musiton_project::ParamTarget)],
     ) -> musiton_engine::automation::Automation {
-        let mut lanes = Vec::new();
+        use musiton_engine::automation::{ModRoute, ModSource};
+        let mut auto = musiton_engine::automation::Automation::default();
         for t in &project.tracks {
+            let first_lane = auto.lanes.len();
+            let mut lane_of: Vec<musiton_project::ParamTarget> = Vec::new();
             for lane in &t.automation {
                 if lane.mode == musiton_project::AutoMode::Off
                     || lane.points.is_empty()
@@ -380,7 +409,8 @@ impl GraphInfo {
                 if let Some((node, param, info, db_to_gain)) =
                     self.resolve(project, t.id, lane.target)
                 {
-                    lanes.push(musiton_engine::automation::AutoLane {
+                    lane_of.push(lane.target);
+                    auto.lanes.push(musiton_engine::automation::AutoLane {
                         node,
                         param,
                         info,
@@ -393,8 +423,54 @@ impl GraphInfo {
                     });
                 }
             }
+            if t.modulators.iter().all(|m| m.targets.is_empty()) {
+                continue;
+            }
+            let notes = t.note_spans();
+            let mut routes: Vec<(musiton_project::ParamTarget, ModRoute)> = Vec::new();
+            for m in &t.modulators {
+                if m.targets.is_empty() {
+                    continue;
+                }
+                let source = auto.sources.len();
+                auto.sources.push(match m.kind {
+                    ModKind::Lfo { shape, rate, phase } => ModSource::Lfo { shape, rate, phase },
+                    ModKind::Envelope(adsr) => ModSource::Envelope {
+                        adsr,
+                        notes: notes.clone(),
+                    },
+                    ModKind::Macro { value } => ModSource::Macro(value),
+                });
+                for x in &m.targets {
+                    if let Some((_, r)) = routes.iter_mut().find(|(tg, _)| *tg == x.target) {
+                        r.sources.push((source, x.amount));
+                        continue;
+                    }
+                    let Some((node, param, info, db_to_gain)) =
+                        self.resolve(project, t.id, x.target)
+                    else {
+                        continue;
+                    };
+                    routes.push((
+                        x.target,
+                        ModRoute {
+                            node,
+                            param,
+                            info,
+                            db_to_gain,
+                            base: static_value(t, x.target, &self.plugin_params),
+                            lane: lane_of
+                                .iter()
+                                .position(|l| *l == x.target)
+                                .map(|i| first_lane + i),
+                            sources: vec![(source, x.amount)],
+                        },
+                    ));
+                }
+            }
+            auto.routes.extend(routes.into_iter().map(|(_, r)| r));
         }
-        musiton_engine::automation::Automation(lanes)
+        auto
     }
 
     /// The `MidiTrack` node of an instrument track.
@@ -1460,6 +1536,89 @@ mod tests {
     }
 
     #[test]
+    fn modulators_move_knobs_the_same_at_any_buffer_size() {
+        use musiton_core::ids::DeviceId;
+        use musiton_core::modulation::{LfoRate, LfoShape};
+        use musiton_devices::polysynth::id;
+        use musiton_project::{
+            DeviceSlot, MidiClip, ModKind, ModTarget, Modulator, Note, ParamTarget, TrackKind,
+        };
+        let assets = AssetStore::default();
+        let mut project = Project {
+            metronome: false,
+            tempo: TempoMap::constant(120.0),
+            ..Project::default()
+        };
+        let synth = DeviceSlot::builtin(DeviceId(7), musiton_devices::POLYSYNTH);
+        let cutoff = ParamTarget::Device {
+            device: DeviceId(7),
+            param: id::CUTOFF,
+        };
+        let mut lfo = Modulator::new(ModKind::Lfo {
+            shape: LfoShape::Triangle,
+            rate: LfoRate::Beats(1.0),
+            phase: 0.0,
+        });
+        lfo.targets.push(ModTarget {
+            target: cutoff,
+            amount: 0.4,
+        });
+        let mut macro_ = Modulator::new(ModKind::Macro { value: 0.5 });
+        macro_.targets.push(ModTarget {
+            target: cutoff,
+            amount: -0.2,
+        });
+        project.tracks.push(Track {
+            id: TrackId(1),
+            kind: TrackKind::Instrument,
+            devices: vec![synth],
+            clips: vec![Clip::Midi(MidiClip {
+                id: ClipId(3),
+                start: Tick(0),
+                length: Tick(8 * PPQ),
+                notes: vec![Note {
+                    pitch: 45,
+                    velocity: 110,
+                    start: Tick(0),
+                    length: Tick(8 * PPQ),
+                    channel: 0,
+                }],
+                cc: Vec::new(),
+            })],
+            modulators: vec![lfo, macro_],
+            ..Track::default()
+        });
+        let render = |project: &Project, block: usize| {
+            let built = build(project, &assets, &PluginNodes::default(), 48_000.0, 512, 0).unwrap();
+            let auto = built.info.automation(project, &[]);
+            let params = built.info.params(project, None);
+            let (mut h, mut e) = create(48_000.0, 512);
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            for ((node, pid), val) in params {
+                h.send(EngineCommand::SetParam { node, id: pid, val }).ok();
+            }
+            let set = (!auto.is_empty()).then(|| Box::new(auto));
+            h.send(EngineCommand::SetAutomation(set)).ok();
+            render_offline(&mut e, 1024, 2, 512);
+            h.send(EngineCommand::Play).ok();
+            render_offline(&mut e, 2 * 24_000, 2, block)
+        };
+        let auto = build(&project, &assets, &PluginNodes::default(), 48_000.0, 512, 0)
+            .unwrap()
+            .info
+            .automation(&project, &[]);
+        assert_eq!(auto.sources.len(), 2);
+        assert_eq!(auto.routes.len(), 1, "both move one knob");
+        assert_eq!(auto.routes[0].sources.len(), 2);
+        let a = render(&project, 256);
+        assert_eq!(a, render(&project, 100));
+        assert_eq!(a, render(&project, 333));
+        let mut still = project.clone();
+        still.tracks[0].modulators.clear();
+        assert_ne!(a, render(&still, 256), "modulation had no effect");
+    }
+
+    #[test]
     fn automated_filter_sweep_renders_identically() {
         use musiton_core::ids::DeviceId;
         use musiton_devices::polysynth::id;
@@ -1521,7 +1680,7 @@ mod tests {
         let render = |project: &Project, block: usize, automate: bool| {
             let built = build(project, &assets, &PluginNodes::default(), 48_000.0, 512, 0).unwrap();
             let auto = built.info.automation(project, &[]);
-            assert_eq!(auto.0.len(), 1);
+            assert_eq!(auto.lanes.len(), 1);
             let params = built.info.params(project, None);
             let (mut h, mut e) = create(48_000.0, 512);
             h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();

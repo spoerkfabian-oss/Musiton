@@ -105,7 +105,7 @@ fn render_paced(
     for ((node, id), val) in params {
         h.send(EngineCommand::SetParam { node, id, val }).ok()?;
     }
-    if !automation.0.is_empty() {
+    if !automation.is_empty() {
         h.send(EngineCommand::SetAutomation(Some(Box::new(automation))))
             .ok()?;
     }

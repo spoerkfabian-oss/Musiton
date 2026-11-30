@@ -2258,7 +2258,7 @@ impl App {
         for event in self.video.update(ctx, &self.doc.project, secs, playing) {
             match event {
                 video_view::VideoEvent::Edit { edit, merge } => {
-                    if let Err(e) = self.doc.perform(edit, merge) {
+                    if let Err(e) = self.doc.perform(*edit, merge) {
                         self.set_status(format!("Video change failed: {e}"));
                     }
                 }
@@ -2680,7 +2680,7 @@ impl App {
             .automation(&self.doc.project, &self.auto_rec.active());
         if self.graph.sent_automation.as_ref() != Some(&auto) {
             self.graph.sent_automation = Some(auto.clone());
-            let set = (!auto.0.is_empty()).then(|| Box::new(auto));
+            let set = (!auto.is_empty()).then(|| Box::new(auto));
             engine.send_or_log(musiton_engine::EngineCommand::SetAutomation(set));
         }
     }
@@ -2691,27 +2691,9 @@ impl App {
         track: musiton_core::ids::TrackId,
         target: musiton_project::ParamTarget,
     ) -> f32 {
-        use musiton_project::ParamTarget;
-        let p = &self.doc.project;
-        let Some(t) = p.track(track) else {
-            return 0.0;
-        };
-        match target {
-            ParamTarget::Volume => engine_graph::VOLUME_PARAM.to_normalized(t.strip.gain_db),
-            ParamTarget::Pan => engine_graph::PAN_PARAM.to_normalized(t.strip.pan),
-            ParamTarget::Device { device, param } => {
-                let info = engine_graph::automation_targets(t, &self.plugin_set.params())
-                    .into_iter()
-                    .find(|(x, _, _)| *x == target)
-                    .map(|(_, _, i)| i);
-                let value = t
-                    .devices
-                    .iter()
-                    .find(|d| d.id == device)
-                    .and_then(|d| d.param(param));
-                info.map_or(0.0, |i| i.to_normalized(value.unwrap_or(i.default)))
-            }
-        }
+        self.doc.project.track(track).map_or(0.0, |t| {
+            engine_graph::static_value(t, target, &self.plugin_set.params())
+        })
     }
 
     /// While playing, a control move on a lane in Write/Touch/Latch mode is recorded

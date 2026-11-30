@@ -709,3 +709,48 @@ fn history_lists_steps_and_jumps_between_them() {
     undo.jump_to(&mut p, 0).unwrap();
     assert!(p.tracks.is_empty());
 }
+
+#[test]
+fn modulators_undo_and_follow_a_duplicated_track() {
+    use musiton_core::ids::DeviceId;
+    use musiton_project::{DeviceSlot, ModKind, ModTarget, Modulator, ParamTarget};
+    let mut p = Project::default();
+    let id = TrackId(p.alloc_id());
+    let dev = DeviceId(p.alloc_id());
+    p.tracks.push(Track {
+        id,
+        kind: TrackKind::Instrument,
+        devices: vec![DeviceSlot::builtin(dev, "polysynth")],
+        ..Track::default()
+    });
+    let mut m = Modulator::new(ModKind::Macro { value: 0.3 });
+    m.targets.push(ModTarget {
+        target: ParamTarget::Device {
+            device: dev,
+            param: 8,
+        },
+        amount: 0.5,
+    });
+    let mut undo = UndoStack::default();
+    undo.perform(
+        &mut p,
+        Edit::SetModulators {
+            track: id,
+            modulators: vec![m],
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(p.track(id).unwrap().modulators.len(), 1);
+    let (copy, map) = p.duplicate_track(id).unwrap();
+    let new_dev = map[0].1;
+    assert_eq!(
+        copy.modulators[0].targets[0].target,
+        ParamTarget::Device {
+            device: new_dev,
+            param: 8
+        }
+    );
+    undo.undo(&mut p).unwrap();
+    assert!(p.track(id).unwrap().modulators.is_empty());
+}
