@@ -195,7 +195,9 @@ mod tests {
     fn true_peak_finds_peaks_between_samples() {
         // A quarter-rate sine sampled at 45°: every sample is ±0.707, the wave reaches 1.
         let h = std::f32::consts::FRAC_1_SQRT_2;
-        let s: Vec<f32> = (0..48_000).map(|i| if i % 4 < 2 { h } else { -h }).collect();
+        let s: Vec<f32> = (0..48_000)
+            .map(|i| if i % 4 < 2 { h } else { -h })
+            .collect();
         let tp = measure(&[s], 48_000.0).true_peak;
         assert!(tp > -0.5 && tp < 0.3, "{tp}");
         let s = sine(0.5, 997.0, 48_000.0, 1.0, 0.0);

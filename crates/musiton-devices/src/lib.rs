@@ -7,6 +7,7 @@ pub mod effects;
 pub mod epiano;
 pub mod fm;
 pub mod genres;
+pub mod mallets;
 pub mod organ;
 pub mod pluck;
 pub mod polysynth;
@@ -46,7 +47,7 @@ pub struct InstrumentType {
 }
 
 /// All built-in instruments.
-pub const INSTRUMENTS: [InstrumentType; 11] = [
+pub const INSTRUMENTS: [InstrumentType; 12] = [
     InstrumentType {
         type_id: POLYSYNTH,
         name: "Polysynth",
@@ -116,6 +117,13 @@ pub const INSTRUMENTS: [InstrumentType; 11] = [
         params: &wavetable::PARAMS,
         uses_samples: false,
         presets: wavetable::PRESETS,
+    },
+    InstrumentType {
+        type_id: "mallets",
+        name: "Mallets",
+        params: &mallets::PARAMS,
+        uses_samples: false,
+        presets: mallets::PRESETS,
     },
     InstrumentType {
         type_id: SFZ,
@@ -310,6 +318,7 @@ pub fn create_instrument(
         "strings" => Box::<strings::Strings>::default(),
         "drums" => Box::<drums::Drums>::default(),
         "wavetable" => Box::<wavetable::Wavetable>::default(),
+        "mallets" => Box::<mallets::Mallets>::default(),
         _ => Box::new(polysynth::Polysynth::new()),
     };
     for &(id, value) in params {
