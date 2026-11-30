@@ -1,9 +1,11 @@
 //! "Phonk song": an original 72-bar drift-phonk song (2:13, 130 BPM, F# minor) designed
-//! by the four music-theory agents to go viral under short videos: a pitched-cowbell hook
-//! in a 3-3-2 rhythm from second 0, the beat slamming in at bar 9 (0:15) together with a
-//! colour chord (B major instead of B minor), a one-beat "hole" in every fourth hook bar,
-//! and an outro that repeats the intro so the song loops. The full plan is in NOTES.md
-//! ("Phonk song").
+//! by the four music-theory agents and reworked after the owner's feedback ("doesn't feel
+//! like phonk, the cowbell is annoying"): the hook is a distorted, sliding 808 line, the
+//! drums are hard Memphis drums (kick locked to the 808, big clap with reverb on 2 and 4,
+//! straight hats with triplet rolls), a dark bell plays a sparse figure on top, and the
+//! cowbell is only a quiet, short background tick. One dark loop F#m – F#m – D – G; the
+//! beat drops at bar 9 (0:15); the outro repeats the intro so the song loops. The plan is
+//! in NOTES.md ("Phonk song").
 //!
 //! Bars are counted from 1 as in the plan; a step is a sixteenth (0 … 15).
 
@@ -11,7 +13,9 @@ use super::{assemble, automate, automate_volume, master_bus, preset, Part, Proje
 use musiton_core::ids::MarkerId;
 use musiton_core::Tick;
 use musiton_devices::drums::id as dr;
-use musiton_devices::effects::{autofilter, compressor, delay, ducker, reverb, saturation};
+use musiton_devices::effects::{
+    autofilter, compressor, delay, ducker, reverb, saturation, transient,
+};
 use musiton_devices::polysynth::id as ps;
 use musiton_project::{Marker, Note};
 
@@ -20,15 +24,11 @@ pub const BARS: i64 = 72;
 
 // Drum keys of the drum synth.
 const KICK: u8 = 36;
-const RIM: u8 = 37;
 const SNARE: u8 = 38;
 const CLAP: u8 = 39;
 const HAT: u8 = 42;
-const LOW_TOM: u8 = 45;
 const OPEN_HAT: u8 = 46;
-const HIGH_TOM: u8 = 48;
 const CRASH: u8 = 49;
-const COWBELL: u8 = 56;
 
 /// Start of sixteenth `step` of bar `bar` (bars counted from 1).
 fn at(bar: i64, step: i64) -> i64 {
@@ -44,297 +44,214 @@ fn pos(bar: i64) -> i64 {
     (bar - 1) % 4 + 1
 }
 
-// ---- the hook -------------------------------------------------------------------------
+/// Steps of the "hole" in every fourth bar: everything rests there.
+fn in_hole(bar: i64, step: i64) -> bool {
+    pos(bar) == 4 && (3..=5).contains(&step)
+}
 
-/// One hook bar: (step, MIDI key, length in sixteenths, velocity).
-type HookBar = &'static [(i64, u8, i64, u8)];
+/// The drops (full beat).
+fn drop_bar(bar: i64) -> bool {
+    matches!(bar, 9..=24 | 41..=54 | 57..=64)
+}
 
-const A: HookBar = &[
-    (0, 73, 3, 110),
-    (3, 73, 3, 100),
-    (6, 69, 2, 110),
-    (8, 73, 2, 110),
-    (10, 71, 2, 105),
-    (12, 69, 4, 105),
-];
-const B: HookBar = &[
-    (0, 66, 3, 110),
-    (3, 66, 3, 100),
-    (6, 69, 2, 110),
-    (8, 73, 4, 110),
-];
-/// Bar 2 of the hook from bar 49: ends on E5 (the ninth of D).
-const B2: HookBar = &[
-    (0, 66, 3, 110),
-    (3, 66, 3, 100),
-    (6, 69, 2, 110),
-    (8, 76, 4, 115),
-];
-/// Bar 3 in the drops: the colour note D#.
-const C: HookBar = &[
-    (0, 75, 3, 115),
-    (3, 75, 3, 100),
-    (6, 71, 2, 110),
-    (8, 75, 2, 110),
-    (10, 73, 2, 105),
-    (12, 71, 4, 105),
-];
-/// Bar 3 before the switch: D natural (B minor).
-const CV: HookBar = &[
-    (0, 74, 3, 115),
-    (3, 74, 3, 100),
-    (6, 71, 2, 110),
-    (8, 74, 2, 110),
-    (10, 73, 2, 105),
-    (12, 71, 4, 105),
-];
-/// Bar 4 with the hole on steps 3–5.
-const D: HookBar = &[
-    (0, 78, 3, 115),
-    (6, 78, 2, 110),
-    (8, 76, 2, 110),
-    (10, 73, 2, 105),
-    (12, 71, 4, 100),
-];
-/// Bar 4 before the switch: stops after E5, then silence.
-const D_CUT: HookBar = &[(0, 78, 3, 115), (6, 78, 2, 110), (8, 76, 2, 110)];
-/// Bar 64: the hole filled once (F#5 G#5 F#5), the song's only G#5.
-const D_FILL: HookBar = &[
-    (0, 78, 3, 115),
-    (3, 78, 1, 100),
-    (4, 80, 1, 115),
-    (5, 78, 1, 105),
-    (6, 78, 2, 110),
-    (8, 76, 2, 110),
-    (10, 73, 2, 105),
-    (12, 71, 4, 100),
-];
+// ---- the 808 hook ---------------------------------------------------------------------
 
-/// The hook bar for `bar`: verse (`verse` = B minor in bar 3) or drop, with the late
-/// bar-2 ending from bar 49 when `late` is set.
-fn hook_bar(bar: i64, verse: bool, late: bool) -> HookBar {
+/// One bar of a line: (step, MIDI key, length in sixteenths, velocity).
+type Line = &'static [(i64, u8, i64, u8)];
+
+/// Bar 1 (F#m): up through the octave to C#3.
+const H1: Line = &[
+    (0, 30, 3, 127),
+    (3, 42, 3, 110),
+    (6, 42, 2, 100),
+    (8, 45, 2, 110),
+    (10, 49, 4, 120),
+    (14, 47, 2, 100),
+];
+/// Bar 2 (F#m): falls chromatically back; C#2 at the end slides up into D2.
+const H2: Line = &[
+    (0, 45, 6, 115),
+    (6, 43, 2, 100),
+    (8, 42, 4, 110),
+    (13, 37, 3, 105),
+];
+/// Bar 2 in drop 2b: rises instead, E3 slides down into D2.
+const H2B: Line = &[
+    (0, 45, 6, 115),
+    (6, 47, 2, 100),
+    (8, 49, 4, 110),
+    (13, 52, 3, 105),
+];
+/// Bar 3 (D).
+const H3: Line = &[
+    (0, 38, 3, 127),
+    (3, 50, 3, 110),
+    (6, 50, 2, 100),
+    (8, 49, 2, 110),
+    (10, 45, 4, 115),
+    (14, 47, 2, 100),
+];
+/// Bar 4 (G): the hole on steps 3–5, the peak D3, then a dive from G1 sliding into F#1.
+const H4: Line = &[
+    (0, 31, 3, 127),
+    (6, 43, 2, 110),
+    (8, 50, 3, 120),
+    (11, 47, 1, 100),
+    (12, 45, 2, 110),
+    (14, 31, 2, 115),
+];
+/// Bar 4 with the hole filled by a flick (drop 2b and the last bar of the final).
+const H4B: Line = &[
+    (0, 31, 3, 127),
+    (3, 52, 1, 100),
+    (4, 54, 1, 115),
+    (5, 52, 1, 105),
+    (6, 43, 2, 110),
+    (8, 50, 3, 120),
+    (11, 47, 1, 100),
+    (12, 45, 2, 110),
+    (14, 31, 2, 115),
+];
+/// Bar 4 before the switch: stops after the peak.
+const H4_CUT: Line = &[(0, 31, 3, 127), (6, 43, 2, 110), (8, 50, 3, 120)];
+
+/// The hook bar of `bar` (`late`: the drop-2b variation).
+fn hook(bar: i64, late: bool) -> Line {
     match pos(bar) {
-        1 => A,
-        2 if late && bar >= 49 => B2,
-        2 => B,
-        3 if verse => CV,
-        3 => C,
-        _ => D,
+        1 => H1,
+        2 if late => H2B,
+        2 => H2,
+        3 => H3,
+        _ if late => H4B,
+        _ => H4,
     }
 }
 
-/// Adds hook bar `h` at `bar`, moved by `shift` semitones, velocities changed by `dv`.
-fn put_hook(out: &mut Vec<Note>, bar: i64, h: HookBar, shift: i32, dv: i32) {
-    for &(s, key, len, vel) in h {
+fn put(out: &mut Vec<Note>, bar: i64, line: Line, shift: i32, dv: i32) {
+    for &(s, key, len, vel) in line {
         let key = (i32::from(key) + shift).clamp(0, 127) as u8;
         let vel = (i32::from(vel) + dv).clamp(1, 127) as u8;
         out.push(note(key, at(bar, s), len * STEP - 10, vel));
     }
 }
 
-fn cowbell_notes() -> Vec<Note> {
+/// Bars whose last note slides slowly into the next bar (the 808's long glides).
+fn long_slide(bar: i64) -> bool {
+    matches!(pos(bar), 2 | 4)
+}
+
+fn bass_notes() -> Vec<Note> {
     let mut out = Vec::new();
     for bar in 1..=BARS {
         match bar {
-            1..=4 | 69..=72 => put_hook(&mut out, bar, hook_bar(bar, true, false), 0, 0),
-            5..=7 => put_hook(&mut out, bar, hook_bar(bar, true, false), 0, 0),
-            8 => put_hook(&mut out, bar, D_CUT, 0, 0),
-            9..=24 | 41..=48 | 65..=68 => {
-                put_hook(&mut out, bar, hook_bar(bar, false, false), 0, 0);
-            }
-            33..=38 => {
-                let vel = 90 + 5 * (bar - 33) as u8;
-                for s in [0, 3, 6] {
-                    out.push(note(73, at(bar, s), 2 * STEP - 10, vel));
-                }
-            }
-            39 => (0..16)
+            // Intro and its copy: thinner (filtered, softer).
+            1..=4 | 69..=72 => put(&mut out, bar, hook(bar, false), 0, -15),
+            5..=7 | 9..=24 | 41..=48 | 65..=68 => put(&mut out, bar, hook(bar, false), 0, 0),
+            8 => put(&mut out, bar, H4_CUT, 0, 0),
+            49..=54 | 57..=63 => put(&mut out, bar, hook(bar, true), 0, 0),
+            64 => put(&mut out, bar, H4B, 0, 0),
+            // A ghost of the hook at the end of the break.
+            31..=32 => put(&mut out, bar, hook(bar, false), 0, -35),
+            // Build: an F# pedal, faster and faster.
+            37..=38 => (0..16)
                 .step_by(2)
-                .for_each(|s| out.push(note(73, at(bar, s), STEP - 10, 115))),
-            40 => (0..10).for_each(|s| out.push(note(73, at(bar, s), STEP - 10, 120))),
-            49..=63 => put_hook(&mut out, bar, hook_bar(bar, false, true), 0, 0),
-            64 => put_hook(&mut out, bar, D_FILL, 0, 0),
+                .for_each(|s| out.push(note(30, at(bar, s), 2 * STEP - 10, 100))),
+            39 => (0..16).for_each(|s| out.push(note(30, at(bar, s), STEP - 10, 105))),
+            40 => (0..10).for_each(|s| out.push(note(30, at(bar, s), STEP - 10, 110))),
+            // Half-time: long notes.
+            55 => out.push(note(30, at(bar, 0), 16 * STEP - 10, 120)),
+            56 => out.push(note(31, at(bar, 0), 16 * STEP - 10, 120)),
             _ => {}
         }
     }
     out
 }
 
-/// The pluck doubling the hook (17–24, 41–64).
-fn pluck_notes() -> Vec<Note> {
+// ---- top layers -----------------------------------------------------------------------
+
+/// The dark bell's figure per loop position (bar 2 rests so the 808 answers).
+fn bell_bar(bar: i64) -> Line {
+    match pos(bar) {
+        1 => &[
+            (0, 78, 2, 90),
+            (2, 73, 2, 75),
+            (6, 74, 2, 80),
+            (8, 73, 8, 75),
+        ],
+        2 => &[],
+        3 => &[
+            (0, 74, 2, 90),
+            (2, 69, 2, 75),
+            (6, 71, 2, 80),
+            (8, 69, 8, 75),
+        ],
+        _ => &[(12, 79, 1, 60)],
+    }
+}
+
+fn bell_notes() -> Vec<Note> {
     let mut out = Vec::new();
-    for bar in (17..=24).chain(41..=64) {
-        let h = if bar == 64 {
-            D_FILL
-        } else {
-            hook_bar(bar, false, true)
-        };
-        put_hook(&mut out, bar, h, 0, 0);
+    for bar in 1..=BARS {
+        match bar {
+            // Silent at the end of bar 8 (the cut before the switch).
+            8 => {}
+            1..=24 | 41..=56 | 65..=72 => put(&mut out, bar, bell_bar(bar), 0, 0),
+            // The final: the bell doubles the 808 hook two octaves up.
+            57..=63 => put(&mut out, bar, hook(bar, true), 24, -50),
+            64 => put(&mut out, bar, H4B, 24, -50),
+            _ => {}
+        }
     }
     out
 }
 
-/// The supersaw an octave above the hook in the final section (57–64).
-fn supersaw_notes() -> Vec<Note> {
-    let mut out = Vec::new();
-    for bar in 57..=64 {
-        let h = if bar == 64 {
-            D_FILL
-        } else {
-            hook_bar(bar, false, true)
-        };
-        put_hook(&mut out, bar, h, 12, -12);
-    }
-    out
-}
-
-/// Kalimba in the break: a slow falling counter-line, then the hook (softer).
-fn kalimba_notes() -> Vec<Note> {
-    let mut out = vec![
-        note(78, at(25, 0), 12 * STEP - 10, 95),
-        note(76, at(25, 12), 4 * STEP - 10, 85),
-        note(76, at(26, 0), 16 * STEP - 10, 90),
-        note(74, at(27, 0), 12 * STEP - 10, 95),
-        note(73, at(27, 12), 4 * STEP - 10, 85),
-        note(71, at(28, 0), 16 * STEP - 10, 90),
+/// Music box in the break: the 808's falling line, two octaves up and slow.
+fn music_box_notes() -> Vec<Note> {
+    let line: [(i64, i64, u8, i64); 5] = [
+        (0, 0, 73, 8),
+        (0, 8, 71, 8),
+        (1, 0, 69, 12),
+        (1, 12, 68, 4),
+        (2, 0, 66, 16),
     ];
-    for bar in 29..=32 {
-        put_hook(&mut out, bar, hook_bar(bar, true, false), 0, -10);
+    let mut out = Vec::new();
+    for start in [25, 29] {
+        for &(b, s, key, len) in &line {
+            out.push(note(key, at(start + b, s), len * STEP - 10, 85));
+        }
+    }
+    out
+}
+
+/// The quiet cowbell tick: F#4 on steps 6 and 14 of the drops (not in hole bars).
+fn cowbell_notes() -> Vec<Note> {
+    let mut out = Vec::new();
+    for bar in (1..=BARS).filter(|&b| drop_bar(b) && pos(b) != 4) {
+        out.push(note(66, at(bar, 6), STEP - 10, 55));
+        out.push(note(66, at(bar, 14), STEP - 10, 45));
     }
     out
 }
 
 // ---- chords ---------------------------------------------------------------------------
 
-const F_SHARP_M7: &[u8] = &[54, 57, 61, 64];
-const D_MAJ9: &[u8] = &[50, 54, 57, 61, 64];
-const B_ADD9: &[u8] = &[54, 59, 61, 63];
-const B_M_ADD9: &[u8] = &[54, 59, 61, 62];
-const E_ADD9: &[u8] = &[52, 56, 59, 66];
-const A_OVER_C_SHARP: &[u8] = &[49, 57, 61, 64];
-const C_SHARP_7SUS4: &[u8] = &[49, 56, 59, 66];
-
-/// The pad chord of `bar`.
-fn chord_of(bar: i64) -> &'static [u8] {
-    let p = pos(bar);
-    match bar {
-        25..=32 => [D_MAJ9, A_OVER_C_SHARP, B_M_ADD9, E_ADD9][p as usize - 1],
-        33..=40 => [D_MAJ9, E_ADD9, F_SHARP_M7, C_SHARP_7SUS4][p as usize - 1],
-        1..=8 | 69..=72 => [F_SHARP_M7, D_MAJ9, B_M_ADD9, E_ADD9][p as usize - 1],
-        _ => [F_SHARP_M7, D_MAJ9, B_ADD9, E_ADD9][p as usize - 1],
-    }
-}
+const F_SHARP_M: &[u8] = &[49, 54, 57];
+const G_MAJOR: &[u8] = &[50, 55, 59];
 
 fn pad_notes() -> Vec<Note> {
     let mut out = Vec::new();
     for bar in 1..=BARS {
-        // Shortened before the cut of bars 8 and 40.
-        let len = if bar == 8 || bar == 40 { 10 } else { 16 };
-        for &k in chord_of(bar) {
-            out.push(note(k, at(bar, 0), len * STEP - 10, 80));
-        }
-    }
-    out
-}
-
-/// Pluck stabs in drop 2 (41–54, 57–64), one step after the kicks.
-fn stab_notes() -> Vec<Note> {
-    let mut out = Vec::new();
-    for bar in (41..=54).chain(57..=64) {
-        let voicing: &[u8] = match pos(bar) {
-            1 => &[57, 61, 64],
-            2 => &[54, 57, 61],
-            3 => &[54, 59, 63],
-            _ => &[56, 59, 64],
+        let chord = match bar {
+            25..=32 => F_SHARP_M,
+            // Build: F#m and G in turn, holding G into the drop.
+            33..=40 if bar % 2 == 0 => G_MAJOR,
+            33..=40 => F_SHARP_M,
+            _ if pos(bar) == 4 => G_MAJOR,
+            _ => F_SHARP_M,
         };
-        for s in [1, 4, 7, 11, 14] {
-            if pos(bar) == 4 && s == 4 {
-                continue; // the hole
-            }
-            for &k in voicing {
-                out.push(note(k, at(bar, s), STEP - 10, 85));
-            }
-        }
-    }
-    out
-}
-
-// ---- 808 ------------------------------------------------------------------------------
-
-const F_SHARP1: u8 = 30;
-const B1: u8 = 35;
-const C_SHARP2: u8 = 37;
-const D2: u8 = 38;
-const E2: u8 = 40;
-const F_SHARP2: u8 = 42;
-
-fn bass_notes() -> Vec<Note> {
-    let mut out = Vec::new();
-    let mut put = |bar: i64, s: i64, key: u8, len: i64, vel: u8| {
-        out.push(note(key, at(bar, s), len * STEP - 10, vel));
-    };
-    for bar in 1..=BARS {
-        match bar {
-            5..=8 => {
-                let root = [F_SHARP1, D2, B1, E2][pos(bar) as usize - 1];
-                put(bar, 0, root, if bar == 8 { 3 } else { 6 }, 110);
-                put(bar, 6, root, 4, 105);
-            }
-            25 => put(bar, 0, D2, 16, 115),
-            55 => put(bar, 0, B1, 16, 115),
-            56 => {
-                put(bar, 0, E2, 3, 115);
-                put(bar, 6, E2, 7, 112);
-                put(bar, 13, C_SHARP2, 3, 105);
-            }
-            37..=38 => (0..16)
-                .step_by(2)
-                .for_each(|s| put(bar, s, C_SHARP2, 2, 100)),
-            39 => (0..16).for_each(|s| put(bar, s, C_SHARP2, 1, 105)),
-            40 => (0..10).for_each(|s| put(bar, s, C_SHARP2, 1, 110)),
-            9..=24 | 41..=54 | 57..=68 => {
-                let last = bar != 68;
-                match pos(bar) {
-                    1 => {
-                        put(bar, 0, F_SHARP2, 3, 115);
-                        put(bar, 3, F_SHARP1, 3, 110);
-                        put(bar, 6, F_SHARP1, 4, 112);
-                        put(bar, 10, F_SHARP1, 3, 115);
-                        if last {
-                            put(bar, 13, F_SHARP2, 3, 105);
-                        }
-                    }
-                    2 => {
-                        for (s, len, vel) in [(0, 3, 115), (3, 3, 110), (6, 4, 112), (10, 3, 115)] {
-                            put(bar, s, D2, len, vel);
-                        }
-                        // Slides up a fourth into B1 (the 808 glides between notes).
-                        put(bar, 13, F_SHARP1, 3, 105);
-                    }
-                    3 => {
-                        for (s, len, vel) in [
-                            (0, 3, 115),
-                            (3, 3, 110),
-                            (6, 4, 112),
-                            (10, 3, 115),
-                            (13, 3, 105),
-                        ] {
-                            put(bar, s, B1, len, vel);
-                        }
-                    }
-                    _ => {
-                        // The hole: nothing on steps 3–5.
-                        put(bar, 0, E2, 3, 115);
-                        put(bar, 6, E2, 4, 112);
-                        put(bar, 10, E2, 3, 115);
-                        if last {
-                            // Slides up into F#2 at the next bar.
-                            put(bar, 13, C_SHARP2, 3, 105);
-                        }
-                    }
-                }
-            }
-            _ => {}
+        let len = if bar == 8 || bar == 40 { 10 } else { 16 };
+        for &k in chord {
+            out.push(note(k, at(bar, 0), len * STEP - 10, 80));
         }
     }
     out
@@ -342,7 +259,6 @@ fn bass_notes() -> Vec<Note> {
 
 // ---- drums ----------------------------------------------------------------------------
 
-/// Collects drum hits.
 #[derive(Default)]
 struct Kit {
     notes: Vec<Note>,
@@ -350,341 +266,236 @@ struct Kit {
 
 impl Kit {
     fn hit(&mut self, key: u8, bar: i64, step: i64, vel: u8) {
-        self.notes.push(note(key, at(bar, step), STEP - 10, vel));
+        if !in_hole(bar, step) {
+            self.notes.push(note(key, at(bar, step), STEP - 10, vel));
+        }
     }
 
-    /// A hit `ticks` after `step`, `len` ticks long.
-    fn hit_at(&mut self, key: u8, bar: i64, step: i64, ticks: i64, len: i64, vel: u8) {
-        self.notes.push(note(key, at(bar, step) + ticks, len, vel));
-    }
-
-    /// A closed hat: odd steps swing 19 ticks late.
-    fn hat(&mut self, bar: i64, step: i64, vel: u8) {
-        let swing = if step % 2 == 1 { 19 } else { 0 };
-        self.hit_at(HAT, bar, step, swing, STEP - 20, vel);
-    }
-}
-
-/// The drop's sixteenth hats: 100 on the beat, 80 on the eighths, 55 between.
-fn drop_hat_vel(step: i64) -> u8 {
-    match step % 4 {
-        0 => 100,
-        2 => 80,
-        _ => 55,
+    /// `n` hits from `step`, `gap` ticks apart, velocity rising from `from` to `to`.
+    fn roll(&mut self, key: u8, (bar, step): (i64, i64), n: i64, gap: i64, (from, to): (u8, u8)) {
+        for k in 0..n {
+            let v = i64::from(from) + (i64::from(to) - i64::from(from)) * k / (n - 1).max(1);
+            self.notes
+                .push(note(key, at(bar, step) + k * gap, gap - 10, v as u8));
+        }
     }
 }
 
-/// Kick (own track) and the rest of the kit.
-fn drum_notes() -> (Vec<Note>, Vec<Note>) {
-    let mut kick = Kit::default();
-    let mut kit = Kit::default();
+/// Kick, clap (with a snare layered under it) and hats (with open hats and crashes).
+fn drum_notes() -> (Vec<Note>, Vec<Note>, Vec<Note>) {
+    let (mut kick, mut clap, mut hats) = (Kit::default(), Kit::default(), Kit::default());
     for bar in 1..=BARS {
-        let p4 = pos(bar) == 4;
+        let odd = pos(bar) % 2 == 1;
+        // The kick lands with the 808's downbeats.
+        let kick_steps: &[(i64, u8)] = if odd {
+            &[(0, 127), (6, 110), (10, 120)]
+        } else {
+            &[(0, 127), (8, 115)]
+        };
         match bar {
-            // Intro (and its copy at the end).
             1..=4 | 69..=72 => {
                 for s in (0..16).step_by(2) {
-                    if p4 && s == 4 {
-                        continue;
+                    if !(bar % 4 == 0 && s >= 12) {
+                        hats.hit(HAT, bar, s, if s % 4 == 0 { 70 } else { 35 });
                     }
-                    kit.hat(bar, s, if s % 4 == 0 { 70 } else { 50 });
                 }
-                if bar == 4 {
-                    kick.hit(KICK, bar, 14, 65);
-                    kick.hit(KICK, bar, 15, 105);
+                if bar % 4 == 0 {
+                    hats.roll(HAT, (bar, 12), 8, 120, (40, 100));
+                }
+                if matches!(bar, 3 | 4 | 71 | 72) {
+                    clap.hit(CLAP, bar, 8, 110);
                 }
             }
-            // Pre-switch.
-            5..=7 => {
-                kick.hit(KICK, bar, 0, 120);
-                kick.hit(KICK, bar, 6, 105);
-                kit.hit(CLAP, bar, 4, 95);
-                kit.hit(CLAP, bar, 12, 95);
+            5..=7 | 65..=68 => {
+                if bar <= 66 {
+                    for &(s, v) in kick_steps {
+                        kick.hit(KICK, bar, s, v.min(110));
+                    }
+                }
+                for s in [4, 12] {
+                    clap.hit(CLAP, bar, s, 115);
+                    clap.hit(SNARE, bar, s, 90);
+                }
                 for s in (0..16).step_by(2) {
-                    kit.hat(bar, s, if s % 4 == 0 { 100 } else { 60 });
-                }
-                if bar == 6 {
-                    kit.hat(bar, 15, 60);
-                }
-                if bar == 7 {
-                    for (k, s) in (0..16).step_by(2).enumerate() {
-                        kit.hit(SNARE, bar, s, 60 + 4 * k as u8);
+                    if s == 14 && pos(bar) != 4 {
+                        hats.hit(OPEN_HAT, bar, s, 95);
+                    } else {
+                        hats.hit(HAT, bar, s, if s % 4 == 0 { 100 } else { 45 });
                     }
                 }
+                if bar == 65 {
+                    hats.hit(CRASH, bar, 0, 100);
+                }
             }
-            // The fill before the switch; steps 10–15 silent.
+            // The cut before the switch: steps 12–15 silent.
             8 => {
                 kick.hit(KICK, bar, 0, 120);
-                kick.hit(KICK, bar, 6, 105);
-                for (s, v) in [(0, 100), (2, 60), (6, 60), (8, 100)] {
-                    kit.hat(bar, s, v);
+                kick.hit(KICK, bar, 8, 110);
+                for s in 0..12 {
+                    clap.hit(SNARE, bar, s, (70 + s * 5) as u8);
                 }
-                for (s, v) in [70, 76, 82, 88, 94, 100, 106, 115].into_iter().enumerate() {
-                    kit.hit(SNARE, bar, s as i64, v);
+                for s in (0..12).step_by(2) {
+                    hats.hit(HAT, bar, s, 90);
                 }
-                kit.hit(HIGH_TOM, bar, 8, 110);
-                kit.hit(LOW_TOM, bar, 9, 110);
             }
-            // Drop 1, drop 2 and the final.
-            9..=24 | 41..=54 | 57..=64 => {
+            _ if drop_bar(bar) => {
                 let two = bar >= 41;
-                let fill = matches!(bar, 16 | 24 | 48 | 64);
-                let even = bar % 2 == 0;
-                // Kick.
-                for (s, v) in [(0, 127), (3, 110), (6, 115), (10, 120), (13, 100)] {
-                    if (p4 && s == 3) || (fill && s == 13) {
-                        continue;
-                    }
+                let eighth = (bar - 8) % 8 == 0;
+                for &(s, v) in kick_steps {
                     kick.hit(KICK, bar, s, v);
                 }
-                if two && even {
-                    kick.hit(KICK, bar, 15, 90);
+                for s in [4, 12] {
+                    clap.hit(CLAP, bar, s, 127);
+                    clap.hit(SNARE, bar, s, 100);
                 }
-                // Clap.
-                if fill {
-                    for (s, v) in [(12, 60), (13, 75), (14, 90), (15, 110)] {
-                        kit.hit(CLAP, bar, s, v);
-                    }
-                } else {
-                    if !p4 {
-                        kit.hit(CLAP, bar, 4, 118);
-                    }
-                    kit.hit(CLAP, bar, 12, 118);
-                    if two {
-                        kit.hit(CLAP, bar, 11, 70);
+                if eighth {
+                    for (s, v) in [(12, 70), (13, 90), (14, 105), (15, 127)] {
+                        clap.hit(SNARE, bar, s, v);
                     }
                 }
-                // Snare ghosts and layer.
-                kit.hit(SNARE, bar, 7, 40);
-                kit.hit(SNARE, bar, 12, 90);
-                if !fill {
-                    kit.hit(SNARE, bar, 15, 45);
+                if two && !odd {
+                    clap.hit(CLAP, bar, 15, 60);
                 }
-                // Open hats replace the closed hat on their steps.
+                // Hats: eighths in drop 1, sixteenths in drop 2 and the final; rolls at the
+                // end of the even bars (32nds in the fourth).
                 let open: &[i64] = match bar {
-                    17..=24 if !p4 => &[14],
-                    41..=54 if !even => &[14],
-                    57..=64 if !even => &[2, 6, 10, 14],
-                    57..=64 => &[2, 6, 10],
+                    57..=64 => &[2, 6, 10, 14],
+                    41..=54 => &[6, 14],
+                    _ if odd => &[14],
                     _ => &[],
                 };
-                for &s in open {
-                    kit.hit(OPEN_HAT, bar, s, 85);
-                }
-                // Closed hats.
-                let roll_from = if two && even {
-                    Some(12) // 6-note roll over steps 12–15
-                } else if p4 {
-                    Some(14) // triplet over steps 14–15
-                } else {
-                    None
-                };
-                for s in 0..16 {
-                    if (p4 && (3..=5).contains(&s))
-                        || open.contains(&s)
-                        || roll_from.is_some_and(|r| s >= r)
-                    {
+                let roll_from = if odd { 16 } else { 12 };
+                let step = if two { 1 } else { 2 };
+                for s in (0..roll_from).step_by(step) {
+                    if open.contains(&s) && !eighth {
+                        hats.hit(OPEN_HAT, bar, s, 95);
                         continue;
                     }
-                    kit.hat(bar, s, drop_hat_vel(s));
+                    let v = match (two, s % 4) {
+                        (_, 0) => 110,
+                        (false, _) => 45,
+                        (true, 2) => 80,
+                        (true, _) => 35,
+                    };
+                    hats.hit(HAT, bar, s, v);
                 }
-                match roll_from {
-                    Some(12) => {
-                        for (k, v) in [55, 64, 73, 82, 91, 100].into_iter().enumerate() {
-                            kit.hit_at(HAT, bar, 12, 160 * k as i64, 140, v);
-                        }
+                if !odd {
+                    if pos(bar) == 4 {
+                        hats.roll(HAT, (bar, 12), 8, 120, (40, 120));
+                    } else {
+                        hats.roll(HAT, (bar, 12), 6, 160, (45, 115));
                     }
-                    Some(_) => {
-                        for (k, v) in [60, 75, 90].into_iter().enumerate() {
-                            kit.hit_at(HAT, bar, 14, 160 * k as i64, 150, v);
-                        }
-                    }
-                    None => {}
                 }
-                // Crashes.
-                let crash = match bar {
-                    9 | 41 => Some(120),
-                    17 | 49 | 61 => Some(110),
-                    57 => Some(127),
-                    _ => None,
-                };
-                if let Some(v) = crash {
-                    kit.hit(CRASH, bar, 0, v);
+                if matches!(bar, 9 | 17 | 41 | 49 | 57 | 61) {
+                    hats.hit(CRASH, bar, 0, 120);
                 }
             }
-            // Break.
+            // Break: half-time clap, quarter then eighth hats.
             25..=32 => {
                 if bar == 25 {
                     kick.hit(KICK, bar, 0, 120);
-                    kit.hit(CRASH, bar, 0, 100);
+                    hats.hit(CRASH, bar, 0, 100);
                 }
-                kit.hit(CLAP, bar, 12, 80);
-                if bar != 32 {
-                    kit.hit(RIM, bar, 3, 65);
-                }
-                kit.hit(RIM, bar, 10, 65);
-                if bar == 32 {
-                    for (s, v) in [(12, 50), (13, 60), (14, 70), (15, 80)] {
-                        kit.hit(RIM, bar, s, v);
-                    }
-                }
-                kit.hit(COWBELL, bar, 6, 60);
-                kit.hit(COWBELL, bar, 14, 60);
-                for s in [0, 4, 8, 12] {
-                    if (bar == 28 || bar == 32) && s == 4 {
-                        continue;
-                    }
-                    kit.hat(bar, s, 50);
+                clap.hit(CLAP, bar, 8, 105);
+                let gap = if bar < 29 { 4 } else { 2 };
+                for s in (0..16).step_by(gap) {
+                    hats.hit(HAT, bar, s, if s % 4 == 0 { 60 } else { 35 });
                 }
             }
-            // Build-up; bar 40 is silent from step 10.
+            // Build: kick on quarters, snare roll getting faster; bar 40 silent from step 10.
             33..=40 => {
                 if bar == 33 {
-                    kit.hit(CRASH, bar, 0, 90);
+                    hats.hit(CRASH, bar, 0, 90);
                 }
                 if bar <= 38 {
                     for s in [0, 4, 8, 12] {
                         kick.hit(KICK, bar, s, 110);
                     }
-                    kit.hit(CLAP, bar, 4, 90);
-                    kit.hit(CLAP, bar, 12, 90);
+                    clap.hit(CLAP, bar, 4, 100);
+                    clap.hit(CLAP, bar, 12, 100);
                 }
                 match bar {
-                    33..=36 => (0..16).step_by(2).for_each(|s| kit.hat(bar, s, 60)),
+                    33..=36 => (0..16).step_by(2).for_each(|s| hats.hit(HAT, bar, s, 60)),
                     37..=39 => {
                         let v = [60, 75, 90][(bar - 37) as usize];
-                        (0..16).for_each(|s| kit.hat(bar, s, v));
+                        (0..16).for_each(|s| hats.hit(HAT, bar, s, v));
                     }
-                    _ => (0..10).for_each(|s| kit.hat(bar, s, 100)),
+                    _ => (0..10).for_each(|s| hats.hit(HAT, bar, s, 100)),
                 }
-                // Snare roll: quarters, eighths, sixteenths, 32nds, getting louder.
                 match bar {
-                    33..=36 => {
-                        for k in 0..4 {
-                            let i = (bar - 33) * 4 + k;
-                            kit.hit(SNARE, bar, k * 4, (60 + i * 2) as u8);
-                        }
-                    }
-                    37..=38 => {
-                        for k in 0..8 {
-                            let i = (bar - 37) * 8 + k;
-                            kit.hit(SNARE, bar, k * 2, (92 + i) as u8);
-                        }
-                    }
-                    39 => (0..16).for_each(|s| kit.hit(SNARE, bar, s, (108 + s) as u8)),
-                    _ => {
-                        for k in 0..20 {
-                            let v = 110 + (k * 17 / 19) as u8;
-                            kit.hit_at(SNARE, bar, 0, k * 120, 110, v);
-                        }
-                    }
+                    33..=36 => (0..4).for_each(|k| {
+                        clap.hit(SNARE, bar, k * 4, (60 + ((bar - 33) * 4 + k) * 2) as u8);
+                    }),
+                    37..=38 => (0..8).for_each(|k| {
+                        clap.hit(SNARE, bar, k * 2, (92 + (bar - 37) * 8 + k) as u8);
+                    }),
+                    39 => (0..16).for_each(|s| clap.hit(SNARE, bar, s, (108 + s) as u8)),
+                    _ => clap.roll(SNARE, (bar, 0), 20, 120, (110, 127)),
                 }
             }
             // Half-time.
             55..=56 => {
                 kick.hit(KICK, bar, 0, 127);
-                kit.hit(CLAP, bar, 8, 118);
+                clap.hit(CLAP, bar, 8, 127);
                 for s in (0..16).step_by(2) {
-                    if bar == 56 && s == 4 {
-                        continue;
-                    }
-                    kit.hat(bar, s, 80);
+                    hats.hit(HAT, bar, s, 60);
                 }
                 if bar == 56 {
                     for (s, v) in [(12, 80), (13, 95), (14, 110), (15, 125)] {
-                        kit.hit(SNARE, bar, s, v);
+                        clap.hit(SNARE, bar, s, v);
                     }
                 }
-            }
-            // Outro A.
-            65..=68 => {
-                if bar == 65 {
-                    kit.hit(CRASH, bar, 0, 100);
-                    kick.hit(KICK, bar, 0, 120);
-                }
-                for s in (0..16).step_by(2) {
-                    if bar == 68 && s == 4 {
-                        continue;
-                    }
-                    kit.hat(bar, s, if s % 4 == 0 { 70 } else { 50 });
-                }
-                if bar != 68 {
-                    kit.hit(CLAP, bar, 4, 90);
-                }
-                kit.hit(CLAP, bar, 12, 90);
             }
             _ => {}
         }
     }
-    (kick.notes, kit.notes)
+    (kick.notes, clap.notes, hats.notes)
 }
 
 // ---- the song -------------------------------------------------------------------------
 
-/// Delay synced to a dotted eighth.
-fn dotted_delay(mix: f32, feedback: f32) -> (&'static str, Vec<(u64, f32)>) {
-    (
-        "delay",
-        vec![
-            (delay::id::SYNC, 1.0),
-            (delay::id::DIVISION, 7.0),
-            (delay::id::FEEDBACK, feedback),
-            (delay::id::MIX, mix),
-        ],
-    )
-}
+type Fx = (&'static str, Vec<(u64, f32)>);
 
-fn room(mix: f32) -> (&'static str, Vec<(u64, f32)>) {
+fn room(mix: f32) -> Fx {
     ("reverb", vec![(reverb::id::MIX, mix)])
 }
 
-fn drive(db: f32, kind: f32) -> (&'static str, Vec<(u64, f32)>) {
+fn drive(db: f32, kind: f32) -> Fx {
     (
         "saturation",
         vec![(saturation::id::DRIVE, db), (saturation::id::KIND, kind)],
     )
 }
 
-/// A low-pass auto filter without LFO (its cutoff is automated).
-fn sweep() -> (&'static str, Vec<(u64, f32)>) {
+/// A low-pass auto filter without LFO at `cutoff` (automated where needed).
+fn lowpass(cutoff: f32) -> Fx {
     (
         "autofilter",
         vec![
             (autofilter::id::MODE, 0.0),
-            (autofilter::id::CUTOFF, 16_000.0),
-            (autofilter::id::RESONANCE, 0.2),
+            (autofilter::id::CUTOFF, cutoff),
+            (autofilter::id::RESONANCE, 0.15),
             (autofilter::id::LFO_AMOUNT, 0.0),
         ],
     )
 }
 
-fn pump() -> (&'static str, Vec<(u64, f32)>) {
-    (
-        "ducker",
-        vec![
-            (ducker::id::DEPTH, 6.0),
-            (ducker::id::RATE, 0.0),
-            (ducker::id::RELEASE, 0.12),
-        ],
-    )
-}
-
-fn synth(
+fn part(
     name: &'static str,
     color: [u8; 3],
     trim_db: f32,
-    preset_name: &str,
+    (instrument, preset_name): (&'static str, &str),
     extra: &[(u64, f32)],
-    effects: Vec<(&'static str, Vec<(u64, f32)>)>,
+    effects: Vec<Fx>,
     notes: Vec<Note>,
 ) -> Part {
-    let mut params = preset(musiton_devices::POLYSYNTH, preset_name);
+    let mut params = preset(instrument, preset_name);
     params.extend_from_slice(extra);
     Part {
         name,
         color,
         trim_db,
-        instrument: musiton_devices::POLYSYNTH,
+        instrument,
         params,
         effects,
         notes,
@@ -709,120 +520,175 @@ const SECTIONS: [(i64, &str); 12] = [
 
 /// The song.
 pub fn phonk_song() -> Project {
+    const POLY: &str = musiton_devices::POLYSYNTH;
     let mut project = assemble(Some("phonk"), 130.0, BARS, 1, || {
-        let (kick, kit) = drum_notes();
+        let (kick, clap, hats) = drum_notes();
         vec![
-            Part {
-                name: "Kick",
-                color: [220, 70, 60],
-                trim_db: 0.0,
-                instrument: "drums",
-                params: {
-                    let mut p = preset("drums", "Phonk");
-                    p.extend([(dr::KICK_CLICK, 0.5), (dr::KICK_DECAY, 0.35)]);
-                    p
-                },
-                effects: vec![drive(12.0, 0.0)],
-                notes: kick,
-            },
-            Part {
-                name: "Drums",
-                color: [220, 90, 80],
-                trim_db: 4.0,
-                instrument: "drums",
-                params: preset("drums", "Phonk"),
-                effects: vec![
-                    ("compressor", vec![(compressor::id::THRESHOLD, -14.0)]),
-                    room(0.15),
+            part(
+                "Kick",
+                [220, 70, 60],
+                0.0,
+                ("drums", "Phonk"),
+                &[
+                    (dr::KICK_TUNE, 46.0),
+                    (dr::KICK_DECAY, 0.30),
+                    (dr::KICK_PUNCH, 0.85),
+                    (dr::KICK_CLICK, 0.55),
+                    (dr::KICK_LEVEL, 1.0),
                 ],
-                notes: kit,
-            },
-            synth(
+                vec![
+                    ("transient", vec![(transient::id::ATTACK, 0.4)]),
+                    (
+                        "saturation",
+                        vec![
+                            (saturation::id::DRIVE, 16.0),
+                            (saturation::id::KIND, 1.0),
+                            (saturation::id::TONE, 9_000.0),
+                            (saturation::id::OUTPUT, -8.0),
+                        ],
+                    ),
+                ],
+                kick,
+            ),
+            part(
+                "Clap",
+                [230, 110, 80],
+                6.0,
+                ("drums", "Phonk"),
+                &[
+                    (dr::CLAP_DECAY, 0.35),
+                    (dr::CLAP_LEVEL, 1.0),
+                    (dr::SNARE_TUNE, 190.0),
+                    (dr::SNARE_TONE, 0.45),
+                    (dr::SNARE_DECAY, 0.22),
+                    (dr::SNARE_LEVEL, 0.75),
+                ],
+                vec![
+                    drive(9.0, 2.0),
+                    (
+                        "compressor",
+                        vec![
+                            (compressor::id::THRESHOLD, -18.0),
+                            (compressor::id::RATIO, 4.0),
+                            (compressor::id::ATTACK, 0.01),
+                            (compressor::id::RELEASE, 0.1),
+                            (compressor::id::MAKEUP, 3.0),
+                        ],
+                    ),
+                    (
+                        "reverb",
+                        vec![
+                            (reverb::id::MIX, 0.32),
+                            (reverb::id::DECAY, 1.8),
+                            (reverb::id::SIZE, 1.2),
+                            (reverb::id::PREDELAY, 0.015),
+                            (reverb::id::DAMPING, 6_000.0),
+                        ],
+                    ),
+                ],
+                clap,
+            ),
+            part(
+                "Hats",
+                [230, 180, 90],
+                5.0,
+                ("drums", "Phonk"),
+                &[
+                    (dr::HAT_TONE, 8_500.0),
+                    (dr::HAT_DECAY, 0.03),
+                    (dr::OPEN_DECAY, 0.28),
+                    (dr::HAT_LEVEL, 0.55),
+                    (dr::CYMBAL_DECAY, 2.0),
+                    (dr::CYMBAL_LEVEL, 0.5),
+                ],
+                vec![drive(6.0, 0.0), room(0.1)],
+                hats,
+            ),
+            part(
                 "808",
                 [90, 170, 230],
-                -7.0,
-                "Phonk 808",
-                &[(ps::GLIDE, 0.09)],
+                -9.0,
+                (POLY, "Phonk 808"),
+                &[(ps::GLIDE, 0.06), (ps::GLIDE_MODE, 0.0)],
                 vec![
                     (
                         "compressor",
                         vec![
-                            (compressor::id::THRESHOLD, -32.0),
-                            (compressor::id::RATIO, 10.0),
+                            (compressor::id::THRESHOLD, -24.0),
+                            (compressor::id::RATIO, 4.0),
                             (compressor::id::ATTACK, 0.0005),
                             (compressor::id::RELEASE, 0.06),
                             (compressor::id::SIDECHAIN, 1.0),
                         ],
                     ),
                     drive(14.0, 2.0),
-                    sweep(),
+                    lowpass(16_000.0),
                 ],
                 bass_notes(),
             ),
-            synth(
-                "Cowbell",
-                [240, 200, 60],
-                5.0,
-                "Phonk cowbell",
+            part(
+                "Bell",
+                [180, 160, 240],
+                -3.0,
+                ("fm", "Bell"),
                 &[],
-                vec![
-                    drive(10.0, 1.0),
-                    sweep(),
-                    dotted_delay(0.2, 0.3),
-                    room(0.25),
-                ],
-                cowbell_notes(),
+                vec![lowpass(3_000.0), room(0.4)],
+                bell_notes(),
             ),
-            synth(
-                "Hook pluck",
-                [250, 150, 90],
-                0.0,
-                "Melodic pluck",
-                &[(ps::AMP_R, 0.2)],
-                vec![dotted_delay(0.15, 0.3), room(0.25)],
-                pluck_notes(),
-            ),
-            synth(
-                "Stabs",
-                [200, 120, 220],
-                -6.0,
-                "Pluck",
-                &[],
-                vec![pump(), room(0.2)],
-                stab_notes(),
-            ),
-            synth(
-                "Supersaw",
-                [170, 110, 240],
-                -8.0,
-                "Euphoric supersaw",
-                &[],
-                vec![pump(), room(0.3)],
-                supersaw_notes(),
-            ),
-            synth(
+            part(
                 "Pad",
                 [110, 200, 170],
-                -8.0,
-                "Warm pad",
+                -10.0,
+                ("strings", "Dark pad"),
                 &[],
-                vec![pump(), room(0.3)],
+                vec![
+                    (
+                        "ducker",
+                        vec![
+                            (ducker::id::DEPTH, 6.0),
+                            (ducker::id::RATE, 0.0),
+                            (ducker::id::RELEASE, 0.12),
+                        ],
+                    ),
+                    room(0.3),
+                ],
                 pad_notes(),
             ),
-            Part {
-                name: "Kalimba",
-                color: [230, 220, 140],
-                trim_db: 0.0,
-                instrument: "mallets",
-                params: preset("mallets", "Kalimba"),
-                effects: vec![dotted_delay(0.25, 0.3), room(0.35)],
-                notes: kalimba_notes(),
-            },
-            synth(
+            part(
+                "Music box",
+                [230, 220, 140],
+                -4.0,
+                ("mallets", "Music box"),
+                &[],
+                vec![
+                    (
+                        "delay",
+                        vec![
+                            (delay::id::SYNC, 1.0),
+                            (delay::id::DIVISION, 7.0),
+                            (delay::id::FEEDBACK, 0.3),
+                            (delay::id::MIX, 0.2),
+                        ],
+                    ),
+                    room(0.4),
+                ],
+                music_box_notes(),
+            ),
+            part(
+                "Cowbell",
+                [240, 200, 60],
+                -12.0,
+                (POLY, "Phonk cowbell"),
+                // Short and dark: a tick, not a melody.
+                &[(ps::AMP_D, 0.1), (ps::AMP_R, 0.05), (ps::CUTOFF, 1_800.0)],
+                vec![drive(4.0, 0.0), room(0.15)],
+                cowbell_notes(),
+            ),
+            part(
                 "Riser",
                 [200, 200, 200],
                 -14.0,
-                "Riser",
+                (POLY, "Riser"),
                 &[],
                 vec![room(0.3)],
                 vec![
@@ -832,7 +698,7 @@ pub fn phonk_song() -> Project {
             ),
         ]
     });
-    // The 808 ducks under the kick (its compressor listens to the kick track).
+    // The 808 ducks a little under the kick (its compressor listens to the kick track).
     let kick = project
         .tracks
         .iter()
@@ -853,15 +719,14 @@ pub fn phonk_song() -> Project {
             name: name.to_owned(),
         })
         .collect();
-    master_bus(&mut project, 20.0);
+    master_bus(&mut project, 14.0);
     project
 }
 
-/// Filter sweeps, the riser, the pre-drop cuts and the pad's pumping.
+/// The 808's filter and long glides, the riser, the pad's level and pumping.
 fn automation(project: &mut Project) {
     // Bar positions as in the plan (bar n starts at n − 1).
-    let b = |x: f64| x - 1.0;
-    let pts = |v: &[(f64, f32)]| v.iter().map(|&(x, y)| (b(x), y)).collect::<Vec<_>>();
+    let pts = |v: &[(f64, f32)]| v.iter().map(|&(x, y)| (x - 1.0, y)).collect::<Vec<_>>();
     automate(
         project,
         "Riser",
@@ -887,48 +752,34 @@ fn automation(project: &mut Project) {
             (40.625, -60.0),
         ]),
     );
-    // 808: low-passed in the pre-switch, open from the switch, closing in the outro.
+    // 808: sounds as if through a phone in the intro, opens for the switch, closes again
+    // for the outro.
     automate(
         project,
         "808",
         3,
         autofilter::id::CUTOFF,
         &pts(&[
-            (1.0, 150.0),
-            (5.0, 150.0),
-            (8.625, 2_000.0),
-            (9.0, 16_000.0),
+            (1.0, 1_500.0),
+            (5.0, 1_500.0),
+            (8.625, 16_000.0),
             (65.0, 16_000.0),
-            (69.0, 150.0),
+            (69.0, 1_500.0),
         ]),
     );
-    // Cowbell: closes for the build and opens into drop 2.
-    automate(
-        project,
-        "Cowbell",
-        2,
-        autofilter::id::CUTOFF,
-        &pts(&[
-            (1.0, 16_000.0),
-            (33.0, 600.0),
-            (40.625, 12_000.0),
-            (41.0, 16_000.0),
-        ]),
-    );
-    // Cowbell echo off from the first cut until the outro.
-    automate(
-        project,
-        "Cowbell",
-        3,
-        delay::id::MIX,
-        &pts(&[
-            (1.0, 0.2),
-            (8.6, 0.2),
-            (8.625, 0.0),
-            (65.0, 0.0),
-            (65.01, 0.2),
-        ]),
-    );
+    // The long slides at the end of every second bar: glide 0.06 s → 0.2 s from step 13
+    // to the next bar's second sixteenth.
+    let mut glide = vec![(1.0, 0.06)];
+    for bar in (1..BARS).filter(|&b| long_slide(b)) {
+        let b = bar as f64;
+        glide.extend([
+            (b + 12.9 / 16.0, 0.06),
+            (b + 13.0 / 16.0, 0.2),
+            (b + 1.0 + 1.0 / 16.0, 0.2),
+            (b + 1.0 + 1.1 / 16.0, 0.06),
+        ]);
+    }
+    automate(project, "808", 0, ps::GLIDE, &pts(&glide));
     automate_volume(
         project,
         "Pad",
@@ -948,7 +799,6 @@ fn automation(project: &mut Project) {
             (69.0, -6.0),
         ]),
     );
-    // The pad pumps only in the drops.
     automate(
         project,
         "Pad",
@@ -981,25 +831,20 @@ mod tests {
     }
 
     #[test]
-    fn the_hook_starts_at_once_and_the_beat_drops_at_bar_9() {
+    fn the_808_carries_the_hook_and_the_beat_drops_at_bar_9() {
         let p = phonk_song();
-        let cowbell = notes(&p, "Cowbell");
-        assert_eq!(cowbell.iter().map(|n| n.start.0).min(), Some(0));
+        let bass = notes(&p, "808");
+        assert_eq!(bass.iter().map(|n| n.start.0).min(), Some(0));
+        // No kick before the pre-switch; the kick lands on 808 notes in the drops.
         let kicks: Vec<i64> = notes(&p, "Kick").iter().map(|n| n.start.0).collect();
-        // Before the switch only the pickup and the pre-switch kicks.
-        assert!(kicks.iter().all(|&k| k >= 3 * BAR + 14 * STEP));
-        assert!(kicks.contains(&(8 * BAR)));
-        // The hole: no kick, 808 or clap on steps 3–5 of bar 12 (a fourth hook bar).
-        for track in ["Kick", "808", "Drums"] {
+        assert!(kicks.iter().all(|&k| k >= 4 * BAR));
+        for k in kicks.iter().filter(|&&k| (8 * BAR..24 * BAR).contains(&k)) {
             assert!(
-                notes(&p, track).iter().all(|n| {
-                    let s = n.start.0 - 11 * BAR;
-                    !(3 * STEP..6 * STEP).contains(&s)
-                }),
-                "{track}"
+                bass.iter().any(|n| n.start.0 == *k),
+                "kick at {k} without 808"
             );
         }
-        // The cut before the switch: nothing starts in bar 8 from step 10.
+        // The hole: nothing starts on steps 3–5 of bar 12 (a fourth bar).
         for t in &p.tracks {
             let Some(Clip::Midi(m)) = t.clips.first() else {
                 continue;
@@ -1007,22 +852,35 @@ mod tests {
             assert!(
                 m.notes
                     .iter()
-                    .all(|n| !(7 * BAR + 10 * STEP..8 * BAR).contains(&n.start.0)),
+                    .all(|n| !(11 * BAR + 3 * STEP..11 * BAR + 6 * STEP).contains(&n.start.0)),
+                "{}",
+                t.name
+            );
+            // The cut before the switch: nothing starts in bar 8 from step 12.
+            assert!(
+                m.notes
+                    .iter()
+                    .all(|n| !(7 * BAR + 12 * STEP..8 * BAR).contains(&n.start.0)),
                 "{}",
                 t.name
             );
         }
-        // The colour chord: D natural before the switch, D# in the drops.
-        let pad = notes(&p, "Pad");
-        assert!(pad.iter().any(|n| n.start.0 == 2 * BAR && n.pitch == 62));
-        assert!(pad.iter().any(|n| n.start.0 == 10 * BAR && n.pitch == 63));
+        // Quiet, short cowbell: only two ticks a bar in the drops.
+        let cowbell = notes(&p, "Cowbell");
+        assert!(cowbell
+            .iter()
+            .all(|n| n.length.0 < STEP && n.velocity <= 55));
+        // No bright major colour: no D# or G# anywhere in the pad.
+        assert!(notes(&p, "Pad")
+            .iter()
+            .all(|n| n.pitch % 12 != 3 && n.pitch % 12 != 8));
         // The outro repeats the intro, so the song loops.
-        let intro: Vec<(i64, u8)> = cowbell
+        let intro: Vec<(i64, u8)> = bass
             .iter()
             .filter(|n| n.start.0 < 4 * BAR)
             .map(|n| (n.start.0, n.pitch))
             .collect();
-        let outro: Vec<(i64, u8)> = cowbell
+        let outro: Vec<(i64, u8)> = bass
             .iter()
             .filter(|n| n.start.0 >= 68 * BAR)
             .map(|n| (n.start.0 - 68 * BAR, n.pitch))
