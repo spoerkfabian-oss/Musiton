@@ -79,9 +79,14 @@ impl StartWindow {
                     egui::ScrollArea::vertical()
                         .max_height(300.0)
                         .show(right, |ui| {
-                            for (i, t) in TEMPLATES.iter().enumerate() {
-                                if ui.button(t.name).on_hover_text(t.description).clicked() {
-                                    action = Some(StartAction::Template(i));
+                            for group in crate::templates::GROUPS {
+                                ui.weak(group);
+                                for (i, t) in TEMPLATES.iter().enumerate() {
+                                    if t.group == group
+                                        && ui.button(t.name).on_hover_text(t.description).clicked()
+                                    {
+                                        action = Some(StartAction::Template(i));
+                                    }
                                 }
                             }
                         });

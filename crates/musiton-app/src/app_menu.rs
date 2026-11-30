@@ -18,11 +18,17 @@ impl App {
                     ui.close();
                 }
                 ui.menu_button("New from template", |ui| {
-                    for (i, t) in templates::TEMPLATES.iter().enumerate() {
-                        if ui.button(t.name).on_hover_text(t.description).clicked() {
-                            self.request(Pending::Template(i));
-                            ui.close();
-                        }
+                    for group in templates::GROUPS {
+                        ui.menu_button(group, |ui| {
+                            for (i, t) in templates::TEMPLATES.iter().enumerate() {
+                                if t.group == group
+                                    && ui.button(t.name).on_hover_text(t.description).clicked()
+                                {
+                                    self.request(Pending::Template(i));
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 });
                 if ui.button("Open…          Ctrl+O").clicked() {

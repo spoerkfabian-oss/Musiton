@@ -54,98 +54,109 @@ pub struct Part {
 pub struct Template {
     /// Name in the menu.
     pub name: &'static str,
+    /// Genre group (submenu).
+    pub group: &'static str,
     /// One line about the sound (menu tooltip).
     pub description: &'static str,
     /// Builds the project.
     pub build: fn() -> Project,
 }
 
-/// All templates, in menu order.
+/// The template groups, in menu order.
+pub const GROUPS: [&str; 6] = [
+    "Raw",
+    "Phonk & trap",
+    "Dance",
+    "Hard dance",
+    "Pop",
+    "Orchestral",
+];
+
+/// All templates, in menu order (grouped by [`GROUPS`]).
 pub const TEMPLATES: &[Template] = &[
     Template {
         name: "Raw",
+        group: "Raw",
         description: "Plain saws in overtone-series chords over a deep sine (Aloboi style), gated sixteenths at 120 BPM",
         build: raw,
     },
     Template {
-        name: "Raw slides",
-        description: "The Raw sound with held chords sliding into each other, two beats each, 120 BPM",
-        build: raw_slides,
-    },
-    Template {
         name: "Raw slowed",
+        group: "Raw",
         description: "The Raw sound slowed: a chord per bar sliding into the next, half-time drums, 90 BPM",
         build: raw_slowed,
     },
     Template {
-        name: "Raw ambient",
-        description: "The Raw sound without drums: two bars per chord, slow slides and a long room, 70 BPM",
-        build: raw_ambient,
-    },
-    Template {
         name: "Raw flow",
+        group: "Raw",
         description: "The Raw sound with long and short chords in turn (1.5 bars, 2 beats), all sliding, 120 BPM",
         build: raw_flow,
     },
     Template {
         name: "Raw song",
+        group: "Raw",
         description: "A whole original song in the Raw sound: B major with dark borrowed chords, a melody bent out of the top chord note (Aloboi style), 80 bars at 120 BPM",
         build: raw_song::raw_song,
     },
     Template {
         name: "Phonk song",
+        group: "Phonk & trap",
         description: "A whole original drift-phonk song made to go viral: cowbell hook from second 0, the beat drops at 0:15 with a colour chord, 72 bars at 130 BPM in F# minor, loops into its start",
         build: phonk_song::phonk_song,
     },
     Template {
-        name: "Phonk",
-        description: "2022/23 drift phonk: melodic 808 cowbell, distorted 808, Memphis hats (130 BPM, F# minor)",
-        build: phonk,
-    },
-    Template {
-        name: "Tekk",
-        description: "Hardtekk: distorted four-on-the-floor kick, offbeat bass, high lead (160 BPM, A minor)",
-        build: tekk,
-    },
-    Template {
         name: "Trap",
+        group: "Phonk & trap",
         description: "Gliding 808, hi-hat rolls, clap on 3, bell melody and pad (140 BPM, C minor)",
         build: trap,
     },
     Template {
         name: "House",
+        group: "Dance",
         description: "Four-on-the-floor, offbeat open hats, electric piano chords, bass (124 BPM, A minor)",
         build: house,
     },
     Template {
         name: "Techno",
+        group: "Dance",
         description: "Driving kick, acid line, offbeat hats and a dark pad (132 BPM, A minor)",
         build: techno,
     },
     Template {
-        name: "Hyperpop",
-        description: "Wide supersaw chords, distorted 808, bright pluck lead (160 BPM, E major)",
-        build: hyperpop,
-    },
-    Template {
-        name: "Hardstyle",
-        description: "Long distorted kick, offbeat bass, euphoric supersaw lead (150 BPM, F minor)",
-        build: hardstyle,
-    },
-    Template {
-        name: "Epic orchestral",
-        description: "Strings, horns, timpani and harp (90 BPM, D minor). Uses the VSCO-2 orchestra from Options → Sound library when installed, built-in sounds otherwise",
-        build: orchestral,
-    },
-    Template {
         name: "EDM melodic",
+        group: "Dance",
         description: "Full song (intro, build-up, drop, break, build-up, drop, outro) in the style of Avicii: piano, pluck lead, supersaw chords, pumping bass (128 BPM, F# minor)",
         build: edm_melodic,
     },
     Template {
         name: "EDM big room",
+        group: "Dance",
         description: "Full song with snare-roll build-ups, noise riser, big room lead and pumping bass (140 BPM, A minor)",
         build: edm_big_room,
+    },
+    Template {
+        name: "Tekk",
+        group: "Hard dance",
+        description: "Hardtekk: distorted four-on-the-floor kick, offbeat bass, high lead (160 BPM, A minor)",
+        build: tekk,
+    },
+    Template {
+        name: "Hardstyle",
+        group: "Hard dance",
+        description: "Long distorted kick, offbeat bass, euphoric supersaw lead (150 BPM, F minor)",
+        build: hardstyle,
+    },
+    Template {
+        name: "Hyperpop",
+        group: "Pop",
+        description: "Wide supersaw chords, distorted 808, bright pluck lead (160 BPM, E major)",
+        build: hyperpop,
+    },
+    Template {
+        name: "Epic orchestral",
+        group: "Orchestral",
+        description: "Strings, horns, timpani and harp (90 BPM, D minor). Uses the VSCO-2 orchestra from Options → Sound library when installed, built-in sounds otherwise",
+        build: orchestral,
     },
 ];
 
@@ -445,36 +456,6 @@ pub fn held_chords(chords: &[(&[u8], i64)]) -> (Vec<Note>, Vec<Note>) {
     (keys, sub)
 }
 
-fn raw_slides() -> Project {
-    assemble(Some("raw"), 120.0, 4, 1, || {
-        let (keys, sub) = held_chords(&[
-            (RAW_B, 8),
-            (RAW_CS, 8),
-            (RAW_DS, 8),
-            (RAW_CS, 8),
-            (RAW_AS, 8),
-            (RAW_B, 8),
-            (RAW_CS, 8),
-            (RAW_DS, 8),
-        ]);
-        vec![
-            raw_chord_part(keys, 0.15),
-            raw_sub_part(sub, 0.15),
-            drums(
-                "Drums",
-                "Punchy",
-                [
-                    hits(4, key::KICK, 120, &[0, 10], 1),
-                    hits(4, key::SNARE, 110, &[8], 1),
-                    hits(4, key::HAT, 70, &[2, 6, 10, 14], 1),
-                ]
-                .concat(),
-                8.0,
-            ),
-        ]
-    })
-}
-
 fn raw_slowed() -> Project {
     assemble(Some("raw"), 90.0, 8, 1, || {
         let (keys, sub) = held_chords(&[
@@ -530,98 +511,6 @@ fn raw_flow() -> Project {
                 ]
                 .concat(),
                 8.0,
-            ),
-        ]
-    })
-}
-
-fn raw_ambient() -> Project {
-    assemble(Some("raw"), 70.0, 8, 1, || {
-        let (keys, sub) = held_chords(&[(RAW_B, 32), (RAW_CS, 32), (RAW_DS, 32), (RAW_AS, 32)]);
-        let mut chords = raw_chord_part(keys, 0.4);
-        // A longer room (the EQ before it stays).
-        if let Some(room) = chords.effects.last_mut() {
-            *room = (
-                "reverb",
-                vec![(reverb::id::MIX, 0.45), (reverb::id::DECAY, 3.0)],
-            );
-        }
-        vec![chords, raw_sub_part(sub, 0.4)]
-    })
-}
-
-fn phonk() -> Project {
-    assemble(Some("phonk"), 130.0, 4, 1, || {
-        // F#m – D – E – C#.
-        const ROOTS: [u8; 4] = [30, 26, 28, 25];
-        let root = |bar: i64| ROOTS[bar as usize % 4];
-        let cowbell = seq(4, |bar| {
-            let line: &[(i64, u8)] = if bar % 2 == 0 {
-                &[
-                    (0, 66),
-                    (3, 66),
-                    (6, 69),
-                    (8, 68),
-                    (10, 66),
-                    (12, 73),
-                    (14, 71),
-                ]
-            } else {
-                &[
-                    (0, 66),
-                    (3, 66),
-                    (6, 69),
-                    (8, 71),
-                    (10, 69),
-                    (12, 67),
-                    (14, 66),
-                ]
-            };
-            line.iter().map(|&(s, p)| (s, p, 2, 110)).collect()
-        });
-        // Memphis hats: eighths, a triplet roll at the end of every second bar.
-        let mut hats = hits(4, key::HAT, 75, &[0, 2, 4, 6, 8, 10, 12], 1);
-        for bar in 0..4 {
-            let at = bar * BAR + 14 * STEP;
-            let rolls = if bar % 2 == 1 { 6 } else { 2 };
-            for k in 0..rolls {
-                let len = 2 * STEP / rolls;
-                hats.push(note(key::HAT, 60 + 8 * k as u8, at + k * len, len - 5));
-            }
-        }
-        vec![
-            Part {
-                name: "Cowbell",
-                color: [240, 200, 60],
-                trim_db: 5.0,
-                instrument: musiton_devices::POLYSYNTH,
-                params: preset(musiton_devices::POLYSYNTH, "Phonk cowbell"),
-                effects: vec![drive_fx(10.0, 1.0), reverb_fx(0.25)],
-                notes: cowbell,
-            },
-            Part {
-                name: "808",
-                color: [90, 170, 230],
-                trim_db: -7.0,
-                instrument: musiton_devices::POLYSYNTH,
-                params: preset(musiton_devices::POLYSYNTH, "Phonk 808"),
-                effects: vec![drive_fx(14.0, 2.0)],
-                notes: seq(4, |bar| {
-                    let r = root(bar) + 12;
-                    vec![(0, r, 5, 115), (6, r, 3, 110), (10, r + 12, 4, 105)]
-                }),
-            },
-            drums(
-                "Drums",
-                "Phonk",
-                [
-                    hits(4, key::KICK, 120, &[0, 7, 10], 1),
-                    hits(4, key::CLAP, 110, &[4, 12], 1),
-                    hits(4, key::SNARE, 90, &[4, 12], 1),
-                    hats,
-                ]
-                .concat(),
-                4.0,
             ),
         ]
     })
