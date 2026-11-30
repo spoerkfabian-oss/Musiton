@@ -1,0 +1,277 @@
+//! Keeping the running engine graph, parameters and automation in step with the song.
+
+use super::*;
+
+impl App {
+    /// Rebuilds the engine graph when the project structure or the loaded audio changed,
+    /// and sends changed mixer values as parameter commands.
+    pub(crate) fn update_graph(&mut self) {
+        let live = self.live_midi_track();
+        let Some((_, engine)) = &mut self.output else {
+            return;
+        };
+        // Plugin instances follow the engine's rate and the song's plugin devices.
+        let reloaded = self.plugin_set.configure(
+            &self.doc.project,
+            f64::from(engine.sample_rate()),
+            engine.max_block(),
+        );
+        let added = self.plugin_set.sync(&self.doc.project);
+        if reloaded | added | self.plugin_set.latency_changed() {
+            self.graph.structure = None;
+            self.graph.revision = None;
+        }
+        if self.graph.revision != Some(self.doc.revision)
+            || self.graph.asset_gen != self.assets.generation
+        {
+            self.graph.revision = Some(self.doc.revision);
+            let input_channels = self.input.as_ref().map_or(0, |i| usize::from(i.channels));
+            let structure = engine_graph::structure(&self.doc.project, input_channels);
+            if self.graph.structure.as_ref() != Some(&structure)
+                || self.graph.asset_gen != self.assets.generation
+            {
+                self.graph.asset_gen = self.assets.generation;
+                self.graph.structure = Some(structure);
+                match engine_graph::build(
+                    &self.doc.project,
+                    &self.assets,
+                    &self.plugin_set.nodes(),
+                    engine.sample_rate(),
+                    engine.max_block(),
+                    input_channels,
+                ) {
+                    Ok(built) => {
+                        if !built.record_taps.is_empty() {
+                            match self.doc.dir() {
+                                Some(dir) => {
+                                    let sr = engine.sample_rate() as u32;
+                                    let jobs = built
+                                        .record_taps
+                                        .into_iter()
+                                        .map(|tap| {
+                                            let name = self
+                                                .doc
+                                                .project
+                                                .track(tap.track)
+                                                .map_or("Recording".to_owned(), |t| t.name.clone());
+                                            musiton_io::recording::RecordJob {
+                                                key: tap.track.0,
+                                                rx: tap.rx,
+                                                dir: dir.join("audio"),
+                                                name,
+                                                channels: tap.channels,
+                                                sample_rate: sr,
+                                            }
+                                        })
+                                        .collect();
+                                    self.writers
+                                        .push(musiton_io::recording::DiskWriter::spawn(jobs));
+                                }
+                                None => {
+                                    self.status = Some((
+                                        "Save the project before recording (audio goes into its folder)."
+                                            .into(),
+                                        std::time::Instant::now(),
+                                    ));
+                                }
+                            }
+                        }
+                        self.graph.record_dropped = built.record_dropped;
+                        engine.send_or_log(musiton_engine::EngineCommand::SwapGraph(Box::new(
+                            built.graph,
+                        )));
+                        self.graph.sent = built.info.params(&self.doc.project, live);
+                        self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
+                        self.graph.sent_automation = None;
+                        self.graph.midi_taps = built.midi_taps;
+                        self.graph.info = built.info;
+                    }
+                    Err(e) => tracing::error!("building the engine graph failed: {e}"),
+                }
+            }
+        }
+        if self.graph.notes_rev != Some(self.doc.revision) {
+            self.graph.notes_rev = Some(self.doc.revision);
+            for (track, notes) in engine_graph::all_notes(&self.doc.project) {
+                if self.graph.sent_notes.get(&track) == Some(&notes) {
+                    continue;
+                }
+                if let Some(node) = self.graph.info.midi_node(track) {
+                    self.graph.sent_notes.insert(track, notes.clone());
+                    engine.send_or_log(musiton_engine::EngineCommand::NodeData {
+                        node,
+                        data: Box::new(notes),
+                    });
+                }
+            }
+        }
+        for (key, value) in self.graph.info.params(&self.doc.project, live) {
+            if self.graph.sent.get(&key) != Some(&value) {
+                self.graph.sent.insert(key, value);
+                engine.send_or_log(musiton_engine::EngineCommand::SetParam {
+                    node: key.0,
+                    id: key.1,
+                    val: value,
+                });
+            }
+        }
+    }
+
+    /// Sends the automation for the running graph when it changed.
+    pub(crate) fn sync_automation(&mut self) {
+        let Some((_, engine)) = &mut self.output else {
+            return;
+        };
+        let auto = self
+            .graph
+            .info
+            .automation(&self.doc.project, &self.auto_rec.active());
+        if self.graph.sent_automation.as_ref() != Some(&auto) {
+            self.graph.sent_automation = Some(auto.clone());
+            let set = (!auto.is_empty()).then(|| Box::new(auto));
+            engine.send_or_log(musiton_engine::EngineCommand::SetAutomation(set));
+        }
+    }
+
+    /// Current normalized value of an automation target (its static setting).
+    pub(crate) fn target_value(
+        &self,
+        track: musiton_core::ids::TrackId,
+        target: musiton_project::ParamTarget,
+    ) -> f32 {
+        self.doc.project.track(track).map_or(0.0, |t| {
+            engine_graph::static_value(t, target, &self.plugin_set.params())
+        })
+    }
+
+    /// While playing, a control move on a lane in Write/Touch/Latch mode is recorded
+    /// (and played directly) instead of changing the static setting. Returns `true` if
+    /// the edit was taken.
+    pub(crate) fn record_automation(&mut self, edit: &musiton_project::Edit) -> bool {
+        use musiton_project::{Edit, ParamTarget};
+        let Some((_, engine)) = &self.output else {
+            return false;
+        };
+        if !engine.shared().playing() {
+            return false;
+        }
+        let p = &self.doc.project;
+        let mut moves: Vec<(musiton_core::ids::TrackId, ParamTarget, f32)> = Vec::new();
+        match edit {
+            Edit::SetDeviceParam {
+                track,
+                device,
+                param,
+                value,
+            } => {
+                let target = ParamTarget::Device {
+                    device: *device,
+                    param: *param,
+                };
+                if let Some((_, _, info, _)) = self.graph.info.resolve(p, *track, target) {
+                    moves.push((
+                        *track,
+                        target,
+                        info.to_normalized(value.unwrap_or(info.default)),
+                    ));
+                }
+            }
+            Edit::SetStrip {
+                track: Some(track),
+                strip,
+            } => {
+                if let Some(t) = p.track(*track) {
+                    if strip.gain_db != t.strip.gain_db {
+                        moves.push((
+                            *track,
+                            ParamTarget::Volume,
+                            engine_graph::VOLUME_PARAM.to_normalized(strip.gain_db),
+                        ));
+                    }
+                    if strip.pan != t.strip.pan {
+                        moves.push((
+                            *track,
+                            ParamTarget::Pan,
+                            engine_graph::PAN_PARAM.to_normalized(strip.pan),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let sr = f64::from(engine.sample_rate());
+        let tick = musiton_core::Tick(
+            p.tempo
+                .sample_to_tick(engine.shared().playhead() as f64, sr)
+                .round() as i64,
+        );
+        let (moves, free): (Vec<_>, Vec<_>) = moves.into_iter().partition(|(t, target, _)| {
+            auto_record::AutoRecorder::recording_mode(p, *t, *target).is_some()
+        });
+        // Moves on lanes that do not record are kept for "Capture automation".
+        for (track, target, value) in free {
+            self.capture.touch(track, target, value, tick);
+        }
+        if moves.is_empty() {
+            return false;
+        }
+        for (track, target, value) in moves {
+            self.auto_rec
+                .touch(&self.doc.project, track, target, value, tick);
+            if let Some((node, id, info, db_to_gain)) =
+                self.graph.info.resolve(&self.doc.project, track, target)
+            {
+                let plain = info.from_normalized(value);
+                let val = if db_to_gain {
+                    musiton_core::units::db_to_gain(plain)
+                } else {
+                    plain
+                };
+                if let Some((_, e)) = &mut self.output {
+                    e.send_or_log(musiton_engine::EngineCommand::SetParam { node, id, val });
+                }
+                self.graph.sent.remove(&(node, id));
+            }
+        }
+        self.sync_automation();
+        true
+    }
+
+    /// Starts Write lanes when playback starts, finishes takes on release/stop.
+    pub(crate) fn update_automation_recording(&mut self, ctx: &egui::Context) {
+        let (playing, tick) = match &self.output {
+            Some((_, e)) => {
+                let sr = f64::from(e.sample_rate());
+                let t = self
+                    .doc
+                    .project
+                    .tempo
+                    .sample_to_tick(e.shared().playhead() as f64, sr);
+                (e.shared().playing(), musiton_core::Tick(t.round() as i64))
+            }
+            None => (false, musiton_core::Tick(0)),
+        };
+        let edits = if playing && !self.was_playing {
+            self.capture.start_pass();
+            let mut rec = std::mem::take(&mut self.auto_rec);
+            let current = |t, x| self.target_value(t, x);
+            rec.start_write_lanes(&self.doc.project, &current, tick);
+            self.auto_rec = rec;
+            Vec::new()
+        } else if playing {
+            let down = ctx.input(|i| i.pointer.primary_down());
+            self.auto_rec.frame(&self.doc.project, tick, down)
+        } else if self.was_playing {
+            self.auto_rec.stop(&self.doc.project)
+        } else {
+            Vec::new()
+        };
+        self.was_playing = playing;
+        for e in edits {
+            if let Err(e) = self.doc.perform(e, false) {
+                self.set_status(format!("Recording automation failed: {e}"));
+            }
+        }
+        self.sync_automation();
+    }
+}

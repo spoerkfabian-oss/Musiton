@@ -1,0 +1,265 @@
+//! The menu bar and the status bar.
+
+use super::*;
+
+impl App {
+    pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                if ui.button("New            Ctrl+N").clicked() {
+                    self.request(Pending::New);
+                }
+                ui.menu_button("New from template", |ui| {
+                    for (i, t) in templates::TEMPLATES.iter().enumerate() {
+                        if ui.button(t.name).on_hover_text(t.description).clicked() {
+                            self.request(Pending::Template(i));
+                            ui.close();
+                        }
+                    }
+                });
+                if ui.button("Open…          Ctrl+O").clicked() {
+                    self.request(Pending::Open(None));
+                }
+                ui.menu_button("Open recent", |ui| {
+                    if self.settings.recent_projects.is_empty() {
+                        ui.weak("(none)");
+                    }
+                    for path in self.settings.recent_projects.clone() {
+                        let name = path.file_stem().map_or_else(
+                            || path.display().to_string(),
+                            |s| s.to_string_lossy().into_owned(),
+                        );
+                        let r = ui
+                            .add_enabled(path.exists(), egui::Button::new(name))
+                            .on_hover_text(path.display().to_string())
+                            .on_disabled_hover_text(format!("Not found: {}", path.display()));
+                        if r.clicked() {
+                            self.request(Pending::Open(Some(path)));
+                        }
+                    }
+                    if !self.settings.recent_projects.is_empty() {
+                        ui.separator();
+                        if ui.button("Clear list").clicked() {
+                            self.settings.recent_projects.clear();
+                            self.save_settings();
+                            ui.close();
+                        }
+                    }
+                });
+                let dir = self.doc.dir().map(Path::to_path_buf);
+                if ui
+                    .add_enabled(dir.is_some(), egui::Button::new("Open song folder"))
+                    .on_disabled_hover_text("Save the song first")
+                    .clicked()
+                {
+                    if let Some(dir) = dir {
+                        if let Err(e) = notices::show_in_folder(&dir) {
+                            self.notices
+                                .error(format!("Could not open the folder: {e}"));
+                        }
+                    }
+                    ui.close();
+                }
+                if ui.button("Start window…").clicked() {
+                    self.start.open = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Save           Ctrl+S").clicked() {
+                    self.save();
+                }
+                if ui.button("Save as…       Ctrl+Shift+S").clicked() {
+                    self.save_as();
+                }
+                ui.separator();
+                if ui.button("Export audio…").clicked() {
+                    self.export_dialog.open = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Import video…").clicked() {
+                    self.import_video();
+                    ui.close();
+                }
+                if ui.button("Show video window").clicked() {
+                    self.video.open = true;
+                    ui.close();
+                }
+                if ui.button("Import MIDI file…").clicked() {
+                    self.import_midi();
+                    ui.close();
+                }
+                if ui.button("Export MIDI file…").clicked() {
+                    self.export_midi();
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("Quit").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            ui.menu_button("Edit", |ui| {
+                let undo = self.doc.undo_label();
+                if ui
+                    .add_enabled(
+                        undo.is_some(),
+                        egui::Button::new(format!("Undo {}", undo.unwrap_or(""))),
+                    )
+                    .on_hover_text("Ctrl+Z")
+                    .clicked()
+                {
+                    self.undo();
+                }
+                let redo = self.doc.redo_label();
+                if ui
+                    .add_enabled(
+                        redo.is_some(),
+                        egui::Button::new(format!("Redo {}", redo.unwrap_or(""))),
+                    )
+                    .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
+                    .clicked()
+                {
+                    self.redo();
+                }
+                if ui
+                    .button("Undo history…")
+                    .on_hover_text("Every step of this session; click one to go back to it")
+                    .clicked()
+                {
+                    self.show_history = true;
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        !self.capture.is_empty(),
+                        egui::Button::new("Capture automation"),
+                    )
+                    .on_hover_text(
+                        "Turns the knob and fader moves of the last playback into automation",
+                    )
+                    .clicked()
+                {
+                    self.capture_automation();
+                    ui.close();
+                }
+            });
+            ui.menu_button("Options", |ui| {
+                if ui.button("Settings…").clicked() {
+                    self.settings_dialog.open = true;
+                    ui.close();
+                }
+                if ui.button("Plugins…").clicked() {
+                    self.plugins.open = true;
+                    ui.close();
+                }
+                if ui.button("Audio settings…").clicked() {
+                    self.audio_dialog.open(&self.settings.audio);
+                    ui.close();
+                }
+                if ui.button("Sound library…").clicked() {
+                    self.library.open = true;
+                    ui.close();
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.button("Command search…   Ctrl+K").clicked() {
+                    self.command_search.open();
+                    ui.close();
+                }
+                if ui.button("Open demo song").clicked() {
+                    self.open_demo();
+                }
+                if ui.button("Keyboard shortcuts").clicked() {
+                    self.show_shortcuts = true;
+                }
+                if ui.button("Check for updates…").clicked() {
+                    self.updater.check(true);
+                    ui.close();
+                }
+            });
+        });
+    }
+
+    pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let mut restart = false;
+        ui.horizontal(|ui| {
+            if let Some(err) = &self.audio_error {
+                ui.colored_label(ui.visuals().error_fg_color, format!("Audio: {err}"));
+            } else if let Some((out, engine)) = &self.output {
+                if out.has_failed() {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "Audio stopped working — check Options > Audio settings",
+                    );
+                    restart = ui.small_button("Restart audio").clicked();
+                } else {
+                    let info = out.info();
+                    ui.label(&info.device_name);
+                    ui.separator();
+                    ui.label(format!("{} Hz", info.sample_rate));
+                    ui.separator();
+                    match info.buffer_size {
+                        Some(b) => ui.label(format!("{b} samples")),
+                        None => ui.label("default buffer"),
+                    };
+                    ui.separator();
+                    let shared = engine.shared();
+                    let load = shared.cpu_load();
+                    ui.add(
+                        egui::ProgressBar::new(load.clamp(0.0, 1.0))
+                            .desired_width(80.0)
+                            .text(format!("CPU {:.0} %", load * 100.0)),
+                    );
+                    ui.separator();
+                    ui.label(format!("Dropouts: {}", shared.xruns()));
+                    if ui.small_button("reset").clicked() {
+                        shared.reset_xruns();
+                    }
+                }
+            } else {
+                ui.label("Audio: off");
+            }
+            if let Some(err) = &self.input_error {
+                ui.separator();
+                ui.colored_label(ui.visuals().warn_fg_color, format!("Input: {err}"));
+            } else if let Some(input) = &self.input {
+                ui.separator();
+                ui.label(format!("In: {} ({} ch)", input.device_name, input.channels));
+            }
+            if let Some(err) = &self.midi_error {
+                ui.separator();
+                ui.weak(format!("MIDI: {err}"));
+            } else if let Some(m) = &self.midi {
+                ui.separator();
+                let cc = self.output.as_ref().and_then(|(_, e)| e.shared().last_cc());
+                match cc {
+                    Some((ch, cc, v)) => {
+                        ui.label(format!("MIDI: {} · CC{cc} ch{} = {v}", m.name, ch + 1))
+                    }
+                    None => ui.label(format!("MIDI: {}", m.name)),
+                };
+            }
+            let lost = self
+                .graph
+                .record_dropped
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if lost > 0 {
+                ui.separator();
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    format!("Recording: {lost} chunk(s) lost (disk too slow)"),
+                );
+            }
+            if let Some((msg, at)) = &self.status {
+                if at.elapsed() < STATUS_TIME {
+                    ui.separator();
+                    ui.label(msg);
+                }
+            }
+        });
+        if restart {
+            self.restart_audio();
+        }
+    }
+}

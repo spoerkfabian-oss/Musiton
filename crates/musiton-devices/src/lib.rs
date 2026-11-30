@@ -1,21 +1,15 @@
 //! Built-in instruments and effects for Musiton (they implement `musiton_engine::node::AudioNode`).
 
-pub mod acid;
 pub mod controllers;
-pub mod drums;
 pub mod effects;
-pub mod epiano;
-pub mod fm;
 pub mod genres;
-pub mod mallets;
-pub mod organ;
-pub mod pluck;
-pub mod polysynth;
-pub mod sampler;
-pub mod sfz_player;
-pub mod strings;
+pub mod instruments;
 pub mod voices;
-pub mod wavetable;
+
+pub use instruments::{
+    acid, drums, epiano, fm, mallets, organ, pluck, polysynth, sampler, sfz_player, strings,
+    wavetable,
+};
 
 use std::sync::Arc;
 
@@ -31,6 +25,14 @@ pub const SAMPLER: &str = "sampler";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
+/// Makes an instrument from (key, audio) samples.
+pub type CreateInstrument = fn(&[(u8, Arc<AudioData>)]) -> Box<dyn AudioNode>;
+/// Makes an effect, with the analyzer its output feeds when it has a display.
+pub type CreateEffect = fn() -> (
+    Box<dyn AudioNode>,
+    Option<Arc<musiton_engine::nodes::Analyzer>>,
+);
+
 /// A built-in instrument type.
 #[derive(Debug, Clone, Copy)]
 pub struct InstrumentType {
@@ -44,12 +46,15 @@ pub struct InstrumentType {
     pub uses_samples: bool,
     /// Factory presets: (name, parameter values).
     pub presets: &'static [(&'static str, &'static [(u64, f32)])],
+    /// Makes a new instance from (key, audio) samples (off the audio thread).
+    pub create: CreateInstrument,
 }
 
 /// All built-in instruments.
 pub const INSTRUMENTS: [InstrumentType; 12] = [
     InstrumentType {
         type_id: POLYSYNTH,
+        create: |_| Box::new(polysynth::Polysynth::new()),
         name: "Polysynth",
         params: &polysynth::PARAMS,
         uses_samples: false,
@@ -57,6 +62,14 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: SAMPLER,
+        create: |samples| {
+            Box::new(sampler::Sampler::new(
+                samples
+                    .iter()
+                    .map(|(k, a)| sampler::Zone::new(*k, a))
+                    .collect(),
+            ))
+        },
         name: "Sampler",
         params: &sampler::PARAMS,
         uses_samples: true,
@@ -64,6 +77,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "fm",
+        create: |_| Box::<fm::Fm>::default(),
         name: "FM synth",
         params: &fm::PARAMS,
         uses_samples: false,
@@ -71,6 +85,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "acid",
+        create: |_| Box::<acid::Acid>::default(),
         name: "Acid bass",
         params: &acid::PARAMS,
         uses_samples: false,
@@ -78,6 +93,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "organ",
+        create: |_| Box::<organ::Organ>::default(),
         name: "Organ",
         params: &organ::PARAMS,
         uses_samples: false,
@@ -85,6 +101,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "epiano",
+        create: |_| Box::<epiano::EPiano>::default(),
         name: "Electric piano",
         params: &epiano::PARAMS,
         uses_samples: false,
@@ -92,6 +109,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "pluck",
+        create: |_| Box::<pluck::Pluck>::default(),
         name: "Plucked strings",
         params: &pluck::PARAMS,
         uses_samples: false,
@@ -99,6 +117,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "strings",
+        create: |_| Box::<strings::Strings>::default(),
         name: "String ensemble",
         params: &strings::PARAMS,
         uses_samples: false,
@@ -106,6 +125,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "drums",
+        create: |_| Box::<drums::Drums>::default(),
         name: "Drum synth",
         params: &drums::PARAMS,
         uses_samples: false,
@@ -113,6 +133,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "wavetable",
+        create: |_| Box::<wavetable::Wavetable>::default(),
         name: "Wavetable synth",
         params: &wavetable::PARAMS,
         uses_samples: false,
@@ -120,6 +141,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: "mallets",
+        create: |_| Box::<mallets::Mallets>::default(),
         name: "Mallets",
         params: &mallets::PARAMS,
         uses_samples: false,
@@ -127,6 +149,7 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
     },
     InstrumentType {
         type_id: SFZ,
+        create: |_| Box::new(sfz_player::SfzPlayer::new(Vec::new(), Default::default())),
         name: "Sample instrument",
         params: &sfz_player::PARAMS,
         uses_samples: true,
@@ -145,90 +168,109 @@ pub struct EffectType {
     pub params: &'static [ParamInfo],
     /// The switch that makes the effect listen to its sidechain input (inputs 2 and 3).
     pub sidechain_param: Option<u64>,
+    /// Makes a new instance, with the analyzer its output feeds when it has a display.
+    pub create: CreateEffect,
 }
 
 /// All built-in effects.
 pub const EFFECTS: [EffectType; 14] = [
     EffectType {
         type_id: "eq",
+        create: || {
+            let a = musiton_engine::nodes::Analyzer::new();
+            (Box::new(effects::eq::Eq::new(a.clone())), Some(a))
+        },
         name: "EQ",
         params: &effects::eq::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "compressor",
+        create: || (Box::<effects::compressor::Compressor>::default(), None),
         name: "Compressor",
         params: &effects::compressor::PARAMS,
         sidechain_param: Some(effects::compressor::id::SIDECHAIN),
     },
     EffectType {
         type_id: "delay",
+        create: || (Box::<effects::delay::Delay>::default(), None),
         name: "Delay",
         params: &effects::delay::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "reverb",
+        create: || (Box::<effects::reverb::Reverb>::default(), None),
         name: "Reverb",
         params: &effects::reverb::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "saturation",
+        create: || (Box::<effects::saturation::Saturation>::default(), None),
         name: "Saturation",
         params: &effects::saturation::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "limiter",
+        create: || (Box::<effects::limiter::Limiter>::default(), None),
         name: "Limiter",
         params: &effects::limiter::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "utility",
+        create: || (Box::<effects::utility::Utility>::default(), None),
         name: "Utility",
         params: &effects::utility::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "chorus",
+        create: || (Box::new(effects::modulation::Modulation::chorus()), None),
         name: "Chorus",
         params: &effects::modulation::chorus::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "flanger",
+        create: || (Box::new(effects::modulation::Modulation::flanger()), None),
         name: "Flanger",
         params: &effects::modulation::flanger::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "phaser",
+        create: || (Box::<effects::phaser::Phaser>::default(), None),
         name: "Phaser",
         params: &effects::phaser::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "autofilter",
+        create: || (Box::<effects::autofilter::AutoFilter>::default(), None),
         name: "Auto filter / wah",
         params: &effects::autofilter::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "gate",
+        create: || (Box::<effects::gate::Gate>::default(), None),
         name: "Gate",
         params: &effects::gate::PARAMS,
         sidechain_param: Some(effects::gate::id::SIDECHAIN),
     },
     EffectType {
         type_id: "transient",
+        create: || (Box::<effects::transient::Transient>::default(), None),
         name: "Transient shaper",
         params: &effects::transient::PARAMS,
         sidechain_param: None,
     },
     EffectType {
         type_id: "ducker",
+        create: || (Box::<effects::ducker::Ducker>::default(), None),
         name: "Ducker (pumping)",
         params: &effects::ducker::PARAMS,
         sidechain_param: None,
@@ -249,28 +291,17 @@ pub fn create_effect(
     Box<dyn AudioNode>,
     Option<Arc<musiton_engine::nodes::Analyzer>>,
 ) {
-    use effects::*;
-    let mut analyzer = None;
-    let mut node: Box<dyn AudioNode> = match type_id {
-        "eq" => {
-            let a = musiton_engine::nodes::Analyzer::new();
-            analyzer = Some(a.clone());
-            Box::new(eq::Eq::new(a))
-        }
-        "compressor" => Box::<compressor::Compressor>::default(),
-        "delay" => Box::<delay::Delay>::default(),
-        "reverb" => Box::<reverb::Reverb>::default(),
-        "saturation" => Box::<saturation::Saturation>::default(),
-        "limiter" => Box::<limiter::Limiter>::default(),
-        "chorus" => Box::new(modulation::Modulation::chorus()),
-        "flanger" => Box::new(modulation::Modulation::flanger()),
-        "phaser" => Box::<phaser::Phaser>::default(),
-        "autofilter" => Box::<autofilter::AutoFilter>::default(),
-        "gate" => Box::<gate::Gate>::default(),
-        "transient" => Box::<transient::Transient>::default(),
-        "ducker" => Box::<ducker::Ducker>::default(),
-        _ => Box::<utility::Utility>::default(),
-    };
+    let (mut node, analyzer) = effect_type(type_id)
+        .or_else(|| effect_type("utility"))
+        .map_or_else(
+            || {
+                (
+                    Box::<effects::utility::Utility>::default() as Box<dyn AudioNode>,
+                    None,
+                )
+            },
+            |t| (t.create)(),
+        );
     for &(id, value) in params {
         node.set_param(ParamId(id), value);
     }
@@ -302,25 +333,11 @@ pub fn create_instrument(
     params: &[(u64, f32)],
     samples: &[(u8, Arc<AudioData>)],
 ) -> Box<dyn AudioNode> {
-    let mut node: Box<dyn AudioNode> = match type_id {
-        SFZ => Box::new(sfz_player::SfzPlayer::new(Vec::new(), Default::default())),
-        SAMPLER => Box::new(sampler::Sampler::new(
-            samples
-                .iter()
-                .map(|(k, a)| sampler::Zone::new(*k, a))
-                .collect(),
-        )),
-        "fm" => Box::<fm::Fm>::default(),
-        "acid" => Box::<acid::Acid>::default(),
-        "organ" => Box::<organ::Organ>::default(),
-        "epiano" => Box::<epiano::EPiano>::default(),
-        "pluck" => Box::<pluck::Pluck>::default(),
-        "strings" => Box::<strings::Strings>::default(),
-        "drums" => Box::<drums::Drums>::default(),
-        "wavetable" => Box::<wavetable::Wavetable>::default(),
-        "mallets" => Box::<mallets::Mallets>::default(),
-        _ => Box::new(polysynth::Polysynth::new()),
-    };
+    let ty = instrument_type(type_id).or_else(|| instrument_type(POLYSYNTH));
+    let mut node = ty.map_or_else(
+        || Box::new(polysynth::Polysynth::new()) as Box<dyn AudioNode>,
+        |t| (t.create)(samples),
+    );
     for &(id, value) in params {
         node.set_param(ParamId(id), value);
     }
@@ -330,6 +347,28 @@ pub fn create_instrument(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_registered_device_is_created_by_its_entry() {
+        let mut ids: Vec<&str> = INSTRUMENTS
+            .iter()
+            .map(|t| t.type_id)
+            .chain(EFFECTS.iter().map(|t| t.type_id))
+            .collect();
+        for t in INSTRUMENTS {
+            let mut n = (t.create)(&[]);
+            n.prepare(48_000.0, 64);
+        }
+        for t in EFFECTS {
+            let (mut n, analyzer) = (t.create)();
+            n.prepare(48_000.0, 64);
+            assert_eq!(analyzer.is_some(), t.type_id == "eq", "{}", t.type_id);
+        }
+        let all = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), all, "type ids must be unique");
+    }
 
     #[test]
     fn registry_ids_match_param_indices() {

@@ -1,0 +1,481 @@
+//! Loading samples, SFZ instruments, audio files and video into the song, and finishing background imports.
+
+use super::*;
+
+impl App {
+    /// Asks for an audio file and puts it into the track's sampler (pad `key` in drum mode).
+    pub(crate) fn load_sample(&mut self, track: musiton_core::ids::TrackId, key: Option<u8>) {
+        if self.doc.dir().is_none() {
+            self.set_status("Save the project first: samples are copied into its folder.");
+            if !self.save_as() {
+                return;
+            }
+        }
+        let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        let Some(src) = rfd::FileDialog::new()
+            .set_title("Load sample")
+            .add_filter("Audio", &musiton_io::file::AUDIO_EXTENSIONS)
+            .pick_file()
+        else {
+            return;
+        };
+        self.load_sample_file(track, key, &src, &dir);
+    }
+
+    /// Copies `src` into the project folder `dir` and makes it the sample of the track's
+    /// sampler (pad `key` in drum mode); another instrument is replaced by a sampler.
+    pub(crate) fn load_sample_file(
+        &mut self,
+        track: musiton_core::ids::TrackId,
+        key: Option<u8>,
+        src: &Path,
+        dir: &Path,
+    ) {
+        let imported = match musiton_io::file::import_audio(src, dir, self.doc.project.sample_rate)
+        {
+            Ok(i) => i,
+            Err(e) => {
+                self.set_status(format!("Loading the sample failed: {e}"));
+                return;
+            }
+        };
+        let p = &mut self.doc.project;
+        let Some(t) = p.track(track) else {
+            return;
+        };
+        let mut devices = t.devices.clone();
+        if devices
+            .first()
+            .is_none_or(|d| d.type_id() != musiton_devices::SAMPLER)
+        {
+            let d = musiton_project::DeviceSlot::builtin(
+                musiton_core::ids::DeviceId(p.alloc_id()),
+                musiton_devices::SAMPLER,
+            );
+            match devices.first_mut() {
+                Some(x) => *x = d,
+                None => devices.push(d),
+            }
+        }
+        let asset = musiton_core::ids::AssetId(p.alloc_id());
+        if let Some(musiton_project::DeviceSlot {
+            kind: musiton_project::DeviceKind::Builtin { samples, .. },
+            ..
+        }) = devices.first_mut()
+        {
+            let zone_key = key.unwrap_or(60);
+            match key {
+                Some(k) => samples.retain(|z| z.key != k),
+                None => samples.clear(),
+            }
+            samples.push(musiton_project::SampleZone {
+                key: zone_key,
+                asset,
+            });
+        }
+        let edits = vec![
+            musiton_project::Edit::AddAsset(Some(musiton_project::Asset {
+                id: asset,
+                file: imported.rel_path.clone(),
+            })),
+            musiton_project::Edit::SetDevices { track, devices },
+        ];
+        self.assets.insert(asset, imported.audio);
+        match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
+            Ok(()) => self.set_status(format!("Loaded {}", src.display())),
+            Err(e) => self.set_status(format!("Loading the sample failed: {e}")),
+        }
+    }
+
+    /// Asks for an SFZ file, loads it and makes it the track's instrument.
+    pub(crate) fn load_sfz(&mut self, track: musiton_core::ids::TrackId) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Load SFZ instrument")
+            .add_filter("SFZ instrument", &["sfz"]);
+        if let Some(lib) = Settings::data_dir()
+            .map(|d| d.join("Library"))
+            .filter(|d| d.is_dir())
+        {
+            dialog = dialog.set_directory(lib);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        self.load_sfz_file(track, &path);
+    }
+
+    /// Makes the track's instrument the sample instrument playing the SFZ file `path`.
+    pub(crate) fn load_sfz_file(&mut self, track: musiton_core::ids::TrackId, path: &Path) {
+        let path_str = path.to_string_lossy().into_owned();
+        // The track gets the instrument now; it plays once the samples are read.
+        if self.assets.sfz(&path_str).is_none() {
+            self.sfz_loader.start(path_str.clone());
+        }
+        let p = &mut self.doc.project;
+        let Some(t) = p.track(track) else {
+            return;
+        };
+        let mut devices = t.devices.clone();
+        let keep = devices
+            .first()
+            .filter(|d| d.type_id() == musiton_devices::SFZ)
+            .cloned();
+        let mut d = keep.unwrap_or_else(|| {
+            musiton_project::DeviceSlot::builtin(
+                musiton_core::ids::DeviceId(p.alloc_id()),
+                musiton_devices::SFZ,
+            )
+        });
+        if let musiton_project::DeviceKind::Builtin { sfz, .. } = &mut d.kind {
+            *sfz = Some(path_str);
+        }
+        match devices.first_mut() {
+            Some(x) => *x = d,
+            None => devices.push(d),
+        }
+        match self
+            .doc
+            .perform(musiton_project::Edit::SetDevices { track, devices }, false)
+        {
+            Ok(()) if self.sfz_loader.busy() => {
+                self.set_status(format!("Loading {}…", path.display()));
+            }
+            Ok(()) => self.set_status(format!("Loaded {}", path.display())),
+            Err(e) => self.set_status(format!("Loading the instrument failed: {e}")),
+        }
+    }
+
+    /// Loads the audio files of the current project and resets clip selection.
+    pub(crate) fn load_assets(&mut self) {
+        // A new song: its plugins load from the states saved next to it.
+        self.plugin_set
+            .reset(self.doc.path.as_deref().and_then(plugin_set::states_dir));
+        self.arrange.selected_clips.clear();
+        self.arrange.selected = None;
+        self.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
+        for path in self.assets.missing_sfz(&self.doc.project) {
+            self.sfz_loader.start(path);
+        }
+    }
+
+    /// Adds SFZ instruments that finished loading (their tracks start to play).
+    pub(crate) fn finish_sfz_loads(&mut self) {
+        for (path, result) in self.sfz_loader.finished() {
+            let name = Path::new(&path)
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            match result {
+                Ok(loaded) => {
+                    self.set_status(format!("Loaded {name} ({} samples)", loaded.regions.len()));
+                    self.assets.insert_sfz(path, loaded);
+                }
+                Err(e) => {
+                    tracing::error!("cannot load {path}: {e}");
+                    self.set_status(format!("Loading {name} failed: {e}"));
+                }
+            }
+        }
+    }
+
+    /// The "missing audio files" dialog.
+    pub(crate) fn relink_ui(&mut self, ctx: &egui::Context) {
+        for action in self.relink.show(ctx) {
+            let relink::RelinkAction::Use(id, src) = action else {
+                continue;
+            };
+            let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+                continue;
+            };
+            match musiton_io::file::import_audio(&src, &dir, self.doc.project.sample_rate) {
+                Ok(imported) => {
+                    let edit = musiton_project::Edit::RelinkAsset {
+                        id,
+                        file: imported.rel_path,
+                    };
+                    match self.doc.perform(edit, false) {
+                        Ok(()) => {
+                            self.assets.insert(id, imported.audio);
+                            self.relink.missing.retain(|(m, _)| *m != id);
+                        }
+                        Err(e) => self.error = Some(format!("Relinking failed: {e}")),
+                    }
+                }
+                Err(e) => {
+                    self.error = Some(format!("Could not use {}:\n{e}", src.display()));
+                }
+            }
+        }
+    }
+
+    /// Converts audio files to the device rate in the background when it differs from
+    /// the project rate (otherwise clips would play with simple interpolation).
+    pub(crate) fn update_conversion(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.converting {
+            match rx.try_recv() {
+                Ok(done) => {
+                    let rate = self
+                        .output
+                        .as_ref()
+                        .map_or(0, |(_, e)| e.sample_rate() as u32);
+                    for (id, audio) in done {
+                        match audio {
+                            Some(a) => self.assets.insert_playback(id, a),
+                            None => {
+                                self.conversion_failed.insert((id, rate));
+                            }
+                        }
+                    }
+                    self.converting = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.converting = None,
+            }
+        }
+        let Some((_, engine)) = &self.output else {
+            return;
+        };
+        let rate = engine.sample_rate() as u32;
+        let todo: Vec<_> = self
+            .assets
+            .needs_conversion(rate)
+            .into_iter()
+            .filter(|(id, _)| !self.conversion_failed.contains(&(*id, rate)))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("rate-convert".into())
+            .spawn(move || {
+                let done = todo
+                    .into_iter()
+                    .map(|(id, a)| {
+                        let converted = musiton_io::file::resample((*a).clone(), rate);
+                        if let Err(e) = &converted {
+                            tracing::error!("converting audio to {rate} Hz failed: {e}");
+                        }
+                        (id, converted.ok())
+                    })
+                    .collect();
+                let _ = tx.send(done);
+            });
+        if spawned.is_ok() {
+            self.converting = Some(rx);
+            self.set_status(format!("Converting audio to the device rate ({rate} Hz)…"));
+        }
+    }
+
+    /// Lets the user pick a video, sets it as the project's video and imports its sound.
+    pub(crate) fn import_video(&mut self) {
+        let Some(file) = rfd::FileDialog::new()
+            .add_filter("Video", video_view::EXTENSIONS)
+            .pick_file()
+        else {
+            return;
+        };
+        match self.video.load(&file, self.doc.project.sample_rate) {
+            Ok(v) => match self
+                .doc
+                .perform(musiton_project::Edit::SetVideo(Some(v)), false)
+            {
+                Ok(()) => {
+                    self.video.open = true;
+                    self.set_status("Video imported");
+                }
+                Err(e) => self.set_status(format!("Importing the video failed: {e}")),
+            },
+            Err(e) => self.set_status(format!("Cannot import {}: {e}", file.display())),
+        }
+    }
+
+    /// Keeps the video window in step with the playhead and applies what it asks for.
+    pub(crate) fn update_video(&mut self, ctx: &egui::Context) {
+        let (tick, playing) = self.playhead();
+        let secs = tick.map(|t| self.doc.project.tempo.tick_to_seconds(t));
+        for event in self.video.update(ctx, &self.doc.project, secs, playing) {
+            match event {
+                video_view::VideoEvent::Edit { edit, merge } => {
+                    if let Err(e) = self.doc.perform(*edit, merge) {
+                        self.set_status(format!("Video change failed: {e}"));
+                    }
+                }
+                video_view::VideoEvent::ImportAudio(path) => {
+                    self.import(vec![path], None, musiton_core::Tick(0));
+                }
+                video_view::VideoEvent::Status(msg) => self.set_status(msg),
+            }
+        }
+    }
+
+    /// Collects finished warp renderings and starts rendering the missing ones (one batch
+    /// at a time, so dragging the tempo does not pile up work).
+    pub(crate) fn update_warps(&mut self) {
+        use std::sync::mpsc::TryRecvError;
+        if let Some(rx) = &self.warping {
+            match rx.try_recv() {
+                Ok(done) => {
+                    for (k, audio) in done {
+                        self.assets.insert_warped(k, audio);
+                    }
+                    self.warping = None;
+                }
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.warping = None,
+            }
+        }
+        let Some((_, engine)) = &self.output else {
+            return;
+        };
+        let rate = engine.sample_rate() as u32;
+        let (keys, jobs) = warp::todo(&self.doc.project, &self.assets, rate);
+        self.assets.keep_warped(&keys);
+        if jobs.is_empty() {
+            return;
+        }
+        let tempo = self.doc.project.tempo.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("warp".into())
+            .spawn(move || {
+                let done = jobs
+                    .into_iter()
+                    .map(|(k, clip, audio)| (k, warp::render(&clip, &audio, &tempo, rate)))
+                    .collect();
+                let _ = tx.send(done);
+            });
+        if spawned.is_ok() {
+            self.warping = Some(rx);
+        }
+    }
+
+    /// Starts importing `files`; the first goes to `track`, others onto new tracks.
+    pub(crate) fn import(
+        &mut self,
+        files: Vec<PathBuf>,
+        track: Option<musiton_core::ids::TrackId>,
+        at: musiton_core::Tick,
+    ) {
+        if self.doc.dir().is_none() {
+            self.set_status("Save the project first: imported audio is copied into its folder.");
+            if !self.save_as() {
+                return;
+            }
+        }
+        let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        // Audio dropped on an instrument track becomes its sample; on a bus or folder it
+        // goes to a new audio track (a clip there would cover the track's notes).
+        let dropped_on = track;
+        let kind = track
+            .and_then(|t| self.doc.project.track(t))
+            .map(|t| t.kind);
+        let track = track.filter(|_| kind == Some(musiton_project::TrackKind::Audio));
+        if let (Some(t), Some(sfz)) = (dropped_on, files.iter().find(|f| browser::is_sfz(f))) {
+            if kind == Some(musiton_project::TrackKind::Instrument) {
+                let sfz = sfz.clone();
+                self.load_sfz_file(t, &sfz);
+                return;
+            }
+        }
+        for (i, file) in files.into_iter().enumerate() {
+            if browser::is_sfz(&file) {
+                self.set_status("Drop an SFZ instrument onto an instrument track.");
+                continue;
+            }
+            if !musiton_io::file::is_audio_file(&file) {
+                self.set_status(format!("Not an audio file: {}", file.display()));
+                continue;
+            }
+            if i == 0 && kind == Some(musiton_project::TrackKind::Instrument) {
+                if let Some(t) = dropped_on {
+                    self.load_sample_file(t, None, &file, &dir);
+                    continue;
+                }
+            }
+            let target = ImportTarget {
+                track: if i == 0 { track } else { None },
+                at,
+            };
+            self.importer
+                .start(file, dir.clone(), self.doc.project.sample_rate, target);
+        }
+    }
+
+    /// Turns finished imports into clips (one undo step per file).
+    pub(crate) fn finish_imports(&mut self) {
+        for ImportDone {
+            source,
+            target,
+            result,
+        } in self.importer.finished()
+        {
+            if video_view::is_extracted(&source) {
+                let _ = std::fs::remove_file(&source);
+            }
+            let imported = match result {
+                Ok(i) => i,
+                Err(e) => {
+                    self.set_status(format!("Import of {} failed: {e}", source.display()));
+                    continue;
+                }
+            };
+            let p = &mut self.doc.project;
+            let asset = musiton_core::ids::AssetId(p.alloc_id());
+            let clip_id = musiton_core::ids::ClipId(p.alloc_id());
+            let sr = f64::from(imported.audio.sample_rate);
+            let end = musiton_ui::clip_edit::tick_after_frames(
+                &p.tempo,
+                target.at,
+                imported.audio.frames() as f64,
+                sr,
+            );
+            let mut edits = vec![musiton_project::Edit::AddAsset(Some(
+                musiton_project::Asset {
+                    id: asset,
+                    file: imported.rel_path.clone(),
+                },
+            ))];
+            let track = match target.track.filter(|t| p.track(*t).is_some()) {
+                Some(t) => t,
+                None => {
+                    let id = musiton_core::ids::TrackId(p.alloc_id());
+                    let name = source
+                        .file_stem()
+                        .map_or("Audio".to_owned(), |s| s.to_string_lossy().into_owned());
+                    let colors = musiton_ui::arrange::TRACK_COLORS;
+                    edits.push(musiton_project::Edit::AddTrack {
+                        index: p.tracks.len(),
+                        track: Some(musiton_project::Track {
+                            id,
+                            name,
+                            color: colors[p.tracks.len() % colors.len()],
+                            ..musiton_project::Track::default()
+                        }),
+                    });
+                    id
+                }
+            };
+            edits.push(musiton_project::Edit::AddClip {
+                track,
+                clip: Some(musiton_project::Clip::Audio(musiton_project::AudioClip {
+                    id: clip_id,
+                    asset,
+                    start: target.at,
+                    length: musiton_core::Tick((end.0 - target.at.0).max(1)),
+                    ..musiton_project::AudioClip::default()
+                })),
+            });
+            self.assets.insert(asset, imported.audio);
+            match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
+                Ok(()) => self.set_status(format!("Imported {}", source.display())),
+                Err(e) => self.set_status(format!("Import failed: {e}")),
+            }
+        }
+    }
+}

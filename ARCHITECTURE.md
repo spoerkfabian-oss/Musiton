@@ -44,15 +44,20 @@ musiton/
 │  │                        # waveshaper (ADAA). No threads, no I/O.
 │  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph, transport, command ring,
 │  │                        # GC thread, automation, nodes (clip player, MIDI track, strip, FX slot, …)
-│  ├─ musiton-devices/      # built-in instruments (polysynth, sampler, FM, wavetable, acid bass, organ,
-│  │                        #   electric piano, plucked strings, string ensemble, drum synth;
-│  │                        #   shared voice handling in voices.rs) and effects; implement AudioNode
+│  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, SFZ player, FM,
+│  │                        #   wavetable, acid bass, organ, electric piano, plucked strings, string
+│  │                        #   ensemble, drum synth, mallets) and effects in effects/; shared voice
+│  │                        #   handling in voices.rs. One registry in lib.rs (INSTRUMENTS, EFFECTS):
+│  │                        #   each entry has its parameters, presets and a `create` function
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel, shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances); the only crate allowed to use `unsafe`
 │  └─ musiton-app/          # the `musiton` binary: wires everything; settings, autosave, crash recovery,
+│                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
+│                           # `app_engine.rs`, `app_media.rs`, `app_menu.rs`, `app_midi.rs`,
+│                           # `app_plugins.rs`, `app_remote.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
 │                           # (`templates.rs`, one builder for both; `templates/raw_song.rs` is a whole arranged song), genre sound packs, sound library
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
@@ -209,7 +214,7 @@ pub enum EngineCommand { Play, Stop, Locate(SamplePos), SetLoop(..), SetTempoMap
 2. Advance the transport. Split the block at loop boundaries and at 32-sample automation points aligned to the song position. Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size. Modulators (`Track::modulators`: LFO, envelope, macro; shapes in `musiton_core::modulation`) are part of the same `Automation` value: each `ModRoute` takes the knob's setting (or its lane's value) and adds every source times its depth, in normalized units. LFOs follow the song position while playing (free time while stopped); envelopes follow the track's clip notes and rest while stopped.
 3. Run the graph in topological order:
    1. **Per track:** clip audio, or MIDI events into the instrument.
-   2. **Effects:** each in an `FxSlot`, which gives click-free bypass.
+   2. **Effects:** each in an `FxSlot`, which gives click-free bypass. Effects that allow it (`AudioNode::sleeps_in_silence`: EQ, compressor, saturation, limiter, utility, gate, transient shaper, delay, reverb) sleep after 0.5 s of silence in and out (−120 dB) and wake with the next sound; effects with LFOs never sleep.
    3. **Strip:** fader, pan and mute/solo.
    4. **Sends.**
    5. **Output:** to its bus or to master.

@@ -447,8 +447,7 @@ fn high_width_is_mono_compatible_and_leaves_the_bass_centred() {
     let (narrow, wide) = (play(0.0), play(1.0));
     let side =
         |x: &[Vec<f32>]| -> Vec<f32> { x[0].iter().zip(&x[1]).map(|(l, r)| l - r).collect() };
-    let sum =
-        |x: &[Vec<f32>]| -> Vec<f32> { x[0].iter().zip(&x[1]).map(|(l, r)| l + r).collect() };
+    let sum = |x: &[Vec<f32>]| -> Vec<f32> { x[0].iter().zip(&x[1]).map(|(l, r)| l + r).collect() };
     assert!(rms(&side(&narrow)) < 1e-6);
     assert!(
         rms(&side(&wide)[4_800..]) > 0.05 * rms(&sum(&wide)[4_800..]),
