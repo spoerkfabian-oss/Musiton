@@ -24,6 +24,7 @@ mod session;
 mod settings;
 mod settings_dialog;
 mod sound_packs;
+mod start;
 mod templates;
 mod transport;
 mod update;
@@ -127,6 +128,8 @@ fn main() -> anyhow::Result<()> {
         Box::new(move |cc| {
             let mut app = App::new(open_arg);
             if remote_on {
+                // Automated tests click by position; no window in the way.
+                app.start.open = false;
                 match remote::Server::start(cc.egui_ctx.clone()) {
                     Ok(server) => app.remote = Some(server),
                     Err(e) => tracing::error!("remote control could not start: {e}"),
@@ -230,6 +233,7 @@ struct App {
     user_presets: presets::PresetMap,
     bottom_tab: BottomTab,
     show_shortcuts: bool,
+    start: start::StartWindow,
     updater: update::Updater,
     library: library::Dialog,
     /// The Ctrl+K command search.
@@ -400,6 +404,7 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             show_shortcuts: false,
+            start: start::StartWindow::default(),
             updater: update::Updater::default(),
             library: library::Dialog::default(),
             command_search: command_search::CommandSearch::default(),
@@ -455,6 +460,7 @@ impl App {
         // New or updated plugins are found in the background at every start.
         app.plugins.scan(false);
         app.updater.check(false);
+        app.start.open = open.is_none() && !app.settings.ui.hide_start;
         if let Some(path) = open {
             app.open_path(&path);
         }
@@ -1569,11 +1575,31 @@ impl App {
                         ui.weak("(none)");
                     }
                     for path in self.settings.recent_projects.clone() {
-                        if ui.button(path.display().to_string()).clicked() {
+                        let name = path.file_stem().map_or_else(
+                            || path.display().to_string(),
+                            |s| s.to_string_lossy().into_owned(),
+                        );
+                        let r = ui
+                            .add_enabled(path.exists(), egui::Button::new(name))
+                            .on_hover_text(path.display().to_string())
+                            .on_disabled_hover_text(format!("Not found: {}", path.display()));
+                        if r.clicked() {
                             self.request(Pending::Open(Some(path)));
                         }
                     }
+                    if !self.settings.recent_projects.is_empty() {
+                        ui.separator();
+                        if ui.button("Clear list").clicked() {
+                            self.settings.recent_projects.clear();
+                            self.save_settings();
+                            ui.close();
+                        }
+                    }
                 });
+                if ui.button("Start window…").clicked() {
+                    self.start.open = true;
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Save           Ctrl+S").clicked() {
                     self.save();
@@ -3047,6 +3073,22 @@ impl App {
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();
         self.update_graph();
+        let (picked, hide_changed) = self.start.show(
+            &ctx,
+            &self.settings.recent_projects,
+            &mut self.settings.ui.hide_start,
+        );
+        if hide_changed {
+            self.save_settings();
+        }
+        match picked {
+            Some(start::StartAction::Open(path)) => self.request(Pending::Open(Some(path))),
+            Some(start::StartAction::Browse) => self.request(Pending::Open(None)),
+            Some(start::StartAction::New) => self.request(Pending::New),
+            Some(start::StartAction::Template(i)) => self.request(Pending::Template(i)),
+            Some(start::StartAction::Demo) => self.open_demo(),
+            None => {}
+        }
         if self.updater.show(&ctx) {
             self.request(Pending::Update);
             if self.allow_close {

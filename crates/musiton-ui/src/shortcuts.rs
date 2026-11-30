@@ -9,6 +9,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Home", "Return to start"),
     ("L", "Loop on/off"),
     ("R", "Record on armed tracks"),
+    ("T", "Tap tempo (tap the beat a few times)"),
     ("A", "Automation view on/off"),
     ("Click (automation view)", "Add automation point"),
     ("Right-click point", "Delete automation point"),

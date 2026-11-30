@@ -103,6 +103,7 @@ const ENTRIES: &[Entry] = &[
     ),
     key("Loop on/off", "cycle repeat", "L", Key::L),
     key("Record", "recording armed", "R", Key::R),
+    key("Tap tempo", "bpm beat", "T", Key::T),
     key("Automation view on/off", "envelope lanes", "A", Key::A),
     ctrl("Add audio track", "new track", "Ctrl+T", Key::T),
     ctrl_shift(

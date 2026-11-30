@@ -93,6 +93,41 @@ pub struct Transport {
     pub toggle_play: bool,
     /// List every instrument and preset, not only those of the song's genre.
     pub show_all: bool,
+    tap: TapTempo,
+}
+
+/// Tap tempo: the tempo of the last few taps.
+#[derive(Default)]
+struct TapTempo {
+    taps: Vec<std::time::Instant>,
+}
+
+impl TapTempo {
+    /// Taps more than this far apart start a new count.
+    const RESET: std::time::Duration = std::time::Duration::from_secs(2);
+    /// Taps averaged.
+    const KEEP: usize = 6;
+
+    /// Registers a tap at `now`. Returns the tempo from the second tap on, and whether
+    /// this tap continues a count (its tempo change joins the previous undo step).
+    fn tap(&mut self, now: std::time::Instant) -> Option<(f64, bool)> {
+        if self
+            .taps
+            .last()
+            .is_some_and(|t| now.duration_since(*t) > Self::RESET)
+        {
+            self.taps.clear();
+        }
+        self.taps.push(now);
+        if self.taps.len() > Self::KEEP {
+            self.taps.remove(0);
+        }
+        let first = *self.taps.first()?;
+        let gaps = self.taps.len().checked_sub(1).filter(|n| *n > 0)?;
+        let beat = now.duration_since(first).as_secs_f64() / gaps as f64;
+        let bpm = (60.0 / beat.max(1e-3)).clamp(20.0, 300.0);
+        Some(((bpm * 10.0).round() / 10.0, self.taps.len() > 2))
+    }
 }
 
 impl Transport {
@@ -122,6 +157,7 @@ impl Transport {
         let space = key(egui::Key::Space) || std::mem::take(&mut self.toggle_play);
         let home = key(egui::Key::Home);
         let rec_key = key(egui::Key::R);
+        let tap_key = key(egui::Key::T);
         if key(egui::Key::L) {
             project.loop_enabled = !project.loop_enabled;
             out.settings_changed = true;
@@ -184,6 +220,17 @@ impl Transport {
                 let merge = r.dragged() && !r.drag_started();
                 let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
                 out.edits.push((Edit::SetTempo(tempo), merge));
+            }
+            let tapped = ui
+                .button("Tap")
+                .on_hover_text("Tap the beat a few times to set the tempo (T)")
+                .clicked()
+                || tap_key;
+            if tapped {
+                if let Some((bpm, merge)) = self.tap.tap(std::time::Instant::now()) {
+                    let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
+                    out.edits.push((Edit::SetTempo(tempo), merge));
+                }
             }
 
             ui.label("Time sig");
@@ -303,5 +350,26 @@ fn genre_ui(
     if current.is_some() {
         ui.checkbox(show_all, "Show all")
             .on_hover_text("List every instrument and preset, not only this genre's");
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::TapTempo;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn taps_give_the_tempo_and_a_pause_starts_over() {
+        let mut t = TapTempo::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(t.tap(at(0)), None);
+        assert_eq!(t.tap(at(500)), Some((120.0, false)));
+        assert_eq!(t.tap(at(1000)), Some((120.0, true)));
+        // 600 ms after the last tap: the average of all intervals.
+        assert_eq!(t.tap(at(1600)), Some((112.5, true)));
+        // A long pause starts a new count.
+        assert_eq!(t.tap(at(5000)), None);
+        assert_eq!(t.tap(at(5400)), Some((150.0, false)));
     }
 }

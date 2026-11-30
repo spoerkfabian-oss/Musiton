@@ -40,6 +40,8 @@ pub struct UiSettings {
     pub scale: f32,
     /// Minutes between autosaves (0 = off).
     pub autosave_minutes: u32,
+    /// Don't show the start window when Musiton starts.
+    pub hide_start: bool,
 }
 
 impl Default for UiSettings {
@@ -48,6 +50,7 @@ impl Default for UiSettings {
             theme: Theme::Dark,
             scale: 1.0,
             autosave_minutes: 2,
+            hide_start: false,
         }
     }
 }
@@ -178,6 +181,7 @@ mod tests {
                 theme: Theme::Light,
                 scale: 1.25,
                 autosave_minutes: 5,
+                hide_start: true,
             },
         };
         s.save_to(&path).unwrap();
