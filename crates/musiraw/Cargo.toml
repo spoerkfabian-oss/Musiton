@@ -1,0 +1,27 @@
+[package]
+name = "musiraw"
+description = "MusiRaw: a simple program for songs in the Raw style, built on Musiton."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+musiton-app = { path = "../musiton-app" }
+musiton-core.workspace = true
+musiton-devices.workspace = true
+musiton-engine.workspace = true
+musiton-io.workspace = true
+musiton-project.workspace = true
+anyhow.workspace = true
+eframe.workspace = true
+serde.workspace = true
+serde_json = "1.0.154"
+rfd = "0.17"
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

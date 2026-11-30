@@ -39,6 +39,9 @@ A digital audio workstation (DAW) written in Rust. Windows 10/11 first; it also 
 - **Follow:** the timeline follows the playhead smoothly (right-click "Follow" for page by page).
 - **Start window:** recent songs (missing ones greyed out), an empty song, the demo or a template; File → Start window… shows it again.
 
+### MusiRaw
+A second, simple program for songs in the Raw style (`musiraw`, installed next to Musiton). Click chords in the chord bar (the chords of the key, keys 1–9, or all chords): each is voiced in the measured Raw shape and tuned in just intonation. Choose the chord sound (Raw stab, Raw reese, Supersaw), sub and drums, and shape them with five big sliders (Bright, Body, Glide, Room, Sub). Songs have sections (Intro, Part, Chorus, Build, Break, Outro) in an order; the style (Raw sixteenths, Flow, Slides, Slowed, Ambient) sets the rhythm. "Record" replaces the chord that is playing with the one you click. Export WAV writes the song; "Save" also writes a `.musiton` song next to the `.musiraw` file, and "Open in Musiton" opens it there.
+
 ## Install (Windows)
 
 Every push to `main` builds Windows downloads and publishes them as a GitHub release (`build-<n>`, the five newest are kept).

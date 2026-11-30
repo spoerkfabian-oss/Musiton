@@ -54,7 +54,11 @@ musiton/
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture: live pictures), looper pads, GM names, shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances); the only crate allowed to use `unsafe`
+│  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
+│  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
 │  └─ musiton-app/          # the `musiton` binary: wires everything; settings, autosave, crash recovery,
+│                           # (`lib.rs` shares engine_graph, assets, export, templates, library,
+│                           # settings, warp and midi_record with MusiRaw)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_engine.rs`, `app_media.rs`, `app_menu.rs`, `app_midi.rs`,
 │                           # `app_plugins.rs`, `app_remote.rs`),
@@ -74,6 +78,7 @@ Dependency direction (arrows point to dependencies):
 dsp (none)          engine → core, dsp        devices → core, dsp, engine
 io → core, engine   project → core            ui → core, project
 app → core, engine, io, project, ui, devices
+musiraw → app (library part), core, engine, io, project, devices
 ```
 
 - `musiton-engine` never depends on `musiton-ui` or `musiton-project`. The app translates the project into engine graphs (`musiton-app/src/engine_graph.rs`).

@@ -19,7 +19,7 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 18c — Genre kits | done except the choir and CC0 sample packs per genre |
 | 19 — Bigger features | modulators done; the rest planned |
 | 20 — Ideas from LYNX, Nota, OpenDaw | in progress (owner decisions 2026-11-30) |
-| 21 — MusiRaw | planned (owner decision 2026-11-30) |
+| 21 — MusiRaw | first version built (2026-11-30) |
 
 Work order from here (owner, 2026-11-30): phase 20 in the order of its list, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 
@@ -218,5 +218,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 
 ## Phase 21 — MusiRaw (owner decision 2026-11-30)
 A second program (`musiraw`) in the same workspace with its own simple screen for the Raw style; engine, synths and export shared.
-- [ ] A few big controls for the Raw synth instead of many knobs
-- [ ] Click a chord: just intonation and the measured Raw voicing follow
+- [x] A few big controls for the Raw synth instead of many knobs (bright, body, glide, room, sub; three chord sounds, three subs, two kits)
+- [x] Click a chord: just intonation and the measured Raw voicing follow (chords of the key with numerals, all chords on request)
+- [x] Sections (intro / part / chorus …) and song order, the five Raw styles, Raw template drums, play / record / export WAV, open in Musiton
+- [ ] Windows Start-menu shortcut for MusiRaw (the installer ships the program next to Musiton)

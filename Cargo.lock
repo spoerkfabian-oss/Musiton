@@ -2387,6 +2387,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "musiraw"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "musiton-app",
+ "musiton-core",
+ "musiton-devices",
+ "musiton-engine",
+ "musiton-io",
+ "musiton-project",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "musiton-app"
 version = "0.1.0"
 dependencies = [

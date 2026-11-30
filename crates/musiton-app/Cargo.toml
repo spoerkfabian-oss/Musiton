@@ -48,12 +48,16 @@ description = "Musiton – a digital audio workstation"
 category = "Music"
 icons = ["assets/icon.ico", "assets/icon-256.png"]
 formats = ["nsis"]
-before-packaging-command = "cargo build --release -p musiton-app"
+before-packaging-command = "cargo build --release -p musiton-app -p musiraw"
 binaries-dir = "../../target/release"
 out-dir = "../../target/packages"
 # ffmpeg.exe, its licence and the bundled plugins are downloaded into target/release by
 # installer.yml.
-binaries = [{ path = "musiton", main = true }, { path = "ffmpeg", main = false }]
+binaries = [
+    { path = "musiton", main = true },
+    { path = "musiraw", main = false },
+    { path = "ffmpeg", main = false },
+]
 resources = [
     { src = "../../target/release/FFMPEG-LICENSE.txt", target = "FFMPEG-LICENSE.txt" },
     { src = "../../target/release/plugins", target = "plugins" },
