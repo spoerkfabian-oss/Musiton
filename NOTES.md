@@ -608,6 +608,7 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
   - Electric piano: two-stage decay, pickup growl (second harmonic that grows with the swing, DC blocked), hammer thump and damper touch, stereo spread across the keyboard; presets Growl, Dyno ballad, Lo-fi keys, Soft wurly.
   - Organ: tonewheels above 5.92 kHz fold back an octave instead of going silent; rotary speaker split at 800 Hz into horn (0.8 / 6.8 Hz, 0.7 s spin-up) and drum (0.7 / 5.9 Hz, 2.5 s); vibrato / chorus scanner V1–C3 (default C3, so older songs get the chorus); presets Rock organ, Ballad, Church.
   - Strings: delayed vibrato (each note its own rate), bow noise, a bow that brightens as the note swells, wooden-body resonances; presets Chamber strings, Solo cello, Marcato, String machine (the old sound).
+  - New presets: FM (Solid bass, Glass pad, Tubular bell, Clav, Pluck lead, Flute), wavetable (Vocal pad, Growl bass, Glass keys, Evolving texture, Pluck), polysynth (Soft lead, Square lead, Brass, Chiptune, Ambient pad, Lo-fi keys); every new preset is listed in the genre environments of its instrument (not Raw).
   - Plucked strings: tension (a hard pluck starts up to 0.3 semitones sharp and settles in 80 ms); presets Acoustic guitar, Palm muted, Koto, Banjo.
 
 ## Open: CI maintenance
