@@ -602,6 +602,31 @@ impl UndoStack {
         self.undone.last().map(Edit::label)
     }
 
+    /// Labels of the steps that can be undone (oldest first) and of those that can be
+    /// redone (next redo first).
+    pub fn history(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        (
+            self.done.iter().map(Edit::label).collect(),
+            self.undone.iter().rev().map(Edit::label).collect(),
+        )
+    }
+
+    /// Undoes or redoes until `steps` edits are applied (clamped to the history). Stops at
+    /// the first edit that fails.
+    pub fn jump_to(&mut self, p: &mut Project, steps: usize) -> Result<(), EditError> {
+        while self.done.len() > steps {
+            if self.undo(p)?.is_none() {
+                break;
+            }
+        }
+        while self.done.len() < steps {
+            if self.redo(p)?.is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Remember the current state as saved.
     pub fn mark_saved(&mut self) {
         self.saved_at = Some(self.done.len());

@@ -672,3 +672,40 @@ fn duplicated_track_gets_new_ids_and_keeps_its_automation() {
     );
     assert!(p.duplicate_track(TrackId(999)).is_none());
 }
+
+#[test]
+fn history_lists_steps_and_jumps_between_them() {
+    let mut p = Project::default();
+    let mut undo = UndoStack::new();
+    for name in ["a", "b", "c"] {
+        let id = TrackId(p.alloc_id());
+        let track = Track {
+            id,
+            name: name.into(),
+            ..Track::default()
+        };
+        let index = p.tracks.len();
+        undo.perform(
+            &mut p,
+            Edit::AddTrack {
+                index,
+                track: Some(track),
+            },
+            false,
+        )
+        .unwrap();
+    }
+    let (done, undone) = undo.history();
+    assert_eq!(done.len(), 3);
+    assert!(undone.is_empty());
+    undo.jump_to(&mut p, 1).unwrap();
+    assert_eq!(p.tracks.len(), 1);
+    assert_eq!(undo.history().0.len(), 1);
+    assert_eq!(undo.history().1.len(), 2);
+    undo.jump_to(&mut p, 3).unwrap();
+    assert_eq!(p.tracks.len(), 3);
+    undo.jump_to(&mut p, 99).unwrap();
+    assert_eq!(p.tracks.len(), 3);
+    undo.jump_to(&mut p, 0).unwrap();
+    assert!(p.tracks.is_empty());
+}

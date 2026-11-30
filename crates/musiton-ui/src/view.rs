@@ -63,6 +63,11 @@ impl TimelineView {
         }
     }
 
+    /// Keeps `tick` at a third of a lane `width` px wide: the view glides with it.
+    pub fn glide(&mut self, tick: f64, width: f32) {
+        self.scroll = (tick - f64::from(width / 3.0 / self.px_per_tick)).max(0.0);
+    }
+
     /// Bars between numbered ruler labels so that labels are at least `min_px` apart.
     pub fn bar_label_step(&self, sig: TimeSig, min_px: f32) -> i64 {
         let bar_px = sig.ticks_per_bar() as f32 * self.px_per_tick;
@@ -101,6 +106,15 @@ mod tests {
         assert_eq!(v.px_per_tick, MAX_PX_PER_TICK);
         v.zoom(1e-9, 0.0);
         assert_eq!(v.px_per_tick, MIN_PX_PER_TICK);
+    }
+
+    #[test]
+    fn glide_holds_the_tick_at_a_third() {
+        let mut v = TimelineView::default();
+        v.glide(100_000.0, 900.0);
+        assert!((v.x(100_000.0) - 300.0).abs() < 0.01);
+        v.glide(10.0, 900.0);
+        assert_eq!(v.scroll, 0.0);
     }
 
     #[test]

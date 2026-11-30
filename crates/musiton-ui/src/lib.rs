@@ -10,6 +10,7 @@ pub mod device_panel;
 pub mod mixer;
 pub mod note_edit;
 pub mod piano_roll;
+pub mod scale;
 pub mod shortcuts;
 pub mod snap;
 pub mod step_seq;

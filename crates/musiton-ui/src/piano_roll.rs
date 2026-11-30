@@ -8,7 +8,8 @@ use musiton_core::{Tick, TimeSig};
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
 use crate::cc_edit;
-use crate::note_edit;
+use crate::note_edit::{self, ArpOrder};
+use crate::scale::{Scale, KEY_NAMES, SCALES};
 use crate::snap::Snap;
 use crate::view::TimelineView;
 use crate::UiAction;
@@ -17,6 +18,17 @@ const KEYBOARD_WIDTH: f32 = 44.0;
 const VELOCITY_HEIGHT: f32 = 60.0;
 const KEY_HEIGHT: f32 = 12.0;
 const EDGE: f32 = 6.0;
+/// Ticks between the notes of a strummed chord (a 1/128 note).
+const STRUM_GAP: i64 = 30;
+
+fn chord_label(size: usize) -> &'static str {
+    match size {
+        3 => "Triads",
+        4 => "7th chords",
+        5 => "9th chords",
+        _ => "Notes",
+    }
+}
 
 /// Editing tool.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,6 +84,16 @@ pub struct PianoRoll {
     clipboard: Vec<Note>,
     /// Tick under the pointer in the note grid (where Ctrl+V pastes).
     hover_tick: Option<f64>,
+    /// Show the notes of the other MIDI clips faintly behind this clip's.
+    ghosts: bool,
+    /// Other clips' notes for this frame: (start relative to this clip, length, pitch).
+    ghost_notes: Vec<(i64, i64, u8)>,
+    /// Scale whose keys are highlighted (and that chords are built from).
+    scale: Option<Scale>,
+    /// Notes per drawn chord (1 = single notes).
+    chord_size: usize,
+    /// Order of the arpeggiator.
+    arp_order: ArpOrder,
 }
 
 impl Default for PianoRoll {
@@ -100,6 +122,11 @@ impl Default for PianoRoll {
             cc_stroke: None,
             clipboard: Vec::new(),
             hover_tick: None,
+            ghosts: true,
+            ghost_notes: Vec::new(),
+            scale: None,
+            chord_size: 1,
+            arp_order: ArpOrder::Up,
         }
     }
 }
@@ -145,7 +172,26 @@ impl PianoRoll {
                 ((lo + hi) / 2 + visible / 2).clamp(20, 127)
             };
         }
+        self.ghost_notes.clear();
+        if self.ghosts {
+            let here = (clip.start.0, clip.start.0 + clip.length.0);
+            for c in project.tracks.iter().flat_map(|t| &t.clips) {
+                let Clip::Midi(m) = c else {
+                    continue;
+                };
+                if m.id == clip.id || m.start.0 >= here.1 || m.start.0 + m.length.0 <= here.0 {
+                    continue;
+                }
+                self.ghost_notes.extend(
+                    m.notes
+                        .iter()
+                        .filter(|n| n.start.0 < m.length.0)
+                        .map(|n| (m.start.0 + n.start.0 - here.0, n.length.0, n.pitch)),
+                );
+            }
+        }
         self.toolbar(ui, track, &clip, sig, &mut actions);
+        self.tools_row(ui, track, &clip, sig, &mut actions);
         self.shortcuts(ui, track, &clip, sig, &mut actions);
 
         let area = ui.available_rect_before_wrap();
@@ -656,16 +702,25 @@ impl PianoRoll {
         painter.rect_filled(grid, 0.0, Color32::from_gray(24));
         let bottom_key = self.key_at(grid, grid.bottom());
         for k in bottom_key.max(0)..=self.top_key.min(127) {
-            if matches!(k % 12, 1 | 3 | 6 | 8 | 10) {
-                let y = self.y_of(grid, k);
-                painter.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(grid.left(), y),
-                        Pos2::new(grid.right(), y + KEY_HEIGHT),
-                    ),
-                    0.0,
-                    Color32::from_gray(18),
-                );
+            let y = self.y_of(grid, k);
+            let row = Rect::from_min_max(
+                Pos2::new(grid.left(), y),
+                Pos2::new(grid.right(), y + KEY_HEIGHT),
+            );
+            match self.scale {
+                Some(sc) if sc.is_root(k as u8) => {
+                    painter.rect_filled(row, 0.0, Color32::from_rgb(34, 40, 58));
+                }
+                Some(sc) if sc.contains(k as u8) => {
+                    painter.rect_filled(row, 0.0, Color32::from_gray(32));
+                }
+                Some(_) => {
+                    painter.rect_filled(row, 0.0, Color32::from_gray(16));
+                }
+                None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => {
+                    painter.rect_filled(row, 0.0, Color32::from_gray(18));
+                }
+                None => {}
             }
             if k % 12 == 0 {
                 let y = self.y_of(grid, k) + KEY_HEIGHT;
@@ -704,6 +759,19 @@ impl PianoRoll {
             Stroke::new(2.0, Color32::from_gray(140)),
         );
 
+        for &(start, length, pitch) in &self.ghost_notes {
+            let ghost = Note {
+                pitch,
+                velocity: 0,
+                start: Tick(start),
+                length: Tick(length),
+                channel: 0,
+            };
+            let r = self.note_rect(grid, &ghost);
+            if r.intersects(grid) {
+                painter.rect_filled(r, 2.0, Color32::from_white_alpha(28));
+            }
+        }
         for (i, n) in notes.iter().enumerate() {
             let r = self.note_rect(grid, n);
             if !r.intersects(grid) {
@@ -773,8 +841,9 @@ impl PianoRoll {
                     Some((i, _)) => self.select(i, shift),
                     None if draw => {
                         let mut v = clip.notes.clone();
-                        v.push(self.new_note(tick_at(p), self.key_at(grid, p.y), sig));
-                        self.selected = [v.len() - 1].into_iter().collect();
+                        let base = v.len();
+                        v.extend(self.drawn(tick_at(p), self.key_at(grid, p.y), sig));
+                        self.selected = (base..v.len()).collect();
                         actions.push(Self::commit(track, clip, v));
                     }
                     None if !shift => self.selected.clear(),
@@ -812,10 +881,10 @@ impl PianoRoll {
                         }
                     }
                     None if draw => {
-                        orig.push(self.new_note(tick_at(p), self.key_at(grid, p.y), sig));
-                        let i = orig.len() - 1;
-                        self.selected = [i].into_iter().collect();
-                        DragKind::Resize { grabbed: i }
+                        let base = orig.len();
+                        orig.extend(self.drawn(tick_at(p), self.key_at(grid, p.y), sig));
+                        self.selected = (base..orig.len()).collect();
+                        DragKind::Resize { grabbed: base }
                     }
                     None => {
                         if !shift {
@@ -832,6 +901,117 @@ impl PianoRoll {
                 });
             }
         }
+    }
+
+    /// The note (or chord, with a chord size set) the Draw tool adds at `tick` / `key`.
+    fn drawn(&self, tick: f64, key: i32, sig: TimeSig) -> Vec<Note> {
+        let one = self.new_note(tick, key, sig);
+        if self.chord_size <= 1 {
+            return vec![one];
+        }
+        let scale = self.scale.unwrap_or(Scale {
+            root: one.pitch % 12,
+            kind: SCALES[0],
+        });
+        scale
+            .chord(one.pitch, self.chord_size)
+            .into_iter()
+            .map(|pitch| Note { pitch, ..one })
+            .collect()
+    }
+
+    /// Second toolbar row: ghost notes, scale, chord size, arpeggiator and strum.
+    fn tools_row(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        sig: TimeSig,
+        actions: &mut Vec<UiAction>,
+    ) {
+        ui.horizontal(|ui| {
+            ui.toggle_value(&mut self.ghosts, "Ghosts")
+                .on_hover_text("Show the notes of the other clips that play at the same time");
+            ui.separator();
+            ui.label("Scale");
+            let label = self.scale.map_or("Off".to_owned(), |s| {
+                format!("{} {}", KEY_NAMES[usize::from(s.root % 12)], s.kind.name)
+            });
+            egui::ComboBox::from_id_salt("pr_scale")
+                .width(130.0)
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.scale.is_none(), "Off").clicked() {
+                        self.scale = None;
+                    }
+                    let root = self.scale.map_or(0, |s| s.root);
+                    for kind in SCALES {
+                        let on = self.scale.is_some_and(|s| s.kind == kind);
+                        if ui.selectable_label(on, kind.name).clicked() {
+                            self.scale = Some(Scale { root, kind });
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Highlights the scale's keys; chords are built from it");
+            if let Some(sc) = &mut self.scale {
+                egui::ComboBox::from_id_salt("pr_root")
+                    .width(48.0)
+                    .selected_text(KEY_NAMES[usize::from(sc.root % 12)])
+                    .show_ui(ui, |ui| {
+                        for (i, name) in KEY_NAMES.iter().enumerate() {
+                            ui.selectable_value(&mut sc.root, i as u8, *name);
+                        }
+                    });
+            }
+            ui.separator();
+            ui.label("Draw");
+            egui::ComboBox::from_id_salt("pr_chord")
+                .width(80.0)
+                .selected_text(chord_label(self.chord_size))
+                .show_ui(ui, |ui| {
+                    for size in [1, 3, 4, 5] {
+                        ui.selectable_value(&mut self.chord_size, size, chord_label(size));
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Draw single notes or whole chords (from the scale, or major without one)",
+                );
+            ui.separator();
+            let sel = self.sel_or_all(clip);
+            egui::ComboBox::from_id_salt("pr_arp")
+                .width(70.0)
+                .selected_text(match self.arp_order {
+                    ArpOrder::Up => "Up",
+                    ArpOrder::Down => "Down",
+                    ArpOrder::UpDown => "Up-down",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.arp_order, ArpOrder::Up, "Up");
+                    ui.selectable_value(&mut self.arp_order, ArpOrder::Down, "Down");
+                    ui.selectable_value(&mut self.arp_order, ArpOrder::UpDown, "Up-down");
+                });
+            if ui
+                .button("Arpeggiate")
+                .on_hover_text("Plays each selected chord (or all) as a run of grid-long notes")
+                .clicked()
+            {
+                let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat() / 4);
+                let (notes, new) = note_edit::arpeggiate(&clip.notes, &sel, step, self.arp_order);
+                self.selected = new.into_iter().collect();
+                actions.push(Self::commit(track, clip, notes));
+            }
+            if ui
+                .button("Strum")
+                .on_hover_text("Spreads each selected chord (or all) like a guitar strum")
+                .clicked()
+            {
+                let (notes, new) = note_edit::strum(&clip.notes, &sel, STRUM_GAP);
+                self.selected = new.into_iter().collect();
+                actions.push(Self::commit(track, clip, notes));
+            }
+        });
     }
 
     fn new_note(&self, tick: f64, key: i32, sig: TimeSig) -> Note {

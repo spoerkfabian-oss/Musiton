@@ -67,6 +67,9 @@ impl SettingsDialog {
                         )
                         .on_hover_text("0 = off. Autosaves are used to recover after a crash.");
                         ui.end_row();
+                        ui.label("Export finished");
+                        ui.checkbox(&mut s.export_sound, "Play a short sound");
+                        ui.end_row();
                     });
                 ui.separator();
                 if ui.button("Audio and MIDI devices…").clicked() {

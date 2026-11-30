@@ -111,6 +111,8 @@ pub struct Arrange {
     pub snap: Snap,
     /// Scroll with the playhead while playing.
     pub follow: bool,
+    /// Follow smoothly (playhead held at a third of the view) instead of page by page.
+    pub smooth_follow: bool,
     /// Selected track.
     pub selected: Option<TrackId>,
     /// Selected clips.
@@ -153,6 +155,7 @@ impl Arrange {
     pub fn new() -> Self {
         Self {
             follow: true,
+            smooth_follow: true,
             ..Self::default()
         }
     }
@@ -202,7 +205,11 @@ impl Arrange {
         }
         if playing && self.follow {
             if let Some(t) = playhead {
-                self.view.follow(t, lane_width);
+                if self.smooth_follow {
+                    self.view.glide(t, lane_width);
+                } else {
+                    self.view.follow(t, lane_width);
+                }
             }
         }
 
@@ -520,7 +527,11 @@ impl Arrange {
                     "Show recorded takes under their tracks: drag over a take to use it there",
                 );
             ui.toggle_value(&mut self.follow, "Follow")
-                .on_hover_text("Scroll with the playhead");
+                .on_hover_text("Scroll with the playhead (right-click: smooth or page by page)")
+                .context_menu(|ui| {
+                    ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
+                    ui.radio_value(&mut self.smooth_follow, false, "Page by page");
+                });
             ui.separator();
             if ui
                 .button("−")

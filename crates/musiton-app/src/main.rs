@@ -14,6 +14,7 @@ mod export;
 mod export_dialog;
 mod library;
 mod midi_record;
+mod notices;
 mod plugin_check;
 mod plugin_set;
 mod plugins;
@@ -233,7 +234,10 @@ struct App {
     user_presets: presets::PresetMap,
     bottom_tab: BottomTab,
     show_shortcuts: bool,
+    /// Show the undo history window.
+    show_history: bool,
     start: start::StartWindow,
+    notices: notices::Notices,
     updater: update::Updater,
     library: library::Dialog,
     /// The Ctrl+K command search.
@@ -345,6 +349,28 @@ fn effect_types() -> Vec<musiton_ui::device_panel::DeviceType> {
         .collect()
 }
 
+/// Two soft bell tones (E6, then B6) for the export-finished chime.
+fn chime(rate: f32) -> musiton_engine::Audition {
+    let note = |hz: f32, at: f32, t: f32| {
+        let t = t - at;
+        if t < 0.0 {
+            return 0.0;
+        }
+        let attack = (t / 0.005).min(1.0);
+        let decay = (-t * 6.0).exp();
+        let phase = std::f32::consts::TAU * hz * t;
+        attack * decay * (phase.sin() + 0.3 * (2.0 * phase).sin()) * 0.3
+    };
+    let frames = (0..(rate * 0.9) as usize)
+        .map(|i| {
+            let t = i as f32 / rate;
+            let s = note(1318.5, 0.0, t) + note(1975.5, 0.12, t);
+            [s, s]
+        })
+        .collect();
+    musiton_engine::Audition { frames }
+}
+
 /// Longest preview played (a whole song would take long to read).
 const PREVIEW_SECONDS: usize = 30;
 
@@ -425,7 +451,9 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             show_shortcuts: false,
+            show_history: false,
             start: start::StartWindow::default(),
+            notices: notices::Notices::default(),
             updater: update::Updater::default(),
             library: library::Dialog::default(),
             command_search: command_search::CommandSearch::default(),
@@ -641,6 +669,17 @@ impl App {
                 Err(e) => tracing::warn!("preview of {} failed: {e}", file.display()),
             }
         });
+    }
+
+    /// A short two-note chime (export finished), played like a browser preview.
+    fn play_chime(&mut self) {
+        let Some((_, engine)) = &mut self.output else {
+            return;
+        };
+        let rate = engine.sample_rate();
+        engine.send_or_log(musiton_engine::EngineCommand::Audition(Some(Box::new(
+            chime(rate),
+        ))));
     }
 
     /// Stops the browser preview.
@@ -884,14 +923,22 @@ impl App {
             let done = std::mem::take(&mut self.export_plugins);
             self.plugin_set.retire(done);
             match result {
-                Ok(files) => self.set_status(format!(
-                    "Exported {}",
-                    files
-                        .first()
-                        .map_or(String::new(), |f| f.display().to_string())
-                        + if files.len() > 1 { " and more" } else { "" }
-                )),
-                Err(e) => self.set_status(e),
+                Ok(files) => {
+                    let first = files.first().cloned();
+                    let name = first
+                        .as_deref()
+                        .and_then(Path::file_name)
+                        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                    let more = if files.len() > 1 { " and more" } else { "" };
+                    self.notices.info(
+                        format!("Exported {name}{more}"),
+                        first.map(|f| ("Show in folder", notices::NoticeAction::ShowInFolder(f))),
+                    );
+                    if self.settings.ui.export_sound {
+                        self.play_chime();
+                    }
+                }
+                Err(e) => self.notices.error(e),
             }
             return;
         }
@@ -1612,6 +1659,51 @@ impl App {
         }
     }
 
+    /// The undo history: every step, the current one highlighted; a click goes there.
+    fn history_window(&mut self, ctx: &egui::Context) {
+        if !self.show_history {
+            return;
+        }
+        let (done, undone) = self.doc.history();
+        let mut jump = None;
+        let mut open = true;
+        egui::Window::new("Undo history")
+            .open(&mut open)
+            .default_size([260.0, 360.0])
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        let current = done.len();
+                        let mut row =
+                            |ui: &mut egui::Ui, steps: usize, label: &str, future: bool| {
+                                let text = if future {
+                                    egui::RichText::new(label).weak()
+                                } else {
+                                    egui::RichText::new(label)
+                                };
+                                if ui.selectable_label(steps == current, text).clicked() {
+                                    jump = Some(steps);
+                                }
+                            };
+                        row(ui, 0, "Start", false);
+                        for (i, label) in done.iter().enumerate() {
+                            row(ui, i + 1, label, false);
+                        }
+                        for (i, label) in undone.iter().enumerate() {
+                            row(ui, current + i + 1, label, true);
+                        }
+                    });
+            });
+        self.show_history = open;
+        if let Some(steps) = jump {
+            if let Err(e) = self.doc.jump_to(steps) {
+                self.notices.error(format!("Going back failed: {e}"));
+            }
+        }
+    }
+
     fn redo(&mut self) {
         match self.doc.redo() {
             Ok(Some(label)) => self.set_status(format!("Redo: {label}")),
@@ -1745,6 +1837,20 @@ impl App {
                         }
                     }
                 });
+                let dir = self.doc.dir().map(Path::to_path_buf);
+                if ui
+                    .add_enabled(dir.is_some(), egui::Button::new("Open song folder"))
+                    .on_disabled_hover_text("Save the song first")
+                    .clicked()
+                {
+                    if let Some(dir) = dir {
+                        if let Err(e) = notices::show_in_folder(&dir) {
+                            self.notices
+                                .error(format!("Could not open the folder: {e}"));
+                        }
+                    }
+                    ui.close();
+                }
                 if ui.button("Start window…").clicked() {
                     self.start.open = true;
                     ui.close();
@@ -1805,6 +1911,14 @@ impl App {
                     .clicked()
                 {
                     self.redo();
+                }
+                if ui
+                    .button("Undo history…")
+                    .on_hover_text("Every step of this session; click one to go back to it")
+                    .clicked()
+                {
+                    self.show_history = true;
+                    ui.close();
                 }
                 ui.separator();
                 if ui
@@ -3264,6 +3378,12 @@ impl App {
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();
         self.update_graph();
+        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.notices.show(&ctx) {
+            if let Err(e) = notices::show_in_folder(&path) {
+                self.notices
+                    .error(format!("Could not open the folder: {e}"));
+            }
+        }
         let (picked, hide_changed) = self.start.show(
             &ctx,
             &self.settings.recent_projects,
@@ -3295,6 +3415,7 @@ impl App {
             .collapsible(false)
             .show(&ctx, musiton_ui::shortcuts::shortcuts_table);
 
+        self.history_window(&ctx);
         self.update_measurement();
         match self.audio_dialog.show(&ctx) {
             Some(audio_dialog::DialogAction::Apply(new)) => self.apply_audio_settings(new),

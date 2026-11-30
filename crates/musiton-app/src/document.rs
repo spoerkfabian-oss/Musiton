@@ -114,6 +114,17 @@ impl Document {
         self.undo.redo(&mut self.project)
     }
 
+    /// Labels of the undo history: done steps (oldest first), then redoable ones.
+    pub fn history(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        self.undo.history()
+    }
+
+    /// Undoes or redoes until `steps` edits of the history are applied.
+    pub fn jump_to(&mut self, steps: usize) -> Result<(), EditError> {
+        self.revision += 1;
+        self.undo.jump_to(&mut self.project, steps)
+    }
+
     /// Label for the Undo menu entry.
     pub fn undo_label(&self) -> Option<&'static str> {
         self.undo.undo_label()

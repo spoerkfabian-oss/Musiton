@@ -45,6 +45,8 @@ pub struct UiSettings {
     pub autosave_minutes: u32,
     /// Don't show the start window when Musiton starts.
     pub hide_start: bool,
+    /// Play a short sound when an export has finished.
+    pub export_sound: bool,
 }
 
 impl Default for UiSettings {
@@ -54,6 +56,7 @@ impl Default for UiSettings {
             scale: 1.0,
             autosave_minutes: 2,
             hide_start: false,
+            export_sound: true,
         }
     }
 }
@@ -186,6 +189,7 @@ mod tests {
                 scale: 1.25,
                 autosave_minutes: 5,
                 hide_start: true,
+                export_sound: false,
             },
         };
         s.save_to(&path).unwrap();

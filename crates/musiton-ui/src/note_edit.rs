@@ -47,6 +47,109 @@ pub fn duplicate(notes: &mut Vec<Note>, idx: &[usize]) -> Vec<usize> {
     (base..notes.len()).collect()
 }
 
+/// Order in which [`arpeggiate`] plays a chord's notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArpOrder {
+    /// Lowest to highest, again and again.
+    Up,
+    /// Highest to lowest.
+    Down,
+    /// Up, then down without repeating the ends.
+    UpDown,
+}
+
+/// Selected notes grouped by start tick (each group is a chord), lowest pitch first.
+fn chords(notes: &[Note], idx: &[usize]) -> Vec<Vec<Note>> {
+    let mut sel: Vec<Note> = idx.iter().filter_map(|&i| notes.get(i).copied()).collect();
+    sel.sort_by_key(|n| (n.start.0, n.pitch));
+    let mut out: Vec<Vec<Note>> = Vec::new();
+    for n in sel {
+        match out.last_mut() {
+            Some(group) if group.first().is_some_and(|g| g.start == n.start) => group.push(n),
+            _ => out.push(vec![n]),
+        }
+    }
+    out
+}
+
+/// Notes left after removing the selection, plus the selection's chords.
+fn split(notes: &[Note], idx: &[usize]) -> (Vec<Note>, Vec<Vec<Note>>) {
+    let keep = notes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !idx.contains(i))
+        .map(|(_, n)| *n)
+        .collect();
+    (keep, chords(notes, idx))
+}
+
+/// Turns each selected chord into a run of `step`-long notes through its pitches, as long
+/// as the chord's longest note. Returns the new notes and the indices of the run's notes.
+pub fn arpeggiate(
+    notes: &[Note],
+    idx: &[usize],
+    step: i64,
+    order: ArpOrder,
+) -> (Vec<Note>, Vec<usize>) {
+    let step = step.max(MIN_NOTE);
+    let (mut out, groups) = split(notes, idx);
+    let base = out.len();
+    for chord in groups {
+        let mut pitches: Vec<&Note> = chord.iter().collect();
+        if order == ArpOrder::Down {
+            pitches.reverse();
+        }
+        if order == ArpOrder::UpDown && pitches.len() > 2 {
+            let back: Vec<&Note> = pitches[1..pitches.len() - 1]
+                .iter()
+                .rev()
+                .copied()
+                .collect();
+            pitches.extend(back);
+        }
+        let (Some(first), Some(len)) = (chord.first(), chord.iter().map(|n| n.length.0).max())
+        else {
+            continue;
+        };
+        let start = first.start.0;
+        let mut t = start;
+        let mut k = 0;
+        while t < start + len {
+            if let Some(n) = pitches.get(k % pitches.len()) {
+                out.push(Note {
+                    start: Tick(t),
+                    length: Tick(step.min(start + len - t).max(MIN_NOTE)),
+                    ..**n
+                });
+            }
+            t += step;
+            k += 1;
+        }
+    }
+    let len = out.len();
+    (out, (base..len).collect())
+}
+
+/// Spreads each selected chord like a strum: every note starts `gap` ticks after the one
+/// below it (from the lowest up) and keeps its end. Returns the notes and the new indices
+/// of the strummed ones.
+pub fn strum(notes: &[Note], idx: &[usize], gap: i64) -> (Vec<Note>, Vec<usize>) {
+    let (mut out, groups) = split(notes, idx);
+    let base = out.len();
+    for chord in groups {
+        for (k, n) in chord.iter().enumerate() {
+            let shift = (gap * k as i64).min((n.length.0 - MIN_NOTE).max(0));
+            out.push(Note {
+                start: Tick(n.start.0 + shift),
+                length: Tick(n.length.0 - shift),
+                ..*n
+            });
+        }
+    }
+    let len = out.len();
+    (out, (base..len).collect())
+}
+
 /// Appends `copied` so that the earliest of them starts at `at`; returns their indices.
 pub fn paste(notes: &mut Vec<Note>, copied: &[Note], at: i64) -> Vec<usize> {
     let Some(first) = copied.iter().map(|n| n.start.0).min() else {
@@ -140,6 +243,34 @@ mod tests {
         n: 4,
         triplet: false,
     };
+
+    #[test]
+    fn arpeggio_runs_through_the_chord() {
+        let notes = vec![
+            n(0, 960, 67),
+            n(0, 960, 60),
+            n(0, 960, 64),
+            n(2000, 100, 40),
+        ];
+        let (out, idx) = arpeggiate(&notes, &[0, 1, 2], 240, ArpOrder::Up);
+        assert_eq!(out[0], n(2000, 100, 40));
+        let run: Vec<u8> = idx.iter().map(|&i| out[i].pitch).collect();
+        assert_eq!(run, vec![60, 64, 67, 60]);
+        assert_eq!(out[idx[3]], n(720, 240, 60));
+        let (out, idx) = arpeggiate(&notes, &[0, 1, 2], 240, ArpOrder::UpDown);
+        let run: Vec<u8> = idx.iter().map(|&i| out[i].pitch).collect();
+        assert_eq!(run, vec![60, 64, 67, 64]);
+        let (out, idx) = arpeggiate(&notes, &[0, 1, 2], 240, ArpOrder::Down);
+        assert_eq!(out[idx[0]].pitch, 67);
+    }
+
+    #[test]
+    fn strum_delays_each_higher_note_and_keeps_the_end() {
+        let notes = vec![n(0, 960, 67), n(0, 960, 60), n(0, 960, 64)];
+        let (out, idx) = strum(&notes, &[0, 1, 2], 30);
+        assert_eq!(idx, vec![0, 1, 2]);
+        assert_eq!(out, vec![n(0, 960, 60), n(30, 930, 64), n(60, 900, 67)]);
+    }
 
     #[test]
     fn paste_puts_the_first_note_at_the_position() {
