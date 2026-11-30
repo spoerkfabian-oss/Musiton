@@ -18,6 +18,17 @@ pub mod view;
 use musiton_core::Tick;
 use musiton_project::Edit;
 
+/// Drag payload: an instrument or effect (with a preset's settings) from the browser.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceDrop {
+    /// The device; its id is replaced when it is added.
+    pub slot: musiton_project::DeviceSlot,
+    /// Whether it is an instrument.
+    pub instrument: bool,
+    /// Name for a new track made for it.
+    pub name: String,
+}
+
 /// Something a widget asks the app to do.
 #[derive(Debug)]
 pub enum UiAction {
@@ -100,6 +111,15 @@ pub enum UiAction {
         track: musiton_core::ids::TrackId,
         /// The clip.
         clip: musiton_core::ids::ClipId,
+    },
+    /// Put an instrument or effect from the browser on a track: an instrument replaces the
+    /// track's instrument, an effect goes to the end of its chain. `None` (or a track that
+    /// cannot take it) makes a new track for it.
+    DropDevice {
+        /// Target track.
+        track: Option<musiton_core::ids::TrackId>,
+        /// The device.
+        drop: DeviceDrop,
     },
     /// Add a copy of a track (devices, clips and automation) right after it.
     DuplicateTrack(musiton_core::ids::TrackId),

@@ -44,7 +44,7 @@ use tracing_subscriber::EnvFilter;
 
 use assets::{AssetStore, ImportDone, ImportTarget, Importer};
 use audio_dialog::AudioDialog;
-use browser::{Browser, BrowserAction};
+use browser::{Browser, BrowserAction, BrowserInput};
 use document::Document;
 use settings::{AudioSettings, Settings};
 use transport::{EngineSync, Transport};
@@ -263,6 +263,10 @@ struct App {
     warping: Option<std::sync::mpsc::Receiver<Vec<(u64, musiton_core::audio::AudioData)>>>,
     graph: GraphState,
     browser: Browser,
+    /// Whether the sound packs are made and current (checked once, `None` = not yet).
+    sound_packs_ok: Option<bool>,
+    /// A file being read for the browser's preview.
+    audition: Option<std::sync::mpsc::Receiver<Box<musiton_engine::Audition>>>,
     input: Option<musiton_io::audio::AudioInputStream>,
     input_error: Option<String>,
     /// When the output was last started (for noticing one that never plays).
@@ -299,7 +303,6 @@ struct App {
     was_playing: bool,
 }
 
-/// Effect types for the device panel.
 /// Installed plugins as choices for the device panel menus.
 fn plugin_choices(
     plugins: &[musiton_plugin_host::PluginInfo],
@@ -322,6 +325,7 @@ fn plugin_choices(
         .collect()
 }
 
+/// Effect types for the device panel and the browser.
 fn effect_types() -> Vec<musiton_ui::device_panel::DeviceType> {
     musiton_devices::EFFECTS
         .iter()
@@ -339,6 +343,23 @@ fn effect_types() -> Vec<musiton_ui::device_panel::DeviceType> {
             quick: &[],
         })
         .collect()
+}
+
+/// Longest preview played (a whole song would take long to read).
+const PREVIEW_SECONDS: usize = 30;
+
+/// The first [`PREVIEW_SECONDS`] of `audio` as stereo frames (mono is doubled).
+fn audition_frames(audio: &musiton_core::audio::AudioData, rate: u32) -> musiton_engine::Audition {
+    let n = audio.frames().min(PREVIEW_SECONDS * rate as usize);
+    let left = audio.channels.first();
+    let right = audio.channels.get(1).or(left);
+    let frames = (0..n)
+        .map(|i| {
+            let at = |c: Option<&Vec<f32>>| c.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+            [at(left), at(right)]
+        })
+        .collect();
+    musiton_engine::Audition { frames }
 }
 
 /// What the running engine graph was built from.
@@ -422,7 +443,9 @@ impl App {
             plugins_dirty: false,
             plugins_autosaved: Instant::now(),
             graph: GraphState::default(),
-            browser: Browser::default(),
+            browser: Browser::new(),
+            audition: None,
+            sound_packs_ok: None,
             input: None,
             input_error: None,
             audio_started: Instant::now(),
@@ -445,8 +468,11 @@ impl App {
             export_task: None,
             was_playing: false,
         };
-        if let Some(dir) = app.settings.browser_dir.clone() {
-            app.browser.set_dir(&dir);
+        if let Some(dir) = app.settings.browser_dir.take() {
+            if !app.settings.browser_places.contains(&dir) {
+                app.settings.browser_places.push(dir);
+            }
+            app.save_settings();
         }
         if let Some(dir) = Settings::data_dir() {
             let autosave_for = |p: Option<&Path>| {
@@ -596,6 +622,126 @@ impl App {
     }
 
     /// Moves effect `device` from track `from` to the end of track `to`'s chain.
+    /// Reads `file` on a worker thread and plays it once (browser preview).
+    fn preview(&mut self, file: &Path) {
+        let Some((_, engine)) = &self.output else {
+            return;
+        };
+        let rate = engine.sample_rate() as u32;
+        let file = file.to_path_buf();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.audition = Some(rx);
+        std::thread::spawn(move || {
+            let audio = musiton_io::file::decode_file(&file)
+                .and_then(|a| musiton_io::file::resample(a, rate));
+            match audio {
+                Ok(a) => {
+                    let _ = tx.send(Box::new(audition_frames(&a, rate)));
+                }
+                Err(e) => tracing::warn!("preview of {} failed: {e}", file.display()),
+            }
+        });
+    }
+
+    /// Stops the browser preview.
+    fn stop_preview(&mut self) {
+        self.audition = None;
+        if let Some((_, e)) = &mut self.output {
+            e.send_or_log(musiton_engine::EngineCommand::Audition(None));
+        }
+    }
+
+    /// Hands a preview that finished reading to the engine.
+    fn poll_preview(&mut self) {
+        let Some(rx) = &self.audition else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(a) => {
+                self.audition = None;
+                if let Some((_, e)) = &mut self.output {
+                    e.send_or_log(musiton_engine::EngineCommand::Audition(Some(a)));
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.audition = None,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Puts an instrument or effect from the browser on `track`: an instrument replaces
+    /// an instrument track's instrument, an effect joins the end of the chain. Otherwise
+    /// (no track, or a track that cannot take it) a new track is made for it.
+    fn drop_device(
+        &mut self,
+        track: Option<musiton_core::ids::TrackId>,
+        drop: musiton_ui::DeviceDrop,
+    ) {
+        use musiton_project::{Edit, Track, TrackKind};
+        let p = &mut self.doc.project;
+        let mut slot = drop.slot;
+        slot.id = musiton_core::ids::DeviceId(p.alloc_id());
+        let target = track.and_then(|t| p.track(t)).filter(|t| {
+            if drop.instrument {
+                t.kind == TrackKind::Instrument
+            } else {
+                t.kind != TrackKind::Folder
+            }
+        });
+        let edit = match target {
+            Some(t) => {
+                let mut devices = t.devices.clone();
+                if drop.instrument {
+                    match devices.first_mut() {
+                        Some(first) => *first = slot,
+                        None => devices.push(slot),
+                    }
+                } else {
+                    devices.push(slot);
+                }
+                Edit::SetDevices {
+                    track: t.id,
+                    devices,
+                }
+            }
+            None => {
+                let id = musiton_core::ids::TrackId(p.alloc_id());
+                let kind = if drop.instrument {
+                    TrackKind::Instrument
+                } else {
+                    TrackKind::Audio
+                };
+                let index = track
+                    .and_then(|t| p.track_index(t))
+                    .map_or(p.tracks.len(), |i| i + 1);
+                let colors = &musiton_ui::arrange::TRACK_COLORS;
+                Edit::AddTrack {
+                    index,
+                    track: Some(Track {
+                        id,
+                        name: drop.name.clone(),
+                        kind,
+                        color: colors[p.tracks.len() % colors.len()],
+                        devices: vec![slot],
+                        ..Track::default()
+                    }),
+                }
+            }
+        };
+        let new_track = match &edit {
+            Edit::AddTrack { track: Some(t), .. } => Some(t.id),
+            _ => None,
+        };
+        match self.doc.perform(edit, false) {
+            Ok(()) => {
+                if let Some(id) = new_track.or(track) {
+                    self.arrange.selected = Some(id);
+                }
+                self.set_status(format!("Added {}", drop.name));
+            }
+            Err(e) => self.set_status(format!("Adding {} failed: {e}", drop.name)),
+        }
+    }
+
     /// Adds a copy of `track` (with its plugins' current settings) right after it.
     fn duplicate_track(&mut self, track: musiton_core::ids::TrackId) {
         let p = &mut self.doc.project;
@@ -911,6 +1057,11 @@ impl App {
         let Some(path) = dialog.pick_file() else {
             return;
         };
+        self.load_sfz_file(track, &path);
+    }
+
+    /// Makes the track's instrument the sample instrument playing the SFZ file `path`.
+    fn load_sfz_file(&mut self, track: musiton_core::ids::TrackId, path: &Path) {
         let path_str = path.to_string_lossy().into_owned();
         // The track gets the instrument now; it plays once the samples are read.
         if self.assets.sfz(&path_str).is_none() {
@@ -1370,11 +1521,9 @@ impl App {
             return;
         };
         match sound_packs::install(&data) {
-            Ok(root) => {
-                let dir = sound_packs::genre_dir(&root, self.doc.project.genre.as_deref());
-                self.browser.set_dir(&dir);
-                self.settings.browser_dir = Some(dir);
-                self.save_settings();
+            Ok(_) => {
+                self.sound_packs_ok = Some(true);
+                self.browser.show_sounds();
             }
             Err(e) => self.error = Some(format!("Could not make the sound packs: {e}")),
         }
@@ -2060,7 +2209,18 @@ impl App {
             .and_then(|t| self.doc.project.track(t))
             .map(|t| t.kind);
         let track = track.filter(|_| kind == Some(musiton_project::TrackKind::Audio));
+        if let (Some(t), Some(sfz)) = (dropped_on, files.iter().find(|f| browser::is_sfz(f))) {
+            if kind == Some(musiton_project::TrackKind::Instrument) {
+                let sfz = sfz.clone();
+                self.load_sfz_file(t, &sfz);
+                return;
+            }
+        }
         for (i, file) in files.into_iter().enumerate() {
+            if browser::is_sfz(&file) {
+                self.set_status("Drop an SFZ instrument onto an instrument track.");
+                continue;
+            }
             if !musiton_io::file::is_audio_file(&file) {
                 self.set_status(format!("Not an audio file: {}", file.display()));
                 continue;
@@ -2609,6 +2769,7 @@ impl App {
                     }
                 }
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
+                UiAction::DropDevice { track, drop } => self.drop_device(track, drop),
                 UiAction::LoadSample { track, key } => self.load_sample(track, key),
                 UiAction::LoadSfz { track } => self.load_sfz(track),
                 UiAction::MoveDevice { from, device, to } => self.move_device(from, device, to),
@@ -3004,20 +3165,49 @@ impl App {
             });
         egui::Panel::left("browser")
             .resizable(true)
-            .default_size(200.0)
+            .default_size(300.0)
             .min_size(120.0)
-            .show(ui, |ui| match self.browser.ui(ui) {
-                Some(BrowserAction::FolderChanged(dir)) => {
-                    self.settings.browser_dir = Some(dir);
-                    self.save_settings();
+            .show(ui, |ui| {
+                let instruments = self.device_types();
+                let effects = effect_types();
+                let plugins = plugin_choices(&self.plugins.cache.plugins);
+                let data = Settings::data_dir();
+                let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
+                    Settings::data_dir().is_some_and(|d| sound_packs::is_current(&d))
+                });
+                let input = BrowserInput {
+                    instruments: &instruments,
+                    effects: &effects,
+                    plugins: &plugins,
+                    sounds: data.as_ref().filter(|_| *sounds_ok).map(|d| {
+                        sound_packs::genre_dir(
+                            &sound_packs::root(d),
+                            self.doc.project.genre.as_deref(),
+                        )
+                    }),
+                    library: data.as_ref().map(|d| d.join("Library")),
+                    project: self.doc.dir().map(Path::to_path_buf),
+                    places: &self.settings.browser_places,
+                };
+                match self.browser.ui(ui, &input) {
+                    Some(BrowserAction::PlacesChanged(places)) => {
+                        self.settings.browser_places = places;
+                        self.save_settings();
+                    }
+                    Some(BrowserAction::MakeSounds) => self.show_sounds(),
+                    Some(BrowserAction::Import(file)) => {
+                        let at = self.playhead().0.unwrap_or(0.0);
+                        let at = self.arrange.snap.floor(at, self.doc.project.time_sig);
+                        let track = self.arrange.selected.filter(|_| browser::is_sfz(&file));
+                        self.import(vec![file], track, at);
+                    }
+                    Some(BrowserAction::Preview(file)) => self.preview(&file),
+                    Some(BrowserAction::StopPreview) => self.stop_preview(),
+                    Some(BrowserAction::AddDevice(drop)) => {
+                        self.drop_device(self.arrange.selected, drop);
+                    }
+                    None => {}
                 }
-                Some(BrowserAction::Sounds) => self.show_sounds(),
-                Some(BrowserAction::Import(file)) => {
-                    let at = self.playhead().0.unwrap_or(0.0);
-                    let at = self.arrange.snap.floor(at, self.doc.project.time_sig);
-                    self.import(vec![file], None, at);
-                }
-                None => {}
             });
         let (playhead, playing) = self.playhead();
         let mut actions = Vec::new();
@@ -3049,6 +3239,7 @@ impl App {
         self.apply_actions(actions);
         self.apply_actions(bottom_actions);
         self.finish_imports();
+        self.poll_preview();
         self.update_conversion();
         self.update_warps();
         self.update_video(&ctx);

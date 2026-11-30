@@ -17,6 +17,8 @@ use crate::EngineShared;
 pub const TEST_TONE_HZ: f64 = 440.0;
 /// Test tone peak level (linear, 0.25 ≈ −12 dBFS).
 pub const TEST_TONE_LEVEL: f32 = 0.25;
+/// Level of previewed sounds (−6 dB: one-shots are often normalized to full scale).
+pub const AUDITION_GAIN: f32 = 0.5;
 /// Fade time when the test tone is switched on/off.
 const TONE_FADE_MS: f32 = 10.0;
 /// Cross-fade time when a new graph replaces the running one.
@@ -81,6 +83,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         midi_in: None,
         automation: None,
         live: Vec::with_capacity(MAX_LIVE_EVENTS),
+        audition: None,
     };
     (handle, engine)
 }
@@ -173,6 +176,8 @@ pub struct Engine {
     automation: Option<Box<crate::automation::Automation>>,
     /// Live MIDI for the next segment (cleared after it was handed to the graph).
     live: Vec<Event>,
+    /// Sound being previewed and the next frame of it to play.
+    audition: Option<(Box<crate::command::Audition>, usize)>,
 }
 
 impl Engine {
@@ -358,6 +363,13 @@ impl Engine {
                         EventKind::NoteOff { ch: 0, key }
                     });
                 }
+                EngineCommand::Audition(new) => {
+                    if let Some((old, _)) =
+                        std::mem::replace(&mut self.audition, new.map(|a| (a, 0)))
+                    {
+                        self.retire(old);
+                    }
+                }
                 EngineCommand::SetPunch(range) => self.punch = range,
                 EngineCommand::SetMetronome(on) => self.metronome = on,
                 EngineCommand::SwapGraph(new) => {
@@ -480,6 +492,7 @@ impl Engine {
         }
         self.live.clear();
         self.mix_test_tone(out, channels);
+        self.mix_audition(out, channels);
         self.run_probe(out, channels, frames, in_ch > 0);
     }
 
@@ -511,6 +524,32 @@ impl Engine {
             self.probe = None;
         } else {
             self.probe = Some(elapsed);
+        }
+    }
+
+    /// Adds the previewed sound (left to channel 0, right to 1; a mono device gets both).
+    fn mix_audition(&mut self, out: &mut [f32], channels: usize) {
+        let Some((a, pos)) = self.audition.as_mut() else {
+            return;
+        };
+        for frame in out.chunks_exact_mut(channels) {
+            let Some([l, r]) = a.frames.get(*pos).copied() else {
+                break;
+            };
+            *pos += 1;
+            match frame {
+                [mono] => *mono += (l + r) * 0.5 * AUDITION_GAIN,
+                [left, right, ..] => {
+                    *left += l * AUDITION_GAIN;
+                    *right += r * AUDITION_GAIN;
+                }
+                [] => {}
+            }
+        }
+        if *pos >= a.frames.len() {
+            if let Some((done, _)) = self.audition.take() {
+                self.retire(done);
+            }
         }
     }
 

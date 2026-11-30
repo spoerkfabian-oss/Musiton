@@ -49,44 +49,42 @@ impl StartWindow {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_width(320.0);
-                        ui.strong("Recent songs");
-                        if recent.is_empty() {
-                            ui.weak("Songs you open or save appear here.");
+                ui.set_width(560.0);
+                ui.columns(2, |cols| {
+                    let [left, right] = cols else {
+                        return;
+                    };
+                    left.strong("Recent songs");
+                    if recent.is_empty() {
+                        left.weak("Songs you open or save appear here.");
+                    }
+                    for path in recent {
+                        if let Some(a) = recent_entry(left, path) {
+                            action = Some(a);
                         }
-                        for path in recent {
-                            if let Some(a) = recent_entry(ui, path) {
-                                action = Some(a);
-                            }
-                        }
-                        ui.add_space(6.0);
-                        if ui.button("Open another song…").clicked() {
-                            action = Some(StartAction::Browse);
-                        }
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.strong("Start something new");
-                        if ui.button("Empty song").clicked() {
-                            action = Some(StartAction::New);
-                        }
-                        if ui.button("Demo song").clicked() {
-                            action = Some(StartAction::Demo);
-                        }
-                        ui.add_space(6.0);
-                        ui.weak("From a template:");
-                        egui::ScrollArea::vertical()
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                for (i, t) in TEMPLATES.iter().enumerate() {
-                                    if ui.button(t.name).on_hover_text(t.description).clicked() {
-                                        action = Some(StartAction::Template(i));
-                                    }
+                    }
+                    left.add_space(6.0);
+                    if left.button("Open another song…").clicked() {
+                        action = Some(StartAction::Browse);
+                    }
+                    right.strong("Start something new");
+                    if right.button("Empty song").clicked() {
+                        action = Some(StartAction::New);
+                    }
+                    if right.button("Demo song").clicked() {
+                        action = Some(StartAction::Demo);
+                    }
+                    right.add_space(6.0);
+                    right.weak("From a template:");
+                    egui::ScrollArea::vertical()
+                        .max_height(300.0)
+                        .show(right, |ui| {
+                            for (i, t) in TEMPLATES.iter().enumerate() {
+                                if ui.button(t.name).on_hover_text(t.description).clicked() {
+                                    action = Some(StartAction::Template(i));
                                 }
-                            });
-                    });
+                            }
+                        });
                 });
                 ui.separator();
                 changed = ui.checkbox(hide, "Don't show this at start").changed();

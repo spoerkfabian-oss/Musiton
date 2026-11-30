@@ -39,7 +39,9 @@ musiton/
 │                           # (`templates.rs`, one builder for both; `templates/raw_song.rs` is a whole arranged song), genre sound packs, sound library
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
 │                           # threads (`assets.rs`: `SfzLoader`), self-update from GitHub
-│                           # releases (`update.rs`), installer config;
+│                           # releases (`update.rs`), browser with categories, folder tree, search,
+│                           # preview and device drag and drop (`browser.rs`), start window (`start.rs`),
+│                           # installer config;
 │                           # `musiton --scan <file>` is the out-of-process plugin scanner
 ```
 

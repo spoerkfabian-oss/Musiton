@@ -320,12 +320,22 @@ fn render(s: Sound) -> anyhow::Result<Vec<Vec<f32>>> {
     Ok(out)
 }
 
+/// Folder of the packs under the data folder.
+pub fn root(data_dir: &Path) -> PathBuf {
+    data_dir.join("Sounds")
+}
+
+/// Whether the packs under `<data_dir>/Sounds` are made and up to date.
+pub fn is_current(data_dir: &Path) -> bool {
+    std::fs::read_to_string(root(data_dir).join(".version")).is_ok_and(|v| v.trim() == PACK_VERSION)
+}
+
 /// Makes the packs under `<data_dir>/Sounds` unless they are up to date; returns that
 /// folder.
 pub fn install(data_dir: &Path) -> anyhow::Result<PathBuf> {
-    let root = data_dir.join("Sounds");
+    let root = root(data_dir);
     let marker = root.join(".version");
-    if std::fs::read_to_string(&marker).is_ok_and(|v| v.trim() == PACK_VERSION) {
+    if is_current(data_dir) {
         return Ok(root);
     }
     for genre in musiton_devices::genres::GENRES {

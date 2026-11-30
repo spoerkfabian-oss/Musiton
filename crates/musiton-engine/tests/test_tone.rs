@@ -71,3 +71,28 @@ fn process_does_not_allocate() {
         }
     });
 }
+
+#[test]
+fn audition_plays_once_and_can_be_stopped() {
+    use musiton_engine::{Audition, EngineCommand, AUDITION_GAIN};
+    let (mut h, mut engine) = create(SR, 64);
+    let frames = (0..300).map(|i| [i as f32 / 300.0, -0.5]).collect();
+    assert!(h
+        .send(EngineCommand::Audition(Some(Box::new(Audition { frames }))))
+        .is_ok());
+    let out = render_offline(&mut engine, 400, 2, 64);
+    assert!((out[2 * 150] - 0.5 * AUDITION_GAIN).abs() < 1e-6);
+    assert!((out[2 * 150 + 1] + 0.5 * AUDITION_GAIN).abs() < 1e-6);
+    // Played once: silence after its end.
+    assert!(out[2 * 300..].iter().all(|&s| s == 0.0));
+    // A mono device gets both channels; stopping silences it at once.
+    let frames = vec![[1.0, 0.0]; 1000];
+    assert!(h
+        .send(EngineCommand::Audition(Some(Box::new(Audition { frames }))))
+        .is_ok());
+    let out = render_offline(&mut engine, 100, 1, 64);
+    assert!((out[10] - 0.5 * AUDITION_GAIN).abs() < 1e-6);
+    assert!(h.send(EngineCommand::Audition(None)).is_ok());
+    let out = render_offline(&mut engine, 100, 1, 64);
+    assert!(out.iter().all(|&s| s == 0.0));
+}

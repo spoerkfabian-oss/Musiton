@@ -13,6 +13,12 @@ pub struct InputSource {
     pub channels: usize,
 }
 
+/// A sound played once over the output, e.g. a file previewed in the browser.
+pub struct Audition {
+    /// Stereo frames (left, right) at the engine's sample rate.
+    pub frames: Vec<[f32; 2]>,
+}
+
 /// A command for the audio thread. Heap data is boxed so that the audio thread only
 /// moves pointers; replaced objects are sent to the GC thread to be freed.
 pub enum EngineCommand {
@@ -47,6 +53,8 @@ pub enum EngineCommand {
         /// Velocity 0..1.
         vel: f32,
     },
+    /// Play a sound once over the output (replacing one still playing), or stop it.
+    Audition(Option<Box<Audition>>),
     /// Replace the automation (node indices refer to the graph sent before it).
     SetAutomation(Option<Box<crate::automation::Automation>>),
     /// Replace the running graph (cross-faded, click-free).

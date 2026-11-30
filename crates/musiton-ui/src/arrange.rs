@@ -291,6 +291,12 @@ impl Arrange {
                     if let Some(path) = r.dnd_release_payload::<PathBuf>() {
                         new_track_drop = Some((vec![(*path).clone()], r.interact_pointer_pos()));
                     }
+                    if let Some(drop) = r.dnd_release_payload::<crate::DeviceDrop>() {
+                        actions.push(UiAction::DropDevice {
+                            track: None,
+                            drop: (*drop).clone(),
+                        });
+                    }
                     if r.contains_pointer() {
                         new_track_drop = new_track_drop.take().or_else(|| {
                             let files = dropped_files(ui);
@@ -981,6 +987,12 @@ impl Arrange {
                 );
             }
         }
+        if let Some(drop) = resp.dnd_release_payload::<crate::DeviceDrop>() {
+            actions.push(UiAction::DropDevice {
+                track: Some(track.id),
+                drop: (*drop).clone(),
+            });
+        }
         if let Some(fx) = resp.dnd_release_payload::<crate::device_panel::FxDrag>() {
             if fx.track != track.id && track.kind != TrackKind::Folder {
                 actions.push(UiAction::MoveDevice {
@@ -993,6 +1005,7 @@ impl Arrange {
         if resp
             .dnd_hover_payload::<crate::device_panel::FxDrag>()
             .is_some()
+            || resp.dnd_hover_payload::<crate::DeviceDrop>().is_some()
         {
             painter.rect_stroke(
                 rect,
@@ -1215,6 +1228,12 @@ impl Arrange {
                 at: resp.interact_pointer_pos().map_or(Tick(0), pointer_tick),
             });
         }
+        if let Some(drop) = resp.dnd_release_payload::<crate::DeviceDrop>() {
+            actions.push(UiAction::DropDevice {
+                track: Some(track.id),
+                drop: (*drop).clone(),
+            });
+        }
         if resp.contains_pointer() {
             let files = dropped_files(ui);
             if !files.is_empty() {
@@ -1233,6 +1252,7 @@ impl Arrange {
         let visuals = ui.visuals();
         let selected = self.selected == Some(track.id);
         let hovered_drop = resp.dnd_hover_payload::<PathBuf>().is_some()
+            || resp.dnd_hover_payload::<crate::DeviceDrop>().is_some()
             || (resp.contains_pointer() && ui.input(|i| !i.raw.hovered_files.is_empty()));
         let bg = if hovered_drop {
             visuals.selection.bg_fill.gamma_multiply(0.4)

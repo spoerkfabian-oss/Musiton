@@ -12,8 +12,11 @@ pub struct Settings {
     pub audio: AudioSettings,
     /// Recently opened projects, newest first.
     pub recent_projects: Vec<PathBuf>,
-    /// Folder shown in the browser panel.
+    /// The browser's folder in older versions (moved into `browser_places` at start).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_dir: Option<PathBuf>,
+    /// The user's folders in the browser's "Places".
+    pub browser_places: Vec<PathBuf>,
     /// Look of the user interface.
     pub ui: UiSettings,
 }
@@ -176,7 +179,8 @@ mod tests {
                 ..AudioSettings::default()
             },
             recent_projects: vec![PathBuf::from("a/b.musiton")],
-            browser_dir: Some(PathBuf::from("samples")),
+            browser_dir: None,
+            browser_places: vec![PathBuf::from("samples")],
             ui: UiSettings {
                 theme: Theme::Light,
                 scale: 1.25,

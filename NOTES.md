@@ -591,5 +591,13 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - `update.rs`: background check → "Update available" window → download (resumable, with progress, reusing the library downloader) → "Restart and update" goes through the unsaved-changes dialog, starts a hidden PowerShell script and closes. The script waits for Musiton's process to end, then `robocopy`s the unpacked portable folder over the old one (merges, retries locked files) and starts Musiton again, or starts the downloaded setup for installed copies (judged by `uninstall.exe` next to the program). Builds without `MUSITON_BUILD` (local, Linux) never update.
 - Known limits: a portable folder in a write-protected place (Program Files) cannot be updated in place; the GitHub API allows 60 unauthenticated checks per hour per address.
 
+## Quality of life (2026-11-30)
+- Owner asked for clean-up and QoL; chose: copy/paste/repeat of clips and notes, track duplicate, loop and zoom to selection, tap tempo, arrow keys, recent files (start window), an Ableton-like browser (categories, tree, search, preview, drag onto tracks).
+- Ctrl+C/X/V arrive as egui copy/cut/paste events, not key presses, and paste is only reported while the system clipboard holds something: copying puts a short "Musiton …" text there. Command search cannot trigger them.
+- Duplicate track: new ids for track, clips and devices, automation follows the new devices; plugin settings are copied through `PluginSet::copy_state`.
+- Browser preview: the file is decoded and resampled on a worker thread (first 30 s), then played once by the engine (`EngineCommand::Audition`, −6 dB, retired through the GC thread). The old single browser folder setting moves into "Places" on first start.
+- The start window does not open with `--remote-control` (automated tests click by position).
+- Owner pasted LYNX SHARE's changelog and README: chose undo history, ghost notes, smoother follow, notice cards, open project folder, scale highlight in the piano roll and an export-finished signal (ideas only; LYNX is AGPL, no code taken).
+
 ## Open: CI maintenance
 - GitHub warns that `actions/upload-artifact@v4` targets Node.js 20 (deprecated; forced to run on Node.js 24). Move `installer.yml` (and any other workflow using it) to a release of the action that targets Node.js 24 when convenient. Not urgent: the runs still pass.
