@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod app_engine;
 mod app_media;
 mod app_menu;
@@ -19,6 +20,7 @@ mod engine_graph;
 mod export;
 mod export_dialog;
 mod library;
+mod mcp;
 mod midi_record;
 mod notices;
 mod plugin_check;
@@ -85,6 +87,10 @@ fn main() -> anyhow::Result<()> {
     if all.first().is_some_and(|a| a == remote::CLIENT_ARG) {
         remote::client(all.get(1).map_or("{}", String::as_str));
     }
+    // MCP server for AI assistants (talks to the running app).
+    if all.first().is_some_and(|a| a == mcp::ARG) {
+        mcp::run();
+    }
     // Song as text (for reviewing songs without the window).
     if all.first().is_some_and(|a| a == print_song::ARG) {
         print_song::run(all.get(1).map_or("", String::as_str));
@@ -142,6 +148,8 @@ fn main() -> anyhow::Result<()> {
             if remote_on {
                 // Automated tests click by position; no window in the way.
                 app.start.open = false;
+            }
+            if remote_on || app.settings.ui.ai_control {
                 match remote::Server::start(cc.egui_ctx.clone()) {
                     Ok(server) => app.remote = Some(server),
                     Err(e) => tracing::error!("remote control could not start: {e}"),
@@ -309,6 +317,8 @@ struct App {
     broken: bool,
     /// Control port for automated tests (`--remote-control`).
     remote: Option<remote::Server>,
+    /// The control port for AI control could not open (not retried).
+    remote_failed: bool,
     /// Input from remote commands, fed into the window frame by frame.
     injector: remote::Injector,
     /// This session's crash-detection lock.
@@ -502,6 +512,7 @@ impl App {
             error: None,
             broken: false,
             remote: None,
+            remote_failed: false,
             injector: remote::Injector::default(),
             session: None,
             export_task: None,
@@ -1728,6 +1739,7 @@ impl App {
 }
 
 impl App {
+    /// One frame of the normal interface.
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_millis(100));

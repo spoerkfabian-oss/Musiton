@@ -1,0 +1,222 @@
+//! `musiton --mcp`: a Model Context Protocol server on stdin/stdout, so an AI assistant
+//! (Claude Desktop, Claude Code) can read and edit the song open in a running Musiton.
+//! It speaks JSON-RPC 2.0, one message per line, and forwards each tool call to the app's
+//! control port (`remote.rs`), which must be on: Settings → "Allow an AI assistant to edit
+//! the song" (or `--remote-control`).
+
+use std::io::{BufRead, Write};
+
+use serde_json::{json, Value};
+
+/// Command-line switch.
+pub const ARG: &str = "--mcp";
+
+/// Protocol version answered when the client does not name one.
+const PROTOCOL: &str = "2025-06-18";
+
+/// The JSON schema of a track reference.
+fn track() -> Value {
+    json!({"description": "Track id (number) or track name", "type": ["integer", "string"]})
+}
+
+fn notes() -> Value {
+    json!({
+        "type": "array",
+        "description": "Notes placed in beats from the clip start",
+        "items": {
+            "type": "object",
+            "properties": {
+                "pitch": {"type": ["integer", "string"], "description": "MIDI key or name like C4, F#2, Bb3 (C4 = 60)"},
+                "beat": {"type": "number", "description": "Start in beats from the clip start (0 = first beat)"},
+                "length": {"type": "number", "description": "Length in beats (default 1)"},
+                "velocity": {"type": "integer", "description": "1..127 (default 100)"}
+            },
+            "required": ["pitch", "beat"]
+        }
+    })
+}
+
+/// (name, description, input schema properties, required, how the call becomes a command).
+type Tool = (&'static str, &'static str, Value, Vec<&'static str>, Kind);
+
+/// How a tool call becomes a control-port command.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// A plain command (`cmd` = the given name) with the arguments as fields.
+    Command(&'static str),
+    /// A song edit (`action` = the tool name).
+    Edit,
+}
+
+fn tools() -> Vec<Tool> {
+    use Kind::{Command, Edit};
+    vec![
+        ("get_song", "The open song as text (tempo, tracks, devices, notes by bar.beat.sixteenth with chord names) and the ids of tracks and clips. Read this first.", json!({}), vec![], Command("song")),
+        ("get_catalog", "All built-in instruments and effects with their parameters (name, range, unit, options) and presets.", json!({}), vec![], Command("catalog")),
+        ("get_state", "Transport, levels, audio status and problems of the running app.", json!({}), vec![], Command("state")),
+        ("new_song", "Start a new song, empty or from a template (e.g. \"Raw\", \"House\"). Musiton asks the person about unsaved changes first.", json!({"template": {"type": "string"}}), vec![], Command("new")),
+        ("add_track", "Add a track at the end: an instrument track with a built-in instrument (and optional preset), or an audio track without one. Returns the track id.", json!({"name": {"type": "string"}, "instrument": {"type": "string", "description": "Instrument type id from get_catalog"}, "preset": {"type": "string"}}), vec!["name"], Edit),
+        ("remove_track", "Delete a track.", json!({"track": track()}), vec!["track"], Edit),
+        ("set_instrument", "Replace the instrument of an instrument track.", json!({"track": track(), "instrument": {"type": "string"}, "preset": {"type": "string"}}), vec!["track", "instrument"], Edit),
+        ("add_effect", "Add a built-in effect at the end of a track's chain, optionally with parameter values by name. Returns its index in the chain.", json!({"track": track(), "effect": {"type": "string"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
+        ("remove_device", "Remove a device by its index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Edit),
+        ("set_param", "Set a device parameter by name, in its own units (Hz, dB, ms, %), an option name, or true/false.", json!({"track": track(), "device": {"type": "integer"}, "param": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}), vec!["track", "device", "param", "value"], Edit),
+        ("set_mix", "Track volume (dB, −60..6), pan (−1..1) and mute.", json!({"track": track(), "volume_db": {"type": "number"}, "pan": {"type": "number"}, "mute": {"type": "boolean"}}), vec!["track"], Edit),
+        ("add_clip", "Add a MIDI clip with notes to an instrument track. Returns the clip id.", json!({"track": track(), "bar": {"type": "number", "description": "Start bar, 1 = song start"}, "bars": {"type": "number"}, "notes": notes()}), vec!["track", "bar", "bars"], Edit),
+        ("set_notes", "Replace all notes of a MIDI clip.", json!({"track": track(), "clip": {"type": "integer"}, "notes": notes()}), vec!["track", "clip", "notes"], Edit),
+        ("remove_clip", "Delete a clip.", json!({"track": track(), "clip": {"type": "integer"}}), vec!["track", "clip"], Edit),
+        ("set_tempo", "One tempo for the whole song (BPM).", json!({"bpm": {"type": "number"}}), vec!["bpm"], Edit),
+        ("undo", "Undo the last change (assistant changes are one step each).", json!({}), vec![], Command("undo")),
+        ("redo", "Redo the last undone change.", json!({}), vec![], Command("redo")),
+        ("play", "Start playback.", json!({}), vec![], Command("play")),
+        ("stop", "Stop playback.", json!({}), vec![], Command("stop")),
+        ("locate", "Move the playhead to a bar (1 = song start).", json!({"bar": {"type": "number"}}), vec!["bar"], Command("locate")),
+        ("save", "Save the song (to a new path, or to its file).", json!({"path": {"type": "string"}}), vec![], Command("save")),
+        ("screenshot", "Save a picture of the window to a PNG file.", json!({"path": {"type": "string"}}), vec!["path"], Command("screenshot")),
+    ]
+}
+
+/// The `tools/list` answer.
+fn list() -> Value {
+    let tools: Vec<Value> = tools()
+        .into_iter()
+        .map(|(name, description, properties, required, _)| {
+            json!({
+                "name": name,
+                "description": description,
+                "inputSchema": {"type": "object", "properties": properties, "required": required},
+            })
+        })
+        .collect();
+    json!({ "tools": tools })
+}
+
+/// The control-port command for a tool call, or `None` for an unknown tool.
+fn command(name: &str, args: &Value) -> Option<Value> {
+    let (_, _, _, _, kind) = tools().into_iter().find(|t| t.0 == name)?;
+    let mut fields = args.as_object().cloned().unwrap_or_default();
+    Some(match kind {
+        Kind::Command(cmd) => {
+            fields.insert("cmd".into(), json!(cmd));
+            Value::Object(fields)
+        }
+        Kind::Edit => {
+            fields.insert("action".into(), json!(name));
+            json!({"cmd": "edit", "edit": fields})
+        }
+    })
+}
+
+/// The answer to one JSON-RPC message (`None` for notifications).
+fn handle(msg: &Value, send: &dyn Fn(Value) -> anyhow::Result<Value>) -> Option<Value> {
+    let id = msg.get("id")?.clone();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "musiton", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Musiton is a DAW. Call get_song first, get_catalog for instruments, effects and their parameters. Positions are bars (1 = start) and beats; every edit is one undo step for the person using Musiton.",
+        }),
+        "ping" => json!({}),
+        "tools/list" => list(),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            let (text, error) = match command(name, &args) {
+                None => (format!("unknown tool {name}"), true),
+                Some(cmd) => match send(cmd) {
+                    Ok(answer) => {
+                        let ok = answer.get("ok").and_then(Value::as_bool) != Some(false);
+                        let text = match answer.get("text").and_then(Value::as_str) {
+                            Some(song) => format!(
+                                "{song}\nIds: {}",
+                                answer.get("tracks").cloned().unwrap_or_default()
+                            ),
+                            None => answer.to_string(),
+                        };
+                        (text, !ok)
+                    }
+                    Err(e) => (e.to_string(), true),
+                },
+            };
+            json!({"content": [{"type": "text", "text": text}], "isError": error})
+        }
+        _ => {
+            return Some(json!({"jsonrpc": "2.0", "id": id,
+                "error": {"code": -32601, "message": format!("unknown method {method}")}}));
+        }
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
+/// Runs the server until stdin closes.
+pub fn run() -> ! {
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let answer = match serde_json::from_str::<Value>(&line) {
+            Ok(msg) => handle(&msg, &crate::remote::send),
+            Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
+                "error": {"code": -32700, "message": e.to_string()}})),
+        };
+        if let Some(a) = answer {
+            if writeln!(out, "{a}").and_then(|()| out.flush()).is_err() {
+                break;
+            }
+        }
+    }
+    std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_calls_become_control_port_commands() {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |cmd: Value| {
+            sent.borrow_mut().push(cmd);
+            Ok(json!({"ok": true, "clip": 7}))
+        };
+        let init = handle(
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            &send,
+        )
+        .unwrap();
+        assert_eq!(init["result"]["serverInfo"]["name"], "musiton");
+        assert!(handle(
+            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            &send
+        )
+        .is_none());
+        let tools = handle(&json!({"id": 2, "method": "tools/list"}), &send).unwrap();
+        assert!(tools["result"]["tools"].as_array().unwrap().len() > 15);
+        let call = handle(
+            &json!({"id": 3, "method": "tools/call", "params": {"name": "add_clip",
+                "arguments": {"track": "Bass", "bar": 1, "bars": 2, "notes": []}}}),
+            &send,
+        )
+        .unwrap();
+        assert_eq!(call["result"]["isError"], false);
+        let cmd = sent.borrow()[0].clone();
+        assert_eq!(cmd["cmd"], "edit");
+        assert_eq!(cmd["edit"]["action"], "add_clip");
+        assert_eq!(cmd["edit"]["track"], "Bass");
+        // The command parses as the app will parse it.
+        let _: crate::remote::Command = serde_json::from_value(cmd.clone()).unwrap();
+        handle(
+            &json!({"id": 4, "method": "tools/call", "params": {"name": "play"}}),
+            &send,
+        );
+        assert_eq!(sent.borrow()[1]["cmd"], "play");
+        let unknown = handle(&json!({"id": 5, "method": "nope"}), &send).unwrap();
+        assert_eq!(unknown["error"]["code"], -32601);
+    }
+}

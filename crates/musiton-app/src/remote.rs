@@ -139,6 +139,25 @@ pub enum Command {
     },
     /// Close Musiton without asking (unsaved changes are lost).
     Quit,
+    /// The song as text plus the ids of its tracks and clips.
+    Song,
+    /// Every built-in instrument and effect with parameters and presets.
+    Catalog,
+    /// Change the song (one undo step).
+    Edit {
+        /// The change.
+        edit: crate::ai::SongEdit,
+    },
+    /// Undo the last change.
+    Undo,
+    /// Redo the last undone change.
+    Redo,
+    /// Start a new song, empty or from a template (asks about unsaved changes first).
+    New {
+        /// Template name.
+        #[serde(default)]
+        template: Option<String>,
+    },
 }
 
 /// A command waiting for the app, with the way back to its client.
@@ -238,33 +257,40 @@ fn serve(
 /// Exit code 0 when the answer says ok, 1 otherwise.
 pub fn client(command: &str) -> ! {
     let result = (|| -> anyhow::Result<Value> {
-        let file = endpoint_file().ok_or_else(|| anyhow::anyhow!("no data folder"))?;
-        let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(&file).map_err(|e| {
-            anyhow::anyhow!(
-                "Musiton is not running with {SERVER_ARG} ({}: {e})",
-                file.display()
-            )
-        })?)?;
         let text = match command.strip_prefix('@') {
             Some(file) => std::fs::read_to_string(file)?,
             None => command.to_owned(),
         };
-        let mut request: Value = serde_json::from_str(&text)?;
-        request
-            .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("the command must be a JSON object"))?
-            .insert("token".into(), Value::String(endpoint.token));
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, endpoint.port))?;
-        stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
-        writeln!(stream, "{request}")?;
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer)?;
-        Ok(serde_json::from_str(&answer)?)
+        send(serde_json::from_str(&text)?)
     })();
     let answer = result.unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}));
     println!("{answer}");
     let ok = answer.get("ok").and_then(Value::as_bool) == Some(true);
     std::process::exit(if ok { 0 } else { 1 })
+}
+
+/// Sends one command (a JSON object) to the running Musiton and returns its answer.
+pub fn send(mut request: Value) -> anyhow::Result<Value> {
+    let file = endpoint_file().ok_or_else(|| anyhow::anyhow!("no data folder"))?;
+    let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(&file).map_err(|e| {
+        anyhow::anyhow!(
+            "Musiton is not running with AI control (Options → Settings → \"Allow AI control\") \
+             or {SERVER_ARG} ({}: {e})",
+            file.display()
+        )
+    })?)?;
+    request
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("the command must be a JSON object"))?
+        .insert("token".into(), Value::String(endpoint.token));
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, endpoint.port)).map_err(|e| {
+        anyhow::anyhow!("Musiton is not running or its control port is closed ({e})")
+    })?;
+    stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
+    writeln!(stream, "{request}")?;
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer)?;
+    Ok(serde_json::from_str(&answer)?)
 }
 
 /// One frame's worth of fake input, and the answer to send once it was fed.

@@ -900,7 +900,7 @@ fn modulators(ui: &mut Ui, t: &Track, input: &PanelInput, actions: &mut Vec<UiAc
                 ui.set_width(230.0);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
-                        let name = format!("⠿ {} {}", m.kind.label(), i + 1);
+                        let name = format!(":: {} {}", m.kind.label(), i + 1);
                         ui.dnd_drag_source(
                             egui::Id::unique(("mod-drag", t.id, i)),
                             ModDrag {

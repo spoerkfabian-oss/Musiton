@@ -3,9 +3,18 @@
 use super::*;
 
 impl App {
-    /// One frame of the normal interface.
     /// Answers the commands that came in over the control port.
     pub(crate) fn serve_remote(&mut self, ctx: &egui::Context) {
+        if self.remote.is_none() && self.settings.ui.ai_control && !self.remote_failed {
+            match remote::Server::start(ctx.clone()) {
+                Ok(server) => self.remote = Some(server),
+                Err(e) => {
+                    self.remote_failed = true;
+                    self.notices
+                        .error(format!("AI control could not open its port: {e}"));
+                }
+            }
+        }
         let requests = match &self.remote {
             Some(server) => server.take(),
             None => return,
@@ -99,6 +108,76 @@ impl App {
                 Some(json!({"ok": true}))
             }
             // Input commands are handled by the injector.
+            C::Song => {
+                let p = &self.doc.project;
+                let bar = p.time_sig.ticks_per_bar() as f64;
+                let tracks: Vec<_> = p
+                    .tracks
+                    .iter()
+                    .map(|t| {
+                        let clips: Vec<_> = t
+                            .clips
+                            .iter()
+                            .map(|c| {
+                                json!({
+                                    "id": c.id().0,
+                                    "bar": c.start().0 as f64 / bar + 1.0,
+                                    "bars": c.length().0 as f64 / bar,
+                                    "midi": matches!(c, musiton_project::Clip::Midi(_)),
+                                })
+                            })
+                            .collect();
+                        json!({"id": t.id.0, "name": t.name, "clips": clips})
+                    })
+                    .collect();
+                Some(json!({"ok": true, "text": print_song::describe(p), "tracks": tracks}))
+            }
+            C::Catalog => Some(json!({"ok": true, "catalog": ai::catalog()})),
+            C::Edit { edit } => {
+                let mut project = self.doc.project.clone();
+                match ai::edit_for(&mut project, edit) {
+                    Ok((edit, out)) => {
+                        // Ids were taken from the copy; keep the counter in step.
+                        self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
+                        match self.doc.perform(edit, false) {
+                            Ok(()) => {
+                                let mut answer = json!({"ok": true});
+                                if let (Some(a), Some(o)) =
+                                    (answer.as_object_mut(), out.as_object())
+                                {
+                                    a.extend(o.clone());
+                                }
+                                Some(answer)
+                            }
+                            Err(e) => fail(e.to_string()),
+                        }
+                    }
+                    Err(e) => fail(e),
+                }
+            }
+            C::Undo => {
+                self.undo();
+                Some(json!({"ok": true}))
+            }
+            C::Redo => {
+                self.redo();
+                Some(json!({"ok": true}))
+            }
+            C::New { template } => {
+                match template {
+                    None => self.request(Pending::New),
+                    Some(name) => {
+                        let Some(i) = templates::TEMPLATES
+                            .iter()
+                            .position(|t| t.name.eq_ignore_ascii_case(&name))
+                        else {
+                            return fail(format!("no template {name}"));
+                        };
+                        self.request(Pending::Template(i));
+                    }
+                }
+                Some(json!({"ok": true, "song": self.doc.name()}))
+            }
             _ => fail("not handled".into()),
         }
     }

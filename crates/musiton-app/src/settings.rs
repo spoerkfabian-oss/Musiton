@@ -47,6 +47,8 @@ pub struct UiSettings {
     pub hide_start: bool,
     /// Play a short sound when an export has finished.
     pub export_sound: bool,
+    /// Open the control port so an AI assistant can edit the song (`musiton --mcp`).
+    pub ai_control: bool,
 }
 
 impl Default for UiSettings {
@@ -57,6 +59,7 @@ impl Default for UiSettings {
             autosave_minutes: 2,
             hide_start: false,
             export_sound: true,
+            ai_control: false,
         }
     }
 }
@@ -190,6 +193,7 @@ mod tests {
                 autosave_minutes: 5,
                 hide_start: true,
                 export_sound: false,
+                ai_control: true,
             },
         };
         s.save_to(&path).unwrap();

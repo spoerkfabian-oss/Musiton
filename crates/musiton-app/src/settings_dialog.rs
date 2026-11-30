@@ -70,6 +70,14 @@ impl SettingsDialog {
                         ui.label("Export finished");
                         ui.checkbox(&mut s.export_sound, "Play a short sound");
                         ui.end_row();
+                        ui.label("AI control");
+                        ui.checkbox(&mut s.ai_control, "Allow an AI assistant to edit the song")
+                            .on_hover_text(
+                                "Opens a control port on this computer only (with a secret \
+                                 token). Connect Claude with the command `musiton --mcp`. \
+                                 Switching it off takes effect at the next start.",
+                            );
+                        ui.end_row();
                     });
                 ui.separator();
                 if ui.button("Audio and MIDI devices…").clicked() {
