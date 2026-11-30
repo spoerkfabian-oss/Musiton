@@ -5,6 +5,7 @@ pub mod delay;
 pub mod env;
 pub mod fft;
 pub mod filter;
+pub mod loudness;
 pub mod osc;
 pub mod resample;
 pub mod shaper;

@@ -152,12 +152,20 @@ pub struct ExportTask {
     pub progress: Arc<AtomicU32>,
     /// Set to stop the export.
     pub cancel: Arc<AtomicBool>,
-    rx: mpsc::Receiver<Result<Vec<PathBuf>, String>>,
+    rx: mpsc::Receiver<Result<ExportDone, String>>,
+}
+
+/// A finished export.
+pub struct ExportDone {
+    /// The files written.
+    pub files: Vec<PathBuf>,
+    /// Loudness of the mix as written (not measured for stems).
+    pub loudness: Option<musiton_dsp::loudness::Loudness>,
 }
 
 impl ExportTask {
     /// The result once finished: written files, or an error / "cancelled".
-    pub fn result(&self) -> Option<Result<Vec<PathBuf>, String>> {
+    pub fn result(&self) -> Option<Result<ExportDone, String>> {
         self.rx.try_recv().ok()
     }
 }
@@ -212,7 +220,7 @@ fn run(
     song: &str,
     progress: &AtomicU32,
     cancel: &AtomicBool,
-) -> Result<Vec<PathBuf>, String> {
+) -> Result<ExportDone, String> {
     let sr = f64::from(project.sample_rate);
     let at = |t: Tick| {
         project
@@ -250,6 +258,7 @@ fn run(
     }
     let total = renders.len().max(1) as f32;
     let mut written = Vec::new();
+    let mut loudness = None;
     for (k, (path, p)) in renders.iter().enumerate() {
         let report =
             |x: f32| progress.store(((k as f32 + x) / total * 1000.0) as u32, Ordering::Relaxed);
@@ -266,9 +275,24 @@ fn run(
         .ok_or("Export cancelled.")?;
         write_export(path, &audio, project.sample_rate, job.options).map_err(|e| e.to_string())?;
         written.push(path.clone());
+        if !job.stems {
+            let gain = if job.options.normalize {
+                musiton_io::export::normalize_gain(&audio)
+            } else {
+                1.0
+            };
+            let mut l = musiton_dsp::loudness::measure(&audio, sr);
+            let db = 20.0 * f64::from(gain).log10();
+            l.integrated = l.integrated.map(|x| x + db);
+            l.true_peak += db;
+            loudness = Some(l);
+        }
     }
     progress.store(1000, Ordering::Relaxed);
-    Ok(written)
+    Ok(ExportDone {
+        files: written,
+        loudness,
+    })
 }
 
 #[cfg(test)]
@@ -368,6 +392,8 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
+        assert!(files.loudness.is_some_and(|l| l.integrated.is_some()));
+        let files = files.files;
         assert_eq!(progress.load(Ordering::Relaxed), 1000);
         let exported = musiton_io::file::decode_file(&files[0]).unwrap();
         let golden_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -456,6 +482,8 @@ mod tests {
             &AtomicBool::new(false),
         )
         .unwrap();
+        assert!(files.loudness.is_none());
+        let files = files.files;
         assert_eq!(files.len(), 2);
         assert!(files[1].ends_with("Song - Lead_2.flac"));
         let a = musiton_io::file::decode_file(&files[0]).unwrap();

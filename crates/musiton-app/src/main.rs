@@ -923,15 +923,26 @@ impl App {
             let done = std::mem::take(&mut self.export_plugins);
             self.plugin_set.retire(done);
             match result {
-                Ok(files) => {
+                Ok(export::ExportDone { files, loudness }) => {
                     let first = files.first().cloned();
                     let name = first
                         .as_deref()
                         .and_then(Path::file_name)
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
                     let more = if files.len() > 1 { " and more" } else { "" };
+                    let level = loudness.map_or(String::new(), |l| {
+                        let lufs = l
+                            .integrated
+                            .map_or("silent".to_owned(), |v| format!("{v:.1} LUFS"));
+                        let warn = if l.true_peak > -1.0 {
+                            " (peaks above −1 dBTP can distort on streaming sites)"
+                        } else {
+                            ""
+                        };
+                        format!("\nLoudness {lufs}, true peak {:.1} dBTP{warn}", l.true_peak)
+                    });
                     self.notices.info(
-                        format!("Exported {name}{more}"),
+                        format!("Exported {name}{more}{level}"),
                         first.map(|f| ("Show in folder", notices::NoticeAction::ShowInFolder(f))),
                     );
                     if self.settings.ui.export_sound {
