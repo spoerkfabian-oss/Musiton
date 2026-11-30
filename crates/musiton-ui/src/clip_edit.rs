@@ -8,12 +8,6 @@ use crate::snap::Snap;
 /// Shortest clip the user can trim to.
 pub const MIN_CLIP_TICKS: i64 = 30;
 
-/// Audio frames between two timeline positions.
-pub fn frames_between(tempo: &TempoMap, a: Tick, b: Tick, sample_rate: f64) -> i64 {
-    ((tempo.tick_to_seconds(b.0 as f64) - tempo.tick_to_seconds(a.0 as f64)) * sample_rate).round()
-        as i64
-}
-
 /// Timeline position `frames` audio frames after `from`.
 pub fn tick_after_frames(tempo: &TempoMap, from: Tick, frames: f64, sample_rate: f64) -> Tick {
     let secs = tempo.tick_to_seconds(from.0 as f64) + frames / sample_rate.max(1.0);

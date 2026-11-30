@@ -19,7 +19,6 @@ rtrb = "0.4"
 serde = { workspace = true, features = ["derive"] }
 serde_json = "1"
 thiserror.workspace = true
-tracing.workspace = true
 vst3 = "0.3"
 
 # The only crate allowed to use `unsafe` (plugin FFI): the workspace lints minus the ban.

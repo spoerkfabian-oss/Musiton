@@ -6,7 +6,7 @@
 //! Comping a range splits every clip it touches at the range edges and, inside the range,
 //! unmutes the chosen take and mutes the others.
 
-use musiton_core::ids::{AssetId, ClipId, TrackId};
+use musiton_core::ids::{AssetId, ClipId};
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_project::{Clip, Edit, Track, TrackKind};
 
@@ -150,12 +150,10 @@ pub fn active_take(track: &Track, tick: i64) -> Option<AssetId> {
     })
 }
 
-/// A track id with its takes, for the arrangement's take rows.
-pub type TrackTakes = (TrackId, Vec<AssetId>);
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use musiton_core::ids::TrackId;
     use musiton_core::SamplePos;
     use musiton_project::{AudioClip, UndoStack};
 

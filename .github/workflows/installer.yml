@@ -128,7 +128,7 @@ jobs:
       - name: Build installer
         working-directory: crates/musiton-app
         run: cargo packager --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Musiton-setup
           path: target/packages/*.exe
@@ -144,7 +144,7 @@ jobs:
           Copy-Item target/release/ffmpeg.exe target/portable/ffmpeg.exe
           Copy-Item target/release/FFMPEG-LICENSE.txt target/portable/FFMPEG-LICENSE.txt
           Copy-Item target/release/plugins target/portable/plugins -Recurse
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: Musiton-portable
           path: target/portable/

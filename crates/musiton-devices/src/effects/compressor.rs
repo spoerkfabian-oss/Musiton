@@ -78,11 +78,6 @@ impl Compressor {
     fn v(&self, id: u64) -> f32 {
         self.values.get(id as usize).copied().unwrap_or(0.0)
     }
-
-    /// Current gain reduction in dB (for meters).
-    pub fn gain_reduction(&self) -> f32 {
-        self.gr
-    }
 }
 
 impl AudioNode for Compressor {

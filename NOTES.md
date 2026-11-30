@@ -34,7 +34,6 @@ Newest entries are at the bottom of the log. Issues that were fixed later are ma
 - Input and output on different devices drift slowly against each other. Use one interface for both.
 - Live MIDI timing resolution is one audio block (≤ 5 ms at 256 samples).
 - The time signature is one value for the whole song (tempo changes and ramps are editable in the tempo lane).
-- The limiter's 72-sample latency is not compensated yet (PDC comes with phase 12).
 - Saturation is not oversampled. In the sampler, a stolen voice can click when all 16 voices are busy.
 - Moving a folder into another folder moves only the folder row, not its tracks.
 - After undoing a relink, the audio stays loaded until the project is reopened. "Locate…" converts on the UI thread, so long files cause a short freeze.
@@ -633,5 +632,5 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - AI control built: setting "Allow an AI assistant to edit the song" (off by default) opens the existing token-protected localhost control port; `musiton --mcp` is an MCP server on stdio that forwards tool calls to it (get_song, get_catalog, get_state, new_song, add/remove track, set_instrument, add_effect, remove_device, set_param by name in the parameter's units, set_mix, add_clip / set_notes with notes in beats and note names, remove_clip, set_tempo, undo, redo, play, stop, locate, save, screenshot). Each edit is one undo step. Tested end to end against the real app (Xvfb). Turning the setting off takes effect at the next start. Plugin parameters cannot be set by name yet. Note: the UI scale setting and a light theme already existed (Settings), so "UI size + light theme" from the Nota list is done.
 - Owner chose structure ideas from Nota: numbered architecture rules in ARCHITECTURE.md; devices in folders (instruments / effects / midi_fx) with one registry; split large files; silent devices sleep. Agents: developer skills in the repo (+ AGENTS.md) and an MCP server so Claude can control the open song. Music-theory agents for Claude (in `.claude/agents/`) that review and improve templates and songs: harmony / chords, melody / hook, rhythm / groove, form / arrangement. Not chosen: spec workflow, in-app AI.
 
-## Open: CI maintenance
-- GitHub warns that `actions/upload-artifact@v4` targets Node.js 20 (deprecated; forced to run on Node.js 24). Move `installer.yml` (and any other workflow using it) to a release of the action that targets Node.js 24 when convenient. Not urgent: the runs still pass.
+## CI maintenance (2026-11-30)
+- `actions/upload-artifact` moved from v4 (Node.js 20, deprecated) to v6 (Node.js 24). Same inputs; check the next installer and Windows-test runs.

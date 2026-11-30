@@ -71,7 +71,7 @@ musiton/
 Dependency direction (arrows point to dependencies):
 
 ```
-dsp → core          engine → core, dsp        devices → core, dsp, engine
+dsp (none)          engine → core, dsp        devices → core, dsp, engine
 io → core, engine   project → core            ui → core, project
 app → core, engine, io, project, ui, devices
 ```

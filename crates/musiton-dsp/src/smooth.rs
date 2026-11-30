@@ -37,13 +37,6 @@ impl LinearRamp {
         self.step = (target - self.current) / self.ramp_len as f32;
     }
 
-    /// Jumps to `value` immediately.
-    pub fn set_immediate(&mut self, value: f32) {
-        self.current = value;
-        self.target = value;
-        self.remaining = 0;
-    }
-
     /// The value the ramp is heading to.
     pub fn target(&self) -> f32 {
         self.target

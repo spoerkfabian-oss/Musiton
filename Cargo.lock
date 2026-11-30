@@ -2440,7 +2440,6 @@ name = "musiton-dsp"
 version = "0.1.0"
 dependencies = [
  "approx",
- "musiton-core",
 ]
 
 [[package]]
@@ -2460,7 +2459,6 @@ dependencies = [
 name = "musiton-io"
 version = "0.1.0"
 dependencies = [
- "assert_no_alloc",
  "audioadapter-buffers",
  "cpal",
  "flacenc",
@@ -2490,7 +2488,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tracing",
  "vst3",
  "windows-sys 0.59.0",
 ]

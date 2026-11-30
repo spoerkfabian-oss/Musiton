@@ -15,11 +15,13 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 16 — Quick wins | done |
 | 17 — More instruments | done (bundled plugins to be confirmed on Windows) |
 | 18 — More effects | done |
-| 18b — Realistic sound | in progress (polysynth and reference sound done; samples next) |
-| 18c — Genre kits | in progress (owner request 2026-11-26) |
-| 19 | planned (owner decision 2026-11-25). |
+| 18b — Realistic sound | done except a free choir and an ear check of drift on FM / e-piano / organ / pluck |
+| 18c — Genre kits | done except the choir and CC0 sample packs per genre |
+| 19 — Bigger features | modulators done; the rest planned |
+| 20 — Ideas from LYNX, Nota, OpenDaw | in progress (owner decisions 2026-11-30) |
+| 21 — MusiRaw | planned (owner decision 2026-11-30) |
 
-Work order from here: phases 18–19 in order; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
+Work order from here (owner, 2026-11-30): phase 20 in the order of its list, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 
 ## Phase 0 — Foundation
 - [x] Cargo workspace with all crates from ARCHITECTURE.md (empty stubs), `rust-toolchain.toml`, `.gitignore`, README; licence: ask owner (suggest MIT OR Apache-2.0)
@@ -193,6 +195,28 @@ Per genre a project template (File → New from template: tracks, instruments, e
 - [ ] Chord lane under the ruler; the piano roll can follow it
 - [ ] Project versions (named snapshots of a song)
 - [ ] DAWproject (`.dawproject`) import and export
-- [ ] Modulators (LFO, envelope, macro) for any knob, plugins included
+- [x] Modulators (LFO, envelope, macro) for any knob of the built-in devices
+- [ ] Modulators on plugin parameters
 - [ ] MIDI controllers: profiles for common controllers and "Link to controller" on any knob
 - [ ] Ableton Link (tempo sync with other apps)
+
+## Phase 20 — Ideas from LYNX SHARE, Nota and OpenDaw (owner decisions 2026-11-30)
+Ideas only: these projects are AGPL / GPL, no code is taken.
+- [x] Quality of life: clip and note copy/paste, Alt-drag repeat, track duplicate, loop / zoom to selection, tap tempo, arrow keys, start window with recent songs, browser with categories, tree, search, preview and drag and drop
+- [x] Undo history, ghost notes, smooth follow, notice cards, open song folder, scale highlight and chords, arpeggiate / strum, export chime and loudness report
+- [x] Mallets instrument; more realistic e-piano, organ, strings, pluck; about 40 new presets
+- [x] Modulators; song as text (`--print-song`); music-theory review agents; developer skills; numbered architecture rules; device registry and folders; silent effects sleep; AI control over MCP (`--mcp`)
+- [ ] Live pictures in devices (each device draws what it does)
+- [ ] Looper pads (8/16 pads, live loops that become clips)
+- [ ] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
+- [ ] Count-in, pause, discard-and-retry take
+- [ ] Clip tools: consolidate, reverse audio, insert / duplicate time, ADSR per audio clip
+- [ ] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
+- [ ] Drum rack with choke groups and factory kits; A/B morph synth; note generators
+- [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, vocoder, multiband dynamics
+- [ ] MIDI learn; preset ‹ › stepping and A/B compare; smart samples (tempo / key detection, similar sounds); version history
+
+## Phase 21 — MusiRaw (owner decision 2026-11-30)
+A second program (`musiraw`) in the same workspace with its own simple screen for the Raw style; engine, synths and export shared.
+- [ ] A few big controls for the Raw synth instead of many knobs
+- [ ] Click a chord: just intonation and the measured Raw voicing follow

@@ -80,11 +80,6 @@ impl Adsr {
         self.stage != Stage::Idle
     }
 
-    /// `true` after `gate_off` until silent.
-    pub fn is_releasing(&self) -> bool {
-        self.stage == Stage::Release
-    }
-
     /// Current level.
     pub fn level(&self) -> f32 {
         self.level
