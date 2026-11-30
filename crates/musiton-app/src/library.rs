@@ -26,6 +26,8 @@ pub struct Library {
     pub url: &'static str,
     /// Rough download size for the list (the server's size is shown once known).
     pub approx_size: &'static str,
+    /// `Some(name)`: the download is a single file (not a zip), saved under this name.
+    pub file: Option<&'static str>,
 }
 
 /// The libraries on offer (licences checked at the source, 2026-11-26).
@@ -38,6 +40,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sgossner/VCSL",
         url: "https://github.com/sgossner/VCSL/archive/refs/heads/sfz.zip",
         approx_size: "several GB",
+        file: None,
     },
     Library {
         id: "vsco2",
@@ -47,6 +50,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sgossner/VSCO-2-CE",
         url: "https://github.com/sgossner/VSCO-2-CE/archive/refs/tags/1.1.0.zip",
         approx_size: "about 3 GB",
+        file: None,
     },
     Library {
         id: "salamander",
@@ -56,6 +60,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/SalamanderGrandPiano",
         url: "https://github.com/sfzinstruments/SalamanderGrandPiano/archive/refs/heads/master.zip",
         approx_size: "about 1.2 GB",
+        file: None,
     },
     Library {
         id: "virtuosity",
@@ -65,6 +70,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/virtuosity_drums",
         url: "https://github.com/sfzinstruments/virtuosity_drums/archive/refs/heads/master.zip",
         approx_size: "size not stated",
+        file: None,
     },
     Library {
         id: "big-rusty-drums",
@@ -74,6 +80,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/karoryfer.big-rusty-drums",
         url: "https://github.com/sfzinstruments/karoryfer.big-rusty-drums/archive/refs/heads/main.zip",
         approx_size: "size not stated",
+        file: None,
     },
     Library {
         id: "black-and-blue-basses",
@@ -83,6 +90,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/karoryfer.black-and-blue-basses",
         url: "https://github.com/sfzinstruments/karoryfer.black-and-blue-basses/archive/refs/heads/main.zip",
         approx_size: "size not stated",
+        file: None,
     },
     Library {
         id: "black-and-green-guitars",
@@ -92,6 +100,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/karoryfer.black-and-green-guitars",
         url: "https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/archive/refs/heads/main.zip",
         approx_size: "size not stated",
+        file: None,
     },
     Library {
         id: "meatbass",
@@ -101,6 +110,7 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/sfzinstruments/karoryfer.meatbass",
         url: "https://github.com/sfzinstruments/karoryfer.meatbass/archive/refs/heads/master.zip",
         approx_size: "size not stated",
+        file: None,
     },
     Library {
         id: GM_LIBRARY,
@@ -110,16 +120,36 @@ pub const LIBRARIES: &[Library] = &[
         source: "github.com/mrbumpy409/GeneralUser-GS (S. Christian Collins)",
         url: "https://github.com/mrbumpy409/GeneralUser-GS/archive/refs/heads/main.zip",
         approx_size: "about 60 MB",
+        file: None,
+    },
+    Library {
+        id: "musescore-general",
+        name: "MuseScore General (General MIDI sound set)",
+        description: "The General MIDI SoundFont of MuseScore: all 128 instruments and drum kits; larger than GeneralUser GS (used by \"GM sound\" when GeneralUser GS is not installed)",
+        licence: "MIT (as stated by MuseScore)",
+        source: "musescore.org (ftp.osuosl.org mirror)",
+        url: "https://ftp.osuosl.org/pub/musescore/soundfont/MuseScore_General/MuseScore_General.sf2",
+        approx_size: "about 210 MB",
+        file: Some("MuseScore_General.sf2"),
     },
 ];
 
-/// Id of the library that holds the General MIDI sound set.
+/// Ids of the libraries that hold a General MIDI sound set, preferred first.
+pub const GM_LIBRARIES: [&str; 2] = [GM_LIBRARY, "musescore-general"];
+
+/// Id of the preferred General MIDI library.
 pub const GM_LIBRARY: &str = "generaluser-gs";
 
-/// The installed General MIDI SoundFont, if its library is installed.
+/// The installed General MIDI SoundFont (of the first installed GM library).
 pub fn gm_soundfont(data_dir: &Path) -> Option<PathBuf> {
-    let dir = installed_dir(data_dir, GM_LIBRARY)?;
-    let mut stack = vec![dir];
+    GM_LIBRARIES
+        .iter()
+        .find_map(|id| first_sf2(&installed_dir(data_dir, id)?))
+}
+
+/// The first `.sf2` file in `dir` or its subfolders.
+fn first_sf2(dir: &Path) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).ok()?.flatten() {
             let p = e.path();
@@ -200,9 +230,12 @@ pub fn installed_dir(data_dir: &Path, id: &str) -> Option<PathBuf> {
 pub fn start(lib: &Library, data_dir: &Path, agent: ureq::Agent) -> Job {
     let job = Job::new();
     let (url, dir, j) = (lib.url.to_owned(), root(data_dir), job.clone());
-    let id = lib.id.to_owned();
+    let (id, file) = (lib.id.to_owned(), lib.file);
     std::thread::spawn(move || {
-        let result = install(&agent, &url, &dir, &id, &j);
+        let result = match file {
+            Some(name) => install_file(&agent, &url, &dir, &id, name, &j),
+            None => install(&agent, &url, &dir, &id, &j),
+        };
         j.set(match result {
             Ok(()) => Status::Done,
             Err(_) if j.cancel.load(Ordering::Relaxed) => Status::Cancelled,
@@ -233,6 +266,24 @@ fn install(agent: &ureq::Agent, url: &str, dir: &Path, id: &str, job: &Job) -> a
     unpack(&part, &target, job)?;
     std::fs::write(target.join(".complete"), url)?;
     std::fs::remove_file(&part)?;
+    Ok(())
+}
+
+/// Downloads the single file `url` into `<dir>/<id>/<name>`.
+fn install_file(
+    agent: &ureq::Agent,
+    url: &str,
+    dir: &Path,
+    id: &str,
+    name: &str,
+    job: &Job,
+) -> anyhow::Result<()> {
+    let target = dir.join(id);
+    std::fs::create_dir_all(&target)?;
+    let part = target.join(format!("{name}.part"));
+    download(agent, url, &part, job)?;
+    std::fs::rename(&part, target.join(name))?;
+    std::fs::write(target.join(".complete"), url)?;
     Ok(())
 }
 
@@ -603,6 +654,34 @@ mod tests {
         let r = install(&local_agent(), &url, &root(&data_dir), "bad", &job);
         assert!(r.is_err());
         assert!(installed_dir(&data_dir, "bad").is_none());
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn a_single_file_library_and_the_gm_sound_set() {
+        let data_dir = std::env::temp_dir().join(format!("musiton-gm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        assert_eq!(gm_soundfont(&data_dir), None);
+        let url = serve(b"RIFF....sfbk".to_vec(), 1);
+        let job = Job::new();
+        install_file(
+            &local_agent(),
+            &url,
+            &root(&data_dir),
+            "musescore-general",
+            "MuseScore_General.sf2",
+            &job,
+        )
+        .unwrap();
+        let ms = root(&data_dir).join("musescore-general/MuseScore_General.sf2");
+        assert_eq!(std::fs::read(&ms).unwrap(), b"RIFF....sfbk");
+        assert_eq!(gm_soundfont(&data_dir), Some(ms));
+        // GeneralUser GS is preferred once it is installed too.
+        let gu = root(&data_dir).join(GM_LIBRARY).join("GeneralUser-GS-main");
+        std::fs::create_dir_all(&gu).unwrap();
+        std::fs::write(gu.join("GeneralUser-GS.sf2"), b"x").unwrap();
+        std::fs::write(root(&data_dir).join(GM_LIBRARY).join(".complete"), "u").unwrap();
+        assert_eq!(gm_soundfont(&data_dir), Some(gu.join("GeneralUser-GS.sf2")));
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 }
