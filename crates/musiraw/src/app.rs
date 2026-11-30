@@ -1002,6 +1002,8 @@ impl eframe::App for App {
         let (beat, playing) = self.position();
         if playing && beat >= f64::from(self.song.beats() + 4) {
             self.stop();
+            // Back to the start, so the next "Play" (and the bar display) begin there.
+            self.send(EngineCommand::Locate(musiton_core::SamplePos(0)));
         }
         let dirty = if self.song != self.saved { "*" } else { "" };
         let name = self
