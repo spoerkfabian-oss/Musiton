@@ -20,6 +20,7 @@ mod export_dialog;
 mod notices;
 mod pads;
 mod plugin_check;
+mod plugin_downloads;
 mod plugin_set;
 mod plugins;
 mod presets;
@@ -257,6 +258,8 @@ struct App {
     notices: notices::Notices,
     updater: update::Updater,
     library: library::Dialog,
+    /// Options → Plugin downloads.
+    plugin_downloads: plugin_downloads::Dialog,
     /// The Ctrl+K command search.
     command_search: command_search::CommandSearch,
     assets: AssetStore,
@@ -479,6 +482,7 @@ impl App {
             notices: notices::Notices::default(),
             updater: update::Updater::default(),
             library: library::Dialog::default(),
+            plugin_downloads: plugin_downloads::Dialog::default(),
             command_search: command_search::CommandSearch::default(),
             assets: AssetStore::default(),
             importer: Importer::default(),
@@ -536,6 +540,10 @@ impl App {
         }
         app.restart_audio();
         // New or updated plugins are found in the background at every start.
+        // Plugins installed through Options → Plugin downloads.
+        app.plugins.extra_dirs = Settings::data_dir()
+            .map(|d| vec![plugin_downloads::root(&d)])
+            .unwrap_or_default();
         app.plugins.scan(false);
         app.updater.check(false);
         app.start.open = open.is_none() && !app.settings.ui.hide_start;
@@ -1965,6 +1973,11 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         self.library.show(&ctx, Settings::data_dir().as_deref());
+        self.plugin_downloads
+            .show(&ctx, Settings::data_dir().as_deref());
+        if self.plugin_downloads.take_rescan() {
+            self.plugins.scan(false);
+        }
         egui::Window::new("Keyboard shortcuts")
             .open(&mut self.show_shortcuts)
             .collapsible(false)

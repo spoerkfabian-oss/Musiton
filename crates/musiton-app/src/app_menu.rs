@@ -169,6 +169,14 @@ impl App {
                     self.library.open = true;
                     ui.close();
                 }
+                if ui
+                    .button("Plugin downloads…")
+                    .on_hover_text("Free open-source plugins, one click to install")
+                    .clicked()
+                {
+                    self.plugin_downloads.open = true;
+                    ui.close();
+                }
             });
             ui.menu_button("Help", |ui| {
                 if ui.button("Command search…   Ctrl+K").clicked() {
