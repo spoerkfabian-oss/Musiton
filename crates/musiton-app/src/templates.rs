@@ -17,10 +17,11 @@ pub const BAR: i64 = 4 * PPQ;
 /// A sixteenth note in ticks.
 pub const STEP: i64 = PPQ / 4;
 
-/// General MIDI drum keys of the built-in drum synth.
 mod raw_song;
 
-mod key {
+/// General MIDI drum keys of the built-in drum synth.
+#[allow(missing_docs)]
+pub mod key {
     pub const KICK: u8 = 36;
     pub const SNARE: u8 = 38;
     pub const CLAP: u8 = 39;
@@ -245,7 +246,8 @@ fn with(mut base: Vec<(u64, f32)>, extra: &[(u64, f32)]) -> Vec<(u64, f32)> {
     base
 }
 
-fn drums(name: &'static str, preset_name: &str, notes: Vec<Note>, trim_db: f32) -> Part {
+/// A drum track with drum-synth preset `preset_name`.
+pub fn drums(name: &'static str, preset_name: &str, notes: Vec<Note>, trim_db: f32) -> Part {
     Part {
         name,
         color: [220, 90, 80],
@@ -286,7 +288,7 @@ fn chord(root: u8, third: u8) -> Vec<u8> {
 
 /// Raw chord velocity (−3 per semitone above B1): the low notes loudest, as in the reference (root and fifth carry
 /// the sound, the upper overtones colour it).
-fn chord_velocity(pitch: u8) -> u8 {
+pub fn chord_velocity(pitch: u8) -> u8 {
     (127 - (i32::from(pitch) - 35) * 3).clamp(50, 127) as u8
 }
 
@@ -355,14 +357,18 @@ fn raw() -> Project {
 /// Raw)": overtone stacks from the second octave up to about 1 kHz (9/8, 5/4, 27/16, 7/4,
 /// 15/8 over the root). A sine an octave below the root goes under each (see NOTES.md,
 /// "Raw sound").
-const RAW_B: &[u8] = &[35, 42, 51, 58, 61, 63, 70];
-const RAW_CS: &[u8] = &[37, 44, 51, 58, 63, 65, 71];
-const RAW_DS: &[u8] = &[39, 46, 51, 55, 58, 63, 74];
-const RAW_AS: &[u8] = &[34, 41, 50, 53, 58, 60, 62];
+/// Raw major-ninth shape on B1 (root, fifth, tenth, major seventh, ninth, third, seventh).
+pub const RAW_B: &[u8] = &[35, 42, 51, 58, 61, 63, 70];
+/// Raw dominant shape on C#2 (natural seventh on top).
+pub const RAW_CS: &[u8] = &[37, 44, 51, 58, 63, 65, 71];
+/// Raw shape on D#2.
+pub const RAW_DS: &[u8] = &[39, 46, 51, 55, 58, 63, 74];
+/// Raw shape on A#1.
+pub const RAW_AS: &[u8] = &[34, 41, 50, 53, 58, 60, 62];
 
 /// The Raw chord track: "Raw stab" (pure saws, octave-below saw, overtone tuning) with a
 /// 1.5 s room; `glide` (s) slides every voice into the next chord.
-fn raw_chord_part(notes: Vec<Note>, glide: f32) -> Part {
+pub fn raw_chord_part(notes: Vec<Note>, glide: f32) -> Part {
     let mut params = preset(musiton_devices::POLYSYNTH, "Raw stab");
     if glide > 0.0 {
         params.extend([
@@ -397,7 +403,7 @@ fn raw_chord_part(notes: Vec<Note>, glide: f32) -> Part {
 }
 
 /// The sine an octave below the chord root, about as loud as the chord.
-fn raw_sub_part(notes: Vec<Note>, glide: f32) -> Part {
+pub fn raw_sub_part(notes: Vec<Note>, glide: f32) -> Part {
     let mut params = preset(musiton_devices::POLYSYNTH, "Sine sub");
     if glide > 0.0 {
         params.push((musiton_devices::polysynth::id::GLIDE, glide));
@@ -416,7 +422,7 @@ fn raw_sub_part(notes: Vec<Note>, glide: f32) -> Part {
 /// Held Raw chords, one after another: (voicing, length in sixteenths). Each ends a
 /// little early, so the next chord slides out of its released voices. Returns the chord
 /// and sub notes.
-fn held_chords(chords: &[(&[u8], i64)]) -> (Vec<Note>, Vec<Note>) {
+pub fn held_chords(chords: &[(&[u8], i64)]) -> (Vec<Note>, Vec<Note>) {
     let (mut keys, mut sub, mut at) = (Vec::new(), Vec::new(), 0);
     for &(voicing, len) in chords {
         let length = len * STEP - STEP / 4;

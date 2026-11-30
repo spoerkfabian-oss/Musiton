@@ -191,8 +191,15 @@ pub struct Job {
     pub status: Arc<Mutex<Status>>,
 }
 
+impl Default for Job {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Job {
-    pub(crate) fn new() -> Self {
+    /// A new job, downloading.
+    pub fn new() -> Self {
         Self {
             done: Arc::default(),
             total: Arc::default(),
@@ -208,7 +215,8 @@ impl Job {
             .map_or(Status::Failed("lost".into()), |s| s.clone())
     }
 
-    pub(crate) fn set(&self, s: Status) {
+    /// Sets the state.
+    pub fn set(&self, s: Status) {
         if let Ok(mut st) = self.status.lock() {
             *st = s;
         }
@@ -288,12 +296,7 @@ fn install_file(
 }
 
 /// Downloads `url` to `part`, continuing a partial file when the server allows it.
-pub(crate) fn download(
-    agent: &ureq::Agent,
-    url: &str,
-    part: &Path,
-    job: &Job,
-) -> anyhow::Result<()> {
+pub fn download(agent: &ureq::Agent, url: &str, part: &Path, job: &Job) -> anyhow::Result<()> {
     let have = std::fs::metadata(part).map_or(0, |m| m.len());
     let mut req = agent.get(url);
     if have > 0 {
@@ -346,7 +349,7 @@ pub(crate) fn download(
 }
 
 /// Unpacks the zip `archive` into `target` (CRC-checked per file).
-pub(crate) fn unpack(archive: &Path, target: &Path, job: &Job) -> anyhow::Result<()> {
+pub fn unpack(archive: &Path, target: &Path, job: &Job) -> anyhow::Result<()> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
     let n = zip.len();
     for i in 0..n {
