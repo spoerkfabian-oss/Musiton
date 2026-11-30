@@ -590,6 +590,30 @@ impl App {
     }
 
     /// Moves effect `device` from track `from` to the end of track `to`'s chain.
+    /// Adds a copy of `track` (with its plugins' current settings) right after it.
+    fn duplicate_track(&mut self, track: musiton_core::ids::TrackId) {
+        let p = &mut self.doc.project;
+        let (Some(index), Some((copy, devices))) = (p.track_index(track), p.duplicate_track(track))
+        else {
+            return;
+        };
+        for (from, to) in devices {
+            self.plugin_set.copy_state(from, to);
+        }
+        let id = copy.id;
+        let edit = musiton_project::Edit::AddTrack {
+            index: index + 1,
+            track: Some(copy),
+        };
+        match self.doc.perform(edit, false) {
+            Ok(()) => {
+                self.arrange.selected = Some(id);
+                self.set_status("Track duplicated");
+            }
+            Err(e) => self.set_status(format!("Duplicating the track failed: {e}")),
+        }
+    }
+
     fn move_device(
         &mut self,
         from: musiton_core::ids::TrackId,
@@ -2558,6 +2582,7 @@ impl App {
                         self.set_status(format!("Edit failed: {e}"));
                     }
                 }
+                UiAction::DuplicateTrack(track) => self.duplicate_track(track),
                 UiAction::LoadSample { track, key } => self.load_sample(track, key),
                 UiAction::LoadSfz { track } => self.load_sfz(track),
                 UiAction::MoveDevice { from, device, to } => self.move_device(from, device, to),

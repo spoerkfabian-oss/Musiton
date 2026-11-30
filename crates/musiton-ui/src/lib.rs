@@ -101,6 +101,8 @@ pub enum UiAction {
         /// The clip.
         clip: musiton_core::ids::ClipId,
     },
+    /// Add a copy of a track (devices, clips and automation) right after it.
+    DuplicateTrack(musiton_core::ids::TrackId),
     /// Import audio files as clips.
     Import {
         /// Files to import.
@@ -110,6 +112,39 @@ pub enum UiAction {
         /// Start position.
         at: Tick,
     },
+}
+
+/// Consumes a copy request (Ctrl+C) and returns whether there was one. The system turns
+/// Ctrl+C into a copy event instead of a key press.
+pub fn take_copy(ui: &egui::Ui) -> bool {
+    take_event(ui, |e| matches!(e, egui::Event::Copy))
+}
+
+/// Consumes a cut request (Ctrl+X) and returns whether there was one.
+pub fn take_cut(ui: &egui::Ui) -> bool {
+    take_event(ui, |e| matches!(e, egui::Event::Cut))
+}
+
+/// Consumes a paste request (Ctrl+V) and returns whether there was one. The system only
+/// reports it while its clipboard holds something, so copying also puts a short text there
+/// (see [`mark_clipboard`]).
+pub fn take_paste(ui: &egui::Ui) -> bool {
+    take_event(ui, |e| {
+        matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+    })
+}
+
+/// Puts a note on the system clipboard so that Ctrl+V is reported later.
+pub fn mark_clipboard(ctx: &egui::Context, what: &str) {
+    ctx.copy_text(format!("Musiton {what}"));
+}
+
+fn take_event(ui: &egui::Ui, wanted: impl Fn(&egui::Event) -> bool) -> bool {
+    ui.input_mut(|i| {
+        let before = i.events.len();
+        i.events.retain(|e| !wanted(e));
+        i.events.len() != before
+    })
 }
 
 /// `true` while a text field (or a number field in typing mode) has keyboard focus,

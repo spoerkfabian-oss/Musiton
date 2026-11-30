@@ -251,6 +251,18 @@ impl PluginSet {
         added
     }
 
+    /// Gives device `to` (not loaded yet) the current settings of device `from`, e.g. for a
+    /// duplicated track; the next [`PluginSet::sync`] loads `to` with them.
+    pub fn copy_state(&mut self, from: DeviceId, to: DeviceId) {
+        let state = match self.instances.get(&from) {
+            Some(p) => p.state().ok(),
+            None => self.placeholders.get(&from).cloned(),
+        };
+        if let Some(state) = state {
+            self.placeholders.insert(to, state);
+        }
+    }
+
     /// Whether a plugin's latency changed since the last call (the graph's delay
     /// compensation then has to be rebuilt).
     pub fn latency_changed(&mut self) -> bool {

@@ -117,6 +117,37 @@ pub fn trimmed_end(
     c
 }
 
+/// Copies of `clip` laid end to end after it up to `until`, the last one shortened (Alt+drag
+/// of a clip's right edge). The copies keep the clip's id; the caller gives them new ones.
+pub fn repeats(clip: &Clip, until: Tick, tempo: &TempoMap, sample_rate: f64) -> Vec<Clip> {
+    let len = clip.length().0.max(MIN_CLIP_TICKS);
+    let mut out = Vec::new();
+    let mut at = clip.end().0;
+    while at + MIN_CLIP_TICKS <= until.0 && out.len() < MAX_REPEATS {
+        let mut c = clip.clone();
+        c.set_start(Tick(at));
+        let room = until.0 - at;
+        if room < len {
+            let sig = TimeSig::default();
+            c = trimmed_end(
+                &c,
+                (room - len) as f64,
+                Snap::Off,
+                sig,
+                tempo,
+                sample_rate,
+                None,
+            );
+        }
+        out.push(c);
+        at += len;
+    }
+    out
+}
+
+/// Most copies one Alt+drag makes.
+const MAX_REPEATS: usize = 512;
+
 /// Audio clip with the fade-in ending at timeline position `at` (clamped).
 pub fn with_fade_in(clip: &Clip, at: f64) -> Clip {
     let mut c = clip.clone();
@@ -229,6 +260,21 @@ mod tests {
             Clip::Audio(a) => a,
             Clip::Midi(_) => panic!("not audio"),
         }
+    }
+
+    #[test]
+    fn repeats_fill_the_dragged_length() {
+        let tempo = TempoMap::constant(120.0);
+        let c = audio(PPQ * 4, PPQ * 4, 100);
+        // Two and a half more lengths: two whole copies and a half one.
+        let r = repeats(&c, Tick(PPQ * 18), &tempo, SR);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].start(), Tick(PPQ * 8));
+        assert_eq!(r[1].start(), Tick(PPQ * 12));
+        assert_eq!(r[2].start(), Tick(PPQ * 16));
+        assert_eq!(r[2].length(), Tick(PPQ * 2));
+        assert!(r.iter().all(|x| a(x).source_offset == SamplePos(100)));
+        assert!(repeats(&c, Tick(PPQ * 8), &tempo, SR).is_empty());
     }
 
     #[test]

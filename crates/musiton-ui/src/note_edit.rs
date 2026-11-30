@@ -47,6 +47,19 @@ pub fn duplicate(notes: &mut Vec<Note>, idx: &[usize]) -> Vec<usize> {
     (base..notes.len()).collect()
 }
 
+/// Appends `copied` so that the earliest of them starts at `at`; returns their indices.
+pub fn paste(notes: &mut Vec<Note>, copied: &[Note], at: i64) -> Vec<usize> {
+    let Some(first) = copied.iter().map(|n| n.start.0).min() else {
+        return Vec::new();
+    };
+    let base = notes.len();
+    notes.extend(copied.iter().map(|n| Note {
+        start: Tick(n.start.0 - first + at.max(0)),
+        ..*n
+    }));
+    (base..notes.len()).collect()
+}
+
 /// Moves notes by `dt` ticks (the first selected note's start snaps to the grid) and
 /// `dp` semitones.
 pub fn moved(
@@ -127,6 +140,17 @@ mod tests {
         n: 4,
         triplet: false,
     };
+
+    #[test]
+    fn paste_puts_the_first_note_at_the_position() {
+        let mut notes = vec![n(0, 240, 60)];
+        let copied = [n(960, 240, 64), n(1200, 480, 67)];
+        let idx = paste(&mut notes, &copied, 3840);
+        assert_eq!(idx, vec![1, 2]);
+        assert_eq!(notes[1], n(3840, 240, 64));
+        assert_eq!(notes[2], n(4080, 480, 67));
+        assert!(paste(&mut notes, &[], 0).is_empty());
+    }
 
     #[test]
     fn quantize_with_strength() {

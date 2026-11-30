@@ -26,6 +26,15 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+T", "Add instrument track"),
     ("Delete", "Delete selected clips (or the selected track)"),
     ("Ctrl+D", "Duplicate selected clips"),
+    (
+        "Ctrl+C / Ctrl+X / Ctrl+V",
+        "Copy / cut / paste clips (pasted at the playhead, onto the selected track)",
+    ),
+    ("Ctrl+Shift+D", "Duplicate the selected track"),
+    ("Ctrl+L", "Loop the selected clips"),
+    ("Z", "Zoom to the selected clips (or the whole song)"),
+    ("Left / Right", "Move selected clips by one grid step"),
+    ("Alt+drag clip's right edge", "Repeat the clip"),
     ("S", "Split selected clips at the playhead"),
     ("Shift/Ctrl+click", "Add a clip to the selection"),
     (
@@ -54,6 +63,19 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Piano roll: Ctrl+A", "Select all notes"),
     ("Piano roll: Delete", "Delete selected notes"),
     ("Piano roll: Ctrl+D", "Duplicate selected notes"),
+    (
+        "Piano roll: Ctrl+C / Ctrl+X / Ctrl+V",
+        "Copy / cut / paste notes (pasted at the mouse)",
+    ),
+    ("Piano roll: Alt+drag note", "Copy the selected notes"),
+    (
+        "Piano roll: Left / Right",
+        "Move selected notes by a grid step (Shift: a bar)",
+    ),
+    (
+        "Piano roll: Shift/Ctrl+drag on empty space",
+        "Select notes in a rectangle (also in the Draw tool)",
+    ),
     ("Piano roll: Q", "Quantize notes to the grid"),
     (
         "Piano roll: Up / Down",

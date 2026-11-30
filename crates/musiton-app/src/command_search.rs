@@ -112,6 +112,24 @@ const ENTRIES: &[Entry] = &[
         Key::T,
     ),
     ctrl("Duplicate selected clips", "copy", "Ctrl+D", Key::D),
+    ctrl_shift(
+        "Duplicate selected track",
+        "copy clone",
+        "Ctrl+Shift+D",
+        Key::D,
+    ),
+    ctrl(
+        "Loop the selected clips",
+        "loop range selection cycle",
+        "Ctrl+L",
+        Key::L,
+    ),
+    key(
+        "Zoom to fit",
+        "zoom whole song selection overview",
+        "Z",
+        Key::Z,
+    ),
     key("Split clips at the playhead", "cut", "S", Key::S),
     key(
         "Delete selected clips or track",

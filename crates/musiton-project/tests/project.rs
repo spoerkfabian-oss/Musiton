@@ -625,3 +625,50 @@ fn video_is_saved_and_undoable() {
     assert!(!std::fs::read_to_string(&path).unwrap().contains("video"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn duplicated_track_gets_new_ids_and_keeps_its_automation() {
+    use musiton_core::ids::DeviceId;
+    use musiton_project::{AutomationLane, DeviceSlot, ParamTarget};
+    let mut p = Project::default();
+    let device = DeviceId(p.alloc_id());
+    let target = ParamTarget::Device { device, param: 3 };
+    let id = TrackId(p.alloc_id());
+    let clip = ClipId(p.alloc_id());
+    p.tracks.push(Track {
+        id,
+        name: "Lead".into(),
+        kind: TrackKind::Instrument,
+        devices: vec![DeviceSlot::builtin(device, "polysynth")],
+        clips: vec![Clip::Midi(MidiClip {
+            id: clip,
+            start: Tick(0),
+            length: Tick(3840),
+            notes: Vec::new(),
+            cc: Vec::new(),
+        })],
+        automation: vec![AutomationLane {
+            target,
+            points: Vec::new(),
+            mode: Default::default(),
+        }],
+        ..Track::default()
+    });
+    p.tracks[0].record.armed = true;
+    let (copy, devices) = p.duplicate_track(id).unwrap();
+    assert_ne!(copy.id, id);
+    assert_eq!(copy.name, "Lead copy");
+    assert!(!copy.record.armed);
+    assert_ne!(copy.clips[0].id(), p.tracks[0].clips[0].id());
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].0, device);
+    assert_eq!(copy.devices[0].id, devices[0].1);
+    assert_eq!(
+        copy.automation[0].target,
+        ParamTarget::Device {
+            device: devices[0].1,
+            param: 3
+        }
+    );
+    assert!(p.duplicate_track(TrackId(999)).is_none());
+}

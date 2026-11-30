@@ -86,6 +86,8 @@ enum DragKind {
     TrimEnd,
     FadeIn,
     FadeOut,
+    /// Alt+drag of the right edge: copies of the clip fill the dragged length.
+    Repeat,
 }
 
 /// A clip drag in progress (previewed; committed as one edit on release).
@@ -142,6 +144,8 @@ pub struct Arrange {
     pending_comp: Option<(TrackId, AssetId, Tick, Tick)>,
     /// Tempo point being dragged: its index and the BPM range of the lane at drag start.
     tempo_drag: Option<(usize, f64, f64)>,
+    /// Clips copied with Ctrl+C: (track they came from, clip).
+    clipboard: Vec<(TrackId, Clip)>,
 }
 
 impl Arrange {
@@ -350,8 +354,16 @@ impl Arrange {
         let last = project.tracks.len().saturating_sub(1) as isize;
         d.items
             .iter()
-            .map(|(ti, c)| {
+            .flat_map(|(ti, c)| {
                 let sr = f64::from(project.sample_rate);
+                if d.kind == DragKind::Repeat {
+                    let until = self.snap.round(c.end().0 as f64 + d.delta_ticks, sig);
+                    let copies = clip_edit::repeats(c, until, &project.tempo, sr);
+                    return std::iter::once(c.clone())
+                        .chain(copies)
+                        .map(|c| (*ti, c))
+                        .collect::<Vec<_>>();
+                }
                 let tempo = &project.tempo;
                 let at = c.start().0 as f64 + d.delta_ticks;
                 let clip = match d.kind {
@@ -359,7 +371,7 @@ impl Arrange {
                     DragKind::TrimStart => {
                         clip_edit::trimmed_start(c, d.delta_ticks, self.snap, sig, tempo, sr)
                     }
-                    DragKind::TrimEnd => {
+                    DragKind::TrimEnd | DragKind::Repeat => {
                         clip_edit::trimmed_end(c, d.delta_ticks, self.snap, sig, tempo, sr, None)
                     }
                     DragKind::FadeIn => {
@@ -385,13 +397,13 @@ impl Arrange {
                 // Clips only move between tracks of the same kind.
                 let kind = |i: usize| project.tracks.get(i).map(|t| t.kind);
                 let row = if kind(row) == kind(*ti) { row } else { *ti };
-                (row, clip)
+                vec![(row, clip)]
             })
             .collect()
     }
 
     /// Follows the pointer while a clip drag runs and commits it on release.
-    fn update_drag(&mut self, ui: &Ui, project: &Project, actions: &mut Vec<UiAction>) {
+    fn update_drag(&mut self, ui: &Ui, project: &mut Project, actions: &mut Vec<UiAction>) {
         let Some(d) = &mut self.drag else {
             return;
         };
@@ -408,6 +420,30 @@ impl Arrange {
             return;
         };
         let mut edits = Vec::new();
+        if d.kind == DragKind::Repeat {
+            // The preview holds each clip followed by its copies; the copies are new clips.
+            for (row, mut copy) in preview {
+                let Some(track) = project.tracks.get(row).map(|t| t.id) else {
+                    continue;
+                };
+                if d.items
+                    .iter()
+                    .any(|(_, c)| c.id() == copy.id() && *c == copy)
+                {
+                    continue;
+                }
+                let id = ClipId(project.alloc_id());
+                copy.set_id(id);
+                edits.push(Edit::AddClip {
+                    track,
+                    clip: Some(copy),
+                });
+            }
+            if !edits.is_empty() {
+                actions.push(batch(edits));
+            }
+            return;
+        }
         for ((from_i, old), (to_i, new)) in d.items.iter().zip(preview) {
             let (Some(from), Some(to)) = (project.tracks.get(*from_i), project.tracks.get(to_i))
             else {
@@ -554,8 +590,77 @@ impl Arrange {
         } else if shortcut(Modifiers::COMMAND, Key::T) {
             actions.push(self.add_track(project, TrackKind::Audio));
         }
+        // Shift variant first: plain Ctrl+D would also match Ctrl+Shift+D.
+        if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::D) {
+            if let Some(sel) = self.selected.filter(|s| project.track(*s).is_some()) {
+                actions.push(UiAction::DuplicateTrack(sel));
+            }
+            return;
+        }
+        if shortcut(Modifiers::NONE, Key::Z) {
+            let width = (ui.available_width() - HEADER_WIDTH).max(1.0);
+            self.zoom_to_fit(project, width);
+        }
+        if crate::take_paste(ui) {
+            self.paste(project, playhead, actions);
+            return;
+        }
         let clips = self.selected_clip_list(project);
         if !clips.is_empty() {
+            let cut = crate::take_cut(ui);
+            if cut || crate::take_copy(ui) {
+                crate::mark_clipboard(ui.ctx(), "clips");
+                if cut {
+                    let edits = clips
+                        .iter()
+                        .map(|(t, c)| Edit::RemoveClip {
+                            track: *t,
+                            clip: c.id(),
+                            removed: None,
+                        })
+                        .collect();
+                    actions.push(batch(edits));
+                    self.selected_clips.clear();
+                }
+                self.clipboard = clips;
+                return;
+            }
+            if shortcut(Modifiers::COMMAND, Key::L) {
+                if let Some((a, b)) = clip_span(clips.iter().map(|(_, c)| c)) {
+                    project.loop_enabled = true;
+                    actions.push(UiAction::Edit {
+                        edit: Edit::SetLoop(Some((Tick(a), Tick(b)))),
+                        merge: false,
+                    });
+                }
+                return;
+            }
+            let step = self
+                .snap
+                .step(project.time_sig)
+                .unwrap_or(project.time_sig.ticks_per_beat());
+            let nudge = if shortcut(Modifiers::NONE, Key::ArrowLeft) {
+                -step
+            } else if shortcut(Modifiers::NONE, Key::ArrowRight) {
+                step
+            } else {
+                0
+            };
+            if nudge != 0 {
+                let edits = clips
+                    .iter()
+                    .filter(|(_, c)| c.start().0 + nudge >= 0)
+                    .map(|(t, c)| {
+                        let mut c = c.clone();
+                        c.set_start(Tick(c.start().0 + nudge));
+                        Edit::ReplaceClip { track: *t, clip: c }
+                    })
+                    .collect::<Vec<_>>();
+                if !edits.is_empty() {
+                    actions.push(batch(edits));
+                }
+                return;
+            }
             if shortcut(Modifiers::NONE, Key::Delete) {
                 let edits = clips
                     .iter()
@@ -626,6 +731,65 @@ impl Arrange {
             if let Some(t) = project.track(sel) {
                 self.renaming = Some((sel, t.name.clone()));
             }
+        }
+    }
+
+    /// Zooms to the selected clips, or to the whole song when none is selected.
+    fn zoom_to_fit(&mut self, project: &Project, width: f32) {
+        let selected = self.selected_clip_list(project);
+        let span = if selected.is_empty() {
+            clip_span(project.tracks.iter().flat_map(|t| &t.clips)).map(|(_, b)| (0, b))
+        } else {
+            clip_span(selected.iter().map(|(_, c)| c))
+        };
+        let (a, b) = span.unwrap_or((0, 4 * project.time_sig.ticks_per_bar()));
+        self.view.fit(a as f64, b as f64, width);
+    }
+
+    /// Pastes the copied clips at the playhead: onto the selected track when they all came
+    /// from one track of the same kind, otherwise onto the tracks they came from.
+    fn paste(&mut self, project: &mut Project, playhead: Option<f64>, actions: &mut Vec<UiAction>) {
+        let Some((first, _)) = clip_span(self.clipboard.iter().map(|(_, c)| c)) else {
+            return;
+        };
+        let at = self
+            .snap
+            .round(playhead.unwrap_or(0.0).max(0.0), project.time_sig)
+            .0;
+        let one_track = self
+            .clipboard
+            .iter()
+            .all(|(t, _)| Some(t) == self.clipboard.first().map(|(t, _)| t));
+        let kind = |id: TrackId| project.track(id).map(|t| t.kind);
+        let placed: Vec<(TrackId, Clip)> = self
+            .clipboard
+            .iter()
+            .map(|(from, clip)| {
+                let target = match self.selected {
+                    Some(sel) if one_track && kind(sel).is_some() && kind(sel) == kind(*from) => {
+                        sel
+                    }
+                    _ => *from,
+                };
+                (target, clip.clone())
+            })
+            .filter(|(target, _)| kind(*target).is_some())
+            .collect();
+        let mut edits = Vec::new();
+        let mut pasted = HashSet::new();
+        for (target, mut c) in placed {
+            let id = ClipId(project.alloc_id());
+            c.set_id(id);
+            c.set_start(Tick(c.start().0 - first + at));
+            pasted.insert(id);
+            edits.push(Edit::AddClip {
+                track: target,
+                clip: Some(c),
+            });
+        }
+        if !edits.is_empty() {
+            self.selected_clips = pasted;
+            actions.push(batch(edits));
         }
     }
 
@@ -950,6 +1114,10 @@ impl Arrange {
         track: &Track,
         actions: &mut Vec<UiAction>,
     ) {
+        if ui.button("Duplicate track (Ctrl+Shift+D)").clicked() {
+            actions.push(UiAction::DuplicateTrack(track.id));
+            ui.close();
+        }
         if ui.button("Rename (F2)").clicked() {
             self.renaming = Some((track.id, track.name.clone()));
             ui.close();
@@ -1207,7 +1375,7 @@ impl Arrange {
                 DragKind::FadeIn | DragKind::FadeOut => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                 }
-                DragKind::Move => {}
+                DragKind::Move | DragKind::Repeat => {}
             }
         }
         let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
@@ -1227,7 +1395,11 @@ impl Arrange {
                 if !self.selected_clips.contains(&clip.id()) {
                     self.select_clip(clip.id(), additive);
                 }
-                let kind = kind(origin);
+                let alt = ui.input(|i| i.modifiers.alt);
+                let kind = match kind(origin) {
+                    DragKind::TrimEnd if alt => DragKind::Repeat,
+                    k => k,
+                };
                 let items = if kind == DragKind::Move {
                     input
                         .project
@@ -1364,6 +1536,14 @@ fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
             .map(|f| f.path().to_path_buf())
             .filter(|p| !p.as_os_str().is_empty())
             .collect()
+    })
+}
+
+/// First start and last end of `clips` in ticks.
+fn clip_span<'a>(clips: impl Iterator<Item = &'a Clip>) -> Option<(i64, i64)> {
+    clips.fold(None, |span, c| {
+        let (s, e) = (c.start().0, c.end().0);
+        Some(span.map_or((s, e), |(a, b): (i64, i64)| (a.min(s), b.max(e))))
     })
 }
 

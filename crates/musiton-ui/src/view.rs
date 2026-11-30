@@ -43,6 +43,13 @@ impl TimelineView {
         self.scroll = (anchor - f64::from(anchor_x / self.px_per_tick)).max(0.0);
     }
 
+    /// Zooms and scrolls so that `from..to` fills a lane `width` px wide, with a small margin.
+    pub fn fit(&mut self, from: f64, to: f64, width: f32) {
+        let span = (to - from).max(1.0) as f32;
+        self.px_per_tick = (width * 0.95 / span).clamp(MIN_PX_PER_TICK, MAX_PX_PER_TICK);
+        self.scroll = (from - f64::from(width * 0.025 / self.px_per_tick)).max(0.0);
+    }
+
     /// Scrolls by `dx` pixels (positive = later).
     pub fn scroll_px(&mut self, dx: f32) {
         self.scroll = (self.scroll + f64::from(dx / self.px_per_tick)).max(0.0);
@@ -94,6 +101,14 @@ mod tests {
         assert_eq!(v.px_per_tick, MAX_PX_PER_TICK);
         v.zoom(1e-9, 0.0);
         assert_eq!(v.px_per_tick, MIN_PX_PER_TICK);
+    }
+
+    #[test]
+    fn fit_shows_the_whole_range() {
+        let mut v = TimelineView::default();
+        v.fit(3840.0, 3840.0 * 9.0, 1000.0);
+        assert!(v.x(3840.0) > 0.0 && v.x(3840.0) < 30.0);
+        assert!(v.x(3840.0 * 9.0) < 1000.0 && v.x(3840.0 * 9.0) > 970.0);
     }
 
     #[test]

@@ -68,6 +68,10 @@ pub struct PianoRoll {
     cc_working: Option<Vec<CcEvent>>,
     /// Last pointer position of the stroke: (tick, value).
     cc_stroke: Option<(i64, u8)>,
+    /// Notes copied with Ctrl+C (shared by all clips).
+    clipboard: Vec<Note>,
+    /// Tick under the pointer in the note grid (where Ctrl+V pastes).
+    hover_tick: Option<f64>,
 }
 
 impl Default for PianoRoll {
@@ -94,6 +98,8 @@ impl Default for PianoRoll {
             lane: None,
             cc_working: None,
             cc_stroke: None,
+            clipboard: Vec::new(),
+            hover_tick: None,
         }
     }
 }
@@ -502,6 +508,65 @@ impl PianoRoll {
             self.selected.clear();
             actions.push(Self::commit(track, clip, notes));
         }
+        let cut = crate::take_cut(ui);
+        if (cut || crate::take_copy(ui)) && !self.selected.is_empty() {
+            self.clipboard = self
+                .sel()
+                .iter()
+                .filter_map(|&i| clip.notes.get(i).copied())
+                .collect();
+            crate::mark_clipboard(ui.ctx(), "notes");
+            if cut {
+                let notes = clip
+                    .notes
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !self.selected.contains(i))
+                    .map(|(_, n)| *n)
+                    .collect();
+                self.selected.clear();
+                actions.push(Self::commit(track, clip, notes));
+                return;
+            }
+        }
+        if crate::take_paste(ui) && !self.clipboard.is_empty() {
+            let at = match self.hover_tick {
+                Some(t) => self.snap.floor(t, sig).0,
+                None => clip
+                    .notes
+                    .iter()
+                    .map(|n| n.start.0 + n.length.0)
+                    .max()
+                    .unwrap_or(0),
+            };
+            let mut notes = clip.notes.clone();
+            let new = note_edit::paste(&mut notes, &self.clipboard, at);
+            self.selected = new.into_iter().collect();
+            actions.push(Self::commit(track, clip, notes));
+            return;
+        }
+        if !self.selected.is_empty() {
+            let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat());
+            let dt = if sc(Modifiers::SHIFT, Key::ArrowLeft) {
+                -sig.ticks_per_bar()
+            } else if sc(Modifiers::SHIFT, Key::ArrowRight) {
+                sig.ticks_per_bar()
+            } else if sc(Modifiers::NONE, Key::ArrowLeft) {
+                -step
+            } else if sc(Modifiers::NONE, Key::ArrowRight) {
+                step
+            } else {
+                0
+            };
+            if dt != 0 {
+                let notes =
+                    note_edit::moved(&clip.notes, &self.sel(), dt as f64, 0, Snap::Off, sig);
+                if notes != clip.notes {
+                    actions.push(Self::commit(track, clip, notes));
+                }
+                return;
+            }
+        }
         if sc(Modifiers::COMMAND, Key::D) && !self.selected.is_empty() {
             let mut notes = clip.notes.clone();
             let new = note_edit::duplicate(&mut notes, &self.sel());
@@ -675,12 +740,18 @@ impl PianoRoll {
         }
 
         let resp = ui.interact(grid, ui.scope_id().with("pr_grid"), Sense::click_and_drag());
+        self.hover_tick = resp
+            .hover_pos()
+            .map(|p| self.view.tick(p.x - grid.left()).max(0.0));
         if let Some(p) = resp.hover_pos() {
             if self.hit(grid, notes, p).is_some_and(|(_, edge)| edge) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
         }
-        let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+        let (shift, alt) =
+            ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt));
+        // In the Draw tool, Shift/Ctrl+drag on empty space selects instead of drawing.
+        let draw = self.tool == Tool::Draw && !shift;
         let view = self.view;
         let tick_at = |p: Pos2| view.tick(p.x - grid.left()).max(0.0);
         if resp.secondary_clicked() {
@@ -700,13 +771,14 @@ impl PianoRoll {
             if let Some(p) = resp.interact_pointer_pos() {
                 match self.hit(grid, notes, p) {
                     Some((i, _)) => self.select(i, shift),
-                    None if self.tool == Tool::Draw => {
+                    None if draw => {
                         let mut v = clip.notes.clone();
                         v.push(self.new_note(tick_at(p), self.key_at(grid, p.y), sig));
                         self.selected = [v.len() - 1].into_iter().collect();
                         actions.push(Self::commit(track, clip, v));
                     }
-                    None => self.selected.clear(),
+                    None if !shift => self.selected.clear(),
+                    None => {}
                 }
             }
         }
@@ -727,11 +799,19 @@ impl PianoRoll {
                         }
                         if edge {
                             DragKind::Resize { grabbed: i }
+                        } else if alt {
+                            // Alt+drag moves copies; the originals stay.
+                            let sel = self.sel();
+                            let base = orig.len();
+                            orig.extend(sel.iter().filter_map(|&j| clip.notes.get(j).copied()));
+                            let grabbed = sel.iter().position(|&j| j == i).map_or(i, |k| base + k);
+                            self.selected = (base..orig.len()).collect();
+                            DragKind::Move { grabbed }
                         } else {
                             DragKind::Move { grabbed: i }
                         }
                     }
-                    None if self.tool == Tool::Draw => {
+                    None if draw => {
                         orig.push(self.new_note(tick_at(p), self.key_at(grid, p.y), sig));
                         let i = orig.len() - 1;
                         self.selected = [i].into_iter().collect();
@@ -902,6 +982,14 @@ impl PianoRoll {
                 }
             }
             _ => {
+                // An Alt+drag that did not move leaves no stacked copies behind.
+                let unmoved = working
+                    .as_ref()
+                    .is_some_and(|w| d.idx.iter().all(|&i| w.get(i) == d.orig.get(i)));
+                if unmoved {
+                    self.selected.retain(|&i| i < clip.notes.len());
+                    return;
+                }
                 if let Some(w) = working.filter(|w| *w != clip.notes) {
                     actions.push(Self::commit(track, clip, w));
                 }

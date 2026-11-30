@@ -99,6 +99,34 @@ impl Project {
         self.tracks.iter().find(|t| t.id == id)
     }
 
+    /// A copy of track `id` with new ids for the track, its clips and its devices (its
+    /// automation follows the new devices), named "<name> copy" and not armed, plus the
+    /// (old, new) id of every device so that plugin settings can be copied too. A folder is
+    /// copied without its contents.
+    pub fn duplicate_track(&mut self, id: TrackId) -> Option<(Track, Vec<(DeviceId, DeviceId)>)> {
+        let mut t = self.track(id)?.clone();
+        t.id = TrackId(self.alloc_id());
+        t.name = format!("{} copy", t.name);
+        t.record.armed = false;
+        for c in &mut t.clips {
+            c.set_id(ClipId(self.alloc_id()));
+        }
+        let mut devices = Vec::new();
+        for d in &mut t.devices {
+            let new = DeviceId(self.alloc_id());
+            devices.push((d.id, new));
+            d.id = new;
+        }
+        for lane in &mut t.automation {
+            if let ParamTarget::Device { device, .. } = &mut lane.target {
+                if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
+                    *device = *new;
+                }
+            }
+        }
+        Some((t, devices))
+    }
+
     /// Bus tracks that `from` sends or outputs to directly.
     fn targets(&self, from: TrackId) -> Vec<TrackId> {
         let Some(t) = self.track(from) else {
