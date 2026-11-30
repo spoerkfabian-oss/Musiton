@@ -58,6 +58,10 @@ impl Default for Gate {
 }
 
 impl AudioNode for Gate {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
     fn num_inputs(&self) -> usize {
         4
     }

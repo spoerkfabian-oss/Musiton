@@ -113,6 +113,10 @@ impl Reverb {
 }
 
 impl AudioNode for Reverb {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

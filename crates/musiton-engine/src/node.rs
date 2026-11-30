@@ -187,6 +187,12 @@ pub trait AudioNode: Send {
     fn latency(&self) -> u32 {
         0
     }
+    /// Whether an effect may stop processing once its input and output have been silent
+    /// for a while (see `FxSlot`). Only for effects without free-running state (LFOs,
+    /// tempo-synced movement): they start again with the next sound, as if they had run.
+    fn sleeps_in_silence(&self) -> bool {
+        false
+    }
     /// Parameters this node exposes.
     fn params(&self) -> &[ParamInfo] {
         &[]

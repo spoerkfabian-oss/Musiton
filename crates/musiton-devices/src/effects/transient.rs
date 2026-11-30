@@ -82,6 +82,10 @@ impl Default for Transient {
 }
 
 impl AudioNode for Transient {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

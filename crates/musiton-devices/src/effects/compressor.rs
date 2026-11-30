@@ -86,6 +86,10 @@ impl Compressor {
 }
 
 impl AudioNode for Compressor {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
     fn num_inputs(&self) -> usize {
         4
     }

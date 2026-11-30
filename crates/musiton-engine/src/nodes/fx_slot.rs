@@ -12,11 +12,19 @@ use crate::node::{AudioIo, AudioNode, Event, ParamInfo, ProcessContext};
 pub const FX_BYPASS: ParamId = ParamId(200);
 /// Bypass cross-fade time.
 const BYPASS_MS: f32 = 10.0;
+/// Below this level (−120 dB) a signal counts as silence.
+const SILENCE: f32 = 1e-6;
+/// How long input and output must stay silent before a sleeping effect stops.
+const SLEEP_AFTER_SECS: f32 = 0.5;
 
 /// Wraps an effect: inputs/outputs are the effect's; the first two outputs fade to the
 /// first two inputs when bypassed. A fully bypassed effect is not processed. The bypassed
 /// signal is delayed by the effect's latency, so bypassing keeps the timing that delay
 /// compensation counts on.
+///
+/// Effects that allow it (`AudioNode::sleeps_in_silence`) sleep after half a second of
+/// silence in and out (−120 dB): they output silence without being processed until sound
+/// arrives again, which saves the CPU of quiet tracks and finished tails.
 pub struct FxSlot {
     inner: Box<dyn AudioNode>,
     mix: LinearRamp,
@@ -24,6 +32,11 @@ pub struct FxSlot {
     /// The input delayed by the effect's latency (one ring per channel; empty = none).
     dry: [Vec<f32>; 2],
     dry_pos: usize,
+    /// Samples of silence (in and out) so far.
+    quiet: usize,
+    /// Silence needed before sleeping (0 = never sleeps).
+    sleep_after: usize,
+    asleep: bool,
 }
 
 impl FxSlot {
@@ -35,6 +48,39 @@ impl FxSlot {
             bypass_init: bypassed,
             dry: [Vec::new(), Vec::new()],
             dry_pos: 0,
+            quiet: 0,
+            sleep_after: 0,
+            asleep: false,
+        }
+    }
+
+    /// Whether the effect is sleeping (for tests and meters).
+    pub fn is_asleep(&self) -> bool {
+        self.asleep
+    }
+
+    /// Runs the effect unless it sleeps; keeps track of silence.
+    fn run_inner(&mut self, ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
+        if self.sleep_after == 0 {
+            self.inner.process(ctx, io, events);
+            return;
+        }
+        let peak = |x: &[f32]| x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        let quiet_in = (0..io.num_inputs()).all(|ch| peak(io.input(ch)) < SILENCE);
+        if self.asleep && quiet_in {
+            for out in io.outputs() {
+                out.fill(0.0);
+            }
+            return;
+        }
+        self.asleep = false;
+        self.inner.process(ctx, io, events);
+        let quiet_out = (0..io.num_outputs()).all(|ch| peak(io.output(ch)) < SILENCE);
+        if quiet_in && quiet_out {
+            self.quiet += io.frames();
+            self.asleep = self.quiet >= self.sleep_after;
+        } else {
+            self.quiet = 0;
         }
     }
 }
@@ -55,6 +101,13 @@ impl AudioNode for FxSlot {
             sample_rate,
         );
         self.inner.prepare(sample_rate, max_block);
+        self.sleep_after = if self.inner.sleeps_in_silence() {
+            (SLEEP_AFTER_SECS * sample_rate) as usize
+        } else {
+            0
+        };
+        self.quiet = 0;
+        self.asleep = false;
         let latency = self.inner.latency() as usize;
         self.dry = [vec![0.0; latency], vec![0.0; latency]];
         self.dry_pos = 0;
@@ -63,7 +116,7 @@ impl AudioNode for FxSlot {
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
         let fully_bypassed = !self.mix.is_ramping() && self.mix.target() >= 1.0;
         if !fully_bypassed {
-            self.inner.process(ctx, io, events);
+            self.run_inner(ctx, io, events);
         }
         let active = self.mix.is_ramping() || self.mix.target() != 0.0;
         let len = self.dry[0].len();
@@ -100,6 +153,8 @@ impl AudioNode for FxSlot {
 
     fn reset(&mut self) {
         self.inner.reset();
+        self.quiet = 0;
+        self.asleep = false;
         for d in &mut self.dry {
             d.fill(0.0);
         }
@@ -223,5 +278,67 @@ mod tests {
             let at: Vec<usize> = (0..64).filter(|&i| outs[0][i] != 0.0).collect();
             assert_eq!(at, vec![13], "bypassed = {bypassed}");
         }
+    }
+
+    /// A test effect that halves its input and counts how often it runs.
+    struct Half(std::sync::Arc<AtomicUsize>);
+
+    impl AudioNode for Half {
+        fn num_inputs(&self) -> usize {
+            2
+        }
+        fn num_outputs(&self) -> usize {
+            2
+        }
+        fn prepare(&mut self, _: f32, _: usize) {}
+        fn process(&mut self, _: &ProcessContext, io: &mut AudioIo, _: &[Event]) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            for ch in 0..2 {
+                let x: Vec<f32> = io.input(ch).to_vec();
+                for (o, v) in io.output(ch).iter_mut().zip(x) {
+                    *o = v * 0.5;
+                }
+            }
+        }
+        fn reset(&mut self) {}
+        fn sleeps_in_silence(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn silent_effects_sleep_and_wake_with_the_next_sound() {
+        use musiton_core::{TempoMap, TimeSig};
+        let tempo = TempoMap::default();
+        let ctx = ProcessContext {
+            sample_rate: 48_000.0,
+            frames: 480,
+            playing: true,
+            sample_pos: 0,
+            tempo: &tempo,
+            time_sig: TimeSig::default(),
+            metronome: false,
+            inputs: &[],
+            recording: false,
+            punch: None,
+            live_midi: &[],
+        };
+        let runs = std::sync::Arc::new(AtomicUsize::new(0));
+        let mut slot = FxSlot::new(Box::new(Half(runs.clone())), false);
+        slot.prepare(48_000.0, 480);
+        let silence = vec![vec![0.0; 480]; 2];
+        let mut outs = vec![vec![1.0; 480]; 2];
+        // Half a second is 50 blocks of 10 ms; after that the effect stops running.
+        for _ in 0..100 {
+            slot.process(&ctx, &mut AudioIo::new(&silence, &mut outs, 480), &[]);
+        }
+        assert!(slot.is_asleep());
+        assert_eq!(runs.load(Ordering::Relaxed), 50);
+        assert!(outs.iter().flatten().all(|v| *v == 0.0), "asleep = silence");
+        let sound = vec![vec![0.5; 480]; 2];
+        slot.process(&ctx, &mut AudioIo::new(&sound, &mut outs, 480), &[]);
+        assert!(!slot.is_asleep());
+        assert_eq!(runs.load(Ordering::Relaxed), 51);
+        assert!(outs[0].iter().all(|v| (*v - 0.25).abs() < 1e-6));
     }
 }

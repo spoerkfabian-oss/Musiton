@@ -82,6 +82,10 @@ impl Saturation {
 }
 
 impl AudioNode for Saturation {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }
