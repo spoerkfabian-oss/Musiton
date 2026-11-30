@@ -8,6 +8,37 @@ use musiton_engine::node::EventKind;
 use musiton_engine::nodes::RecMidi;
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
+/// A recorded note: (start, end, key, velocity 1..127, channel).
+pub type RecNote = (Tick, Tick, u8, u8, u8);
+
+/// Pairs the note-ons and note-offs of `events` into notes (in recording order of their
+/// ends); notes still held close at `end`.
+pub fn notes_of(events: &[RecMidi], tick: &dyn Fn(u64) -> Tick, end: Tick) -> Vec<RecNote> {
+    let mut open: HashMap<(u8, u8), (Tick, u8)> = HashMap::new();
+    let mut notes = Vec::new();
+    for e in events {
+        match e.kind {
+            EventKind::NoteOn { ch, key, vel } => {
+                let v = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
+                open.insert((ch, key), (tick(e.pos), v));
+            }
+            EventKind::NoteOff { ch, key } => {
+                if let Some((start, v)) = open.remove(&(ch, key)) {
+                    notes.push((start, tick(e.pos).max(Tick(start.0 + 1)), key, v, ch));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut held: Vec<RecNote> = open
+        .into_iter()
+        .map(|((ch, key), (start, v))| (start, end.max(Tick(start.0 + 1)), key, v, ch))
+        .collect();
+    held.sort_by_key(|n| (n.0, n.2));
+    notes.extend(held);
+    notes
+}
+
 /// Builds the edit that adds a clip with the recorded notes and controller moves to
 /// `track`. Positions are moved `latency` frames earlier; notes still held at the end
 /// close at `stop`. The clip spans whole bars. In replace mode (not `overdub`), notes of
@@ -27,34 +58,17 @@ pub fn to_edit(
         let s = (pos as i64 - latency).max(0) as f64;
         Tick(project.tempo.sample_to_tick(s, sample_rate).round() as i64)
     };
-    let mut open: HashMap<(u8, u8), (Tick, u8)> = HashMap::new();
-    let mut notes: Vec<(Tick, Tick, u8, u8, u8)> = Vec::new();
+    let notes = notes_of(events, &tick, tick(stop));
     // (position, controller, value, channel); repeated values are dropped.
     let mut ccs: Vec<(Tick, u8, u8, u8)> = Vec::new();
     let mut last_cc: HashMap<(u8, u8), u8> = HashMap::new();
     for e in events {
-        match e.kind {
-            EventKind::NoteOn { ch, key, vel } => {
-                let v = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
-                open.insert((ch, key), (tick(e.pos), v));
+        if let EventKind::Cc { ch, cc, val } = e.kind {
+            let value = (val * 127.0).round().clamp(0.0, 127.0) as u8;
+            if last_cc.insert((ch, cc), value) != Some(value) {
+                ccs.push((tick(e.pos), cc, value, ch));
             }
-            EventKind::NoteOff { ch, key } => {
-                if let Some((start, v)) = open.remove(&(ch, key)) {
-                    notes.push((start, tick(e.pos).max(Tick(start.0 + 1)), key, v, ch));
-                }
-            }
-            EventKind::Cc { ch, cc, val } => {
-                let value = (val * 127.0).round().clamp(0.0, 127.0) as u8;
-                if last_cc.insert((ch, cc), value) != Some(value) {
-                    ccs.push((tick(e.pos), cc, value, ch));
-                }
-            }
-            _ => {}
         }
-    }
-    let end_all = tick(stop);
-    for ((ch, key), (start, v)) in open {
-        notes.push((start, end_all.max(Tick(start.0 + 1)), key, v, ch));
     }
     if notes.is_empty() && ccs.is_empty() {
         return None;

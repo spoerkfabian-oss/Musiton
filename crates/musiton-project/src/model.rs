@@ -45,6 +45,9 @@ pub struct Project {
     /// instruments and presets that fit. `None` = everything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
+    /// Looper pads (`None` = empty pad).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pads: Vec<Option<crate::Pad>>,
 }
 
 /// A video played in sync with the song (one per project).
@@ -77,6 +80,7 @@ impl Default for Project {
             next_id: 1,
             video: None,
             genre: None,
+            pads: Vec::new(),
         }
     }
 }

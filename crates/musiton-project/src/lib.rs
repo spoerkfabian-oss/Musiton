@@ -3,6 +3,7 @@
 mod edit;
 mod file;
 mod model;
+mod pads;
 
 pub use edit::{Edit, EditError, UndoStack};
 pub use file::{
@@ -14,3 +15,4 @@ pub use model::{
     OutputRoute, ParamTarget, Project, RecordSetup, SampleZone, SendRoute, Track, TrackKind, Video,
     Warp, PAN_PARAM, VOLUME_PARAM,
 };
+pub use pads::{Pad, PAD_COUNT};

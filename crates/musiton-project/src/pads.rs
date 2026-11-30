@@ -1,0 +1,110 @@
+//! Looper pads: short MIDI loops, each for one track, that a person starts and stops
+//! live. What the pads play can become clips in the song.
+
+use musiton_core::ids::{ClipId, TrackId};
+use musiton_core::Tick;
+use serde::{Deserialize, Serialize};
+
+use crate::model::{MidiClip, Note};
+
+/// Number of pads.
+pub const PAD_COUNT: usize = 16;
+
+/// One pad: a loop of notes for a track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pad {
+    /// Name shown on the pad.
+    pub name: String,
+    /// The instrument track it plays.
+    pub track: TrackId,
+    /// Loop length.
+    pub length: Tick,
+    /// Notes (start relative to the loop start).
+    pub notes: Vec<Note>,
+}
+
+impl Pad {
+    /// The notes of the loop repeated from `anchor` (where a loop starts), those that
+    /// start in `from..end` (absolute ticks): each with its absolute start, cut at `end`.
+    pub fn notes_between(&self, anchor: i64, from: i64, end: i64) -> Vec<(i64, Note)> {
+        let len = self.length.0.max(1);
+        let mut out = Vec::new();
+        let mut at = anchor + (from - anchor).div_euclid(len) * len;
+        while at < end {
+            for n in self.notes.iter().filter(|n| n.start.0 < len) {
+                let s = at + n.start.0;
+                if s < from || s >= end {
+                    continue;
+                }
+                let mut n = *n;
+                n.length = Tick(n.length.0.min(end - s).max(1));
+                out.push((s, n));
+            }
+            at += len;
+        }
+        out.sort_by_key(|(s, n)| (*s, n.pitch));
+        out
+    }
+
+    /// A clip with what the pad played from `from` to `end`, its loops starting at
+    /// `anchor`.
+    pub fn to_clip(&self, id: ClipId, anchor: i64, from: i64, end: i64) -> MidiClip {
+        MidiClip {
+            id,
+            start: Tick(from),
+            length: Tick(end - from),
+            notes: self
+                .notes_between(anchor, from, end)
+                .into_iter()
+                .map(|(s, mut n)| {
+                    n.start = Tick(s - from);
+                    n
+                })
+                .collect(),
+            cc: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(start: i64, length: i64) -> Note {
+        Note {
+            pitch: 60,
+            velocity: 100,
+            start: Tick(start),
+            length: Tick(length),
+            channel: 0,
+        }
+    }
+
+    #[test]
+    fn a_loop_repeats_and_is_cut_at_the_end() {
+        let pad = Pad {
+            name: "A".into(),
+            track: TrackId(1),
+            length: Tick(960),
+            notes: vec![note(0, 480), note(720, 480)],
+        };
+        let notes = pad.notes_between(1920, 1920, 1920 + 960 + 700);
+        let starts: Vec<i64> = notes.iter().map(|(s, _)| *s).collect();
+        assert_eq!(starts, vec![1920, 2640, 2880]);
+        // The note at 720 rings past the loop into the next one, as in the loop itself.
+        assert_eq!(notes[1].1.length, Tick(480));
+        let clip = pad.to_clip(ClipId(5), 1920, 1920, 1920 + 960 + 240);
+        assert_eq!(clip.length, Tick(1200));
+        assert_eq!(clip.notes.len(), 3);
+        assert_eq!(clip.notes[2].start, Tick(960));
+        assert_eq!(clip.notes[2].length, Tick(240), "cut at the clip end");
+        // Starting mid-loop keeps the loop's timing: from 2400 the next note is at 2640.
+        let late = pad.notes_between(1920, 2400, 2880);
+        assert_eq!(late.iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![2640]);
+        let earlier = pad.notes_between(1920, 0, 960);
+        assert_eq!(
+            earlier.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
+            vec![0, 720]
+        );
+    }
+}

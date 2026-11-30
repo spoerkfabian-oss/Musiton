@@ -7,10 +7,16 @@ use crate::node::{AudioIo, AudioNode, Event, EventKind, ParamInfo, ProcessContex
 
 /// Parameter: 1 = this track receives live MIDI (keyboard, preview), 0 = not.
 pub const MIDI_TRACK_LIVE: ParamId = ParamId(100);
+/// Parameter: 1 = send live MIDI to the tap even while not recording (a looper pad
+/// records), 0 = only while recording an armed track.
+pub const MIDI_TRACK_CAPTURE: ParamId = ParamId(101);
 /// Most events passed to the instrument per block.
 const MAX_EVENTS: usize = 1024;
 
-const PARAMS: [ParamInfo; 1] = [ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false)];
+const PARAMS: [ParamInfo; 2] = [
+    ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false),
+    ParamInfo::toggle(MIDI_TRACK_CAPTURE.0, "Capture live input", false),
+];
 
 /// A note on the timeline (absolute ticks, already cut to its clip).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +79,10 @@ pub struct MidiTrack {
     events: Vec<Event>,
     live: bool,
     rec: Option<rtrb::Producer<RecMidi>>,
+    /// The track is armed: live MIDI goes to `rec` while recording.
+    armed: bool,
+    /// Live MIDI goes to `rec` now (recording or not).
+    capture: bool,
     /// Position the next block must start at to count as continuous playback.
     expected: Option<u64>,
     /// Notes started by clips that are still sounding: bit `ch` of `sounding[key]`.
@@ -107,10 +117,19 @@ impl MidiTrack {
             events: Vec::new(),
             live: false,
             rec,
+            armed: true,
+            capture: false,
             expected: None,
             sounding: [0; 128],
             release_clip_notes: false,
         }
+    }
+
+    /// Whether live MIDI goes to the tap while recording (default true); a track that is
+    /// not armed still sends it while [`MIDI_TRACK_CAPTURE`] is on.
+    pub fn armed(mut self, armed: bool) -> Self {
+        self.armed = armed;
+        self
     }
 
     /// Also plays the controller changes `ccs`.
@@ -273,7 +292,7 @@ impl AudioNode for MidiTrack {
         if self.live {
             for e in ctx.live_midi {
                 self.push(e.offset as usize, e.kind);
-                if ctx.recording {
+                if (ctx.recording && self.armed) || self.capture {
                     if let Some(tx) = self.rec.as_mut() {
                         let _ = tx.push(RecMidi {
                             pos: pos + u64::from(e.offset),
@@ -302,6 +321,8 @@ impl AudioNode for MidiTrack {
     fn set_param(&mut self, id: ParamId, value: f32) {
         if id == MIDI_TRACK_LIVE {
             self.live = value > 0.5;
+        } else if id == MIDI_TRACK_CAPTURE {
+            self.capture = value > 0.5;
         } else {
             self.instrument.set_param(id, value);
         }

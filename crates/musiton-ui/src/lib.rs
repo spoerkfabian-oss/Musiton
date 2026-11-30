@@ -10,6 +10,7 @@ pub mod device_panel;
 pub mod device_picture;
 pub mod mixer;
 pub mod note_edit;
+pub mod pads;
 pub mod piano_roll;
 pub mod scale;
 pub mod shortcuts;

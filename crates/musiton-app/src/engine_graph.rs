@@ -575,11 +575,11 @@ pub fn build(
             }
             TrackKind::Instrument => {
                 let MidiNotes { notes, ccs } = midi_data(t);
-                let rec = t.record.armed.then(|| {
-                    let (tx, rx) = rtrb::RingBuffer::new(4096);
-                    midi_taps.push((t.id, rx));
-                    tx
-                });
+                // Every instrument track gets a tap: armed tracks record into it, and a
+                // looper pad can capture from any track.
+                let (tx, rx) = rtrb::RingBuffer::new(4096);
+                midi_taps.push((t.id, rx));
+                let rec = Some(tx);
                 let (type_id, zones) = instrument_of(t).unwrap_or_default();
                 let samples: Vec<(u8, Arc<musiton_core::audio::AudioData>)> = zones
                     .iter()
@@ -613,7 +613,9 @@ pub fn build(
                 instrument.prepare(sample_rate, max_block);
                 chain += instrument.latency();
                 let node = b.add(Box::new(
-                    MidiTrack::new(notes, instrument, rec).with_ccs(ccs),
+                    MidiTrack::new(notes, instrument, rec)
+                        .armed(t.record.armed)
+                        .with_ccs(ccs),
                 ));
                 midi.insert(t.id, node);
                 node

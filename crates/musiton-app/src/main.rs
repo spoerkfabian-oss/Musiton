@@ -7,6 +7,7 @@ mod app_engine;
 mod app_media;
 mod app_menu;
 mod app_midi;
+mod app_pads;
 mod app_plugins;
 mod app_remote;
 mod assets;
@@ -23,6 +24,7 @@ mod library;
 mod mcp;
 mod midi_record;
 mod notices;
+mod pads;
 mod plugin_check;
 mod plugin_set;
 mod plugins;
@@ -252,6 +254,8 @@ struct App {
     /// User presets per device type: (name, values).
     user_presets: presets::PresetMap,
     bottom_tab: BottomTab,
+    /// Looper pads while the song plays.
+    pads: pads::Launcher,
     show_shortcuts: bool,
     /// Show the undo history window.
     show_history: bool,
@@ -427,6 +431,8 @@ struct GraphState {
         std::collections::HashMap<musiton_core::ids::TrackId, musiton_engine::nodes::MidiNotes>,
     /// Document revision the notes were last checked at.
     notes_rev: Option<u64>,
+    /// Looper pad notes included in the last notes sent.
+    sent_pad_notes: pads::PadNotes,
     /// Live MIDI captured by armed instrument tracks.
     midi_taps: Vec<(
         musiton_core::ids::TrackId,
@@ -442,6 +448,7 @@ enum BottomTab {
     Steps,
     Device,
     Mixer,
+    Pads,
 }
 
 impl App {
@@ -471,6 +478,7 @@ impl App {
             device_panel: musiton_ui::device_panel::DevicePanel::default(),
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
+            pads: pads::Launcher::new(),
             show_shortcuts: false,
             show_history: false,
             start: start::StartWindow::default(),
@@ -1662,6 +1670,8 @@ impl App {
                 .on_hover_text("Step sequencer for the open MIDI clip");
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Device, "Device");
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Mixer, "Mixer");
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::Pads, "Pads")
+                .on_hover_text("Looper pads: start and stop loops live, record into them");
         });
         ui.separator();
         match self.bottom_tab {
@@ -1710,6 +1720,11 @@ impl App {
                 egui::ScrollArea::vertical()
                     .show(ui, |ui| self.device_panel.ui(ui, project, &input))
                     .inner
+            }
+            BottomTab::Pads => {
+                ui.ctx().request_repaint_after(Duration::from_millis(50));
+                self.pads_panel(ui);
+                Vec::new()
             }
             BottomTab::Mixer => {
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
@@ -1888,6 +1903,7 @@ impl App {
         self.check_audio();
         self.finish_recordings();
         self.finish_midi_recordings();
+        self.update_pads();
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();
         self.update_graph();

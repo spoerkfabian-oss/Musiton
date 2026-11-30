@@ -7,6 +7,10 @@ impl App {
     /// and sends changed mixer values as parameter commands.
     pub(crate) fn update_graph(&mut self) {
         let live = self.live_midi_track();
+        let pad_notes = self
+            .pads
+            .notes(&self.doc.project, self.playhead().0.unwrap_or(0.0));
+        let capture = self.pads.capture().map(|c| c.track);
         let Some((_, engine)) = &mut self.output else {
             return;
         };
@@ -82,6 +86,7 @@ impl App {
                         )));
                         self.graph.sent = built.info.params(&self.doc.project, live);
                         self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
+                        self.graph.sent_pad_notes = pads::PadNotes::default();
                         self.graph.sent_automation = None;
                         self.graph.midi_taps = built.midi_taps;
                         self.graph.info = built.info;
@@ -90,9 +95,15 @@ impl App {
                 }
             }
         }
-        if self.graph.notes_rev != Some(self.doc.revision) {
+        if self.graph.notes_rev != Some(self.doc.revision) || self.graph.sent_pad_notes != pad_notes
+        {
             self.graph.notes_rev = Some(self.doc.revision);
-            for (track, notes) in engine_graph::all_notes(&self.doc.project) {
+            for (track, mut notes) in engine_graph::all_notes(&self.doc.project) {
+                if let Some(extra) = pad_notes.notes.get(&track) {
+                    notes.notes.retain(|n| !pad_notes.covered(track, n.start.0));
+                    notes.notes.extend(extra.iter().copied());
+                    notes.notes.sort_by_key(|n| n.start);
+                }
                 if self.graph.sent_notes.get(&track) == Some(&notes) {
                     continue;
                 }
@@ -105,7 +116,15 @@ impl App {
                 }
             }
         }
-        for (key, value) in self.graph.info.params(&self.doc.project, live) {
+        self.graph.sent_pad_notes = pad_notes;
+        let mut params = self.graph.info.params(&self.doc.project, live);
+        for track in self.doc.project.tracks.iter().map(|t| t.id) {
+            if let Some(node) = self.graph.info.midi_node(track) {
+                let on = if capture == Some(track) { 1.0 } else { 0.0 };
+                params.insert((node, musiton_engine::nodes::MIDI_TRACK_CAPTURE), on);
+            }
+        }
+        for (key, value) in params {
             if self.graph.sent.get(&key) != Some(&value) {
                 self.graph.sent.insert(key, value);
                 engine.send_or_log(musiton_engine::EngineCommand::SetParam {

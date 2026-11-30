@@ -187,6 +187,8 @@ pub enum Edit {
         /// New (after apply: old) modulators.
         modulators: Vec<Modulator>,
     },
+    /// Replace the looper pads.
+    SetPads(Vec<Option<crate::Pad>>),
     /// Change the punch range.
     SetPunch(Option<(Tick, Tick)>),
     /// Add an audio file to the asset list.
@@ -241,6 +243,7 @@ impl Edit {
             Edit::SetAutomation { .. } => "Automation",
             Edit::SetModulators { .. } => "Modulators",
             Edit::SetDeviceParam { .. } => "Parameter change",
+            Edit::SetPads(_) => "Pads",
             Edit::SetPunch(_) => "Punch range",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),
         }
@@ -489,6 +492,7 @@ impl Edit {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
                 std::mem::swap(&mut t.modulators, modulators);
             }
+            Edit::SetPads(pads) => std::mem::swap(&mut p.pads, pads),
             Edit::SetAutomation { track, lanes } => {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
                 std::mem::swap(&mut t.automation, lanes);

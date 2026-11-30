@@ -179,8 +179,16 @@ impl App {
     /// Collects recorded live MIDI; when recording ends, turns it into MIDI clips.
     pub(crate) fn finish_midi_recordings(&mut self) {
         for (track, rx) in &mut self.graph.midi_taps {
+            let armed = self
+                .doc
+                .project
+                .track(*track)
+                .is_some_and(|t| t.record.armed);
             while let Ok(ev) = rx.pop() {
-                self.midi_rec.entry(*track).or_default().push(ev);
+                // A looper pad recording takes it; otherwise only armed tracks record.
+                if !self.pads.take_event(*track, ev) && armed {
+                    self.midi_rec.entry(*track).or_default().push(ev);
+                }
             }
         }
         let Some((out, engine)) = &self.output else {
