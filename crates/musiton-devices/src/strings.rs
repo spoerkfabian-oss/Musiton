@@ -1,13 +1,16 @@
-//! String ensemble in the style of the classic string machines: two detuned saws per
-//! voice in two registers (8' and 4'), slow envelopes, a tone filter and a three-line
-//! ensemble chorus that makes the sound wide and lush.
+//! String ensemble: two detuned saws per voice in two registers (8' and 4'), slow
+//! envelopes, a tone filter and a three-line ensemble chorus that makes the sound wide and
+//! lush. For a more real section: vibrato that sets in after the attack (each note at its
+//! own rate), bow noise that follows the bowing, a bow that gets brighter as it digs in,
+//! and the resonances of a wooden body.
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::biquad::{BandType, Biquad, Coefs};
 use musiton_dsp::delay::DelayLine;
 use musiton_dsp::env::Adsr;
 use musiton_dsp::filter::{FilterMode, Svf};
-use musiton_dsp::osc::{sin_turns, BlepOsc, Wave};
+use musiton_dsp::osc::{sin_turns, BlepOsc, Noise, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Voice, Voices};
@@ -33,10 +36,20 @@ pub mod id {
     pub const VELOCITY: u64 = 7;
     pub const VOLUME: u64 = 8;
     pub const DRIFT: u64 = 9;
+    pub const VIBRATO: u64 = 10;
+    pub const BOW: u64 = 11;
+    pub const BODY: u64 = 12;
 }
 
+/// Body resonances of a wooden string instrument: (Hz, dB, Q).
+const BODY: [(f32, f32, f32); 3] = [(280.0, 4.0, 2.0), (550.0, 3.0, 2.0), (2_800.0, 5.0, 1.0)];
+/// Vibrato: depth in semitones at full setting, onset delay and fade-in (s).
+const VIBRATO_ST: f32 = 0.15;
+const VIBRATO_DELAY: f32 = 0.25;
+const VIBRATO_FADE: f32 = 0.5;
+
 /// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 10] = [
+pub const PARAMS: [ParamInfo; 13] = [
     ParamInfo::new(id::LOW, "8' (cello)", 0.0, 1.0, 1.0),
     ParamInfo::new(id::HIGH, "4' (violin)", 0.0, 1.0, 0.5),
     ParamInfo::new(id::DETUNE, "Detune", 0.0, 30.0, 8.0).unit("ct"),
@@ -53,6 +66,9 @@ pub const PARAMS: [ParamInfo; 10] = [
     ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.3),
     ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
     ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
+    ParamInfo::new(id::VIBRATO, "Vibrato", 0.0, 1.0, 0.35),
+    ParamInfo::new(id::BOW, "Bow noise", 0.0, 1.0, 0.25),
+    ParamInfo::new(id::BODY, "Body", 0.0, 1.0, 0.5),
 ];
 
 #[derive(Debug, Clone)]
@@ -63,6 +79,14 @@ struct StringVoice {
     osc: [BlepOsc; 4],
     env: Adsr,
     drift: Drift<4>,
+    /// Seconds since the note started, vibrato phase (turns) and rate (Hz).
+    age: f32,
+    vib: f32,
+    vib_rate: f32,
+    /// The bow's brightness filter (one-pole) and the bow-noise band-pass state.
+    lp: f32,
+    bow_lp: f32,
+    bow_hp: f32,
 }
 
 impl Default for StringVoice {
@@ -73,6 +97,12 @@ impl Default for StringVoice {
             osc: std::array::from_fn(|i| BlepOsc::with_phase(i as f32 * 0.31)),
             env: Adsr::default(),
             drift: Drift::default(),
+            age: 0.0,
+            vib: 0.0,
+            vib_rate: 5.5,
+            lp: 0.0,
+            bow_lp: 0.0,
+            bow_hp: 0.0,
         }
     }
 }
@@ -90,10 +120,12 @@ impl Voice for StringVoice {
 /// The string ensemble node (no inputs, stereo out).
 #[derive(Debug)]
 pub struct Strings {
-    p: Params<10>,
+    p: Params<13>,
     voices: Voices<StringVoice>,
     sample_rate: f32,
     tone: Svf,
+    body: [Biquad; 3],
+    noise: Noise,
     lines: [DelayLine; 3],
     /// Slow and fast chorus LFO phases (turns).
     slow: f32,
@@ -111,6 +143,8 @@ impl Default for Strings {
             voices: Voices::default(),
             sample_rate: 48_000.0,
             tone: Svf::default(),
+            body: Default::default(),
+            noise: Noise::default(),
             lines: Default::default(),
             slow: 0.0,
             fast: 0.0,
@@ -129,6 +163,9 @@ impl Strings {
         if let Some(v) = self.voices.note_on(key) {
             v.pitch = f32::from(key);
             v.vel = 1.0 - sens + sens * vel;
+            v.age = 0.0;
+            // Every player has a slightly different vibrato.
+            v.vib_rate = 5.0 + (seed.wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0;
             if drift {
                 v.drift.note(seed);
                 // A silent voice starts at random phases (free-running oscillators).
@@ -158,11 +195,17 @@ impl Strings {
             let drift = p.get(id::DRIFT);
             let retarget = self.counter.is_multiple_of(Drift::<4>::STEP);
             self.counter = self.counter.wrapping_add(1);
+            let vibrato = p.get(id::VIBRATO);
+            let bow = p.get(id::BOW);
             let mut sum = 0.0;
             for v in self.voices.active() {
                 let e = v.env.next_value() * v.vel;
+                v.age += 1.0 / sr;
+                v.vib = (v.vib + v.vib_rate / sr).fract();
+                let onset = ((v.age - VIBRATO_DELAY) / VIBRATO_FADE).clamp(0.0, 1.0);
+                let vib = sin_turns(v.vib) * VIBRATO_ST * vibrato * onset;
                 let pitch =
-                    v.pitch + v.drift.wander(retarget, drift_k) * Drift::<4>::WANDER * drift;
+                    v.pitch + vib + v.drift.wander(retarget, drift_k) * Drift::<4>::WANDER * drift;
                 let mut s = 0.0;
                 for (k, (o, sc)) in v.osc.iter_mut().zip(v.drift.scatter).enumerate() {
                     let octave = if k < 2 { 0.0 } else { 12.0 };
@@ -171,12 +214,28 @@ impl Strings {
                     let x = o.next_sample(Wave::Saw, note_hz(pitch + octave + detune) / sr);
                     s += x * level;
                 }
-                sum += s * e;
+                // Bow noise: band-passed around 3 kHz, as loud as the bowing.
+                let n = self.noise.next_sample();
+                v.bow_lp += (n - v.bow_lp) * 0.35;
+                v.bow_hp += (v.bow_lp - v.bow_hp) * 0.05;
+                s += (v.bow_lp - v.bow_hp) * bow * 0.6;
+                // The bow digs in: brighter as the note swells, and with a harder attack.
+                let bright = 0.15 + 0.85 * (e / v.vel.max(1e-3)).min(1.0) * (0.5 + 0.5 * v.vel);
+                v.lp += (s - v.lp) * bright;
+                sum += v.lp * e;
             }
             if i % 8 == 0 {
                 self.tone.set(p.get(id::TONE), 0.1, sr);
             }
-            let x = self.tone.process(sum, FilterMode::LowPass) * HEADROOM;
+            let mut x = self.tone.process(sum, FilterMode::LowPass) * HEADROOM;
+            let body = p.get(id::BODY);
+            if body > 0.0 {
+                let mut y = x;
+                for f in &mut self.body {
+                    y = f.process(y);
+                }
+                x += (y - x) * body;
+            }
             // Ensemble: three delay lines swept by a slow and a fast LFO, 120° apart.
             self.slow = (self.slow + 0.6 / sr).fract();
             self.fast = (self.fast + 5.8 / sr).fract();
@@ -215,6 +274,9 @@ impl AudioNode for Strings {
         self.p.prepare(sample_rate);
         self.voices.prepare(VOICES);
         let len = ((CHORUS_BASE + CHORUS_DEPTH) * sample_rate) as usize + 4;
+        for (f, &(hz, db, q)) in self.body.iter_mut().zip(&BODY) {
+            f.set(Coefs::design(BandType::Bell, hz, db, q, sample_rate), false);
+        }
         self.lines = std::array::from_fn(|_| DelayLine::new(len));
     }
 
@@ -241,6 +303,9 @@ impl AudioNode for Strings {
             l.clear();
         }
         self.tone.reset();
+        for f in &mut self.body {
+            f.reset();
+        }
     }
 
     fn params(&self) -> &[ParamInfo] {
@@ -266,6 +331,59 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
             (id::TONE, 1_200.0),
             (id::ATTACK, 1.5),
             (id::RELEASE, 2.5),
+        ],
+    ),
+    (
+        "Chamber strings",
+        &[
+            (id::LOW, 0.8),
+            (id::HIGH, 0.6),
+            (id::DETUNE, 5.0),
+            (id::ENSEMBLE, 0.4),
+            (id::TONE, 6_000.0),
+            (id::VIBRATO, 0.5),
+            (id::BOW, 0.4),
+            (id::BODY, 0.9),
+            (id::ATTACK, 0.25),
+            (id::VELOCITY, 0.6),
+        ],
+    ),
+    (
+        "Solo cello",
+        &[
+            (id::LOW, 1.0),
+            (id::HIGH, 0.0),
+            (id::DETUNE, 2.0),
+            (id::ENSEMBLE, 0.1),
+            (id::TONE, 3_500.0),
+            (id::VIBRATO, 0.7),
+            (id::BOW, 0.5),
+            (id::BODY, 1.0),
+            (id::ATTACK, 0.18),
+            (id::RELEASE, 0.5),
+            (id::VELOCITY, 0.7),
+        ],
+    ),
+    (
+        "Marcato",
+        &[
+            (id::DETUNE, 6.0),
+            (id::ATTACK, 0.02),
+            (id::RELEASE, 0.25),
+            (id::BOW, 0.5),
+            (id::BODY, 0.8),
+            (id::VIBRATO, 0.2),
+            (id::VELOCITY, 0.8),
+        ],
+    ),
+    (
+        "String machine",
+        &[
+            (id::VIBRATO, 0.0),
+            (id::BOW, 0.0),
+            (id::BODY, 0.0),
+            (id::ENSEMBLE, 1.0),
+            (id::DETUNE, 10.0),
         ],
     ),
     (

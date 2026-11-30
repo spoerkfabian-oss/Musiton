@@ -1,6 +1,8 @@
 //! Plucked strings (extended Karplus-Strong): a burst of filtered noise excites a delay
 //! line tuned to the note; a damping filter in the loop makes high partials die first.
-//! Two strings per voice, slightly detuned and panned, and a resonant body.
+//! Two strings per voice, slightly detuned and panned, and a resonant body. A hard pluck
+//! stretches the string: the note starts a little sharp and settles (tension), as real
+//! strings do.
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
@@ -42,10 +44,16 @@ pub mod id {
     pub const RELEASE: u64 = 7;
     pub const VELOCITY: u64 = 8;
     pub const VOLUME: u64 = 9;
+    pub const TENSION: u64 = 10;
 }
 
+/// Most a pluck raises the pitch at full tension and velocity (semitones), and how fast
+/// it settles (s).
+const TENSION_ST: f32 = 0.3;
+const TENSION_SECS: f32 = 0.08;
+
 /// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 10] = [
+pub const PARAMS: [ParamInfo; 11] = [
     ParamInfo::new(id::BRIGHTNESS, "Brightness", 0.0, 1.0, 0.6),
     ParamInfo::new(id::DECAY, "Decay", 0.3, 15.0, 4.0)
         .log()
@@ -60,6 +68,7 @@ pub const PARAMS: [ParamInfo; 10] = [
         .unit("s"),
     ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
     ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+    ParamInfo::new(id::TENSION, "Tension", 0.0, 1.0, 0.3),
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -74,8 +83,8 @@ struct Str {
 impl Str {
     /// One sample of the string loop; `s` (0.1 … 0.5) is how much the damping filter
     /// averages with the previous sample (it delays by `s` samples).
-    fn step(&mut self, input: f32, gain: f32, s: f32) -> f32 {
-        let y = self.line.read(self.period - s);
+    fn step(&mut self, input: f32, gain: f32, s: f32, scale: f32) -> f32 {
+        let y = self.line.read(self.period * scale - s);
         let lp = y * (1.0 - s) + self.last * s;
         self.last = y;
         self.line.push(lp * gain + input);
@@ -101,6 +110,8 @@ struct PluckVoice {
     mute: f32,
     /// Output level (for when the voice may stop).
     level: f32,
+    /// Pitch raised by the pluck's tension (semitones, settling to 0).
+    bend: f32,
 }
 
 impl Voice for PluckVoice {
@@ -116,7 +127,7 @@ impl Voice for PluckVoice {
 /// The plucked-strings node (no inputs, stereo out).
 #[derive(Debug)]
 pub struct Pluck {
-    p: Params<10>,
+    p: Params<11>,
     voices: Voices<PluckVoice>,
     sample_rate: f32,
     noise: Noise,
@@ -160,6 +171,7 @@ impl Pluck {
             v.released = false;
             v.mute = 1.0;
             v.level = 1.0;
+            v.bend = TENSION_ST * self.p.target(id::TENSION) * v.vel * v.vel;
         }
     }
 
@@ -191,6 +203,7 @@ impl Pluck {
             let decay = p.get(id::DECAY);
             let release = (-4.6 / (p.get(id::RELEASE) * sr)).exp();
             let lp_coef = 0.05 + 0.95 * brightness * brightness;
+            let settle = (-1.0 / (TENSION_SECS * sr)).exp();
             let (mut l, mut r) = (0.0, 0.0);
             for v in self.voices.active() {
                 let input = if v.burst > 0 {
@@ -211,9 +224,11 @@ impl Pluck {
                 // Loop gain for a 60 dB decay in `decay` seconds (shorter up high).
                 let periods = decay * note_hz(v.pitch);
                 let g = (0.001_f32.powf(1.0 / periods.max(1.0))) * v.mute;
+                v.bend *= settle;
+                let scale = (-v.bend / 12.0).exp2();
                 let [a, b] = &mut v.strings;
-                let ya = a.step(input, g, damping);
-                let yb = b.step(input, g, damping);
+                let ya = a.step(input, g, damping, scale);
+                let yb = b.step(input, g, damping, scale);
                 // Peak follower: the voice stops once the string is quiet.
                 v.level = ya.abs().max(v.level * 0.9995);
                 if v.released && v.mute < 1e-3 {
@@ -322,6 +337,51 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
             (id::DAMPING, 0.8),
             (id::BRIGHTNESS, 0.35),
             (id::BODY_TYPE, 2.0),
+        ],
+    ),
+    (
+        "Acoustic guitar",
+        &[
+            (id::BRIGHTNESS, 0.7),
+            (id::DAMPING, 0.3),
+            (id::DECAY, 5.0),
+            (id::BODY, 0.8),
+            (id::PICK, 0.12),
+            (id::TENSION, 0.4),
+        ],
+    ),
+    (
+        "Palm muted",
+        &[
+            (id::BRIGHTNESS, 0.45),
+            (id::DAMPING, 0.9),
+            (id::DECAY, 0.35),
+            (id::BODY, 0.6),
+            (id::RELEASE, 0.05),
+        ],
+    ),
+    (
+        "Koto",
+        &[
+            (id::BODY_TYPE, 1.0),
+            (id::BRIGHTNESS, 0.75),
+            (id::DAMPING, 0.25),
+            (id::DECAY, 3.0),
+            (id::PICK, 0.07),
+            (id::DETUNE, 2.0),
+            (id::TENSION, 0.8),
+        ],
+    ),
+    (
+        "Banjo",
+        &[
+            (id::BODY_TYPE, 2.0),
+            (id::BRIGHTNESS, 1.0),
+            (id::DAMPING, 0.2),
+            (id::DECAY, 1.2),
+            (id::PICK, 0.06),
+            (id::BODY, 0.9),
+            (id::TENSION, 0.5),
         ],
     ),
     (

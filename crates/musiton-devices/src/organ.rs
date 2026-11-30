@@ -1,6 +1,8 @@
-//! Drawbar organ: nine sine drawbars per voice, percussion on the second or third
-//! harmonic (only on notes played after all keys were up), key click, and a rotary
-//! speaker (slow/fast with spin-up) for the stereo movement.
+//! Drawbar organ: nine sine drawbars per voice (the tonewheels above the top wheel fold
+//! back an octave, as on the real instrument), percussion on the second or third harmonic
+//! (only on notes played after all keys were up), key click, the vibrato / chorus scanner,
+//! and a rotary speaker whose treble horn and bass drum turn at their own speeds and
+//! spin up at their own pace.
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
@@ -16,12 +18,25 @@ const VOICES: usize = 16;
 const HEADROOM: f32 = 0.06;
 /// Pitch of each drawbar relative to the played note (16' … 1').
 const FOOTAGES: [f32; 9] = [0.5, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0];
-/// Rotary speeds (Hz) for slow and fast.
-const ROTOR_SLOW: f32 = 0.8;
-const ROTOR_FAST: f32 = 6.5;
+/// Rotary horn speeds (Hz) for slow and fast, and its spin-up time (s).
+const HORN_SLOW: f32 = 0.8;
+const HORN_FAST: f32 = 6.8;
+const HORN_SPIN: f32 = 0.7;
+/// The bass drum: slower, and heavier to spin up.
+const DRUM_SLOW: f32 = 0.7;
+const DRUM_FAST: f32 = 5.9;
+const DRUM_SPIN: f32 = 2.5;
+/// Crossover between drum and horn (Hz).
+const CROSSOVER: f32 = 800.0;
+/// The highest tonewheel's pitch: drawbars above it fold back an octave.
+const TOP_WHEEL_HZ: f32 = 5_920.0;
+/// Scanner rate (Hz) and depth per setting (ms of delay sweep): V1 … V3 / C1 … C3.
+const SCANNER_HZ: f32 = 6.9;
+const SCANNER_DEPTH_MS: [f32; 3] = [0.25, 0.5, 0.9];
 
 const ROTARY: &[&str] = &["Off", "Slow", "Fast"];
 const PERC_HARMONIC: &[&str] = &["Second", "Third"];
+const SCANNER: &[&str] = &["Off", "V1", "V2", "V3", "C1", "C2", "C3"];
 
 /// Parameter ids. Drawbar `n` (0..9, 16' first) is `DRAWBAR + n`.
 #[allow(missing_docs)]
@@ -34,6 +49,7 @@ pub mod id {
     pub const ROTARY: u64 = 13;
     pub const DRIVE: u64 = 14;
     pub const VOLUME: u64 = 15;
+    pub const SCANNER: u64 = 16;
 }
 
 const fn drawbar(n: u64, name: &'static str, default: f32) -> ParamInfo {
@@ -41,7 +57,7 @@ const fn drawbar(n: u64, name: &'static str, default: f32) -> ParamInfo {
 }
 
 /// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 16] = [
+pub const PARAMS: [ParamInfo; 17] = [
     drawbar(0, "16'", 6.0),
     drawbar(1, "5⅓'", 0.0),
     drawbar(2, "8'", 8.0),
@@ -60,6 +76,7 @@ pub const PARAMS: [ParamInfo; 16] = [
     ParamInfo::choice(id::ROTARY, "Rotary", ROTARY, 1),
     ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.2),
     ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+    ParamInfo::choice(id::SCANNER, "Vibrato / chorus", SCANNER, 6),
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -86,15 +103,22 @@ impl Voice for OrganVoice {
 /// The organ node (no inputs, stereo out).
 #[derive(Debug)]
 pub struct Organ {
-    p: Params<16>,
+    p: Params<17>,
     voices: Voices<OrganVoice>,
     sample_rate: f32,
     noise: Noise,
-    /// Rotary speaker: horn and drum rotor phases (turns) and speed (Hz).
+    /// Rotary speaker: horn and drum rotor phases (turns) and speeds (Hz).
     horn: f32,
     drum: f32,
-    speed: f32,
-    doppler: [DelayLine; 2],
+    horn_speed: f32,
+    drum_speed: f32,
+    /// Crossover low-pass state.
+    split: f32,
+    /// Doppler delays: horn left, horn right, drum left, drum right.
+    doppler: [DelayLine; 4],
+    /// Vibrato scanner: phase (turns) and its delay line.
+    scan: f32,
+    scanner: DelayLine,
 }
 
 impl Default for Organ {
@@ -106,8 +130,12 @@ impl Default for Organ {
             noise: Noise::default(),
             horn: 0.0,
             drum: 0.25,
-            speed: ROTOR_SLOW,
-            doppler: [DelayLine::default(), DelayLine::default()],
+            horn_speed: HORN_SLOW,
+            drum_speed: DRUM_SLOW,
+            split: 0.0,
+            doppler: Default::default(),
+            scan: 0.0,
+            scanner: DelayLine::default(),
         }
     }
 }
@@ -131,9 +159,20 @@ impl Organ {
         let contact = 1.0 - (-1.0 / (0.003 * sr)).exp();
         let click_decay = (-1.0 / (0.004 * sr)).exp();
         let rotary = self.p.index(id::ROTARY);
-        let target_speed = if rotary == 2 { ROTOR_FAST } else { ROTOR_SLOW };
-        // The rotors take about a second to change speed.
-        let spin = 1.0 - (-1.0 / (0.7 * sr)).exp();
+        let fast = rotary == 2;
+        let horn_target = if fast { HORN_FAST } else { HORN_SLOW };
+        let drum_target = if fast { DRUM_FAST } else { DRUM_SLOW };
+        let horn_spin = 1.0 - (-1.0 / (HORN_SPIN * sr)).exp();
+        let drum_spin = 1.0 - (-1.0 / (DRUM_SPIN * sr)).exp();
+        let split_coef = 1.0 - (-std::f32::consts::TAU * CROSSOVER / sr).exp();
+        let scanner = self.p.index(id::SCANNER);
+        let scan_depth = match scanner {
+            1..=3 => SCANNER_DEPTH_MS.get(scanner - 1),
+            4..=6 => SCANNER_DEPTH_MS.get(scanner - 4),
+            _ => None,
+        }
+        .map(|ms| ms / 1000.0 * sr);
+        let chorus = scanner >= 4;
         let perc_on = self.p.target(id::PERCUSSION) > 0.5;
         let perc_bar = if self.p.index(id::PERC_HARMONIC) == 0 {
             3
@@ -152,8 +191,11 @@ impl Organ {
                 let base = note_hz(v.pitch) / sr;
                 let mut s = 0.0;
                 for (b, (ph, ratio)) in v.phase.iter_mut().zip(FOOTAGES).enumerate() {
-                    let inc = base * ratio;
-                    // Drawbars above the audible range stay silent (no aliasing).
+                    // Above the top tonewheel the drawbar folds back an octave (or more).
+                    let mut inc = base * ratio;
+                    while inc * sr > TOP_WHEEL_HZ {
+                        inc *= 0.5;
+                    }
                     if inc < 0.45 {
                         let w = sin_turns(*ph);
                         s += w * bars.get(b).copied().unwrap_or(0.0);
@@ -170,24 +212,41 @@ impl Organ {
             }
             // Gentle tube-like drive.
             let drive = 1.0 + 4.0 * p.get(id::DRIVE);
-            let x = (out * HEADROOM * drive).tanh() / drive.sqrt() * p.get(id::VOLUME) * gain;
+            let mut x = (out * HEADROOM * drive).tanh() / drive.sqrt() * p.get(id::VOLUME) * gain;
+            // The scanner: a delay swept at 6.9 Hz (vibrato), mixed with the dry sound for
+            // the chorus settings.
+            if let Some(depth) = scan_depth {
+                self.scan = (self.scan + SCANNER_HZ / sr).fract();
+                self.scanner.push(x);
+                let tri = 1.0 - 2.0 * (2.0 * self.scan - 1.0).abs();
+                let wet = self.scanner.read(1.0 + depth * (0.5 + 0.5 * tri));
+                x = if chorus { 0.5 * (x + wet) } else { wet };
+            }
             let (l, r) = if rotary == 0 {
                 (x, x)
             } else {
-                self.speed += (target_speed - self.speed) * spin;
-                self.horn = (self.horn + self.speed / sr).fract();
-                self.drum = (self.drum + self.speed * 0.85 / sr).fract();
+                self.horn_speed += (horn_target - self.horn_speed) * horn_spin;
+                self.drum_speed += (drum_target - self.drum_speed) * drum_spin;
+                self.horn = (self.horn + self.horn_speed / sr).fract();
+                self.drum = (self.drum + self.drum_speed / sr).fract();
+                self.split += (x - self.split) * split_coef;
+                let (low, high) = (self.split, x - self.split);
                 let h = sin_turns(self.horn);
                 let d = sin_turns(self.drum);
-                // Horn and drum swing in opposite directions: level and a little pitch
-                // (doppler) per side.
+                // Each rotor swings towards one side and away from the other: level and
+                // pitch (doppler) move in opposite directions; the horn moves more.
                 let mut side = [0.0; 2];
-                for (ch, (line, sign)) in self.doppler.iter_mut().zip([1.0, -1.0]).enumerate() {
-                    line.push(x);
-                    let wobble = line.read(sr * (0.0012 + 0.0006 * sign * h));
-                    let amp = 1.0 + 0.35 * sign * h - 0.15 * sign * d;
+                for (ch, sign) in [1.0_f32, -1.0].into_iter().enumerate() {
+                    let horn_out = self.doppler.get_mut(ch).map_or(0.0, |line| {
+                        line.push(high);
+                        line.read(sr * (0.0010 + 0.0004 * sign * h)) * (1.0 + 0.45 * sign * h)
+                    });
+                    let drum_out = self.doppler.get_mut(ch + 2).map_or(0.0, |line| {
+                        line.push(low);
+                        line.read(sr * (0.0008 + 0.0002 * sign * d)) * (1.0 + 0.25 * sign * d)
+                    });
                     if let Some(s) = side.get_mut(ch) {
-                        *s = wobble * amp;
+                        *s = horn_out + drum_out;
                     }
                 }
                 (side[0], side[1])
@@ -215,7 +274,8 @@ impl AudioNode for Organ {
         self.p.prepare(sample_rate);
         self.voices.prepare(VOICES);
         let len = (sample_rate * 0.01) as usize;
-        self.doppler = [DelayLine::new(len), DelayLine::new(len)];
+        self.doppler = std::array::from_fn(|_| DelayLine::new(len));
+        self.scanner = DelayLine::new((sample_rate * 0.004) as usize + 4);
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
@@ -240,6 +300,8 @@ impl AudioNode for Organ {
         for d in &mut self.doppler {
             d.clear();
         }
+        self.scanner.clear();
+        self.split = 0.0;
     }
 
     fn params(&self) -> &[ParamInfo] {
@@ -288,6 +350,46 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
             (id::DRAWBAR + 8, 8.0),
             (id::ROTARY, 2.0),
             (id::DRIVE, 0.4),
+        ],
+    ),
+    (
+        "Rock organ",
+        &[
+            (id::DRAWBAR, 8.0),
+            (id::DRAWBAR + 1, 8.0),
+            (id::DRAWBAR + 2, 8.0),
+            (id::DRAWBAR + 3, 6.0),
+            (id::DRAWBAR + 8, 4.0),
+            (id::ROTARY, 2.0),
+            (id::DRIVE, 0.8),
+            (id::CLICK, 0.6),
+        ],
+    ),
+    (
+        "Ballad",
+        &[
+            (id::DRAWBAR, 6.0),
+            (id::DRAWBAR + 2, 8.0),
+            (id::DRAWBAR + 3, 4.0),
+            (id::DRAWBAR + 5, 2.0),
+            (id::ROTARY, 1.0),
+            (id::DRIVE, 0.1),
+            (id::CLICK, 0.1),
+            (id::SCANNER, 6.0),
+        ],
+    ),
+    (
+        "Church",
+        &[
+            (id::DRAWBAR, 8.0),
+            (id::DRAWBAR + 2, 8.0),
+            (id::DRAWBAR + 3, 8.0),
+            (id::DRAWBAR + 5, 6.0),
+            (id::DRAWBAR + 8, 4.0),
+            (id::ROTARY, 0.0),
+            (id::DRIVE, 0.0),
+            (id::CLICK, 0.0),
+            (id::SCANNER, 0.0),
         ],
     ),
     (

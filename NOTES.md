@@ -599,5 +599,16 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - The start window does not open with `--remote-control` (automated tests click by position).
 - Owner pasted LYNX SHARE's changelog and README: chose undo history, ghost notes, smoother follow, notice cards, open project folder, scale highlight in the piano roll and an export-finished signal (ideas only; LYNX is AGPL, no code taken).
 
+## Ideas from Nota and OpenDaw, instruments (2026-11-30)
+- The owner sent Nota (AGPL-3.0-only) and OpenDaw (GPL-3.0): ideas only, no code. Chosen (with the LYNX ideas): Mallets, GM sound set, looper pads, live pictures in devices, ghost notes, modulators, loudness report, undo history, scales and chords, arpeggiate / strum, smooth follow, notice cards, open song folder, export chime; the owner asked for more ideas too.
+- Built so far: notice cards (lower right; information fades after 7 s, errors stay), File → Open song folder, a chime after an export (Settings), Edit → Undo history (click a step to go there), piano-roll ghost notes (other clips at the same time), scale highlighting and chord drawing (triads / 7th / 9th from the scale; major without one), Arpeggiate (up / down / up-down at the grid) and Strum, smooth follow (right-click Follow for page by page), loudness after an export (BS.1770-4 integrated LUFS with gating, 4× oversampled true peak; not for stems; warning above −1 dBTP).
+- Piano-roll scale and chord settings are kept for the session only (not saved in the song).
+- New instrument "Mallets" (modal synthesis: a mallet pulse rings up to six tuned two-pole resonators per note; marimba, vibraphone, xylophone, glockenspiel, tubular bells, kalimba; 8 presets). In the trap, house, EDM and orchestral environments.
+- Owner: "improve the current instruments", chose e-piano/organ, strings/pluck and polysynth/FM/wavetable, aiming at "more realistic" and "more presets". Sound changes (intended, goldens re-blessed, sound pack version 10):
+  - Electric piano: two-stage decay, pickup growl (second harmonic that grows with the swing, DC blocked), hammer thump and damper touch, stereo spread across the keyboard; presets Growl, Dyno ballad, Lo-fi keys, Soft wurly.
+  - Organ: tonewheels above 5.92 kHz fold back an octave instead of going silent; rotary speaker split at 800 Hz into horn (0.8 / 6.8 Hz, 0.7 s spin-up) and drum (0.7 / 5.9 Hz, 2.5 s); vibrato / chorus scanner V1–C3 (default C3, so older songs get the chorus); presets Rock organ, Ballad, Church.
+  - Strings: delayed vibrato (each note its own rate), bow noise, a bow that brightens as the note swells, wooden-body resonances; presets Chamber strings, Solo cello, Marcato, String machine (the old sound).
+  - Plucked strings: tension (a hard pluck starts up to 0.3 semitones sharp and settles in 80 ms); presets Acoustic guitar, Palm muted, Koto, Banjo.
+
 ## Open: CI maintenance
 - GitHub warns that `actions/upload-artifact@v4` targets Node.js 20 (deprecated; forced to run on Node.js 24). Move `installer.yml` (and any other workflow using it) to a release of the action that targets Node.js 24 when convenient. Not urgent: the runs still pass.

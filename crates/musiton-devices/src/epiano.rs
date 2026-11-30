@@ -1,10 +1,12 @@
 //! Electric piano in the style of a tine piano: a sine "tine" with a velocity-dependent
-//! bark (phase modulation that decays fast), a quiet metallic bell partial, a decay that
-//! gets shorter up the keyboard, a felt damper on release and stereo tremolo.
+//! bark (phase modulation that decays fast), a quiet metallic bell partial, a two-stage
+//! decay (a quick drop after the strike, then a long ring) that gets shorter up the
+//! keyboard, the pickup's uneven response (the growl of hard notes), the hammer's thump,
+//! the felt damper's touch on release, a keyboard-wide stereo spread and stereo tremolo.
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
-use musiton_dsp::osc::sin_turns;
+use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
@@ -27,10 +29,13 @@ pub mod id {
     pub const TREMOLO_DEPTH: u64 = 5;
     pub const VELOCITY: u64 = 6;
     pub const VOLUME: u64 = 7;
+    pub const PICKUP: u64 = 8;
+    pub const HAMMER: u64 = 9;
+    pub const WIDTH: u64 = 10;
 }
 
 /// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 8] = [
+pub const PARAMS: [ParamInfo; 11] = [
     ParamInfo::new(id::TONE, "Tone", 0.0, 1.0, 0.5),
     ParamInfo::new(id::BELL, "Bell", 0.0, 1.0, 0.3),
     ParamInfo::new(id::DECAY, "Decay", 0.5, 12.0, 4.0)
@@ -45,7 +50,15 @@ pub const PARAMS: [ParamInfo; 8] = [
     ParamInfo::new(id::TREMOLO_DEPTH, "Tremolo", 0.0, 1.0, 0.0),
     ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
     ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+    ParamInfo::new(id::PICKUP, "Pickup growl", 0.0, 1.0, 0.35),
+    ParamInfo::new(id::HAMMER, "Hammer noise", 0.0, 1.0, 0.3),
+    ParamInfo::new(id::WIDTH, "Width", 0.0, 1.0, 0.3),
 ];
+
+/// Share of the quick first stage of the decay at full velocity.
+const FAST_SHARE: f32 = 0.35;
+/// Length of the hammer thump and the damper touch.
+const THUMP_SECS: f32 = 0.004;
 
 #[derive(Debug, Clone, Default)]
 struct EpVoice {
@@ -54,8 +67,14 @@ struct EpVoice {
     tine: f32,
     modulator: f32,
     bell: f32,
-    /// Overall level (decays while held, faster after release).
+    /// Overall level (decays while held, faster after release): the long ring and the
+    /// quick first stage.
     amp: f32,
+    fast: f32,
+    /// Hammer thump (or damper touch) left, in samples, and its level.
+    thump: u32,
+    thump_level: f32,
+    thump_lp: f32,
     /// Bark (modulation index) and bell level, both decaying fast.
     bark: f32,
     ring: f32,
@@ -77,10 +96,13 @@ impl Voice for EpVoice {
 /// The electric piano node (no inputs, stereo out).
 #[derive(Debug)]
 pub struct EPiano {
-    p: Params<8>,
+    p: Params<11>,
     voices: Voices<EpVoice>,
     sample_rate: f32,
     tremolo: f32,
+    noise: Noise,
+    /// DC blockers after the pickup (left, right).
+    dc: [(f32, f32); 2],
 }
 
 impl Default for EPiano {
@@ -90,6 +112,8 @@ impl Default for EPiano {
             voices: Voices::default(),
             sample_rate: 48_000.0,
             tremolo: 0.0,
+            noise: Noise::default(),
+            dc: [(0.0, 0.0); 2],
         }
     }
 }
@@ -101,7 +125,10 @@ impl EPiano {
             let vel = 1.0 - sens + sens * vel;
             v.pitch = f32::from(key);
             v.vel = vel;
-            v.amp = 1.0;
+            v.amp = 1.0 - FAST_SHARE * vel;
+            v.fast = FAST_SHARE * vel;
+            v.thump = (THUMP_SECS * self.sample_rate) as u32;
+            v.thump_level = vel;
             v.bark = vel * vel;
             v.ring = vel;
             v.released = false;
@@ -113,6 +140,8 @@ impl EPiano {
         let gain = self.voices.controllers.gain();
         let follow = 1.0 - (-1.0 / (0.0005 * sr)).exp();
         let bark_decay = (-4.6 / (0.25 * sr)).exp();
+        let thump_len = (THUMP_SECS * sr).max(1.0);
+        let dc_coef = (-std::f32::consts::TAU * 20.0 / sr).exp();
         let ring_decay = (-4.6 / (0.6 * sr)).exp();
         for i in from..to {
             self.p.tick();
@@ -124,13 +153,32 @@ impl EPiano {
             self.tremolo = (self.tremolo + p.get(id::TREMOLO_RATE) / sr).fract();
             let depth = p.get(id::TREMOLO_DEPTH);
             let pan = sin_turns(self.tremolo) * depth;
+            let growl = p.get(id::PICKUP);
+            let hammer = p.get(id::HAMMER);
+            let width = p.get(id::WIDTH);
             let (mut l, mut r) = (0.0, 0.0);
             for v in self.voices.active() {
                 // Higher notes ring shorter (about half per two octaves above middle C).
                 let t = decay_time * ((60.0 - v.pitch) / 24.0).exp2().clamp(0.15, 2.0);
                 let hold = (-4.6 / (t * sr)).exp();
+                let quick = (-4.6 / (0.12 * t * sr)).exp();
+                if v.released && v.thump_level >= 0.0 {
+                    // The felt damper touches the tine: a soft thud, once.
+                    v.thump = thump_len as u32;
+                    v.thump_level = -0.4 * v.vel;
+                }
                 v.amp *= if v.released { release } else { hold };
-                v.level += (v.amp - v.level) * follow;
+                v.fast *= if v.released { release } else { quick };
+                v.level += (v.amp + v.fast - v.level) * follow;
+                let thump = if v.thump > 0 {
+                    v.thump -= 1;
+                    let n = self.noise.next_sample();
+                    v.thump_lp += (n - v.thump_lp) * 0.08;
+                    let env = v.thump as f32 / thump_len;
+                    v.thump_lp * env * v.thump_level.abs() * hammer * 1.5
+                } else {
+                    0.0
+                };
                 v.bark *= bark_decay;
                 v.ring *= ring_decay;
                 let f = note_hz(v.pitch) / sr;
@@ -145,12 +193,22 @@ impl EPiano {
                 v.tine = (v.tine + f).fract();
                 v.modulator = (v.modulator + f).fract();
                 v.bell = (v.bell + f * BELL_RATIO).fract();
-                let s = (tine + bell_part) * v.vel * v.level;
-                l += s;
-                r += s;
+                // The pickup hears the tine unevenly: more second harmonic the harder it
+                // swings (the DC this adds is blocked after the voices).
+                let x = tine * v.vel * v.level;
+                let s = x + growl * 1.2 * x * x + bell_part * v.vel * v.level + thump;
+                let side = width * ((v.pitch - 60.0) / 36.0).clamp(-1.0, 1.0) * 0.5;
+                l += s * (1.0 - side);
+                r += s * (1.0 + side);
             }
             let k = HEADROOM * p.get(id::VOLUME) * gain;
-            let out = [l * k * (1.0 - pan.max(0.0)), r * k * (1.0 + pan.min(0.0))];
+            let mut out = [l * k * (1.0 - pan.max(0.0)), r * k * (1.0 + pan.min(0.0))];
+            for (y, (x1, y1)) in out.iter_mut().zip(self.dc.iter_mut()) {
+                let blocked = *y - *x1 + dc_coef * *y1;
+                *x1 = *y;
+                *y1 = blocked;
+                *y = blocked;
+            }
             for (ch, y) in out.into_iter().enumerate() {
                 if let Some(o) = io.output(ch).get_mut(i) {
                     *o = y;
@@ -194,6 +252,7 @@ impl AudioNode for EPiano {
         for v in self.voices.all() {
             *v = EpVoice::default();
         }
+        self.dc = [(0.0, 0.0); 2];
     }
 
     fn params(&self) -> &[ParamInfo] {
@@ -223,5 +282,50 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
     (
         "Bright",
         &[(id::TONE, 0.9), (id::BELL, 0.6), (id::VELOCITY, 0.6)],
+    ),
+    (
+        "Growl",
+        &[
+            (id::TONE, 0.8),
+            (id::PICKUP, 0.9),
+            (id::HAMMER, 0.5),
+            (id::VELOCITY, 1.0),
+        ],
+    ),
+    (
+        "Dyno ballad",
+        &[
+            (id::TONE, 0.7),
+            (id::BELL, 0.7),
+            (id::PICKUP, 0.2),
+            (id::TREMOLO_DEPTH, 0.35),
+            (id::TREMOLO_RATE, 3.0),
+            (id::WIDTH, 0.6),
+            (id::DECAY, 7.0),
+        ],
+    ),
+    (
+        "Lo-fi keys",
+        &[
+            (id::TONE, 0.3),
+            (id::BELL, 0.15),
+            (id::PICKUP, 0.5),
+            (id::HAMMER, 0.6),
+            (id::DECAY, 2.5),
+            (id::TREMOLO_DEPTH, 0.2),
+            (id::TREMOLO_RATE, 5.5),
+        ],
+    ),
+    (
+        "Soft wurly",
+        &[
+            (id::TONE, 0.55),
+            (id::BELL, 0.0),
+            (id::PICKUP, 0.7),
+            (id::DECAY, 2.0),
+            (id::RELEASE, 0.08),
+            (id::TREMOLO_DEPTH, 0.45),
+            (id::TREMOLO_RATE, 6.0),
+        ],
     ),
 ];
