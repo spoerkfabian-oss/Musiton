@@ -141,6 +141,7 @@ jobs:
           Remove-Item -Recurse -Force target/portable -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force target/portable | Out-Null
           Copy-Item target/release/musiton.exe target/portable/Musiton.exe
+          Copy-Item target/release/musiraw.exe target/portable/MusiRaw.exe
           Copy-Item target/release/ffmpeg.exe target/portable/ffmpeg.exe
           Copy-Item target/release/FFMPEG-LICENSE.txt target/portable/FFMPEG-LICENSE.txt
           Copy-Item target/release/plugins target/portable/plugins -Recurse

@@ -9,6 +9,14 @@ impl App {
                 if ui.button("New            Ctrl+N").clicked() {
                     self.request(Pending::New);
                 }
+                if ui
+                    .button("Open MusiRaw")
+                    .on_hover_text("The simple program for Raw-style songs")
+                    .clicked()
+                {
+                    self.open_musiraw();
+                    ui.close();
+                }
                 ui.menu_button("New from template", |ui| {
                     for (i, t) in templates::TEMPLATES.iter().enumerate() {
                         if ui.button(t.name).on_hover_text(t.description).clicked() {

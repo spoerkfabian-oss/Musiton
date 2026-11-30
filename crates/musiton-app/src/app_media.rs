@@ -89,6 +89,23 @@ impl App {
         }
     }
 
+    /// Starts MusiRaw (installed next to Musiton).
+    pub(crate) fn open_musiraw(&mut self) {
+        let exe = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .map(|d| d.join(format!("musiraw{}", std::env::consts::EXE_SUFFIX)));
+        match exe.filter(|e| e.exists()) {
+            Some(exe) => {
+                if let Err(e) = std::process::Command::new(exe).spawn() {
+                    self.set_status(format!("Could not start MusiRaw: {e}"));
+                }
+            }
+            None => self
+                .set_status("MusiRaw is not installed next to Musiton (update Musiton to get it)."),
+        }
+    }
+
     /// Asks for an SFZ file, loads it and makes it the track's instrument.
     pub(crate) fn load_sfz(&mut self, track: musiton_core::ids::TrackId) {
         let mut dialog = rfd::FileDialog::new()
