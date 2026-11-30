@@ -91,6 +91,10 @@ The result needs only DLLs that every Windows has. The official downloads are bu
 - `musiton --remote-control` starts Musiton with a control port on this computer only (127.0.0.1). `musiton --remote '{"cmd":"state"}'` then sends one command and prints the answer (`--remote @file.json` reads it from a file). Commands: `state`, `open`, `demo`, `save`, `play`, `stop`, `locate`, `click`, `drag`, `hover`, `scroll`, `key`, `text`, `screenshot`, `log`, `quit` (see `crates/musiton-app/src/remote.rs`).
 - `musiton --check-plugins report.txt` checks every installed plugin (loads, makes sound, keeps its settings, editor, sandbox) and writes a report.
 
+### Song as text
+
+`musiton --print-song "Raw song"` (a template name, `demo` or a `.musiton` file) prints the tempo, every track with its devices, and the notes by bar.beat.sixteenth with chord names; repeated chords are joined (`×12`). The music-theory review agents read songs this way.
+
 ### Checks before every commit
 
 ```bash
@@ -142,6 +146,7 @@ cargo test --workspace
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Crates, threads, data model, signal flow, file format, testing. |
 | [ROADMAP.md](ROADMAP.md) | Phases with acceptance criteria and their status. |
 | [NOTES.md](NOTES.md) | Owner decisions, deviations from the architecture, open issues and a per-phase log. |
+| [AGENTS.md](AGENTS.md), [.claude/](.claude/README.md) | Instructions, skills and music-theory review agents for coding agents. |
 
 ## Licence
 

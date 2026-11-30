@@ -14,6 +14,24 @@ How Musiton is built. This describes the code as it is. Parts that are still pla
 
 Windows first; Linux must compile and pass CI.
 
+## Rules (R-*)
+
+Numbered so code comments and reviews can cite them. They hold for every change.
+
+| Rule | Statement |
+|---|---|
+| **R-1** | The audio thread (everything reachable from `AudioNode::process` and the cpal callback) never allocates, frees, locks, blocks, does I/O or panics. Debug builds abort on allocation there. |
+| **R-2** | Threads talk through `rtrb` SPSC rings (`EngineCommand`), atomics (`EngineShared`, meters) and `mpsc` for workers. Old objects leave the audio thread through the GC ring. |
+| **R-3** | The running graph is replaced, not edited: structure changes build a new `CompiledGraph` (`SwapGraph`, 10 ms cross-fade); parameters go as `SetParam`, notes as `NodeData`. |
+| **R-4** | The `Project` in the UI thread is the single source of truth. Every change is an `Edit` through the undo stack; the app then diffs the project against what the engine has. |
+| **R-5** | A render does not depend on the device buffer size: automation and modulation are evaluated on the 32-sample song grid, events are sample-accurate. Golden tests render with several block sizes. |
+| **R-6** | Time types: samples `f32`, sample positions `u64`, musical time in ticks `i64` (PPQ 960). The `TempoMap` is the only conversion between ticks and samples. |
+| **R-7** | IDs are newtypes (`TrackId`, `ClipId`, `DeviceId` …) and are never reused (`next_id` is not undone). Raw indices never cross a thread boundary. |
+| **R-8** | Songs stay loadable: new fields are optional (`#[serde(default)]`), device parameters are appended and never renumbered, type ids never renamed; breaking changes need a migration in `musiton-project/src/file.rs` and the owner's approval. |
+| **R-9** | Crate direction as below; `musiton-engine` never depends on `musiton-ui` or `musiton-project`. `unsafe` only in `musiton-plugin-host`, each block with a `// SAFETY:` comment. |
+| **R-10** | Errors: `thiserror` in libraries, `anyhow` only in the app; problems reach the user as notice cards or dialogs, never as a crash. Logging with `tracing`, never from the audio thread. |
+| **R-11** | Every DSP node has an offline test; sound changes are intended, recorded in NOTES.md and re-blessed with `MUSITON_BLESS=1`. Owner-approved sounds stay as they are unless the owner asks. |
+
 ## 2. Crate layout (Cargo workspace)
 
 ```

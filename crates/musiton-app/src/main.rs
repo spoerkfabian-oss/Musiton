@@ -19,6 +19,7 @@ mod plugin_check;
 mod plugin_set;
 mod plugins;
 mod presets;
+mod print_song;
 mod relink;
 mod remote;
 mod session;
@@ -77,6 +78,10 @@ fn main() -> anyhow::Result<()> {
     // Remote-control client: sends one command to a running Musiton.
     if all.first().is_some_and(|a| a == remote::CLIENT_ARG) {
         remote::client(all.get(1).map_or("{}", String::as_str));
+    }
+    // Song as text (for reviewing songs without the window).
+    if all.first().is_some_and(|a| a == print_song::ARG) {
+        print_song::run(all.get(1).map_or("", String::as_str));
     }
     // Plugin self-test modes (see `plugin_check`).
     match (all.first().map(String::as_str), all.get(1)) {
