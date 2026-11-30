@@ -673,6 +673,31 @@ impl App {
         out
     }
 
+    /// Live output spectra of the selected track's built-in effects (for their pictures).
+    fn spectra(&self) -> std::collections::HashMap<musiton_core::ids::DeviceId, Vec<f32>> {
+        use musiton_devices::effects::eq;
+        let Some(t) = self
+            .arrange
+            .selected
+            .and_then(|id| self.doc.project.track(id))
+        else {
+            return Default::default();
+        };
+        let sr = self
+            .output
+            .as_ref()
+            .map_or(48_000.0, |(_, e)| e.sample_rate());
+        let freqs = eq::display_freqs(200);
+        t.devices
+            .iter()
+            .filter(|d| d.type_id() != "eq")
+            .filter_map(|d| {
+                let a = self.graph.info.analyzers.get(&d.id)?;
+                Some((d.id, eq::spectrum(a, &freqs, sr)))
+            })
+            .collect()
+    }
+
     /// Moves effect `device` from track `from` to the end of track `to`'s chain.
     /// Reads `file` on a worker thread and plays it once (browser preview).
     fn preview(&mut self, file: &Path) {
@@ -1702,6 +1727,7 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 let effects = effect_types();
                 let eq_views = self.eq_views();
+                let spectra = self.spectra();
                 let plugin_choices = plugin_choices(&self.plugins.cache.plugins);
                 let plugin_set = &self.plugin_set;
                 let plugin_view = |id| plugin_set.view(id);
@@ -1711,6 +1737,7 @@ impl App {
                     effects: &effects,
                     asset_name: &name,
                     eq_views: &eq_views,
+                    spectra: &spectra,
                     playhead: self.playhead().0,
                     plugins: &plugin_choices,
                     plugin_view: &plugin_view,

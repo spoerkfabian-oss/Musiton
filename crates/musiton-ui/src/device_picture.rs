@@ -71,6 +71,20 @@ pub struct Picture {
     pub lines: Vec<Line>,
     /// A moving point while the song plays (e.g. where an LFO is now).
     pub dot: Option<[f32; 2]>,
+    /// x is frequency, 20 Hz … 20 kHz on a log scale (shows the live spectrum and a grid).
+    pub freq_axis: bool,
+}
+
+/// How big a device's pictures are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PicSize {
+    /// Small.
+    S,
+    /// Large (default).
+    #[default]
+    L,
+    /// Extra large: as wide as the panel.
+    XL,
 }
 
 impl Picture {
@@ -79,6 +93,7 @@ impl Picture {
             title,
             lines: Vec::new(),
             dot: None,
+            freq_axis: false,
         }
     }
 
@@ -217,8 +232,9 @@ fn filter(look: &Look) -> Picture {
         (20.0 * mag.max(1e-6).log10() + 36.0) / 54.0
     };
     let zero = 36.0 / 54.0;
-    Picture::new("Filter")
-        .line(Ink::Guide, vec![[0.0, zero], [1.0, zero]])
+    let mut p = Picture::new("Filter");
+    p.freq_axis = true;
+    p.line(Ink::Guide, vec![[0.0, zero], [1.0, zero]])
         .curve(Ink::Main, N, response)
 }
 
@@ -459,8 +475,26 @@ fn lfo(look: &Look, rate_name: &str, shape: Option<&'static str>) -> Picture {
     p
 }
 
+/// What [`show`] draws besides the pictures.
+#[derive(Default)]
+pub struct Extras<'a> {
+    /// The same pictures without modulation: drawn dashed where they differ.
+    pub base: &'a [Picture],
+    /// Live spectrum (dB at log-spaced frequencies 20 Hz … 20 kHz) behind frequency pictures.
+    pub spectrum: Option<&'a [f32]>,
+    /// Size.
+    pub size: PicSize,
+}
+
+/// Draws a dashed polyline.
+fn dashed(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
+    for w in pts.windows(2) {
+        painter.add(Shape::dashed_line(&[w[0], w[1]], stroke, 4.0, 3.0));
+    }
+}
+
 /// Draws the pictures side by side.
-pub fn show(ui: &mut Ui, pictures: &[Picture]) {
+pub fn show(ui: &mut Ui, pictures: &[Picture], extras: &Extras) {
     if pictures.is_empty() {
         return;
     }
@@ -477,11 +511,21 @@ pub fn show(ui: &mut Ui, pictures: &[Picture]) {
         v.weak_text_color().gamma_multiply(0.6),
         v.weak_text_color(),
     );
+    let n = pictures.len() as f32;
+    let size = match extras.size {
+        PicSize::S => egui::vec2(200.0, 64.0),
+        PicSize::L => egui::vec2(320.0, 120.0),
+        PicSize::XL => egui::vec2(
+            ((ui.available_width() - 8.0 * (n - 1.0)) / n).max(320.0),
+            200.0,
+        ),
+    };
+    let big = extras.size != PicSize::S;
     ui.horizontal_wrapped(|ui| {
-        for pic in pictures {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(200.0, 64.0), Sense::hover());
+        for (i, pic) in pictures.iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 3.0, bg);
+            painter.rect_filled(rect, 4.0, bg);
             let inner = rect.shrink(4.0);
             let to = |[x, y]: [f32; 2]| {
                 Pos2::new(
@@ -489,9 +533,67 @@ pub fn show(ui: &mut Ui, pictures: &[Picture]) {
                     inner.bottom() - y * inner.height(),
                 )
             };
+            if pic.freq_axis {
+                // Live spectrum (−90 … 0 dB over the full height), filled.
+                if let Some(spec) = extras.spectrum.filter(|s| s.len() > 2) {
+                    // Smoothed over three neighbours, drawn as a filled area.
+                    let k = (spec.len() - 1) as f32;
+                    let y = |j: usize| {
+                        let a = spec[j.saturating_sub(1)];
+                        let c = spec[(j + 1).min(spec.len() - 1)];
+                        let db = (a + 2.0 * spec[j] + c) / 4.0;
+                        ((db + 90.0) / 90.0).clamp(0.0, 1.0)
+                    };
+                    let fill = main.gamma_multiply(0.22);
+                    let mut mesh = egui::Mesh::default();
+                    for j in 0..spec.len() {
+                        let x = j as f32 / k;
+                        mesh.colored_vertex(to([x, 0.0]), fill);
+                        mesh.colored_vertex(to([x, y(j)]), fill);
+                        if j > 0 {
+                            let i = (2 * j) as u32;
+                            mesh.add_triangle(i - 2, i - 1, i);
+                            mesh.add_triangle(i - 1, i + 1, i);
+                        }
+                    }
+                    painter.add(Shape::mesh(mesh));
+                    let top: Vec<Pos2> =
+                        (0..spec.len()).map(|j| to([j as f32 / k, y(j)])).collect();
+                    painter.add(Shape::line(
+                        top,
+                        Stroke::new(1.0, main.gamma_multiply(0.45)),
+                    ));
+                }
+                if big {
+                    for (f, label) in [(100.0_f32, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
+                        let x = (f / 20.0).log10() / 3.0;
+                        let top = to([x, 1.0]);
+                        painter.vline(
+                            top.x,
+                            inner.y_range(),
+                            Stroke::new(1.0, guide.gamma_multiply(0.5)),
+                        );
+                        painter.text(
+                            to([x, 0.0]) + egui::vec2(3.0, -2.0),
+                            egui::Align2::LEFT_BOTTOM,
+                            label,
+                            egui::FontId::proportional(9.0),
+                            text,
+                        );
+                    }
+                }
+            }
+            // The unmodulated picture, dashed, where modulation moves it.
+            let base = extras.base.get(i).filter(|b| *b != pic);
+            if let Some(b) = base {
+                for line in b.lines.iter().filter(|l| l.ink == Ink::Main) {
+                    let pts: Vec<Pos2> = line.points.iter().copied().map(to).collect();
+                    dashed(&painter, &pts, Stroke::new(1.5, guide));
+                }
+            }
             for line in &pic.lines {
                 let (color, width) = match line.ink {
-                    Ink::Main => (main, 2.0),
+                    Ink::Main => (main, if big { 2.5 } else { 2.0 }),
                     Ink::Alt => (alt, 1.0),
                     Ink::Guide => (guide, 1.0),
                 };
@@ -502,12 +604,21 @@ pub fn show(ui: &mut Ui, pictures: &[Picture]) {
                 painter.circle_filled(to(dot), 3.0, Color32::WHITE);
             }
             painter.text(
-                rect.left_top() + egui::vec2(5.0, 3.0),
+                rect.left_top() + egui::vec2(6.0, 4.0),
                 egui::Align2::LEFT_TOP,
                 pic.title,
-                egui::FontId::proportional(10.0),
+                egui::FontId::proportional(if big { 12.0 } else { 10.0 }),
                 text,
             );
+            if base.is_some() {
+                painter.text(
+                    rect.right_top() + egui::vec2(-6.0, 4.0),
+                    egui::Align2::RIGHT_TOP,
+                    "- - modulated",
+                    egui::FontId::proportional(10.0),
+                    text,
+                );
+            }
         }
     });
 }

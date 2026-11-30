@@ -37,6 +37,8 @@ pub struct FxSlot {
     /// Silence needed before sleeping (0 = never sleeps).
     sleep_after: usize,
     asleep: bool,
+    /// Receives the output (mono) for the device's live picture.
+    tap: Option<Arc<Analyzer>>,
 }
 
 impl FxSlot {
@@ -51,12 +53,29 @@ impl FxSlot {
             quiet: 0,
             sleep_after: 0,
             asleep: false,
+            tap: None,
         }
+    }
+
+    /// Also feeds the slot's output (mono) to `tap` (for a spectrum display).
+    pub fn with_tap(mut self, tap: Arc<Analyzer>) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     /// Whether the effect is sleeping (for tests and meters).
     pub fn is_asleep(&self) -> bool {
         self.asleep
+    }
+
+    fn feed_tap(&self, io: &mut AudioIo) {
+        if let Some(tap) = &self.tap {
+            for i in 0..io.frames() {
+                let l = io.output(0).get(i).copied().unwrap_or(0.0);
+                let r = io.output(1).get(i).copied().unwrap_or(l);
+                tap.push(0.5 * (l + r));
+            }
+        }
     }
 
     /// Runs the effect unless it sleeps; keeps track of silence.
@@ -121,6 +140,7 @@ impl AudioNode for FxSlot {
         let active = self.mix.is_ramping() || self.mix.target() != 0.0;
         let len = self.dry[0].len();
         if !active && len == 0 {
+            self.feed_tap(io);
             return;
         }
         let n = io.frames();
@@ -149,6 +169,7 @@ impl AudioNode for FxSlot {
                 self.dry_pos = (self.dry_pos + 1) % len;
             }
         }
+        self.feed_tap(io);
     }
 
     fn reset(&mut self) {

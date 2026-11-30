@@ -10,6 +10,7 @@ use musiton_project::{
     AutoMode, DeviceKind, DeviceSlot, Edit, ParamTarget, Project, Track, TrackKind,
 };
 
+use crate::device_picture::{Extras, PicSize};
 use crate::UiAction;
 
 /// Lowest pad key in drum mode (C2).
@@ -89,6 +90,8 @@ pub struct PanelInput<'a> {
     pub asset_name: &'a dyn Fn(AssetId) -> String,
     /// EQ displays per device.
     pub eq_views: &'a HashMap<DeviceId, EqView>,
+    /// Live output spectrum per effect (dB at 200 log-spaced frequencies, 20 Hz … 20 kHz).
+    pub spectra: &'a HashMap<DeviceId, Vec<f32>>,
     /// Song position in ticks while playing (knobs then show automated values).
     pub playhead: Option<f64>,
     /// Installed plugins that can be added.
@@ -226,6 +229,24 @@ fn instrument_menu(
 #[derive(Debug, Default)]
 pub struct DevicePanel {
     preset_name: String,
+    /// Picture size per device.
+    sizes: HashMap<DeviceId, PicSize>,
+    /// The preset last chosen per instrument (for ‹ › stepping).
+    preset_at: HashMap<DeviceId, usize>,
+}
+
+/// "S / L / XL" buttons for the picture size of device `id`.
+fn size_picker(ui: &mut Ui, sizes: &mut HashMap<DeviceId, PicSize>, id: DeviceId) {
+    let current = sizes.get(&id).copied().unwrap_or_default();
+    for (s, label) in [(PicSize::S, "S"), (PicSize::L, "L"), (PicSize::XL, "XL")] {
+        if ui
+            .selectable_label(current == s, label)
+            .on_hover_text("Size of the device's picture")
+            .clicked()
+        {
+            sizes.insert(id, s);
+        }
+    }
 }
 
 /// Draws a knob for `info`; returns the response and whether the value changed.
@@ -327,7 +348,7 @@ impl DevicePanel {
         } else {
             ui.strong(&t.name);
         }
-        effects(ui, project, t, input, &mut actions);
+        effects(ui, project, t, input, &mut self.sizes, &mut actions);
         ui.separator();
         modulators(ui, t, input, &mut actions);
         actions
@@ -393,26 +414,56 @@ impl DevicePanel {
                 }
             }
             ui.separator();
-            ui.menu_button("Presets", |ui| {
-                for (name, values) in &ty.presets {
-                    if ui.button(name).clicked() {
-                        let mut d = DeviceSlot::builtin(slot_id, ty.type_id);
-                        let DeviceKind::Builtin {
-                            params, samples, ..
-                        } = &mut d.kind
-                        else {
-                            continue;
-                        };
-                        *params = values.clone();
-                        *samples = slot
-                            .as_ref()
-                            .map(|s| s.samples().to_vec())
-                            .unwrap_or_default();
-                        actions.push(replace_instrument(d));
+            // A new instrument slot with preset `values` (the samples stay).
+            let with_preset = |values: &Vec<(u64, f32)>| {
+                let mut d = DeviceSlot::builtin(slot_id, ty.type_id);
+                if let DeviceKind::Builtin {
+                    params, samples, ..
+                } = &mut d.kind
+                {
+                    *params = values.clone();
+                    *samples = slot
+                        .as_ref()
+                        .map(|s| s.samples().to_vec())
+                        .unwrap_or_default();
+                }
+                d
+            };
+            let count = ty.presets.len();
+            let at = self.preset_at.get(&slot_id).copied();
+            let mut pick = None;
+            if ui
+                .add_enabled(count > 0, egui::Button::new("‹").small())
+                .on_hover_text("Previous preset")
+                .clicked()
+            {
+                pick = Some(at.map_or(count - 1, |i| (i + count - 1) % count));
+            }
+            let label = at
+                .and_then(|i| ty.presets.get(i))
+                .map_or("Presets", |(n, _)| n.as_str());
+            ui.menu_button(label, |ui| {
+                for (i, (name, _)) in ty.presets.iter().enumerate() {
+                    if ui.selectable_label(at == Some(i), name).clicked() {
+                        pick = Some(i);
                         ui.close();
                     }
                 }
             });
+            if ui
+                .add_enabled(count > 0, egui::Button::new("›").small())
+                .on_hover_text("Next preset")
+                .clicked()
+            {
+                pick = Some(at.map_or(0, |i| (i + 1) % count));
+            }
+            if let Some((i, (_, values))) = pick.and_then(|i| Some((i, ty.presets.get(i)?))) {
+                self.preset_at.insert(slot_id, i);
+                actions.push(replace_instrument(with_preset(values)));
+            }
+            ui.separator();
+            size_picker(ui, &mut self.sizes, slot_id);
+            ui.separator();
             for (name, tip, values) in ty.quick {
                 if ui.button(*name).on_hover_text(*tip).clicked() {
                     let mut d = slot
@@ -546,12 +597,28 @@ impl DevicePanel {
             });
         }
         match &slot {
-            Some(d) => param_knobs(ui, &project.tempo, t, input.playhead, d, ty, actions),
+            Some(d) => param_knobs(
+                ui,
+                (&project.tempo, input.playhead),
+                t,
+                d,
+                ty,
+                (self.sizes.get(&d.id).copied().unwrap_or_default(), None),
+                actions,
+            ),
             None => {
                 // No device yet: the first change creates it.
                 let d = DeviceSlot::builtin(slot_id, ty.type_id);
                 let mut pending = Vec::new();
-                param_knobs(ui, &project.tempo, t, input.playhead, &d, ty, &mut pending);
+                param_knobs(
+                    ui,
+                    (&project.tempo, input.playhead),
+                    t,
+                    &d,
+                    ty,
+                    (PicSize::default(), None),
+                    &mut pending,
+                );
                 for a in pending {
                     if let UiAction::Edit {
                         edit: Edit::SetDeviceParam { param, value, .. },
@@ -581,6 +648,7 @@ fn effects(
     project: &Project,
     t: &Track,
     input: &PanelInput,
+    sizes: &mut HashMap<DeviceId, PicSize>,
     actions: &mut Vec<UiAction>,
 ) {
     let instrument = t.kind == TrackKind::Instrument;
@@ -693,6 +761,9 @@ fn effects(
                     c.swap(i, i + 1);
                     actions.push(set_chain(c));
                 }
+                ui.separator();
+                size_picker(ui, sizes, d.id);
+                ui.separator();
                 if ui.small_button("x").on_hover_text("Remove").clicked() {
                     let mut c = chain.clone();
                     c.remove(i);
@@ -713,7 +784,18 @@ fn effects(
                 eq_display(ui, view);
             }
             match ty {
-                Some(ty) => param_knobs(ui, &project.tempo, t, input.playhead, d, ty, actions),
+                Some(ty) => param_knobs(
+                    ui,
+                    (&project.tempo, input.playhead),
+                    t,
+                    d,
+                    ty,
+                    (
+                        sizes.get(&d.id).copied().unwrap_or_default(),
+                        input.spectra.get(&d.id).map(Vec::as_slice),
+                    ),
+                    actions,
+                ),
                 None => plugin_body(ui, d, input, actions),
             }
         });
@@ -777,11 +859,11 @@ pub fn automated_value(t: &Track, device: DeviceId, p: &ParamInfo, tick: f64) ->
 /// modulator dropped on them and show how far modulators move them.
 fn param_knobs(
     ui: &mut Ui,
-    tempo: &musiton_core::TempoMap,
+    (tempo, playhead): (&musiton_core::TempoMap, Option<f64>),
     t: &Track,
-    playhead: Option<f64>,
     d: &DeviceSlot,
     ty: &DeviceType,
+    (size, spectrum): (PicSize, Option<&[f32]>),
     actions: &mut Vec<UiAction>,
 ) {
     let track = t.id;
@@ -814,16 +896,36 @@ fn param_knobs(
             p.from_normalized((p.to_normalized(v) + moved).clamp(0.0, 1.0))
         }
     };
+    // What each knob is set to, without the modulators (drawn dashed when they move it).
+    let base = |p: &ParamInfo| {
+        playhead
+            .and_then(|tick| automated_value(t, d.id, p, tick))
+            .unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default))
+    };
     let tick = playhead.unwrap_or(0.0);
-    crate::device_picture::show(
-        ui,
-        &crate::device_picture::pictures(&crate::device_picture::Look {
+    let look = |value: &dyn Fn(&ParamInfo) -> f32| {
+        crate::device_picture::pictures(&crate::device_picture::Look {
             type_id: ty.type_id,
             params: ty.params,
-            value: &current,
+            value,
             bpm: tempo.bpm_at(tick) as f32,
             time: playhead.map(|tick| tempo.tick_to_seconds(tick)),
-        }),
+        })
+    };
+    let pictures = look(&current);
+    let unmodulated = if t.modulators.is_empty() {
+        Vec::new()
+    } else {
+        look(&base)
+    };
+    crate::device_picture::show(
+        ui,
+        &pictures,
+        &Extras {
+            base: &unmodulated,
+            spectrum,
+            size,
+        },
     );
     ui.horizontal_wrapped(|ui| {
         for p in ty
