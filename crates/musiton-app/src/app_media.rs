@@ -92,8 +92,8 @@ impl App {
     /// Asks for an SFZ file, loads it and makes it the track's instrument.
     pub(crate) fn load_sfz(&mut self, track: musiton_core::ids::TrackId) {
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Load SFZ instrument")
-            .add_filter("SFZ instrument", &["sfz"]);
+            .set_title("Load SFZ instrument or SoundFont")
+            .add_filter("SFZ instrument or SoundFont", &["sfz", "sf2"]);
         if let Some(lib) = Settings::data_dir()
             .map(|d| d.join("Library"))
             .filter(|d| d.is_dir())
@@ -103,7 +103,40 @@ impl App {
         let Some(path) = dialog.pick_file() else {
             return;
         };
-        self.load_sfz_file(track, &path);
+        if path
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("sf2"))
+        {
+            // A SoundFont starts with its first program; "GM sound" picks others.
+            let preset = assets::sf2_path(&path, 0, 0);
+            self.load_sfz_file(track, Path::new(&preset));
+        } else {
+            self.load_sfz_file(track, &path);
+        }
+    }
+
+    /// Makes the track play General MIDI sound `bank`:`program`: from the SoundFont its
+    /// sample instrument already plays, else from the GM sound set (which the sound
+    /// library downloads).
+    pub(crate) fn load_gm(&mut self, track: musiton_core::ids::TrackId, bank: u16, program: u16) {
+        let current = self
+            .doc
+            .project
+            .track(track)
+            .and_then(|t| t.devices.first())
+            .and_then(|d| d.sfz())
+            .and_then(assets::parse_sf2_path)
+            .map(|(file, _, _)| file);
+        let file = current.or_else(|| Settings::data_dir().and_then(|d| library::gm_soundfont(&d)));
+        let Some(file) = file else {
+            self.set_status(
+                "Download the GM sound set first (Options → Sound library → GeneralUser GS).",
+            );
+            self.library.open = true;
+            return;
+        };
+        let preset = assets::sf2_path(&file, bank, program);
+        self.load_sfz_file(track, Path::new(&preset));
     }
 
     /// Makes the track's instrument the sample instrument playing the SFZ file `path`.

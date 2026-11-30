@@ -102,7 +102,36 @@ pub const LIBRARIES: &[Library] = &[
         url: "https://github.com/sfzinstruments/karoryfer.meatbass/archive/refs/heads/master.zip",
         approx_size: "size not stated",
     },
+    Library {
+        id: GM_LIBRARY,
+        name: "GeneralUser GS (General MIDI sound set)",
+        description: "All 128 General MIDI instruments and the GM drum kits in one SoundFont: pianos, organs, guitars, basses, strings, brass, winds, synths, effects (used by \"GM sound\" in the sample instrument)",
+        licence: "GeneralUser GS License v2.0: free for music and in software projects",
+        source: "github.com/mrbumpy409/GeneralUser-GS (S. Christian Collins)",
+        url: "https://github.com/mrbumpy409/GeneralUser-GS/archive/refs/heads/main.zip",
+        approx_size: "about 60 MB",
+    },
 ];
+
+/// Id of the library that holds the General MIDI sound set.
+pub const GM_LIBRARY: &str = "generaluser-gs";
+
+/// The installed General MIDI SoundFont, if its library is installed.
+pub fn gm_soundfont(data_dir: &Path) -> Option<PathBuf> {
+    let dir = installed_dir(data_dir, GM_LIBRARY)?;
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("sf2")) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
 
 /// Where a download stands.
 #[derive(Debug, Clone, PartialEq)]

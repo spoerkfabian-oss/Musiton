@@ -208,7 +208,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Modulators; song as text (`--print-song`); music-theory review agents; developer skills; numbered architecture rules; device registry and folders; silent effects sleep; AI control over MCP (`--mcp`)
 - [x] Live pictures in devices (each device draws what it does)
 - [x] Looper pads (8/16 pads, live loops that become clips)
-- [ ] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
+- [x] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
 - [ ] Count-in, pause, discard-and-retry take
 - [ ] Clip tools: consolidate, reverse audio, insert / duplicate time, ADSR per audio clip
 - [ ] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)

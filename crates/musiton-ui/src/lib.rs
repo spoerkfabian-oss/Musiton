@@ -8,6 +8,7 @@ pub mod clip_view;
 pub mod comp;
 pub mod device_panel;
 pub mod device_picture;
+pub mod gm;
 pub mod mixer;
 pub mod note_edit;
 pub mod pads;
@@ -74,7 +75,18 @@ pub enum UiAction {
         /// Pad key in drum mode; `None` = the melodic sample.
         key: Option<u8>,
     },
-    /// Ask the user for an SFZ file and put it into the track's sample instrument.
+    /// Load a General MIDI sound (from the GM sound set, or the SoundFont the track's
+    /// sample instrument already plays).
+    LoadGm {
+        /// The track.
+        track: musiton_core::ids::TrackId,
+        /// Bank (128 = drum kits).
+        bank: u16,
+        /// Program 0 … 127.
+        program: u16,
+    },
+    /// Ask the user for an SFZ file or SoundFont and put it into the track's sample
+    /// instrument.
     LoadSfz {
         /// Which track.
         track: musiton_core::ids::TrackId,

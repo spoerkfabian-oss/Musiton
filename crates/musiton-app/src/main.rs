@@ -1580,6 +1580,11 @@ impl App {
                 UiAction::DropDevice { track, drop } => self.drop_device(track, drop),
                 UiAction::LoadSample { track, key } => self.load_sample(track, key),
                 UiAction::LoadSfz { track } => self.load_sfz(track),
+                UiAction::LoadGm {
+                    track,
+                    bank,
+                    program,
+                } => self.load_gm(track, bank, program),
                 UiAction::MoveDevice { from, device, to } => self.move_device(from, device, to),
                 UiAction::SavePreset {
                     type_id,

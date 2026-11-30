@@ -454,9 +454,11 @@ impl DevicePanel {
             let file = slot.as_ref().and_then(|s| s.sfz()).map_or_else(
                 || "No instrument loaded".to_owned(),
                 |p| {
-                    std::path::Path::new(p)
-                        .file_stem()
-                        .map_or_else(|| p.to_owned(), |n| n.to_string_lossy().into_owned())
+                    crate::gm::preset_name(p).unwrap_or_else(|| {
+                        std::path::Path::new(p)
+                            .file_stem()
+                            .map_or_else(|| p.to_owned(), |n| n.to_string_lossy().into_owned())
+                    })
                 },
             );
             ui.horizontal(|ui| {
@@ -470,6 +472,37 @@ impl DevicePanel {
                 {
                     actions.push(UiAction::LoadSfz { track: t.id });
                 }
+                let gm = |bank: u16, program: u16| UiAction::LoadGm {
+                    track: t.id,
+                    bank,
+                    program,
+                };
+                ui.menu_button("GM sound", |ui| {
+                    for (f, family) in crate::gm::FAMILIES.iter().enumerate() {
+                        ui.menu_button(*family, |ui| {
+                            for p in f * 8..f * 8 + 8 {
+                                let name = crate::gm::PROGRAMS.get(p).copied().unwrap_or("?");
+                                if ui.button(name).clicked() {
+                                    actions.push(gm(0, p as u16));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                    ui.menu_button("Drum kits", |ui| {
+                        for (program, name) in crate::gm::DRUM_KITS {
+                            if ui.button(name).clicked() {
+                                actions.push(gm(crate::gm::DRUM_BANK, program));
+                                ui.close();
+                            }
+                        }
+                    });
+                })
+                .response
+                .on_hover_text(
+                    "A General MIDI instrument from the GM sound set (Options → Sound library), \
+                     or from the SoundFont this instrument plays",
+                );
             });
         } else if ty.uses_samples {
             let drum = ty.drum_param.is_some_and(|p| value(p, 0.0) > 0.5);

@@ -341,9 +341,97 @@ pub struct LoadedSfz {
     pub setup: SfzSetup,
 }
 
+/// The instrument path of preset `bank`:`program` of the SoundFont `file`
+/// (`<file>#<bank>:<program>`), as the sample instrument stores it.
+pub fn sf2_path(file: &Path, bank: u16, program: u16) -> String {
+    format!("{}#{bank}:{program}", file.display())
+}
+
+/// The SoundFont file, bank and program of an instrument path made by [`sf2_path`].
+pub fn parse_sf2_path(path: &str) -> Option<(PathBuf, u16, u16)> {
+    let (file, preset) = path.rsplit_once('#')?;
+    let (bank, program) = preset.split_once(':')?;
+    if !file.to_ascii_lowercase().ends_with(".sf2") {
+        return None;
+    }
+    Some((
+        PathBuf::from(file),
+        bank.parse().ok()?,
+        program.parse().ok()?,
+    ))
+}
+
+/// Builds playable regions for a SoundFont preset. A missing preset falls back to the
+/// first program of its kind (drum kit 0 or the same program in bank 0).
+fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
+    use musiton_io::sf2::SoundFont;
+    let sf = SoundFont::open(file).map_err(|e| e.to_string())?;
+    let zones = sf
+        .zones(bank, program)
+        .or_else(|_| {
+            if bank == 128 {
+                sf.zones(128, 0)
+            } else {
+                sf.zones(0, program)
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    let mut samples: HashMap<usize, Arc<AudioData>> = HashMap::new();
+    let mut out = Vec::with_capacity(zones.len());
+    for z in zones {
+        let audio = match samples.get(&z.sample) {
+            Some(a) => a.clone(),
+            None => {
+                let a = Arc::new(sf.sample(file, z.sample).map_err(|e| e.to_string())?);
+                samples.insert(z.sample, a.clone());
+                a
+            }
+        };
+        let looped = z.loop_points.1 > z.loop_points.0 + 1;
+        out.push(SfzRegion {
+            keys: z.keys,
+            vels: (z.vels.0.max(1), z.vels.1.max(1)),
+            keycenter: f32::from(z.root_key),
+            keytrack: z.scale_tuning,
+            tune: z.tune,
+            // Players scale SoundFont attenuation by 0.4, as banks are voiced for that.
+            volume_db: -0.4 * z.attenuation_db,
+            pan: z.pan * 100.0,
+            attack: z.attack,
+            hold: z.hold,
+            decay: z.decay,
+            sustain: z.sustain,
+            release: z.release,
+            offset: u64::from(z.start),
+            end: Some(u64::from(z.end.saturating_sub(1))),
+            looping: match z.loop_mode {
+                1 if looped => Looping::Continuous,
+                3 if looped => Looping::Sustain,
+                _ => Looping::None,
+            },
+            loop_points: looped
+                .then(|| (u64::from(z.loop_points.0), u64::from(z.loop_points.1) - 1)),
+            group: i64::from(z.exclusive_class),
+            off_by: i64::from(z.exclusive_class),
+            ..SfzRegion::new(audio)
+        });
+    }
+    if out.is_empty() {
+        return Err("the preset has no playable sounds".into());
+    }
+    Ok(LoadedSfz {
+        regions: out,
+        setup: SfzSetup::default(),
+    })
+}
+
 /// Reads `path` and builds playable regions; every sample file is decoded once. Regions
-/// whose sample cannot be read are left out (logged).
+/// whose sample cannot be read are left out (logged). A SoundFont preset path (see
+/// [`sf2_path`]) loads that preset.
 pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
+    if let Some((file, bank, program)) = parse_sf2_path(&path.to_string_lossy()) {
+        return load_sf2(&file, bank, program);
+    }
     let inst = musiton_io::sfz::read_sfz(path).map_err(|e| e.to_string())?;
     let setup = SfzSetup {
         keyswitch_range: inst.sw_range,
@@ -440,6 +528,18 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
 #[cfg(test)]
 mod sfz_tests {
     use super::*;
+
+    #[test]
+    fn soundfont_preset_paths_round_trip() {
+        let p = sf2_path(Path::new("/lib/GM #1.sf2"), 128, 25);
+        assert_eq!(p, "/lib/GM #1.sf2#128:25");
+        assert_eq!(
+            parse_sf2_path(&p),
+            Some((PathBuf::from("/lib/GM #1.sf2"), 128, 25))
+        );
+        assert_eq!(parse_sf2_path("/lib/piano.sfz"), None);
+        assert_eq!(parse_sf2_path("/lib/a#b.sfz"), None);
+    }
     use musiton_io::export::{write_export, ExportFormat, ExportOptions};
 
     #[test]

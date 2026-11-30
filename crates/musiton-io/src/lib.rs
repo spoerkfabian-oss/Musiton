@@ -5,5 +5,6 @@ pub mod export;
 pub mod file;
 pub mod midi;
 pub mod recording;
+pub mod sf2;
 pub mod sfz;
 pub mod video;
