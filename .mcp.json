@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "musiton": {
-      "command": "cargo",
-      "args": ["run", "-q", "-p", "musiton-app", "--bin", "musiton-mcp"]
+      "command": "sh",
+      "args": ["scripts/musiton-mcp.sh"]
     }
   }
 }
