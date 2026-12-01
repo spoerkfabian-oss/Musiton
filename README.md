@@ -7,6 +7,7 @@ A digital audio workstation (DAW) written in Rust. Windows 10/11 first; it also 
 ## What it can do
 
 - **Arrangement:** audio, instrument, bus and folder tracks; clips can be moved, trimmed, split, duplicated, faded and given their own gain. Snap grid and rubber-band selection.
+- **Song versions:** File → Versions… keeps named versions of the song (in the song folder's `versions/`); "Restore" brings one back, Undo returns to where you were.
 - **Tempo and time signature:** a tempo lane with tempo changes and gradual ramps; time signature changes at any bar ("+" next to "Time sig" in the transport bar, shown as "3/4" on the ruler). The metronome, grid, MIDI and clip positions follow both.
 - **Audio:** import of WAV, FLAC, MP3, OGG and AIFF; recording with punch-in/out, loop takes and latency compensation. Comping: "Takes" shows every recorded take under its track; drag over a take to use it for that range. Warp: right-click a clip → "Warp to tempo" to make loops follow the song tempo (pitch stays).
 - **MIDI:** keyboard input, recording (replace or overdub), piano roll with velocity and controller lanes (mod wheel, volume, pan, expression, sustain pedal, any CC) and quantize, and .mid import/export including controllers.

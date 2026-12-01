@@ -754,3 +754,24 @@ fn modulators_undo_and_follow_a_duplicated_track() {
     undo.undo(&mut p).unwrap();
     assert!(p.track(id).unwrap().modulators.is_empty());
 }
+
+#[test]
+fn restoring_a_version_is_one_undo_step() {
+    let mut p = Project::default();
+    p.tracks.push(Track {
+        id: TrackId(1),
+        name: "Now".into(),
+        ..Track::default()
+    });
+    let mut old = Project::default();
+    old.tempo = TempoMap::constant(90.0);
+    let now = p.clone();
+    let mut undo = UndoStack::new();
+    undo.perform(&mut p, Edit::ReplaceProject(Box::new(old.clone())), false)
+        .unwrap();
+    assert_eq!(p, old);
+    undo.undo(&mut p).unwrap();
+    assert_eq!(p, now);
+    undo.redo(&mut p).unwrap();
+    assert_eq!(p, old);
+}

@@ -211,6 +211,8 @@ pub enum Edit {
     },
     /// Set, move or remove the video.
     SetVideo(Option<Video>),
+    /// Replace the whole song (restoring a saved version).
+    ReplaceProject(Box<crate::Project>),
     /// Several edits as one undo step (applied in order, reverted in reverse order).
     Batch(Vec<Edit>),
 }
@@ -247,6 +249,7 @@ impl Edit {
             Edit::SetDeviceParam { .. } => "Parameter change",
             Edit::SetPads(_) => "Pads",
             Edit::SetPunch(_) => "Punch range",
+            Edit::ReplaceProject(_) => "Restore version",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),
         }
     }
@@ -473,6 +476,7 @@ impl Edit {
             Edit::SetTempo(map) => std::mem::swap(&mut p.tempo, map),
             Edit::SetTimeSig(sig) => std::mem::swap(&mut p.time_sig, sig),
             Edit::SetMeterChanges(changes) => std::mem::swap(&mut p.meter_changes, changes),
+            Edit::ReplaceProject(other) => std::mem::swap(p, other.as_mut()),
             Edit::SetLoop(range) => std::mem::swap(&mut p.loop_range, range),
             Edit::SetRecord { id, record } => {
                 let t = p.track_mut(*id).ok_or(EditError::NoTrack)?;

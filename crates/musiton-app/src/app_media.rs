@@ -210,6 +210,51 @@ impl App {
         }
     }
 
+    /// Loads audio files the song uses that are not loaded yet (after restoring a version
+    /// or undoing that); files that cannot be found go to the missing-files dialog.
+    pub(crate) fn load_missing_assets(&mut self) {
+        let failed = self.assets.load_missing(&self.doc.project, self.doc.dir());
+        for f in failed {
+            if !self.relink.missing.contains(&f) {
+                self.relink.missing.push(f);
+            }
+        }
+        for path in self.assets.missing_sfz(&self.doc.project) {
+            self.sfz_loader.start(path);
+        }
+    }
+
+    /// File → Versions…: save the song as a named version, or restore one (undoable).
+    pub(crate) fn versions_ui(&mut self, ctx: &egui::Context) {
+        let song = self.doc.path.clone();
+        match self.versions.show(ctx, song.as_deref()) {
+            Some(versions::VersionAction::Save(name)) => {
+                if let Some(song) = &song {
+                    match versions::save(&self.doc.project, song, &name) {
+                        Ok(_) => self.set_status("Version saved".to_owned()),
+                        Err(e) => self.error = Some(format!("Saving the version failed: {e}")),
+                    }
+                }
+            }
+            Some(versions::VersionAction::Restore(path)) => match musiton_project::load(&path) {
+                Ok(project) => {
+                    let edit = musiton_project::Edit::ReplaceProject(Box::new(project));
+                    match self.doc.perform(edit, false) {
+                        Ok(()) => {
+                            self.arrange.selected_clips.clear();
+                            self.arrange.selected = None;
+                            self.load_missing_assets();
+                            self.set_status("Version restored (Undo goes back)".to_owned());
+                        }
+                        Err(e) => self.error = Some(format!("Restoring failed: {e}")),
+                    }
+                }
+                Err(e) => self.error = Some(format!("Could not open {}:\n{e}", path.display())),
+            },
+            None => {}
+        }
+    }
+
     /// Adds SFZ instruments that finished loading (their tracks start to play).
     pub(crate) fn finish_sfz_loads(&mut self) {
         for (path, result) in self.sfz_loader.finished() {

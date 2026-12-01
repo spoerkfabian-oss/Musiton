@@ -33,6 +33,7 @@ mod sound_packs;
 mod start;
 mod transport;
 mod update;
+mod versions;
 mod video_view;
 
 use std::path::{Path, PathBuf};
@@ -267,6 +268,7 @@ struct App {
     /// SFZ instruments being read in the background.
     sfz_loader: assets::SfzLoader,
     relink: relink::RelinkDialog,
+    versions: versions::VersionsDialog,
     /// Background conversion of the project's audio to the device rate.
     converting: Option<std::sync::mpsc::Receiver<assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).
@@ -488,6 +490,7 @@ impl App {
             importer: Importer::default(),
             sfz_loader: assets::SfzLoader::default(),
             relink: relink::RelinkDialog::default(),
+            versions: versions::VersionsDialog::default(),
             converting: None,
             conversion_failed: std::collections::HashSet::new(),
             warping: None,
@@ -1374,7 +1377,10 @@ impl App {
 
     fn undo(&mut self) {
         match self.doc.undo() {
-            Ok(Some(label)) => self.set_status(format!("Undo: {label}")),
+            Ok(Some(label)) => {
+                self.load_missing_assets();
+                self.set_status(format!("Undo: {label}"));
+            }
             Ok(None) => {}
             Err(e) => self.set_status(format!("Undo failed: {e}")),
         }
@@ -1422,12 +1428,16 @@ impl App {
             if let Err(e) = self.doc.jump_to(steps) {
                 self.notices.error(format!("Going back failed: {e}"));
             }
+            self.load_missing_assets();
         }
     }
 
     fn redo(&mut self) {
         match self.doc.redo() {
-            Ok(Some(label)) => self.set_status(format!("Redo: {label}")),
+            Ok(Some(label)) => {
+                self.load_missing_assets();
+                self.set_status(format!("Redo: {label}"));
+            }
             Ok(None) => {}
             Err(e) => self.set_status(format!("Redo failed: {e}")),
         }
@@ -2018,6 +2028,7 @@ impl App {
         }
         self.unsaved_dialog(&ctx);
         self.relink_ui(&ctx);
+        self.versions_ui(&ctx);
 
         if let Some((_, engine)) = &mut self.output {
             self.sync.sync(&self.doc.project, engine);

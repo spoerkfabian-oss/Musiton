@@ -85,6 +85,14 @@ impl App {
                 if ui.button("Save as…       Ctrl+Shift+S").clicked() {
                     self.save_as();
                 }
+                if ui
+                    .button("Versions…")
+                    .on_hover_text("Save named versions of the song and go back to them")
+                    .clicked()
+                {
+                    self.versions.open = true;
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Export audio…").clicked() {
                     self.export_dialog.open = true;

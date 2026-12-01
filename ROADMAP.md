@@ -193,7 +193,7 @@ Per genre a project template (File → New from template: tracks, instruments, e
 
 ## Phase 19 — Bigger features
 - [ ] Chord lane under the ruler; the piano roll can follow it
-- [ ] Project versions (named snapshots of a song)
+- [x] Project versions (named snapshots of a song)
 - [ ] DAWproject (`.dawproject`) import and export
 - [x] Modulators (LFO, envelope, macro) for any knob of the built-in devices
 - [ ] Modulators on plugin parameters

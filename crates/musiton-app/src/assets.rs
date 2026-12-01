@@ -59,6 +59,28 @@ impl AssetStore {
         failed
     }
 
+    /// Decodes the project's audio files that are not loaded yet (after restoring a song
+    /// version or undoing that). Returns the ones that could not be loaded.
+    pub fn load_missing(
+        &mut self,
+        project: &Project,
+        dir: Option<&Path>,
+    ) -> Vec<(AssetId, String)> {
+        let mut failed = Vec::new();
+        let missing: Vec<_> = project
+            .assets
+            .iter()
+            .filter(|a| !self.audio.contains_key(&a.id))
+            .collect();
+        for asset in missing {
+            match dir.map(|d| musiton_io::file::decode_file(&d.join(&asset.file))) {
+                Some(Ok(audio)) => self.insert(asset.id, audio),
+                _ => failed.push((asset.id, asset.file.clone())),
+            }
+        }
+        failed
+    }
+
     /// SFZ instruments the project uses that are not loaded yet (each path once).
     pub fn missing_sfz(&self, project: &Project) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
