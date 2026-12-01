@@ -276,6 +276,8 @@ struct App {
     knob_learn: Option<usize>,
     /// The MIDI controller window is open.
     show_controller: bool,
+    /// A DAWproject import running in the background: the new song file, or why it failed.
+    dawproject_import: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
     /// Background conversion of the project's audio to the device rate.
     converting: Option<std::sync::mpsc::Receiver<assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).
@@ -501,6 +503,7 @@ impl App {
             midi_learn: None,
             knob_learn: None,
             show_controller: false,
+            dawproject_import: None,
             converting: None,
             conversion_failed: std::collections::HashSet::new(),
             warping: None,
@@ -1950,6 +1953,10 @@ impl App {
         self.poll_preview();
         self.update_conversion();
         self.midi_controls();
+        self.update_dawproject_import();
+        if self.dawproject_import.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         self.update_warps();
         self.update_video(&ctx);
         let moves = self.plugin_set.poll();

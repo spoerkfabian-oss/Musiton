@@ -2422,6 +2422,7 @@ dependencies = [
  "musiton-project",
  "musiton-ui",
  "png",
+ "quick-xml",
  "rfd",
  "ron",
  "rtrb",

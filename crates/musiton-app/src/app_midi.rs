@@ -97,6 +97,82 @@ impl App {
     }
 
     /// Exports every instrument track's MIDI clips to a .mid file.
+    /// File → Import DAWproject…: converts the file into a new song folder next to it (in
+    /// the background) and then opens it.
+    pub(crate) fn import_dawproject(&mut self) {
+        let Some(src) = rfd::FileDialog::new()
+            .add_filter("DAWproject", &[musiton_app::dawproject::EXTENSION])
+            .pick_file()
+        else {
+            return;
+        };
+        let stem = src
+            .file_stem()
+            .map_or("Imported".to_owned(), |s| s.to_string_lossy().into_owned());
+        let parent = src.parent().map(Path::to_path_buf).unwrap_or_default();
+        let mut dir = parent.join(&stem);
+        let mut n = 2;
+        while dir.exists() {
+            dir = parent.join(format!("{stem} ({n})"));
+            n += 1;
+        }
+        let rate = self.doc.project.sample_rate;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = musiton_app::dawproject::import(&src, &dir, rate).and_then(|p| {
+                let song = dir.join(format!("{stem}.{}", musiton_project::EXTENSION));
+                musiton_project::save(&p, &song).map_err(|e| e.to_string())?;
+                Ok(song)
+            });
+            let _ = tx.send(result);
+        });
+        self.dawproject_import = Some(rx);
+        self.set_status("Importing the DAWproject…".to_owned());
+    }
+
+    /// Opens an imported DAWproject song once it is ready.
+    pub(crate) fn update_dawproject_import(&mut self) {
+        let Some(rx) = &self.dawproject_import else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(song)) => {
+                self.dawproject_import = None;
+                self.request(Pending::Open(Some(song)));
+            }
+            Ok(Err(e)) => {
+                self.dawproject_import = None;
+                self.error = Some(format!("The DAWproject could not be imported:\n{e}"));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.dawproject_import = None,
+        }
+    }
+
+    /// File → Export DAWproject….
+    pub(crate) fn export_dawproject(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("DAWproject", &[musiton_app::dawproject::EXTENSION])
+            .set_file_name(format!(
+                "{}.{}",
+                self.doc.name(),
+                musiton_app::dawproject::EXTENSION
+            ))
+            .save_file()
+        else {
+            return;
+        };
+        match musiton_app::dawproject::export(
+            &self.doc.project,
+            self.doc.dir(),
+            &self.doc.name(),
+            &path,
+        ) {
+            Ok(()) => self.set_status(format!("Exported {}", path.display())),
+            Err(e) => self.error = Some(format!("DAWproject export failed:\n{e}")),
+        }
+    }
+
     pub(crate) fn export_midi(&mut self) {
         let p = &self.doc.project;
         let tracks: Vec<musiton_io::midi::SmfTrack> = p

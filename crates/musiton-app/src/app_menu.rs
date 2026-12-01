@@ -115,6 +115,24 @@ impl App {
                     self.export_midi();
                     ui.close();
                 }
+                if ui
+                    .button("Import DAWproject…")
+                    .on_hover_text(
+                        "Open a song from Bitwig, Studio One, Cubase and others (.dawproject)",
+                    )
+                    .clicked()
+                {
+                    self.import_dawproject();
+                    ui.close();
+                }
+                if ui
+                    .button("Export DAWproject…")
+                    .on_hover_text("Tracks, clips, notes, audio, tempo and markers for other DAWs")
+                    .clicked()
+                {
+                    self.export_dawproject();
+                    ui.close();
+                }
                 ui.separator();
                 if ui.button("Quit").clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
