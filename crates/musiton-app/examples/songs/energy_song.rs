@@ -3,8 +3,8 @@
 //! big-room drop (punchy kick, offbeat bass, screaming octave-flick riff, "Hey" stabs),
 //! the breakdown reveals a singable anthem, drop 2 is a hardstyle drop (distorted kick
 //! with a reverse-bass tail, supersaw anthem), and after a fake-out the final lifts the
-//! key a semitone to F# minor and lets the riff answer the anthem. Plan: NOTES.md
-//! ("Energy").
+//! key a semitone to F# minor and lets the riff answer the anthem. Plan: song notes
+//! (`git show 30b6bc6:NOTES.md`, "Energy").
 //!
 //! Bars are counted from 1 as in the plan; a step is a sixteenth (0 … 15).
 

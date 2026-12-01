@@ -1,6 +1,6 @@
 # ROADMAP.md
 
-Each phase ends with something the owner can **run and test**. "Done when" = acceptance criteria; all must hold before the next phase. Details of what was built per phase are in [NOTES.md](NOTES.md).
+Each phase ends with something the owner can **run and test**. "Done when" = acceptance criteria; all must hold before the next phase. A short history is in [NOTES.md](NOTES.md); the detailed per-phase log is in git history (`git show 30b6bc6:NOTES.md`).
 
 ## Status
 

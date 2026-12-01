@@ -165,7 +165,7 @@ cargo test --workspace
 | [CLAUDE.md](CLAUDE.md) | Development rules, above all the real-time audio rules. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Crates, threads, data model, signal flow, file format, testing. |
 | [ROADMAP.md](ROADMAP.md) | Phases with acceptance criteria and their status. |
-| [NOTES.md](NOTES.md) | Owner decisions, deviations from the architecture, open issues and a per-phase log. |
+| [NOTES.md](NOTES.md) | Owner decisions, open issues, key technical decisions and a short history. |
 | [AGENTS.md](AGENTS.md), [.claude/](.claude/README.md) | Instructions, skills and music-theory review agents for coding agents. |
 
 ## Licence

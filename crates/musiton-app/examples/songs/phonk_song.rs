@@ -4,8 +4,8 @@
 //! drums are hard Memphis drums (kick locked to the 808, big clap with reverb on 2 and 4,
 //! straight hats with triplet rolls), a dark bell plays a sparse figure on top, and the
 //! cowbell is only a quiet, short background tick. One dark loop F#m – F#m – D – G; the
-//! beat drops at bar 9 (0:15); the outro repeats the intro so the song loops. The plan is
-//! in NOTES.md ("Phonk song").
+//! beat drops at bar 9 (0:15); the outro repeats the intro so the song loops. The plan is in
+//! the song notes (`git show 30b6bc6:NOTES.md`, "Phonk song").
 //!
 //! Bars are counted from 1 as in the plan; a step is a sixteenth (0 … 15).
 

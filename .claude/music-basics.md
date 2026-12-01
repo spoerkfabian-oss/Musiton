@@ -1,6 +1,6 @@
 # Musiton basics for the music agents
 
-Read this before working on a song, template or sound. Owner decisions are in `NOTES.md`: **owner-approved songs and sounds change only when the owner asks.** Answers to the owner are in German, plain words, no jargon without a short explanation.
+Read this before working on a song, template or sound. Owner decisions are in `NOTES.md`; the song and sound notes (recipes, owner feedback; approved: "Raw sound", "Raw song") are in git history: `git show 30b6bc6:NOTES.md`. **Owner-approved songs and sounds change only when the owner asks.** Answers to the owner are in German, plain words, no jargon without a short explanation.
 
 ## Reading and writing songs
 - Print a song: `cargo run -q -p musiton-app -- --print-song "<template name>"` (or `demo`, or a `.musiton` file). Lines: `bar.beat.sixteenth  notes  length  vel  ×repeats  [chord]`.

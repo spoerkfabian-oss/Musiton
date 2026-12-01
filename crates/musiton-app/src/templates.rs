@@ -345,8 +345,8 @@ fn raw() -> Project {
 
 /// Raw voicings, measured from the owner's recording of Aloboi's "Want To Love (Just
 /// Raw)": overtone stacks from the second octave up to about 1 kHz (9/8, 5/4, 27/16, 7/4,
-/// 15/8 over the root). A sine an octave below the root goes under each (see NOTES.md,
-/// "Raw sound").
+/// 15/8 over the root). A sine an octave below the root goes under each (recipe in the
+/// song notes: `git show 30b6bc6:NOTES.md`, "Raw sound").
 /// Raw major-ninth shape on B1 (root, fifth, tenth, major seventh, ninth, third, seventh).
 pub const RAW_B: &[u8] = &[35, 42, 51, 58, 61, 63, 70];
 /// Raw dominant shape on C#2 (natural seventh on top).
