@@ -10,11 +10,11 @@ rules), [`ROADMAP.md`](ROADMAP.md) and [`NOTES.md`](NOTES.md) before changing an
   `musiton-device` (new or changed instrument / effect), `musiton-docs` (which document holds
   what), `musiton-song-review` (improving songs with the music-theory agents).
 - Agents in `.claude/agents/`:
-  - Music theory (read-only): `harmony-coach`, `melody-coach`, `groove-coach`, `arrangement-coach`.
+  - Music (`agents/music/`, source repo `spoerkfabian-oss/claude-music-agents`). Music theory (read-only): `harmony-coach`, `melody-coach`, `groove-coach`, `arrangement-coach`.
   - Genre experts: `edm-expert`, `hardstyle-expert`, `techno-expert`, `phonk-expert`, `tekk-expert`,
     `hiphop-expert`, `pop-expert`, `rock-expert`, `powermetal-expert`, `film-classical-expert`.
   - Sound makers: `preset-designer`, `instrument-builder`, `effect-chain-designer`, `drumkit-designer`.
-  - Code (project-independent, `tools/claude-agents/install.sh` copies them elsewhere): `planner`,
+  - Code (`agents/code/`, project-independent; source repo `spoerkfabian-oss/claude-code-agents`): `planner`,
     `code-reviewer` (the normal single review), `code-reviewer-safety` + `code-reviewer-design`
     (only in a team review on request, skill `team-review`), `coder-a` + `coder-b` (only for very
     big and difficult tasks, skill `pair-coding`).
