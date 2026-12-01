@@ -1,7 +1,7 @@
 //! Pure clip transformations used by the timeline (move, trim, fades, split).
 
 use musiton_core::{Meter, SamplePos, TempoMap, Tick};
-use musiton_project::{AudioClip, Clip, MidiClip, Warp};
+use musiton_project::{AudioClip, CcEvent, Clip, MidiClip, Warp};
 
 use crate::snap::Snap;
 
@@ -52,6 +52,10 @@ pub fn trimmed_start(
     sample_rate: f64,
 ) -> Clip {
     let end = clip.end().0;
+    if end - MIN_CLIP_TICKS < 0 {
+        // Too short (or too early) to trim from the left.
+        return clip.clone();
+    }
     let mut start = snap.round(clip.start().0 as f64 + delta, meter).0;
     start = start.clamp(0, end - MIN_CLIP_TICKS);
     let mut c = clip.clone();
@@ -74,6 +78,13 @@ pub fn trimmed_start(
                 n.start = Tick(n.start.0 - shift);
             }
             m.notes.retain(|n| n.start.0 >= 0);
+            if shift >= 0 {
+                m.cc = split_cc(&m.cc, shift).1;
+            } else {
+                for e in &mut m.cc {
+                    e.tick = Tick(e.tick.0 - shift);
+                }
+            }
             m.start = Tick(start);
             m.length = Tick(end - start);
         }
@@ -205,6 +216,9 @@ pub fn split(
             for n in &mut r.notes {
                 n.start = Tick(n.start.0 - cut);
             }
+            let (before, after) = split_cc(&l.cc, cut);
+            l.cc = before;
+            r.cc = after;
         }
         _ => return None,
     }
@@ -226,6 +240,33 @@ pub fn with_warp(a: &AudioClip, bpm: Option<f64>, tempo: &TempoMap, sample_rate:
     c.fade_in = c.fade_in.min(c.length);
     c.fade_out = c.fade_out.min(Tick(c.length.0 - c.fade_in.0));
     c
+}
+
+/// Controller changes of a clip cut at `cut` (clip ticks): those before it, and those
+/// from it on moved to start at 0, led by the last value each controller had before the
+/// cut (so a held sustain pedal or mod wheel carries over).
+fn split_cc(cc: &[CcEvent], cut: i64) -> (Vec<CcEvent>, Vec<CcEvent>) {
+    let before: Vec<CcEvent> = cc.iter().filter(|e| e.tick.0 < cut).copied().collect();
+    let mut after: Vec<CcEvent> = Vec::new();
+    for e in &before {
+        let key = (e.controller, e.channel);
+        after.retain(|x| (x.controller, x.channel) != key);
+        after.push(CcEvent {
+            tick: Tick(0),
+            ..*e
+        });
+    }
+    // A change exactly at the cut replaces the carried value.
+    after.retain(|x| {
+        !cc.iter()
+            .any(|e| e.tick.0 == cut && (e.controller, e.channel) == (x.controller, x.channel))
+    });
+    after.extend(cc.iter().filter(|e| e.tick.0 >= cut).map(|e| CcEvent {
+        tick: Tick(e.tick.0 - cut),
+        ..*e
+    }));
+    after.sort_by_key(|e| e.tick);
+    (before, after)
 }
 
 /// One MIDI clip made of `clips` (of one track), from the first start to the last end,
@@ -427,5 +468,70 @@ mod tests {
             .collect();
         // The note past the end of its clip is gone, the long one is cut at the clip end.
         assert_eq!(notes, [(0, PPQ, 60), (3 * PPQ, 10, 62)]);
+    }
+
+    fn pedal(tick: i64, value: u8) -> CcEvent {
+        CcEvent {
+            tick: Tick(tick),
+            controller: 64,
+            value,
+            channel: 0,
+        }
+    }
+
+    fn midi_with_pedal() -> Clip {
+        Clip::Midi(MidiClip {
+            id: ClipId(1),
+            start: Tick(0),
+            length: Tick(3840),
+            notes: Vec::new(),
+            cc: vec![pedal(0, 127), pedal(3000, 0)],
+        })
+    }
+
+    #[test]
+    fn splitting_a_midi_clip_splits_its_controller_changes() {
+        let tempo = TempoMap::constant(120.0);
+        let (l, r) = split(&midi_with_pedal(), Tick(1920), ClipId(2), &tempo, 48_000.0).unwrap();
+        let (Clip::Midi(l), Clip::Midi(r)) = (l, r) else {
+            panic!("midi");
+        };
+        assert_eq!(l.cc, [pedal(0, 127)]);
+        // The pedal is still down at the cut and comes up 1080 ticks into the right half.
+        assert_eq!(r.cc, [pedal(0, 127), pedal(1080, 0)]);
+    }
+
+    #[test]
+    fn trimming_a_midi_clip_keeps_controllers_in_time() {
+        let tempo = TempoMap::constant(120.0);
+        let meter = Meter::constant(musiton_core::TimeSig::new(4, 4));
+        let c = trimmed_start(
+            &midi_with_pedal(),
+            960.0,
+            Snap::Off,
+            &meter,
+            &tempo,
+            48_000.0,
+        );
+        let Clip::Midi(m) = c else {
+            panic!("midi");
+        };
+        assert_eq!(m.start, Tick(960));
+        assert_eq!(m.cc, [pedal(0, 127), pedal(2040, 0)]);
+    }
+
+    #[test]
+    fn a_tiny_clip_at_the_song_start_can_be_trimmed_without_a_crash() {
+        let tempo = TempoMap::constant(120.0);
+        let meter = Meter::constant(musiton_core::TimeSig::new(4, 4));
+        let tiny = Clip::Midi(MidiClip {
+            id: ClipId(1),
+            start: Tick(0),
+            length: Tick(10),
+            notes: Vec::new(),
+            cc: Vec::new(),
+        });
+        let c = trimmed_start(&tiny, 5.0, Snap::Off, &meter, &tempo, 48_000.0);
+        assert_eq!(c, tiny);
     }
 }

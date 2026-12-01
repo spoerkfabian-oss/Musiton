@@ -32,6 +32,9 @@ pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
                         out.push(l);
                         out.push(moved(&r, len));
                     }
+                    // Too close to an edge to split: the clip goes with the side it
+                    // mostly lies on.
+                    None if at.0 - c.start().0 < c.end().0 - at.0 => out.push(moved(&c, len)),
                     None => out.push(c),
                 }
             }
@@ -308,5 +311,12 @@ mod tests {
         let pitches: Vec<u8> = m.notes.iter().map(|n| n.pitch).collect();
         assert_eq!(pitches, [62, 63]);
         assert_eq!(p.tracks[1].clips[0].start(), Tick(10 * PPQ));
+    }
+
+    #[test]
+    fn inserting_just_after_a_clip_start_moves_the_whole_clip() {
+        let p = insert_time(&project(), Tick(10), 4 * PPQ);
+        assert_eq!(p.tracks[0].clips.len(), 1);
+        assert_eq!(p.tracks[0].clips[0].start(), Tick(4 * PPQ));
     }
 }

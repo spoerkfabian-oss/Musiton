@@ -441,8 +441,18 @@ impl Edit {
             }
             Edit::AddAsset(asset) => *asset = Some(p.assets.pop().ok_or(EditError::State)?),
             Edit::Batch(edits) => {
-                for e in edits.iter_mut().rev() {
-                    e.revert(p)?;
+                // All or nothing: if one part fails, the parts already reverted are
+                // applied again, so the project is as before.
+                for i in (0..edits.len()).rev() {
+                    let Some(e) = edits.get_mut(i) else {
+                        continue;
+                    };
+                    if let Err(err) = e.revert(p) {
+                        for e in edits.iter_mut().skip(i + 1) {
+                            let _ = e.apply(p);
+                        }
+                        return Err(err);
+                    }
                 }
             }
             _ => self.swap(p)?,
@@ -611,7 +621,11 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
-        edit.revert(p)?;
+        if let Err(e) = edit.revert(p) {
+            // Keep the step: the project is unchanged (batches roll back).
+            self.done.push(edit);
+            return Err(e);
+        }
         self.undone.push(edit);
         Ok(Some(label))
     }
@@ -622,7 +636,10 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
-        edit.apply(p)?;
+        if let Err(e) = edit.apply(p) {
+            self.undone.push(edit);
+            return Err(e);
+        }
         self.done.push(edit);
         Ok(Some(label))
     }

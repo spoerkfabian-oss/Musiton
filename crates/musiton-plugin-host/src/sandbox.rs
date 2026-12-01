@@ -170,6 +170,15 @@ impl Drop for Shm {
     }
 }
 
+/// A message with its number: a reply carries the number of the request it answers
+/// (0 = not a reply), so a late reply is never taken for the answer to a later request.
+#[derive(Serialize, Deserialize)]
+struct Numbered<T> {
+    seq: u64,
+    #[serde(flatten)]
+    body: T,
+}
+
 /// A control message to the child.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -322,10 +331,10 @@ pub(crate) fn load(
     std::thread::Builder::new()
         .name("sandbox-reader".into())
         .spawn(move || {
-            while let Some(msg) = receive::<Message>(&mut stdout) {
-                let to_events = matches!(msg, Message::Edit { .. } | Message::Restart { .. });
+            while let Some(msg) = receive::<Numbered<Message>>(&mut stdout) {
+                let to_events = matches!(msg.body, Message::Edit { .. } | Message::Restart { .. });
                 let sent = if to_events {
-                    event_tx.send(msg).is_ok()
+                    event_tx.send(msg.body).is_ok()
                 } else {
                     reply_tx.send(msg).is_ok()
                 };
@@ -335,7 +344,9 @@ pub(crate) fn load(
             }
         })
         .map_err(|e| failed(e.to_string()))?;
-    let first = reply_rx.recv_timeout(Duration::from_secs(30));
+    let first = reply_rx
+        .recv_timeout(Duration::from_secs(30))
+        .map(|n| n.body);
     let (inputs, latency, params, has_editor) = match first {
         Ok(Message::Ready {
             inputs,
@@ -379,6 +390,8 @@ pub(crate) fn load(
         params,
         values: RefCell::new(HashMap::new()),
         refreshed: RefCell::new(Instant::now() - VALUE_REFRESH),
+        next_seq: std::cell::Cell::new(1),
+        pending_values: std::cell::Cell::new(None),
         latency: std::cell::Cell::new(latency + max_block as u32),
         block: max_block as u32,
         has_editor,
@@ -572,29 +585,57 @@ impl Processor for SandboxProcessor {
 struct SandboxController {
     child: RefCell<Child>,
     stdin: RefCell<ChildStdin>,
-    replies: mpsc::Receiver<Message>,
+    replies: mpsc::Receiver<Numbered<Message>>,
     events: mpsc::Receiver<Message>,
     params: Vec<PluginParam>,
     /// Latest values and texts from the child.
     values: RefCell<HashMap<u32, (f64, String)>>,
     refreshed: RefCell<Instant>,
+    /// Number for the next request.
+    next_seq: std::cell::Cell<u64>,
+    /// The values request on its way (number, when it was sent).
+    pending_values: std::cell::Cell<Option<(u64, Instant)>>,
     latency: std::cell::Cell<u32>,
     block: u32,
     has_editor: bool,
 }
 
 impl SandboxController {
-    fn tell(&self, req: &Request) -> bool {
-        send(&mut *self.stdin.borrow_mut(), req).is_ok()
+    /// Sends `req` without waiting; returns its number (`None` if the child is gone).
+    fn tell(&self, req: Request) -> Option<u64> {
+        let seq = self.next_seq.get();
+        self.next_seq.set(seq + 1);
+        send(&mut *self.stdin.borrow_mut(), &Numbered { seq, body: req })
+            .ok()
+            .map(|()| seq)
     }
 
-    fn ask(&self, req: &Request) -> Result<Message, PluginError> {
-        if !self.tell(req) {
+    /// Sends `req` and waits for its own reply (late replies to earlier requests are put
+    /// aside, never taken for this one).
+    fn ask(&self, req: Request) -> Result<Message, PluginError> {
+        let Some(seq) = self.tell(req) else {
             return Err(PluginError::Failed(self.failure()));
+        };
+        let deadline = Instant::now() + REPLY_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.replies.recv_timeout(left) {
+                Ok(n) if n.seq == seq => return Ok(n.body),
+                Ok(other) => self.absorb(other),
+                Err(_) => return Err(PluginError::Failed(self.failure())),
+            }
         }
-        self.replies
-            .recv_timeout(REPLY_TIMEOUT)
-            .map_err(|_| PluginError::Failed(self.failure()))
+    }
+
+    /// A reply nobody waits for: the answer to the values request on its way, or stale.
+    fn absorb(&self, n: Numbered<Message>) {
+        if let (Some((seq, _)), Message::Values { values }) = (self.pending_values.get(), n.body) {
+            if seq == n.seq {
+                self.pending_values.set(None);
+                *self.values.borrow_mut() =
+                    values.into_iter().map(|(id, v, t)| (id, (v, t))).collect();
+            }
+        }
     }
 
     fn failure(&self) -> String {
@@ -604,14 +645,26 @@ impl SandboxController {
         }
     }
 
+    /// Picks up new parameter values without waiting: the answer to the last request is
+    /// taken when it has arrived, and a new request goes out at most every
+    /// `VALUE_REFRESH` (a hung plugin never freezes the window).
     fn refresh(&self) {
+        while let Ok(n) = self.replies.try_recv() {
+            self.absorb(n);
+        }
         if self.refreshed.borrow().elapsed() < VALUE_REFRESH {
             return;
         }
-        *self.refreshed.borrow_mut() = Instant::now();
-        if let Ok(Message::Values { values }) = self.ask(&Request::Values) {
-            *self.values.borrow_mut() = values.into_iter().map(|(id, v, t)| (id, (v, t))).collect();
+        if self
+            .pending_values
+            .get()
+            .is_some_and(|(_, sent)| sent.elapsed() < REPLY_TIMEOUT)
+        {
+            return;
         }
+        *self.refreshed.borrow_mut() = Instant::now();
+        self.pending_values
+            .set(self.tell(Request::Values).map(|seq| (seq, Instant::now())));
     }
 }
 
@@ -625,7 +678,7 @@ impl Controller for SandboxController {
     }
 
     fn set_param(&self, id: u32, value: f64) {
-        self.tell(&Request::SetParam { id, value });
+        self.tell(Request::SetParam { id, value });
         if let Some(entry) = self.values.borrow_mut().get_mut(&id) {
             entry.0 = value;
         }
@@ -661,7 +714,7 @@ impl Controller for SandboxController {
     }
 
     fn state(&self) -> Result<Vec<u8>, PluginError> {
-        match self.ask(&Request::State)? {
+        match self.ask(Request::State)? {
             Message::State { hex } => unhex(&hex)
                 .ok_or_else(|| PluginError::Failed("bad state from the plugin process".into())),
             Message::Done { error, .. } => Err(PluginError::Failed(error.unwrap_or_default())),
@@ -672,7 +725,7 @@ impl Controller for SandboxController {
     }
 
     fn set_state(&self, state: &[u8]) -> Result<(), PluginError> {
-        match self.ask(&Request::SetState { hex: hex(state) })? {
+        match self.ask(Request::SetState { hex: hex(state) })? {
             Message::Done { ok: true, .. } => Ok(()),
             Message::Done { error, .. } => Err(PluginError::Failed(error.unwrap_or_default())),
             _ => Err(PluginError::Failed(
@@ -686,7 +739,7 @@ impl Controller for SandboxController {
     }
 
     fn shutdown(&self, processor: Box<dyn std::any::Any>) {
-        self.tell(&Request::Quit);
+        self.tell(Request::Quit);
         let deadline = Instant::now() + Duration::from_secs(3);
         let mut child = self.child.borrow_mut();
         while Instant::now() < deadline {
@@ -709,7 +762,7 @@ impl Controller for SandboxController {
 
     fn external_editor(&self, title: &str) -> Option<Result<(), PluginError>> {
         Some(
-            match self.ask(&Request::OpenEditor {
+            match self.ask(Request::OpenEditor {
                 title: title.to_owned(),
             }) {
                 Ok(Message::Done { ok: true, .. }) => Ok(()),
@@ -759,7 +812,13 @@ impl Controller for SandboxController {
 pub fn run_host(args: &[String]) -> i32 {
     let mut out = std::io::stdout().lock();
     let fail = |out: &mut std::io::StdoutLock, e: String| {
-        let _ = send(out, &Message::Failed { error: e });
+        let _ = send(
+            out,
+            &Numbered {
+                seq: 0,
+                body: Message::Failed { error: e },
+            },
+        );
         3
     };
     let [shm_path, format, path, id, rate, ..] = args else {
@@ -800,7 +859,15 @@ pub fn run_host(args: &[String]) -> i32 {
         params,
         has_editor: plugin.has_editor(),
     };
-    if send(&mut out, &ready).is_err() {
+    if send(
+        &mut out,
+        &Numbered {
+            seq: 0,
+            body: ready,
+        },
+    )
+    .is_err()
+    {
         return 4;
     }
 
@@ -820,7 +887,7 @@ pub fn run_host(args: &[String]) -> i32 {
         .name("sandbox-control".into())
         .spawn(move || {
             let mut stdin = std::io::stdin().lock();
-            while let Some(req) = receive::<Request>(&mut stdin) {
+            while let Some(req) = receive::<Numbered<Request>>(&mut stdin) {
                 if tx.send(req).is_err() {
                     break;
                 }
@@ -828,10 +895,14 @@ pub fn run_host(args: &[String]) -> i32 {
         });
     loop {
         match rx.recv_timeout(Duration::from_millis(10)) {
-            Ok(Request::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(req) => {
-                if let Some(reply) = answer(&mut plugin, req) {
-                    if send(&mut out, &reply).is_err() {
+            Ok(Numbered {
+                body: Request::Quit,
+                ..
+            })
+            | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Numbered { seq, body }) => {
+                if let Some(reply) = answer(&mut plugin, body) {
+                    if send(&mut out, &Numbered { seq, body: reply }).is_err() {
                         break;
                     }
                 }
@@ -846,7 +917,7 @@ pub fn run_host(args: &[String]) -> i32 {
                 },
                 Edit::Begin(_) | Edit::End(_) => continue,
             };
-            let _ = send(&mut out, &msg);
+            let _ = send(&mut out, &Numbered { seq: 0, body: msg });
         }
         plugin.poll_editor();
         crate::window::pump_messages();
@@ -1026,5 +1097,35 @@ mod tests {
         };
         assert_eq!(unhex(&hex), Some(vec![0, 1, 254, 255]));
         assert_eq!(unhex("zz"), None);
+    }
+
+    #[test]
+    fn numbered_messages_keep_their_number() {
+        let mut buf = Vec::new();
+        send(
+            &mut buf,
+            &Numbered {
+                seq: 7,
+                body: Message::Values {
+                    values: vec![(1, 0.5, "50 %".into())],
+                },
+            },
+        )
+        .unwrap();
+        send(
+            &mut buf,
+            &Numbered {
+                seq: 8,
+                body: Request::SetParam { id: 3, value: 0.25 },
+            },
+        )
+        .unwrap();
+        let mut input = buf.as_slice();
+        let a: Numbered<Message> = receive(&mut input).unwrap();
+        assert_eq!(a.seq, 7);
+        assert!(matches!(a.body, Message::Values { ref values } if values.len() == 1));
+        let b: Numbered<Request> = receive(&mut input).unwrap();
+        assert_eq!(b.seq, 8);
+        assert!(matches!(b.body, Request::SetParam { id: 3, .. }));
     }
 }

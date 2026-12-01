@@ -779,3 +779,166 @@ fn restoring_a_version_is_one_undo_step() {
     undo.redo(&mut p).unwrap();
     assert_eq!(p, old);
 }
+
+#[test]
+fn a_failed_undo_keeps_the_step_and_leaves_the_song_unchanged() {
+    let mut p = Project::default();
+    p.tracks.push(Track {
+        id: TrackId(1),
+        name: "A".into(),
+        ..Track::default()
+    });
+    let mut undo = UndoStack::default();
+    undo.perform(
+        &mut p,
+        Edit::Batch(vec![
+            Edit::RenameTrack {
+                id: TrackId(1),
+                name: "B".into(),
+            },
+            Edit::AddMarker(Some(Marker {
+                id: MarkerId(2),
+                tick: Tick(0),
+                name: "M".into(),
+            })),
+        ]),
+        false,
+    )
+    .unwrap();
+    // Something outside the undo history removes the track: reverting the rename fails
+    // after the marker was already taken away.
+    p.tracks.clear();
+    let before = p.clone();
+    assert!(undo.undo(&mut p).is_err());
+    assert_eq!(p, before, "the marker must be back");
+    assert!(
+        undo.undo_label().is_some(),
+        "the step must stay in the history"
+    );
+}
+
+/// A song using most of the format as it was on 2026-12-01 (format version 1).
+fn full_song() -> Project {
+    use musiton_core::ids::DeviceId;
+    use musiton_core::MeterChange;
+    use musiton_project::{
+        AutoMode, AutoPoint, AutomationLane, CcEvent, ChordMark, DeviceSlot, MidiMap, ParamTarget,
+        Warp,
+    };
+    let mut p = Project {
+        tempo: TempoMap::from_points(vec![
+            TempoPoint {
+                tick: Tick(0),
+                bpm: 120.0,
+                ramp: true,
+            },
+            TempoPoint::step(Tick(7680), 140.0),
+        ]),
+        meter_changes: vec![MeterChange {
+            bar: 4,
+            sig: TimeSig::new(3, 4),
+        }],
+        ..Project::default()
+    };
+    p.assets.push(musiton_project::Asset {
+        id: AssetId(10),
+        file: "audio/loop.wav".into(),
+    });
+    p.tracks.push(Track {
+        id: TrackId(1),
+        name: "Keys".into(),
+        kind: TrackKind::Instrument,
+        devices: vec![
+            DeviceSlot::builtin(DeviceId(2), "polysynth"),
+            DeviceSlot::builtin(DeviceId(3), "reverb"),
+        ],
+        clips: vec![Clip::Midi(MidiClip {
+            id: ClipId(4),
+            start: Tick(0),
+            length: Tick(3840),
+            notes: vec![Note {
+                pitch: 60,
+                velocity: 100,
+                start: Tick(0),
+                length: Tick(960),
+                channel: 0,
+            }],
+            cc: vec![CcEvent {
+                tick: Tick(0),
+                controller: 64,
+                value: 127,
+                channel: 0,
+            }],
+        })],
+        automation: vec![AutomationLane {
+            target: ParamTarget::Volume,
+            points: vec![AutoPoint {
+                tick: Tick(0),
+                value: 0.5,
+                curve: 0.3,
+            }],
+            mode: AutoMode::default(),
+        }],
+        ..Track::default()
+    });
+    p.tracks.push(Track {
+        id: TrackId(5),
+        name: "Loop".into(),
+        kind: TrackKind::Audio,
+        clips: vec![Clip::Audio(AudioClip {
+            id: ClipId(6),
+            asset: AssetId(10),
+            start: Tick(960),
+            length: Tick(1920),
+            source_offset: SamplePos(4800),
+            gain_db: -3.0,
+            fade_in: Tick(10),
+            fade_out: Tick(20),
+            decay: Tick(480),
+            sustain_db: -6.0,
+            muted: false,
+            warp: Some(Warp { bpm: 100.0 }),
+        })],
+        ..Track::default()
+    });
+    p.markers.push(Marker {
+        id: MarkerId(7),
+        tick: Tick(3840),
+        name: "Verse".into(),
+    });
+    p.chords.push(ChordMark {
+        tick: Tick(0),
+        root: 9,
+        shape: "m".into(),
+        bass: None,
+    });
+    p.midi_maps.push(MidiMap {
+        cc: 74,
+        track: TrackId(1),
+        device: DeviceId(2),
+        param: 3,
+    });
+    p.loop_range = Some((Tick(0), Tick(3840)));
+    p.loop_enabled = true;
+    p.next_id = 20;
+    p
+}
+
+/// Writes the fixture (run once when the format grows:
+/// `cargo test -p musiton-project --test project write_fixture -- --ignored`, then add a
+/// new fixture file next to the old ones instead of replacing them).
+#[test]
+#[ignore = "writes tests/fixtures; run by hand when the format grows"]
+fn write_fixture() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format-1-2026-12-01.musiton");
+    musiton_project::write_file(&full_song(), &path).unwrap();
+}
+
+#[test]
+fn songs_saved_by_older_builds_still_load() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format-1-2026-12-01.musiton");
+    let p = load(&path).expect("the frozen song must load");
+    assert_eq!(p, full_song());
+}
