@@ -136,26 +136,28 @@ pub fn write_export(
         1.0
     };
     let n_ch = channels.len().max(1);
-    let werr = |e: hound::Error| AudioFileError::Write(e.to_string());
     match opts.format {
         ExportFormat::Wav32Float => write_float_wav(path, channels, sample_rate, gain),
         ExportFormat::Wav16 | ExportFormat::Wav24 => {
             let bits = opts.format.bits().unwrap_or(24);
-            let spec = hound::WavSpec {
-                channels: n_ch as u16,
-                sample_rate,
-                bits_per_sample: bits as u16,
-                sample_format: hound::SampleFormat::Int,
-            };
-            let mut w = hound::WavWriter::create(path, spec).map_err(werr)?;
-            for s in quantize(channels, bits, gain, opts.dither && bits == 16) {
-                w.write_sample(s).map_err(werr)?;
-            }
-            w.finalize().map_err(werr)
+            let samples = quantize(channels, bits, gain, opts.dither && bits == 16);
+            write_int_wav(path, &samples, n_ch as u16, sample_rate, bits as u16)
         }
         ExportFormat::Flac16 | ExportFormat::Flac24 => {
             let bits = opts.format.bits().unwrap_or(24);
             let samples = quantize(channels, bits, gain, opts.dither && bits == 16);
+            // FFmpeg's FLAC encoder (shipped with Musiton) compresses well at 24 bit;
+            // flacenc (below) only when FFmpeg is missing: at 24 bit its files of loud,
+            // dense music came out about three times larger than the raw audio, too
+            // much for phones streaming them (they stuttered).
+            if let Ok(exe) = crate::video::ffmpeg() {
+                return encode_with_ffmpeg(
+                    exe,
+                    path,
+                    |tmp| write_int_wav(tmp, &samples, n_ch as u16, sample_rate, bits as u16),
+                    FLAC_ARGS,
+                );
+            }
             let ferr = |e: &dyn std::fmt::Debug| AudioFileError::Write(format!("{e:?}"));
             let config = flacenc::config::Encoder::default()
                 .into_verified()
@@ -226,12 +228,52 @@ fn encode_lossy(
     codec: &[&str],
 ) -> Result<(), AudioFileError> {
     let exe = crate::video::ffmpeg().map_err(|e| AudioFileError::Write(e.to_string()))?;
+    encode_with_ffmpeg(
+        exe,
+        path,
+        |tmp| write_float_wav(tmp, channels, sample_rate, gain),
+        codec,
+    )
+}
+
+/// FFmpeg arguments for FLAC (best compression; the bit depth follows the input WAV).
+const FLAC_ARGS: &[&str] = &["-c:a", "flac", "-compression_level", "8"];
+
+/// Writes integer samples (interleaved, `bits` 16 or 24) as a WAV file.
+fn write_int_wav(
+    path: &Path,
+    samples: &[i32],
+    channels: u16,
+    sample_rate: u32,
+    bits: u16,
+) -> Result<(), AudioFileError> {
+    let werr = |e: hound::Error| AudioFileError::Write(e.to_string());
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate,
+        bits_per_sample: bits,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(path, spec).map_err(werr)?;
+    for &s in samples {
+        w.write_sample(s).map_err(werr)?;
+    }
+    w.finalize().map_err(werr)
+}
+
+/// Writes a temporary WAV with `write_input`, then lets FFmpeg encode it to `path`.
+fn encode_with_ffmpeg(
+    exe: &Path,
+    path: &Path,
+    write_input: impl FnOnce(&Path) -> Result<(), AudioFileError>,
+    codec: &[&str],
+) -> Result<(), AudioFileError> {
     let tmp = std::env::temp_dir().join(format!(
         "musiton-encode-{}-{}.wav",
         std::process::id(),
         TEMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    let result = write_float_wav(&tmp, channels, sample_rate, gain).and_then(|()| {
+    let result = write_input(&tmp).and_then(|()| {
         let out = crate::video::command(exe)
             .arg("-y")
             .arg("-i")
@@ -354,6 +396,46 @@ mod tests {
                 assert!(worst <= tol, "{format:?} ch{ch}: {worst} > {tol}");
             }
         }
+    }
+
+    #[test]
+    fn flac_24_of_loud_dense_audio_is_smaller_than_the_raw_audio() {
+        // Distorted, near full-scale noise bursts: the case that made 24-bit FLAC files
+        // three times larger than the raw audio.
+        let sr = 48_000;
+        let mut seed = 1u32;
+        let mut l = Vec::with_capacity(sr * 2);
+        for i in 0..sr * 2 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+            l.push((0.4 * (i as f32 * 0.05).sin() + 0.9 * noise).clamp(-0.99, 0.99));
+        }
+        let r: Vec<f32> = l.iter().map(|x| -x).collect();
+        let p = tmp("dense.flac");
+        write_export(
+            &p,
+            &[l.clone(), r],
+            sr as u32,
+            ExportOptions {
+                format: ExportFormat::Flac24,
+                normalize: false,
+                dither: false,
+            },
+        )
+        .unwrap();
+        let raw = (sr * 2 * 2 * 3) as u64;
+        let size = std::fs::metadata(&p).unwrap().len();
+        assert!(
+            size < raw * 105 / 100,
+            "{size} bytes for {raw} bytes of audio"
+        );
+        let back = decode_file(&p).unwrap();
+        let lsb = 1.0 / (1u32 << 23) as f32;
+        let worst = back.channels[0]
+            .iter()
+            .zip(&l)
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst <= 0.6 * lsb, "{worst}");
     }
 
     #[test]
