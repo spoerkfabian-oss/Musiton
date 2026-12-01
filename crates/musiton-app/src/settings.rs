@@ -52,6 +52,8 @@ pub struct UiSettings {
     /// Control change numbers of the MIDI controller's knobs 1 … 8, when learned
     /// (`None` = the profile of the connected controller, if Musiton knows it).
     pub controller_knobs: Option<[u8; 8]>,
+    /// Bars counted in before recording from a standing song (0 = none).
+    pub count_in_bars: u8,
 }
 
 impl Default for UiSettings {
@@ -64,6 +66,7 @@ impl Default for UiSettings {
             export_sound: true,
             ai_control: false,
             controller_knobs: None,
+            count_in_bars: 0,
         }
     }
 }
@@ -199,6 +202,7 @@ mod tests {
                 export_sound: false,
                 ai_control: true,
                 controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
+                count_in_bars: 1,
             },
         };
         s.save_to(&path).unwrap();

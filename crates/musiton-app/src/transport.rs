@@ -87,6 +87,11 @@ pub struct TransportOutput {
     pub edits: Vec<(Edit, bool)>,
     /// Non-undoable project setting changed (loop on/off, metronome).
     pub settings_changed: bool,
+    /// "Retry" was pressed: discard the takes being recorded and record again from this
+    /// song position (samples).
+    pub retry: Option<u64>,
+    /// The count-in length was changed (bars).
+    pub count_in_changed: Option<u8>,
 }
 
 /// Transport bar UI state.
@@ -99,7 +104,52 @@ pub struct Transport {
     pub toggle_play: bool,
     /// List every instrument and preset, not only those of the song's genre.
     pub show_all: bool,
+    /// Bars counted in before recording starts from a standing song (0 = none).
+    pub count_in_bars: u8,
+    /// Where the current recording started (samples), for "Retry".
+    rec_start: Option<u64>,
+    /// Where the last playback started (samples): "Stop" goes back there.
+    play_start: Option<u64>,
     tap: TapTempo,
+}
+
+impl Transport {
+    /// A transport bar that counts in `bars` bars before recording.
+    pub fn with_count_in(bars: u8) -> Self {
+        Self {
+            count_in_bars: bars,
+            ..Self::default()
+        }
+    }
+}
+
+/// The engine commands that start recording at `pos` (samples): with a count-in of
+/// `bars` bars when the song stands still.
+pub fn record_commands(
+    project: &Project,
+    pos: u64,
+    sample_rate: f64,
+    playing: bool,
+    bars: u8,
+) -> Vec<EngineCommand> {
+    let mut cmds = vec![EngineCommand::SetRecording(true)];
+    if playing {
+        return cmds;
+    }
+    let tick = project.tempo.sample_to_tick(pos as f64, sample_rate);
+    let sig = project.meter().sig_at(Tick(tick.round() as i64));
+    let beat_secs = 60.0 / project.tempo.bpm_at(tick).max(1.0) * 4.0 / f64::from(sig.den.max(1));
+    let beats = u32::from(bars) * u32::from(sig.num);
+    if beats == 0 {
+        cmds.push(EngineCommand::Play);
+    } else {
+        cmds.push(EngineCommand::CountIn {
+            beats,
+            beat_samples: (beat_secs * sample_rate).round() as u64,
+            beats_per_bar: u32::from(sig.num),
+        });
+    }
+    cmds
 }
 
 /// Tap tempo: the tempo of the last few taps.
@@ -177,18 +227,36 @@ impl Transport {
             {
                 cmds.push(EngineCommand::Locate(SamplePos(0)));
             }
-            let label = if playing { "Stop" } else { "Play" };
+            let counting = engine.as_ref().map_or(0, |e| e.shared().count_in()) > 0;
+            let playhead_samples = engine.as_ref().map_or(0, |e| e.shared().playhead());
+            let sample_rate = engine
+                .as_ref()
+                .map_or(48_000.0, |e| f64::from(e.sample_rate()));
+            let busy = playing || counting;
+            let label = if busy { "Pause" } else { "Play" };
             if ui
                 .add(egui::Button::new(label).min_size(egui::vec2(56.0, 0.0)))
-                .on_hover_text("Play / stop (Space)")
+                .on_hover_text("Play / pause where it is (Space)")
                 .clicked()
                 || space
             {
-                if playing {
+                if busy {
                     cmds.push(EngineCommand::Stop);
                     cmds.push(EngineCommand::SetRecording(false));
                 } else {
+                    self.play_start = Some(playhead_samples);
                     cmds.push(EngineCommand::Play);
+                }
+            }
+            if ui
+                .add_enabled(busy || self.play_start.is_some(), egui::Button::new("Stop"))
+                .on_hover_text("Stop and go back to where playing started")
+                .clicked()
+            {
+                cmds.push(EngineCommand::Stop);
+                cmds.push(EngineCommand::SetRecording(false));
+                if let Some(p) = self.play_start.take() {
+                    cmds.push(EngineCommand::Locate(SamplePos(p)));
                 }
             }
             let rec_text = egui::RichText::new("Rec").color(if recording {
@@ -202,10 +270,54 @@ impl Transport {
                 .clicked()
                 || rec_key
             {
-                cmds.push(EngineCommand::SetRecording(!recording));
-                if !recording && !playing {
-                    cmds.push(EngineCommand::Play);
+                if recording {
+                    cmds.push(EngineCommand::SetRecording(false));
+                } else {
+                    if !busy {
+                        self.play_start = Some(playhead_samples);
+                    }
+                    self.rec_start = Some(playhead_samples);
+                    cmds.extend(record_commands(
+                        project,
+                        playhead_samples,
+                        sample_rate,
+                        busy,
+                        self.count_in_bars,
+                    ));
                 }
+            }
+            if recording
+                && ui
+                    .button("Retry")
+                    .on_hover_text("Throw away this take and record again from where it started")
+                    .clicked()
+            {
+                cmds.push(EngineCommand::Stop);
+                cmds.push(EngineCommand::SetRecording(false));
+                out.retry = self.rec_start.or(Some(playhead_samples));
+            }
+            let count_label = |b: u8| match b {
+                0 => "No count-in".to_owned(),
+                1 => "Count-in 1 bar".to_owned(),
+                n => format!("Count-in {n} bars"),
+            };
+            let before = self.count_in_bars;
+            egui::ComboBox::from_id_salt("count_in")
+                .selected_text(if before == 0 {
+                    "Count-in off".to_owned()
+                } else {
+                    format!("Count-in {before}")
+                })
+                .width(96.0)
+                .show_ui(ui, |ui| {
+                    for b in 0..=2u8 {
+                        ui.selectable_value(&mut self.count_in_bars, b, count_label(b));
+                    }
+                })
+                .response
+                .on_hover_text("Clicks before recording starts when the song stands still");
+            if self.count_in_bars != before {
+                out.count_in_changed = Some(self.count_in_bars);
             }
             ui.separator();
 
@@ -370,14 +482,16 @@ impl Transport {
             // Rounded: a sample position maps back to a tick a hair early.
             let bbt = project.meter().bbt(Tick(tick.round() as i64));
             let secs = pos / sr;
-            ui.monospace(
-                egui::RichText::new(format!(
-                    "{bbt}   {:02}:{:06.3}",
-                    (secs / 60.0).floor(),
-                    secs % 60.0
-                ))
-                .size(20.0),
-            );
+            let left = e.shared().count_in();
+            let text = if left > 0 {
+                format!("Count-in {left}")
+            } else {
+                format!("{bbt}   {:02}:{:06.3}", (secs / 60.0).floor(), secs % 60.0)
+            };
+            ui.monospace(egui::RichText::new(text).size(20.0));
+            if left > 0 {
+                ui.ctx().request_repaint();
+            }
         }
         out
     }
@@ -431,5 +545,34 @@ mod tap_tests {
         // A long pause starts a new count.
         assert_eq!(t.tap(at(5000)), None);
         assert_eq!(t.tap(at(5400)), Some((150.0, false)));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+
+    #[test]
+    fn recording_from_a_standing_song_counts_in() {
+        let p = Project {
+            tempo: TempoMap::constant(120.0),
+            ..Project::default()
+        };
+        let cmds = record_commands(&p, 0, 48_000.0, false, 2);
+        assert!(matches!(cmds[0], EngineCommand::SetRecording(true)));
+        assert!(matches!(
+            cmds[1],
+            EngineCommand::CountIn {
+                beats: 8,
+                beat_samples: 24_000,
+                beats_per_bar: 4
+            }
+        ));
+        assert!(matches!(
+            record_commands(&p, 0, 48_000.0, false, 0)[1],
+            EngineCommand::Play
+        ));
+        // While playing, recording just starts.
+        assert_eq!(record_commands(&p, 0, 48_000.0, true, 2).len(), 1);
     }
 }

@@ -280,6 +280,9 @@ struct App {
     show_controller: bool,
     /// A DAWproject import running in the background: the new song file, or why it failed.
     dawproject_import: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    /// "Retry": the takes being finished are thrown away, then recording starts again
+    /// at this song position (samples).
+    retry: Option<u64>,
     /// Ableton Link session (builds with `--features link`).
     #[cfg(feature = "link")]
     link: Option<link::LinkSync>,
@@ -471,13 +474,14 @@ impl App {
             .as_deref()
             .map(Settings::load_from)
             .unwrap_or_default();
+        let count_in_bars = settings.ui.count_in_bars;
         let mut app = Self {
             settings,
             settings_path,
             doc: Document::default(),
             output: None,
             sync: EngineSync::default(),
-            transport: Transport::default(),
+            transport: Transport::with_count_in(count_in_bars),
             audio_error: None,
             audio_dialog: AudioDialog::default(),
             status: None,
@@ -509,6 +513,7 @@ impl App {
             knob_learn: None,
             show_controller: false,
             dawproject_import: None,
+            retry: None,
             #[cfg(feature = "link")]
             link: None,
             converting: None,
@@ -1142,6 +1147,16 @@ impl App {
             takes.extend(w.poll());
         }
         self.writers.retain(|w| !w.finished());
+        if self.retry.is_some() {
+            // "Retry": the takes go away, files included.
+            let dir = self.doc.dir().map(|d| d.join("audio"));
+            for take in takes.into_iter().flatten() {
+                if let Some(dir) = &dir {
+                    let _ = std::fs::remove_file(dir.join(&take.file_name));
+                }
+            }
+            return;
+        }
         let latency = self.record_latency();
         for take in takes {
             let take = match take {
@@ -1203,6 +1218,37 @@ impl App {
                 Err(e) => self.set_status(format!("Adding the recording failed: {e}")),
             }
         }
+    }
+
+    /// After "Retry": once the thrown-away takes are finished, goes back and records again.
+    fn restart_retry(&mut self) {
+        let Some(start) = self.retry else {
+            return;
+        };
+        let Some((_, engine)) = &mut self.output else {
+            self.retry = None;
+            return;
+        };
+        let shared = engine.shared();
+        if shared.recording() || shared.playing() || !self.writers.is_empty() {
+            return;
+        }
+        self.retry = None;
+        self.midi_rec.clear();
+        let sr = f64::from(engine.sample_rate());
+        engine.send_or_log(musiton_engine::EngineCommand::Locate(
+            musiton_core::SamplePos(start),
+        ));
+        for cmd in transport::record_commands(
+            &self.doc.project,
+            start,
+            sr,
+            false,
+            self.settings.ui.count_in_bars,
+        ) {
+            engine.send_or_log(cmd);
+        }
+        self.set_status("Recording again".to_owned());
     }
 
     /// Notices an output that stopped (or never started) playing and switches to the
@@ -1891,6 +1937,13 @@ impl App {
         if out.settings_changed {
             self.doc.settings_changed();
         }
+        if let Some(bars) = out.count_in_changed {
+            self.settings.ui.count_in_bars = bars;
+            self.save_settings();
+        }
+        if let Some(start) = out.retry {
+            self.retry = Some(start);
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         let mut bottom_actions = Vec::new();
         egui::Panel::bottom("bottom")
@@ -2012,6 +2065,7 @@ impl App {
         self.check_audio();
         self.finish_recordings();
         self.finish_midi_recordings();
+        self.restart_retry();
         self.update_pads();
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();

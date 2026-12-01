@@ -400,6 +400,11 @@ impl App {
         if (shared.recording() && shared.playing()) || self.midi_rec.is_empty() {
             return;
         }
+        if self.retry.is_some() {
+            // "Retry": this take is thrown away.
+            self.midi_rec.clear();
+            return;
+        }
         let latency = i64::from(out.info().buffer_size.unwrap_or(256));
         let sr = f64::from(engine.sample_rate());
         let stop = shared.playhead();
