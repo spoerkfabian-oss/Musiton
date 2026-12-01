@@ -40,6 +40,19 @@ pub struct MidiInputStream {
     _conn: midir::MidiInputConnection<()>,
     /// Port name.
     pub name: String,
+    /// Control changes for the window (MIDI-linked knobs): (channel, number, value).
+    controls: rtrb::Consumer<[u8; 3]>,
+}
+
+impl MidiInputStream {
+    /// Control changes received since the last call: (channel, number, value 0…127).
+    pub fn controls(&mut self) -> Vec<(u8, u8, u8)> {
+        let mut out = Vec::new();
+        while let Ok([ch, cc, val]) = self.controls.pop() {
+            out.push((ch, cc, val));
+        }
+        out
+    }
 }
 
 /// Opens the port `id` (or the first port) and returns the stream plus the ring the
@@ -58,6 +71,7 @@ pub fn start_midi_input(
     };
     let name = midi.port_name(&port).unwrap_or_else(|_| "MIDI".into());
     let (mut tx, rx) = rtrb::RingBuffer::<[u8; 3]>::new(MIDI_RING);
+    let (mut cc_tx, controls) = rtrb::RingBuffer::<[u8; 3]>::new(MIDI_RING);
     let conn = midi
         .connect(
             &port,
@@ -68,13 +82,23 @@ pub fn start_midi_input(
                         let d1 = rest.first().copied().unwrap_or(0);
                         let d2 = rest.get(1).copied().unwrap_or(0);
                         let _ = tx.push([*status, d1, d2]);
+                        if status & 0xF0 == 0xB0 {
+                            let _ = cc_tx.push([status & 0x0F, d1, d2]);
+                        }
                     }
                 }
             },
             (),
         )
         .map_err(|e| e.to_string())?;
-    Ok((MidiInputStream { _conn: conn, name }, rx))
+    Ok((
+        MidiInputStream {
+            _conn: conn,
+            name,
+            controls,
+        },
+        rx,
+    ))
 }
 
 /// A note in a MIDI file, in Musiton ticks.

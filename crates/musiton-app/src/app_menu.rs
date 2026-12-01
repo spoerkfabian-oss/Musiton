@@ -179,6 +179,10 @@ impl App {
                     self.audio_dialog.open(&self.settings.audio);
                     ui.close();
                 }
+                if ui.button("MIDI controller…").clicked() {
+                    self.show_controller = true;
+                    ui.close();
+                }
                 if ui.button("Sound library…").clicked() {
                     self.library.open = true;
                     ui.close();

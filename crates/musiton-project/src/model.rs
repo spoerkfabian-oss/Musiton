@@ -48,12 +48,29 @@ pub struct Project {
     /// instruments and presets that fit. `None` = everything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
+    /// Knobs linked to MIDI controllers ("Link to MIDI controller").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_maps: Vec<MidiMap>,
     /// Chord lane, sorted by position.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chords: Vec<crate::ChordMark>,
     /// Looper pads (`None` = empty pad).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pads: Vec<Option<crate::Pad>>,
+}
+
+/// A knob moved by a MIDI controller: control change `cc` (any channel) sets parameter
+/// `param` of `device` on `track` (0 … 127 over the knob's range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiMap {
+    /// Control change number.
+    pub cc: u8,
+    /// The track.
+    pub track: TrackId,
+    /// The device.
+    pub device: DeviceId,
+    /// The parameter.
+    pub param: u64,
 }
 
 /// A video played in sync with the song (one per project).
@@ -87,6 +104,7 @@ impl Default for Project {
             next_id: 1,
             video: None,
             genre: None,
+            midi_maps: Vec::new(),
             chords: Vec::new(),
             pads: Vec::new(),
         }

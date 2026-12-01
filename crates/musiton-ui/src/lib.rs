@@ -76,6 +76,15 @@ pub enum UiAction {
         /// Pad key in drum mode; `None` = the melodic sample.
         key: Option<u8>,
     },
+    /// Link the next MIDI controller knob that moves to this parameter.
+    MidiLearn {
+        /// The track.
+        track: musiton_core::ids::TrackId,
+        /// The device.
+        device: musiton_core::ids::DeviceId,
+        /// The parameter.
+        param: u64,
+    },
     /// Load a General MIDI sound (from the GM sound set, or the SoundFont the track's
     /// sample instrument already plays).
     LoadGm {

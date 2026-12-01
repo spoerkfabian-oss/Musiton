@@ -161,6 +161,132 @@ impl App {
 
     /// The track that plays live MIDI: the first armed instrument track, else the
     /// selected track if it is an instrument track.
+    /// The connected controller's knob numbers: learned ones, else its profile.
+    pub(crate) fn controller_knobs(&self) -> Option<[u8; 8]> {
+        self.settings.ui.controller_knobs.or_else(|| {
+            let name = &self.midi.as_ref()?.name;
+            controller::profile_for(name).map(|(_, k)| k)
+        })
+    }
+
+    /// Control changes from the MIDI input: link a knob that waits for one, learn the
+    /// controller's knobs, or move the linked knobs.
+    pub(crate) fn midi_controls(&mut self) {
+        let Some(midi) = &mut self.midi else {
+            return;
+        };
+        let controls = midi.controls();
+        if controls.is_empty() {
+            return;
+        }
+        let knobs = self.controller_knobs();
+        let mut actions = Vec::new();
+        for (_, cc, val) in controls {
+            if let Some((track, device, param)) = self.midi_learn.take() {
+                let maps = controller::link(
+                    &self.doc.project.midi_maps,
+                    musiton_project::MidiMap {
+                        cc,
+                        track,
+                        device,
+                        param,
+                    },
+                );
+                actions.push(UiAction::Edit {
+                    edit: musiton_project::Edit::SetMidiMaps(maps),
+                    merge: false,
+                });
+                self.set_status(format!("Linked to MIDI controller CC {cc}"));
+                continue;
+            }
+            if let Some(i) = self.knob_learn {
+                let mut learned = self.settings.ui.controller_knobs.unwrap_or([0; 8]);
+                // A knob sends many values while it turns: only a new number counts.
+                if i == 0 || learned.get(i - 1) != Some(&cc) {
+                    if let Some(k) = learned.get_mut(i) {
+                        *k = cc;
+                    }
+                    self.settings.ui.controller_knobs = Some(learned);
+                    self.knob_learn = (i + 1 < 8).then_some(i + 1);
+                    self.save_settings();
+                }
+                continue;
+            }
+            let selected = self.arrange.selected;
+            for edit in controller::edits(&self.doc.project, cc, val, knobs.as_ref(), selected) {
+                actions.push(UiAction::Edit { edit, merge: true });
+            }
+        }
+        self.apply_actions(actions);
+    }
+
+    /// Options → MIDI controller…: the controller's knobs and learning them.
+    pub(crate) fn controller_window(&mut self, ctx: &egui::Context) {
+        if !self.show_controller {
+            return;
+        }
+        let mut open = true;
+        let port = self.midi.as_ref().map(|m| m.name.clone());
+        let knobs = self.controller_knobs();
+        egui::Window::new("MIDI controller")
+            .open(&mut open)
+            .default_width(380.0)
+            .show(ctx, |ui| {
+                let Some(port) = port else {
+                    ui.label("No MIDI input. Choose one in Options → Audio settings.");
+                    return;
+                };
+                ui.label(format!("Input: {port}"));
+                let profile = controller::profile_for(&port);
+                match (self.settings.ui.controller_knobs, profile) {
+                    (Some(_), _) => ui.label("Knobs: learned"),
+                    (None, Some((name, _))) => ui.label(format!("Knobs: profile {name}")),
+                    (None, None) => ui.label("Knobs: unknown controller – learn them below"),
+                };
+                if let Some(k) = knobs {
+                    ui.weak(format!(
+                        "Knobs 1–8 send CC {}. They move the first eight knobs of the \
+                         selected track's instrument (or first device).",
+                        k.map(|c| c.to_string()).join(", ")
+                    ));
+                }
+                ui.weak(
+                    "Any knob can also be linked to any controller: right-click it → \
+                     Link to MIDI controller.",
+                );
+                ui.horizontal(|ui| {
+                    match self.knob_learn {
+                        Some(i) => {
+                            ui.label(format!("Turn knob {} …", i + 1));
+                            if ui.button("Stop").clicked() {
+                                self.knob_learn = None;
+                            }
+                        }
+                        None => {
+                            if ui
+                                .button("Learn knobs")
+                                .on_hover_text("Turn knobs 1 to 8 one after the other")
+                                .clicked()
+                            {
+                                self.knob_learn = Some(0);
+                            }
+                        }
+                    }
+                    if self.settings.ui.controller_knobs.is_some()
+                        && ui.button("Forget learned knobs").clicked()
+                    {
+                        self.settings.ui.controller_knobs = None;
+                        self.knob_learn = None;
+                        self.save_settings();
+                    }
+                });
+            });
+        self.show_controller = open;
+        if !open {
+            self.knob_learn = None;
+        }
+    }
+
     pub(crate) fn live_midi_track(&self) -> Option<musiton_core::ids::TrackId> {
         let p = &self.doc.project;
         let is_inst = |t: &musiton_project::Track| t.kind == musiton_project::TrackKind::Instrument;

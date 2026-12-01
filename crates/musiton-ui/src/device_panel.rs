@@ -7,7 +7,7 @@ use egui::{Color32, Pos2, Sense, Stroke, Ui};
 use musiton_core::ids::{AssetId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_project::{
-    AutoMode, DeviceKind, DeviceSlot, Edit, ParamTarget, Project, Track, TrackKind,
+    AutoMode, DeviceKind, DeviceSlot, Edit, MidiMap, ParamTarget, Project, Track, TrackKind,
 };
 
 use crate::device_picture::{Extras, PicSize};
@@ -599,7 +599,7 @@ impl DevicePanel {
         match &slot {
             Some(d) => param_knobs(
                 ui,
-                (&project.tempo, input.playhead),
+                (&project.tempo, input.playhead, &project.midi_maps),
                 t,
                 d,
                 ty,
@@ -612,7 +612,7 @@ impl DevicePanel {
                 let mut pending = Vec::new();
                 param_knobs(
                     ui,
-                    (&project.tempo, input.playhead),
+                    (&project.tempo, input.playhead, &project.midi_maps),
                     t,
                     &d,
                     ty,
@@ -786,7 +786,7 @@ fn effects(
             match ty {
                 Some(ty) => param_knobs(
                     ui,
-                    (&project.tempo, input.playhead),
+                    (&project.tempo, input.playhead, &project.midi_maps),
                     t,
                     d,
                     ty,
@@ -859,7 +859,7 @@ pub fn automated_value(t: &Track, device: DeviceId, p: &ParamInfo, tick: f64) ->
 /// modulator dropped on them and show how far modulators move them.
 fn param_knobs(
     ui: &mut Ui,
-    (tempo, playhead): (&musiton_core::TempoMap, Option<f64>),
+    (tempo, playhead, midi_maps): (&musiton_core::TempoMap, Option<f64>, &[MidiMap]),
     t: &Track,
     d: &DeviceSlot,
     ty: &DeviceType,
@@ -1002,6 +1002,58 @@ fn param_knobs(
                     },
                     merge,
                 });
+            }
+            midi_link(ui, &resp, midi_maps, (track, d, p), actions);
+        }
+    });
+}
+
+/// "Link to MIDI controller" on a knob of a built-in device, and the "CC 74" tag of a
+/// linked one.
+fn midi_link(
+    ui: &Ui,
+    resp: &egui::Response,
+    maps: &[MidiMap],
+    (track, d, p): (TrackId, &DeviceSlot, &ParamInfo),
+    actions: &mut Vec<UiAction>,
+) {
+    if !matches!(d.kind, DeviceKind::Builtin { .. })
+        || matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_))
+    {
+        return;
+    }
+    let linked = maps
+        .iter()
+        .find(|m| m.device == d.id && m.param == p.id.0)
+        .copied();
+    if let Some(m) = linked {
+        ui.painter().text(
+            resp.rect.right_top() + egui::vec2(-2.0, 12.0),
+            egui::Align2::RIGHT_TOP,
+            format!("CC{}", m.cc),
+            egui::FontId::proportional(9.0),
+            Color32::from_rgb(240, 170, 60),
+        );
+    }
+    resp.context_menu(|ui| {
+        if ui.button("Link to MIDI controller").clicked() {
+            actions.push(UiAction::MidiLearn {
+                track,
+                device: d.id,
+                param: p.id.0,
+            });
+            ui.close();
+        }
+        if let Some(m) = linked {
+            if ui
+                .button(format!("Remove MIDI link (CC {})", m.cc))
+                .clicked()
+            {
+                actions.push(UiAction::Edit {
+                    edit: Edit::SetMidiMaps(maps.iter().filter(|x| **x != m).copied().collect()),
+                    merge: false,
+                });
+                ui.close();
             }
         }
     });

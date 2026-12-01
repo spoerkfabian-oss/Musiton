@@ -13,8 +13,8 @@ pub use file::{
 };
 pub use model::{
     Asset, AudioClip, AutoMode, AutoPoint, AutomationLane, CcEvent, ChannelStrip, Clip, DeviceKind,
-    DeviceSlot, InputRoute, Marker, MidiClip, ModKind, ModTarget, Modulator, MonitorMode, Note,
-    OutputRoute, ParamTarget, Project, RecordSetup, SampleZone, SendRoute, Track, TrackKind, Video,
-    Warp, PAN_PARAM, VOLUME_PARAM,
+    DeviceSlot, InputRoute, Marker, MidiClip, MidiMap, ModKind, ModTarget, Modulator, MonitorMode,
+    Note, OutputRoute, ParamTarget, Project, RecordSetup, SampleZone, SendRoute, Track, TrackKind,
+    Video, Warp, PAN_PARAM, VOLUME_PARAM,
 };
 pub use pads::{Pad, PAD_COUNT};

@@ -14,6 +14,7 @@ mod audio_dialog;
 mod auto_record;
 mod browser;
 mod command_search;
+mod controller;
 mod demo;
 mod document;
 mod export_dialog;
@@ -269,6 +270,12 @@ struct App {
     sfz_loader: assets::SfzLoader,
     relink: relink::RelinkDialog,
     versions: versions::VersionsDialog,
+    /// The knob waiting for a MIDI controller ("Link to MIDI controller").
+    midi_learn: Option<(musiton_core::ids::TrackId, musiton_core::ids::DeviceId, u64)>,
+    /// Learning the controller's knobs 1 … 8 (Options → MIDI controller): next index.
+    knob_learn: Option<usize>,
+    /// The MIDI controller window is open.
+    show_controller: bool,
     /// Background conversion of the project's audio to the device rate.
     converting: Option<std::sync::mpsc::Receiver<assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).
@@ -491,6 +498,9 @@ impl App {
             sfz_loader: assets::SfzLoader::default(),
             relink: relink::RelinkDialog::default(),
             versions: versions::VersionsDialog::default(),
+            midi_learn: None,
+            knob_learn: None,
+            show_controller: false,
             converting: None,
             conversion_failed: std::collections::HashSet::new(),
             warping: None,
@@ -1622,6 +1632,18 @@ impl App {
                     bank,
                     program,
                 } => self.load_gm(track, bank, program),
+                UiAction::MidiLearn {
+                    track,
+                    device,
+                    param,
+                } => {
+                    self.midi_learn = Some((track, device, param));
+                    self.set_status(if self.midi.is_some() {
+                        "Turn a knob on your MIDI controller to link it".to_owned()
+                    } else {
+                        "No MIDI input: choose one in Options → Audio settings".to_owned()
+                    });
+                }
                 UiAction::MoveDevice { from, device, to } => self.move_device(from, device, to),
                 UiAction::SavePreset {
                     type_id,
@@ -1927,6 +1949,7 @@ impl App {
         self.finish_imports();
         self.poll_preview();
         self.update_conversion();
+        self.midi_controls();
         self.update_warps();
         self.update_video(&ctx);
         let moves = self.plugin_set.poll();
@@ -2029,6 +2052,7 @@ impl App {
         self.unsaved_dialog(&ctx);
         self.relink_ui(&ctx);
         self.versions_ui(&ctx);
+        self.controller_window(&ctx);
 
         if let Some((_, engine)) = &mut self.output {
             self.sync.sync(&self.doc.project, engine);

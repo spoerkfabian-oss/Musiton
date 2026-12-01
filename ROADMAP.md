@@ -197,7 +197,7 @@ Per genre a project template (File → New from template: tracks, instruments, e
 - [ ] DAWproject (`.dawproject`) import and export
 - [x] Modulators (LFO, envelope, macro) for any knob of the built-in devices
 - [ ] Modulators on plugin parameters
-- [ ] MIDI controllers: profiles for common controllers and "Link to controller" on any knob
+- [x] MIDI controllers: profiles for common controllers and "Link to controller" on any knob
 - [ ] Ableton Link (tempo sync with other apps)
 
 ## Phase 20 — Ideas from LYNX SHARE, Nota and OpenDaw (owner decisions 2026-11-30)
@@ -214,7 +214,8 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [ ] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
 - [ ] Drum rack with choke groups and factory kits; A/B morph synth; note generators
 - [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, vocoder, multiband dynamics
-- [ ] MIDI learn; preset ‹ › stepping and A/B compare; smart samples (tempo / key detection, similar sounds); version history
+- [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
+- [ ] Preset ‹ › stepping and A/B compare for effects; smart samples (tempo / key detection, similar sounds)
 
 ## Phase 21 — MusiRaw (owner decision 2026-11-30)
 A second program (`musiraw`) in the same workspace with its own simple screen for the Raw style; engine, synths and export shared.
