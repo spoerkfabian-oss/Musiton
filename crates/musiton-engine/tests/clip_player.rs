@@ -175,3 +175,21 @@ fn decay_falls_to_the_sustain_level_after_the_fade_in() {
     assert!((l[36_000] - 0.75).abs() < 1e-4);
     assert!((l[60_000] - 0.5).abs() < 1e-6);
 }
+
+#[test]
+fn many_clips_play_the_same_from_any_position() {
+    let tempo = TempoMap::constant(120.0);
+    // 300 one-beat clips, out of order, plus one long clip under all of them.
+    let audio = ramp(48_000 * 200);
+    let mut clips: Vec<PlayerClip> = (0..300)
+        .rev()
+        .map(|b| clip(audio.clone(), b * PPQ, PPQ / 2))
+        .collect();
+    clips.push(clip(audio.clone(), 0, 300 * PPQ));
+    let mut p = ClipPlayer::new(clips);
+    // Beat 250 starts at sample 6 000 000: the long clip is at frame 6 000 000 of the file,
+    // the short clip of beat 250 at frame 0 of it.
+    let (l, _) = render(&mut p, &tempo, 6_000_000, 2_000, 256);
+    assert_eq!(l[0], 6_000_000.0);
+    assert_eq!(l[1000], 6_001_000.0 + 1000.0);
+}

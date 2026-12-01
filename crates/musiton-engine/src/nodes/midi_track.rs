@@ -72,6 +72,8 @@ pub struct RecMidi {
 /// Outputs whatever the instrument outputs (stereo).
 pub struct MidiTrack {
     notes: Vec<MidiNote>,
+    /// Running maximum of the note ends (see [`MidiNotes::reach`]).
+    reach: Vec<Tick>,
     ccs: Vec<MidiCc>,
     /// Controllers that clip playback has set (bit per controller number).
     cc_touched: [u64; 3],
@@ -99,6 +101,42 @@ pub struct MidiNotes {
     pub notes: Vec<MidiNote>,
     /// Controller changes.
     pub ccs: Vec<MidiCc>,
+    /// `reach[i]` = latest end of `notes[..=i]` (filled by [`MidiNotes::prepare`]); lets
+    /// playback skip the notes that ended before the current block. Empty = not prepared.
+    pub reach: Vec<Tick>,
+}
+
+impl MidiNotes {
+    /// Notes and controller changes, sorted and prepared for playback.
+    pub fn new(notes: Vec<MidiNote>, ccs: Vec<MidiCc>) -> Self {
+        let mut m = Self {
+            notes,
+            ccs,
+            reach: Vec::new(),
+        };
+        m.prepare();
+        m
+    }
+
+    /// Sorts the notes and controller changes and fills `reach` (call after changing
+    /// `notes`; allocates, so not on the audio thread).
+    pub fn prepare(&mut self) {
+        self.notes.sort_by_key(|n| n.start);
+        self.ccs.sort_by_key(|c| c.tick);
+        self.reach = reach_of(&self.notes);
+    }
+}
+
+/// Running maximum of the note ends.
+fn reach_of(notes: &[MidiNote]) -> Vec<Tick> {
+    let mut max = Tick(i64::MIN);
+    notes
+        .iter()
+        .map(|n| {
+            max = max.max(n.end);
+            max
+        })
+        .collect()
 }
 
 impl MidiTrack {
@@ -110,6 +148,7 @@ impl MidiTrack {
     ) -> Self {
         notes.sort_by_key(|n| n.start);
         Self {
+            reach: reach_of(&notes),
             notes,
             ccs: Vec::new(),
             cc_touched: [0; 3],
@@ -227,7 +266,10 @@ impl AudioNode for MidiTrack {
             if !continuous {
                 self.chase_controllers(pos, at);
             }
-            for i in 0..self.ccs.len() {
+            // Ticks before `from_tick` play before this block: skip them.
+            let from_tick = ctx.tempo.sample_to_tick(pos as f64, sr).floor() as i64 - 1;
+            let first_cc = self.ccs.partition_point(|c| c.tick.0 < from_tick);
+            for i in first_cc..self.ccs.len() {
                 let Some(c) = self.ccs.get(i).copied() else {
                     break;
                 };
@@ -247,7 +289,12 @@ impl AudioNode for MidiTrack {
                     );
                 }
             }
-            for i in 0..self.notes.len() {
+            let first_note = if self.reach.len() == self.notes.len() {
+                self.reach.partition_point(|r| r.0 < from_tick)
+            } else {
+                0
+            };
+            for i in first_note..self.notes.len() {
                 let Some(note) = self.notes.get(i).copied() else {
                     break;
                 };
@@ -338,10 +385,15 @@ impl AudioNode for MidiTrack {
     ) -> Option<Box<dyn std::any::Any + Send>> {
         match data.downcast::<MidiNotes>() {
             Ok(mut new) => {
-                new.notes.sort_unstable_by_key(|n| n.start);
-                new.ccs.sort_unstable_by_key(|c| c.tick);
+                if new.reach.len() != new.notes.len() {
+                    // Not prepared: sort here (no allocation) and scan from the start.
+                    new.notes.sort_unstable_by_key(|n| n.start);
+                    new.ccs.sort_unstable_by_key(|c| c.tick);
+                    new.reach.clear();
+                }
                 std::mem::swap(&mut self.notes, &mut new.notes);
                 std::mem::swap(&mut self.ccs, &mut new.ccs);
+                std::mem::swap(&mut self.reach, &mut new.reach);
                 self.release_clip_notes = true;
                 // Re-chase the controllers on the next block.
                 self.expected = None;

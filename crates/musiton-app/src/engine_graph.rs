@@ -584,7 +584,7 @@ pub fn build(
                 b.add(Box::new(ClipPlayer::new(clips)))
             }
             TrackKind::Instrument => {
-                let MidiNotes { notes, ccs } = midi_data(t);
+                let MidiNotes { notes, ccs, .. } = midi_data(t);
                 // Every instrument track gets a tap: armed tracks record into it, and a
                 // looper pad can capture from any track.
                 let (tx, rx) = rtrb::RingBuffer::new(4096);
@@ -927,7 +927,7 @@ fn midi_data(t: &musiton_project::Track) -> MidiNotes {
         }
     }
     ccs.sort_by_key(|c| c.tick);
-    MidiNotes { notes: out, ccs }
+    MidiNotes::new(out, ccs)
 }
 
 /// Connects output channels `first`, `first + 1` of `src` to inputs 0, 1 of `dst`.

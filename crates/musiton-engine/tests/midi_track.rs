@@ -251,10 +251,10 @@ fn new_notes_replace_old_ones_without_resetting_and_release_held_notes() {
     );
     // Note 60 is sounding; replace the notes with one at beat 2.
     let old = t
-        .receive(Box::new(MidiNotes {
-            notes: vec![note(PPQ, PPQ, 67)],
-            ccs: Vec::new(),
-        }))
+        .receive(Box::new(MidiNotes::new(
+            vec![note(PPQ, PPQ, 67)],
+            Vec::new(),
+        )))
         .unwrap();
     assert!(old.downcast::<MidiNotes>().is_ok());
     run(
@@ -338,4 +338,39 @@ fn controller_changes_play_sample_accurately_and_are_chased_after_a_jump() {
     // (otherwise the pedal would stay down), then play normally.
     run(&mut t, &[play(0, 256)], 256);
     assert_eq!(ccs(&log), [(0, 1, 0.0), (0, 64, 0.0)]);
+}
+
+#[test]
+fn late_in_a_long_song_only_the_notes_around_the_block_play() {
+    // 4000 short notes (one per beat) and one note held from beat 10 to beat 3000.
+    let mut notes: Vec<MidiNote> = (0..4000).map(|b| note(b * PPQ, PPQ / 4, 60)).collect();
+    notes.push(note(10 * PPQ, 2990 * PPQ, 48));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone())), None);
+    // Start at beat 2000 (sample 24 000 000 at 120 BPM) and play one beat.
+    let start = 2000 * 24_000;
+    run(
+        &mut t,
+        &[Run {
+            playing: true,
+            pos: start,
+            frames: 24_000,
+            live: vec![],
+            recording: false,
+        }],
+        256,
+    );
+    let ons: Vec<(u64, u8)> = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(at, k)| match k {
+            EventKind::NoteOn { key, .. } => Some((*at, *key)),
+            _ => None,
+        })
+        .collect();
+    // The held note is picked up at the start, then the note of beat 2000 plays.
+    assert!(ons.contains(&(start, 48)), "{ons:?}");
+    assert!(ons.contains(&(start, 60)), "{ons:?}");
+    assert_eq!(ons.len(), 2, "{ons:?}");
 }

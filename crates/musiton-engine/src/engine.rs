@@ -24,11 +24,11 @@ const TONE_FADE_MS: f32 = 10.0;
 /// Cross-fade time when a new graph replaces the running one.
 const GRAPH_FADE_MS: f32 = 10.0;
 /// Capacity of the UI → audio command ring.
-const COMMAND_CAPACITY: usize = 1024;
+const COMMAND_CAPACITY: usize = 8192;
 /// Capacity of the audio → GC ring.
-const GARBAGE_CAPACITY: usize = 256;
+const GARBAGE_CAPACITY: usize = 4096;
 /// Most commands handled per block (keeps the callback time bounded).
-const MAX_COMMANDS_PER_BLOCK: usize = 64;
+const MAX_COMMANDS_PER_BLOCK: usize = 256;
 /// Most live MIDI events handled per callback.
 const MAX_LIVE_EVENTS: usize = 256;
 /// Most input channels the engine reads.

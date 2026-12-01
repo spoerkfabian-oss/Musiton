@@ -81,9 +81,13 @@ impl App {
                             }
                         }
                         self.graph.record_dropped = built.record_dropped;
-                        engine.send_or_log(musiton_engine::EngineCommand::SwapGraph(Box::new(
-                            built.graph,
-                        )));
+                        let swap = musiton_engine::EngineCommand::SwapGraph(Box::new(built.graph));
+                        if engine.send(swap).is_err() {
+                            // The command queue is full: build again next frame.
+                            self.graph.structure = None;
+                            self.graph.revision = None;
+                            return;
+                        }
                         self.graph.sent = built.info.params(&self.doc.project, live);
                         self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
                         self.graph.sent_pad_notes = pads::PadNotes::default();
@@ -102,17 +106,23 @@ impl App {
                 if let Some(extra) = pad_notes.notes.get(&track) {
                     notes.notes.retain(|n| !pad_notes.covered(track, n.start.0));
                     notes.notes.extend(extra.iter().copied());
-                    notes.notes.sort_by_key(|n| n.start);
+                    notes.prepare();
                 }
                 if self.graph.sent_notes.get(&track) == Some(&notes) {
                     continue;
                 }
                 if let Some(node) = self.graph.info.midi_node(track) {
-                    self.graph.sent_notes.insert(track, notes.clone());
-                    engine.send_or_log(musiton_engine::EngineCommand::NodeData {
+                    let data = musiton_engine::EngineCommand::NodeData {
                         node,
-                        data: Box::new(notes),
-                    });
+                        data: Box::new(notes.clone()),
+                    };
+                    if engine.send(data).is_ok() {
+                        self.graph.sent_notes.insert(track, notes);
+                    } else {
+                        // Queue full: the rest goes next frame.
+                        self.graph.notes_rev = None;
+                        break;
+                    }
                 }
             }
         }
@@ -126,12 +136,16 @@ impl App {
         }
         for (key, value) in params {
             if self.graph.sent.get(&key) != Some(&value) {
-                self.graph.sent.insert(key, value);
-                engine.send_or_log(musiton_engine::EngineCommand::SetParam {
+                let cmd = musiton_engine::EngineCommand::SetParam {
                     node: key.0,
                     id: key.1,
                     val: value,
-                });
+                };
+                if engine.send(cmd).is_err() {
+                    // Queue full: the remaining values are sent next frame.
+                    break;
+                }
+                self.graph.sent.insert(key, value);
             }
         }
     }

@@ -35,13 +35,26 @@ pub struct PlayerClip {
 /// linear interpolation (normally all files are converted to the project rate on import).
 #[derive(Debug, Default)]
 pub struct ClipPlayer {
+    /// Sorted by start.
     clips: Vec<PlayerClip>,
+    /// `reach[i]` = latest end of `clips[..=i]`: clips before the first entry that reaches
+    /// the block have ended and are skipped.
+    reach: Vec<Tick>,
 }
 
 impl ClipPlayer {
     /// Player for `clips`.
-    pub fn new(clips: Vec<PlayerClip>) -> Self {
-        Self { clips }
+    pub fn new(mut clips: Vec<PlayerClip>) -> Self {
+        clips.sort_by_key(|c| c.start);
+        let mut max = Tick(i64::MIN);
+        let reach = clips
+            .iter()
+            .map(|c| {
+                max = max.max(c.end);
+                max
+            })
+            .collect();
+        Self { clips, reach }
     }
 }
 
@@ -67,7 +80,13 @@ impl AudioNode for ClipPlayer {
         let pos = ctx.sample_pos as i64;
         let n = ctx.frames as i64;
         let at = |t: Tick| ctx.tempo.tick_to_sample(t.0 as f64, sr).round() as i64;
-        for clip in &self.clips {
+        let from_tick = ctx.tempo.sample_to_tick(pos as f64, sr).floor() as i64 - 1;
+        let end_tick = ctx.tempo.sample_to_tick((pos + n) as f64, sr).ceil() as i64 + 1;
+        let first = self.reach.partition_point(|r| r.0 < from_tick);
+        for clip in self.clips.get(first..).unwrap_or(&[]) {
+            if clip.start.0 > end_tick {
+                break;
+            }
             let cs = at(clip.start);
             let ce = at(clip.end);
             if ce <= pos || cs >= pos + n || ce <= cs {

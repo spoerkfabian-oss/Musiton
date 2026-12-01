@@ -213,7 +213,11 @@ mod tests {
     #[test]
     #[ignore = "timing measurement, run in release mode"]
     fn perf_32_tracks() {
-        let project = stress_project(32);
+        let tracks = std::env::var("MUSITON_PERF_TRACKS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(32);
+        let project = stress_project(tracks);
         let secs = std::env::var("MUSITON_PERF_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
