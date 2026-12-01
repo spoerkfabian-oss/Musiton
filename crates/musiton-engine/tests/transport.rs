@@ -448,3 +448,26 @@ fn locate_after_a_tempo_change_lands_where_it_was_sent() {
     render_offline(&mut e, BLOCK, 2, BLOCK);
     assert_eq!(h.shared().playhead(), 768_000);
 }
+
+#[test]
+fn a_stop_does_not_cancel_a_held_live_input_switch() {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut h, mut e) = create(SR, BLOCK);
+    let (g, node) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g)));
+    block(&mut e);
+    params(&mut h, node, 1_000);
+    let (g2, node2) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g2)));
+    h.send(EngineCommand::SetParam {
+        node: node2,
+        id: musiton_engine::nodes::MIDI_TRACK_LIVE,
+        val: 1.0,
+    });
+    h.send(EngineCommand::Stop);
+    for _ in 0..10 {
+        block(&mut e);
+    }
+    // 1000 values for the first graph plus the switch for the second.
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 1_001);
+}

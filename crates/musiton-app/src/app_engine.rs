@@ -86,7 +86,9 @@ impl App {
                         engine.send(musiton_engine::EngineCommand::SwapGraph(Box::new(
                             built.graph,
                         )));
-                        self.graph.sent = built.info.params(&self.doc.project, live);
+                        // The new graph's MIDI tracks start with live input off: record the
+                        // values as built (no live track), so the live switch is sent below.
+                        self.graph.sent = built.info.params(&self.doc.project, None);
                         self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
                         self.graph.sent_pad_notes = pads::PadNotes::default();
                         self.graph.sent_automation = None;

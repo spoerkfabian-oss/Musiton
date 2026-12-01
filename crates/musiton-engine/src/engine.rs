@@ -407,8 +407,8 @@ impl Engine {
     }
 
     /// Applies urgent commands until one waits for a graph the engine does not run yet.
-    /// A held command is dropped when a Stop follows it in the lane (the user stopped
-    /// before it could start), and a held live-input switch whose graph has already been
+    /// A held start (Play, count-in, record-on) is dropped when a Stop follows it in the
+    /// lane (the user stopped before it could start), and a held live-input switch whose graph has already been
     /// replaced is dropped (its node number belongs to the old graph).
     fn apply_urgent(&mut self, max: usize) -> usize {
         let mut n = 0;
@@ -418,7 +418,9 @@ impl Engine {
                 Err(_) => break,
             };
             let held = graph > self.graphs_applied;
-            if held && !self.stop_follows() {
+            // Only a start (Play, count-in, record-on) can be cancelled by a Stop behind it;
+            // a held live-input switch stays held until its graph runs.
+            if held && (live_switch || !self.stop_follows()) {
                 break;
             }
             let Ok(f) = self.urgent.pop() else {

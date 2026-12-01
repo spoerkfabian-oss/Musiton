@@ -31,7 +31,7 @@ use crate::nodes::{MIDI_TRACK_CAPTURE, MIDI_TRACK_LIVE};
 pub(crate) const URGENT_CAPACITY: usize = 1024;
 /// Capacity of the bulk lane.
 pub(crate) const BULK_CAPACITY: usize = 8192;
-/// Most urgent commands kept waiting; beyond it the oldest preview notes are dropped
+/// Most urgent commands kept waiting; beyond it the oldest preview note-ons are dropped
 /// (only when the engine has stopped taking commands for a long time).
 const MAX_URGENT_WAITING: usize = 4096;
 
@@ -241,8 +241,10 @@ impl CommandQueue {
                 if self.wait_urgent.items.len() > MAX_URGENT_WAITING {
                     let mut extra = self.wait_urgent.items.len() - MAX_URGENT_WAITING;
                     self.wait_urgent.retain(|x| {
-                        let drop = extra > 0 && matches!(x.cmd, EngineCommand::PreviewNote { .. });
-                        // `retain` visits in order: this drops the oldest preview notes.
+                        let drop = extra > 0
+                            && matches!(x.cmd, EngineCommand::PreviewNote { on: true, .. });
+                        // `retain` visits in order: this drops the oldest note-ons (never a
+                        // note-off, which could leave a note hanging).
                         extra -= usize::from(drop);
                         !drop
                     });
