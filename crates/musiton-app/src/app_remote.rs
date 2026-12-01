@@ -68,15 +68,24 @@ impl App {
                 else {
                     return fail("the song has no file yet: give a path".into());
                 };
-                // Only song files, and never over another file than this song's own.
-                if target.extension().and_then(|e| e.to_str()) != Some(musiton_project::EXTENSION) {
-                    return fail(format!(
-                        "the path must end in .{}",
-                        musiton_project::EXTENSION
-                    ));
-                }
-                if target.exists() && self.doc.path.as_ref() != Some(&target) {
+                // Never over another file than this song's own (`project_dir_for` always
+                // gives a `.musiton` file in its own song folder).
+                let same = |a: &std::path::Path, b: &std::path::Path| match (
+                    std::fs::canonicalize(a),
+                    std::fs::canonicalize(b),
+                ) {
+                    (Ok(a), Ok(b)) => a == b,
+                    _ => false,
+                };
+                if target.exists() && !self.doc.path.as_deref().is_some_and(|p| same(p, &target)) {
                     return fail(format!("{} already exists", target.display()));
+                }
+                let recording = self
+                    .output
+                    .as_ref()
+                    .is_some_and(|(_, e)| e.shared().recording());
+                if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+                    return fail("stop recording first: takes are still being written".into());
                 }
                 let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
                 let saved = self.save_to(&target);
@@ -100,7 +109,11 @@ impl App {
                 Some(json!({"ok": true}))
             }
             C::Screenshot { path } => {
-                if path.extension().and_then(|e| e.to_str()) != Some("png") {
+                let png = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+                if !png {
                     return fail("the screenshot path must end in .png".into());
                 }
                 let reply = reply.clone();

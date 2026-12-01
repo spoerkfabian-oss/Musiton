@@ -89,6 +89,7 @@ impl App {
                         // The new graph's MIDI tracks start with live input off: record the
                         // values as built (no live track), so the live switch is sent below.
                         self.graph.sent = built.info.params(&self.doc.project, None);
+                        self.graph.params_from = None;
                         self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
                         self.graph.sent_pad_notes = pads::PadNotes::default();
                         self.graph.sent_automation = None;
@@ -121,6 +122,12 @@ impl App {
             }
         }
         self.graph.sent_pad_notes = pad_notes;
+        // The values only change with the song, the live track or the capture track.
+        let from = (self.doc.revision, live, capture);
+        if self.graph.params_from == Some(from) {
+            return;
+        }
+        self.graph.params_from = Some(from);
         let mut params = self.graph.info.params(&self.doc.project, live);
         for track in self.doc.project.tracks.iter().map(|t| t.id) {
             if let Some(node) = self.graph.info.midi_node(track) {
@@ -146,10 +153,15 @@ impl App {
         let Some((_, engine)) = &mut self.output else {
             return;
         };
-        let auto = self
-            .graph
-            .info
-            .automation(&self.doc.project, &self.auto_rec.active());
+        let active = self.auto_rec.active();
+        let from = (self.doc.revision, active);
+        if self.graph.sent_automation.is_some()
+            && self.graph.automation_from.as_ref() == Some(&from)
+        {
+            return;
+        }
+        let auto = self.graph.info.automation(&self.doc.project, &from.1);
+        self.graph.automation_from = Some(from);
         if self.graph.sent_automation.as_ref() != Some(&auto) {
             self.graph.sent_automation = Some(auto.clone());
             let set = (!auto.is_empty()).then(|| Box::new(auto));
@@ -255,6 +267,7 @@ impl App {
                     e.send(musiton_engine::EngineCommand::SetParam { node, id, val });
                 }
                 self.graph.sent.remove(&(node, id));
+                self.graph.params_from = None;
             }
         }
         self.sync_automation();

@@ -435,7 +435,7 @@ impl SfzPlayer {
             0.0
         };
         let db = reg.volume_db + modded(ModTarget::Volume) - reg.rt_decay * held;
-        let gain = 10.0_f32.powf(db / 20.0) * vel_gain * amplitude * fades;
+        let gain = musiton_core::units::db_to_gain(db) * vel_gain * amplitude * fades;
         // Silent layers (a microphone turned down, the other side of a crossfade) take no voice.
         if gain < 1e-4 {
             return;
@@ -659,7 +659,7 @@ impl AudioNode for SfzPlayer {
             self.values.get_mut(id.0 as usize),
             PARAMS.get(id.0 as usize),
         ) {
-            *slot = value.clamp(info.min.min(info.max), info.max.max(info.min));
+            *slot = info.clamp(value);
         }
     }
 }

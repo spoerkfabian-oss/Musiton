@@ -951,7 +951,7 @@ impl Polysynth {
             let drive = self.drive.next_value();
             let (mut out_l, mut out_r) = (out_l * HEADROOM, out_r * HEADROOM);
             if drive > 0.0 {
-                let g = 10.0_f32.powf(drive * MAX_DRIVE_DB / 20.0);
+                let g = musiton_core::units::db_to_gain(drive * MAX_DRIVE_DB);
                 let makeup = 0.3 + 0.7 / g;
                 let wet = (drive * 20.0).min(1.0);
                 let [sh_l, sh_r] = &mut self.shapers;
@@ -1063,7 +1063,7 @@ impl AudioNode for Polysynth {
             self.values.get_mut(id.0 as usize),
             PARAMS.get(id.0 as usize),
         ) {
-            *slot = value.clamp(info.min.min(info.max), info.max.max(info.min));
+            *slot = info.clamp(value);
             self.dirty = true;
             if id.0 == id::JUST {
                 self.retune(None);

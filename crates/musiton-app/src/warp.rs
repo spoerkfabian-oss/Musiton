@@ -55,14 +55,13 @@ pub fn todo(project: &Project, assets: &AssetStore, rate: u32) -> (HashSet<u64>,
     for clip in clips(project) {
         let k = key(&clip, &project.tempo, rate);
         if keys.insert(k) && assets.warped(k).is_none() {
-            // The copy at the playback rate (the stretcher copies its samples 1:1); the
-            // clip's offset counts frames of the original file, so it is scaled to it.
-            // Wait for the copy at `rate` (the stretcher copies samples 1:1; a file at
-            // another rate would play at the wrong pitch, and the result is cached).
-            if let Some(audio) = assets
+            // The copy at `rate` if there is one, else the original (`render` converts
+            // it); the clip's offset counts frames of the original file, so it is scaled
+            // to the audio handed over.
+            let at_rate = assets
                 .audio_at(clip.asset, rate)
-                .filter(|a| a.sample_rate == rate)
-            {
+                .filter(|a| a.sample_rate == rate);
+            if let Some(audio) = at_rate.or_else(|| assets.original(clip.asset)) {
                 let original = assets
                     .original(clip.asset)
                     .map_or(audio.sample_rate, |o| o.sample_rate)
@@ -92,6 +91,18 @@ pub fn render_missing(project: &Project, assets: &mut AssetStore, rate: u32) {
 /// Renders `clip` (whose file is `audio`, at `rate`) for `tempo`: the result starts at
 /// the clip's start and lasts as long as the clip does on the timeline at `rate`.
 pub fn render(clip: &AudioClip, audio: &AudioData, tempo: &TempoMap, rate: u32) -> AudioData {
+    // The stretcher copies samples 1:1: a file at another rate is converted first (its
+    // offset with it), or it would play at the wrong pitch.
+    if audio.sample_rate != rate && audio.sample_rate > 0 {
+        if let Ok(converted) = musiton_io::file::resample(audio.clone(), rate) {
+            let mut clip = clip.clone();
+            clip.source_offset = musiton_core::SamplePos(
+                (clip.source_offset.0 as f64 * f64::from(rate) / f64::from(audio.sample_rate))
+                    .round() as u64,
+            );
+            return render(&clip, &converted, tempo, rate);
+        }
+    }
     let sr = f64::from(rate);
     let start = tempo.tick_to_seconds(clip.start.0 as f64);
     let end = tempo.tick_to_seconds((clip.start.0 + clip.length.0) as f64);
@@ -174,6 +185,37 @@ mod tests {
             key(&clip, &TempoMap::constant(90.0), 48_000)
         );
         assert_eq!(key(&clip, &tempo, 48_000), key(&clip, &tempo, 48_000));
+    }
+
+    #[test]
+    fn a_file_at_another_rate_is_converted_and_stays_on_the_beats() {
+        let audio = clicks_at_100_bpm(8);
+        let clip = AudioClip {
+            id: ClipId(1),
+            asset: AssetId(1),
+            start: Tick(0),
+            length: Tick(8 * PPQ),
+            warp: Some(Warp { bpm: 100.0 }),
+            ..AudioClip::default()
+        };
+        // Rendered for a 44.1 kHz device from the 48 kHz file: clicks every 0.5 s of
+        // the device's clock, not 9 % off.
+        let out = render(&clip, &audio, &TempoMap::constant(120.0), 44_100);
+        assert_eq!(out.sample_rate, 44_100);
+        let got = onsets(&out.channels[0]);
+        assert_eq!(got.len(), 8, "{got:?}");
+        for (k, at) in got.iter().enumerate() {
+            let want = k * 22_050;
+            assert!(at.abs_diff(want) < 600, "beat {k} at {at}, expected {want}");
+        }
+        // Pitch: the 960 Hz click has a period of 45.9 samples at 44.1 kHz (50 would mean
+        // the 48 kHz samples were copied 1:1, about 9 % flat).
+        let x = &out.channels[0][got[1]..got[1] + 150];
+        let ups: Vec<usize> = (1..x.len())
+            .filter(|&i| x[i - 1] < 0.0 && x[i] >= 0.0)
+            .collect();
+        let period = (ups[2] - ups[0]) as f32 / 2.0;
+        assert!((period - 45.9).abs() < 1.0, "period {period}");
     }
 
     #[test]

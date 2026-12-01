@@ -50,6 +50,12 @@ impl ParamInfo {
         }
     }
 
+    /// `v` limited to the parameter's range (min and max in either order).
+    #[inline]
+    pub fn clamp(&self, v: f32) -> f32 {
+        v.clamp(self.min.min(self.max), self.max.max(self.min))
+    }
+
     /// Makes it logarithmic.
     pub const fn log(mut self) -> Self {
         self.kind = ParamKind::Log;

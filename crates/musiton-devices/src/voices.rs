@@ -160,7 +160,7 @@ impl<const N: usize> Params<N> {
     pub fn set(&mut self, id: ParamId, v: f32) {
         let i = id.0 as usize;
         if let (Some(t), Some(info)) = (self.target.get_mut(i), self.info.get(i)) {
-            *t = v.clamp(info.min.min(info.max), info.max.max(info.min));
+            *t = info.clamp(v);
             if !matches!(info.kind, ParamKind::Linear | ParamKind::Log) {
                 if let Some(x) = self.value.get_mut(i) {
                     *x = *t;

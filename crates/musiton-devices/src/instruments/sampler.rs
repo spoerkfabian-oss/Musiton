@@ -376,7 +376,7 @@ impl AudioNode for Sampler {
             self.values.get_mut(id.0 as usize),
             PARAMS.get(id.0 as usize),
         ) {
-            *slot = value.clamp(info.min.min(info.max), info.max.max(info.min));
+            *slot = info.clamp(value);
             self.dirty = true;
         }
     }

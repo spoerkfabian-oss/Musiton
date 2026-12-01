@@ -232,6 +232,19 @@ enum Pending {
     Update,
 }
 
+/// Automation targets of every track and what they were built for.
+type AutoTargetCache = (
+    (u64, usize),
+    std::collections::HashMap<
+        musiton_core::ids::TrackId,
+        Vec<(
+            musiton_project::ParamTarget,
+            String,
+            musiton_core::params::ParamInfo,
+        )>,
+    >,
+);
+
 /// Top-level application state (UI thread).
 struct App {
     settings: Settings,
@@ -284,6 +297,8 @@ struct App {
     /// "Retry": the takes being finished are thrown away, then recording starts again
     /// at this song position (samples).
     retry: Option<u64>,
+    /// Automation targets per track, built for (document revision, plugin count).
+    auto_targets: Option<AutoTargetCache>,
     /// Ableton Link session (builds with `--features link`).
     #[cfg(feature = "link")]
     link: Option<link::LinkSync>,
@@ -439,10 +454,23 @@ struct GraphState {
     info: engine_graph::GraphInfo,
     /// Parameter values already sent to the engine.
     sent: std::collections::HashMap<engine_graph::ParamKey, f32>,
+    /// What the values were last compared from (revision, live track, capture track);
+    /// `None` forces the next comparison.
+    params_from: Option<(
+        u64,
+        Option<musiton_core::ids::TrackId>,
+        Option<musiton_core::ids::TrackId>,
+    )>,
     /// Recording chunks the disk could not keep up with.
     record_dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Automation last sent to the engine.
     sent_automation: Option<musiton_engine::automation::Automation>,
+    /// What the last sent automation was built from (document revision, lanes being
+    /// recorded): unchanged inputs skip rebuilding it every frame.
+    automation_from: Option<(
+        u64,
+        Vec<(musiton_core::ids::TrackId, musiton_project::ParamTarget)>,
+    )>,
     /// Notes last sent to each instrument track's node.
     sent_notes:
         std::collections::HashMap<musiton_core::ids::TrackId, musiton_engine::nodes::MidiNotes>,
@@ -515,6 +543,7 @@ impl App {
             show_controller: false,
             dawproject_import: None,
             retry: None,
+            auto_targets: None,
             #[cfg(feature = "link")]
             link: None,
             converting: None,
@@ -2040,15 +2069,23 @@ impl App {
             });
         let (playhead, playing) = self.playhead();
         let mut actions = Vec::new();
-        let plugin_params = self.plugin_set.params();
-        egui::CentralPanel::default_margins().show(ui, |ui| {
-            let auto_targets: std::collections::HashMap<_, _> = self
+        // The automation targets of every track change only with the song or the loaded
+        // plugins: built once per change, not every frame.
+        let key = (self.doc.revision, self.plugin_set.count());
+        if self.auto_targets.as_ref().map(|c| c.0) != Some(key) {
+            let plugin_params = self.plugin_set.params();
+            let map = self
                 .doc
                 .project
                 .tracks
                 .iter()
                 .map(|t| (t.id, engine_graph::automation_targets(t, &plugin_params)))
                 .collect();
+            self.auto_targets = Some((key, map));
+        }
+        let auto_targets = self.auto_targets.take().unwrap_or_default();
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            let auto_targets = &auto_targets.1;
             let levels: std::collections::HashMap<_, _> = self
                 .graph
                 .info
@@ -2060,11 +2097,12 @@ impl App {
                 playhead,
                 playing,
                 peaks: self.assets.peaks(),
-                auto_targets: &auto_targets,
+                auto_targets,
                 levels: &levels,
             };
             actions = self.arrange.ui(ui, &mut self.doc.project, &input);
         });
+        self.auto_targets = Some(auto_targets);
         self.apply_actions(actions);
         self.apply_actions(bottom_actions);
         self.finish_imports();
@@ -2102,6 +2140,8 @@ impl App {
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();
         self.update_graph();
+        // A new graph needs automation with its own node numbers in the same frame.
+        self.sync_automation();
         if let Some((_, engine)) = &self.output {
             if engine.backlog().0 > 0 {
                 // Waiting commands go out with the next frame: keep frames coming.

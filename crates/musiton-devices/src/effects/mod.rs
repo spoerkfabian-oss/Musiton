@@ -23,7 +23,7 @@ use musiton_core::params::ParamInfo;
 pub(crate) fn store(values: &mut [f32], params: &[ParamInfo], id: u64, v: f32) -> bool {
     match (values.get_mut(id as usize), params.get(id as usize)) {
         (Some(slot), Some(info)) => {
-            *slot = v.clamp(info.min.min(info.max), info.max.max(info.min));
+            *slot = info.clamp(v);
             true
         }
         _ => false,
@@ -33,5 +33,5 @@ pub(crate) fn store(values: &mut [f32], params: &[ParamInfo], id: u64, v: f32) -
 /// dB to linear gain.
 #[inline]
 pub(crate) fn db(x: f32) -> f32 {
-    10f32.powf(x / 20.0)
+    musiton_core::units::db_to_gain(x)
 }

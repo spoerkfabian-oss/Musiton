@@ -183,10 +183,10 @@ impl MidiTrack {
     /// to their default.
     fn chase_controllers(&mut self, pos: u64, at: impl Fn(Tick) -> u64) {
         let mut last = [(f32::NAN, 0u8); CONTROLLERS];
-        for c in &self.ccs {
-            if at(c.tick) >= pos {
-                break;
-            }
+        // Binary search for the changes before `pos` (one tempo conversion per step
+        // instead of one per change), then a plain scan without conversions.
+        let before = self.ccs.partition_point(|c| at(c.tick) < pos);
+        for c in self.ccs.get(..before).unwrap_or(&[]) {
             if let Some(slot) = last.get_mut(usize::from(c.cc)) {
                 *slot = (c.val, c.ch);
             }

@@ -288,6 +288,11 @@ impl PluginSet {
         }
     }
 
+    /// Number of loaded plugin instances (changes when plugins load or go away).
+    pub fn count(&self) -> usize {
+        self.instances.len()
+    }
+
     /// Parameter names of every instance (for automation lanes).
     pub fn params(&self) -> PluginParams {
         self.instances

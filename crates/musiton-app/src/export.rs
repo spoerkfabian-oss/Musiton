@@ -255,7 +255,14 @@ fn run(
             // Tracks with the same (cleaned) name get numbered files instead of one
             // overwriting the other.
             let mut n = 2;
-            while renders.iter().any(|(p, _)| *p == path) {
+            // Case-insensitive (Windows file names): "Kick" and "kick" are one file.
+            let taken = |path: &PathBuf| {
+                let name = path.to_string_lossy().to_lowercase();
+                renders
+                    .iter()
+                    .any(|(p, _)| p.to_string_lossy().to_lowercase() == name)
+            };
+            while taken(&path) {
                 path = stem_path(
                     &job.path,
                     song,

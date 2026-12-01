@@ -55,12 +55,10 @@ impl AutoLane {
 /// The value a node gets for normalized `norm`.
 fn plain(info: &ParamInfo, db_to_gain: bool, norm: f32) -> f32 {
     let v = info.from_normalized(norm);
-    if !db_to_gain {
-        v
-    } else if v <= -144.0 {
-        0.0
+    if db_to_gain {
+        musiton_core::units::db_to_gain(v)
     } else {
-        10f32.powf(v / 20.0)
+        v
     }
 }
 

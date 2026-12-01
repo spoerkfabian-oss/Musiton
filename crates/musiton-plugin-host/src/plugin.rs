@@ -351,6 +351,16 @@ impl Plugin {
 impl Drop for Plugin {
     fn drop(&mut self) {
         self.close_editor();
+        // Engine nodes may still hold the processing half (a graph on its way to the GC
+        // thread): wait a little for them, so the plugin is shut down here, on this
+        // thread, and not by whichever thread drops the last node (VST3 requires its
+        // terminate / unload on the thread that created it).
+        for _ in 0..50 {
+            if Arc::get_mut(&mut self.shared).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let _one_at_a_time = crate::lifecycle_lock();
         // With no node left, the processing half comes back for an orderly shutdown.
         if let Some(shared) = Arc::get_mut(&mut self.shared) {
