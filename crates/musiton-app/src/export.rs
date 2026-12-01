@@ -100,19 +100,31 @@ fn render_paced(
     let params = built.info.params(&project, None);
     let automation = built.info.automation(&project, &[]);
     let (mut h, mut e) = create(sr, BLOCK);
-    h.send(EngineCommand::SwapGraph(Box::new(built.graph)))
-        .ok()?;
+    // A big song has more settings than the command queue holds: when it is full, let
+    // the (stopped) engine take what is queued, then go on.
+    let mut send = |cmd: EngineCommand| -> Option<()> {
+        let mut cmd = cmd;
+        for _ in 0..1_000 {
+            match h.send(cmd) {
+                Ok(()) => return Some(()),
+                Err(back) => {
+                    cmd = back;
+                    render_offline(&mut e, BLOCK, 2, BLOCK);
+                }
+            }
+        }
+        None
+    };
+    send(EngineCommand::SwapGraph(Box::new(built.graph)))?;
     for ((node, id), val) in params {
-        h.send(EngineCommand::SetParam { node, id, val }).ok()?;
+        send(EngineCommand::SetParam { node, id, val })?;
     }
     if !automation.is_empty() {
-        h.send(EngineCommand::SetAutomation(Some(Box::new(automation))))
-            .ok()?;
+        send(EngineCommand::SetAutomation(Some(Box::new(automation))))?;
     }
-    h.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())))
-        .ok()?;
-    h.send(EngineCommand::SetTimeSig(project.time_sig)).ok()?;
-    h.send(EngineCommand::Locate(SamplePos(start))).ok()?;
+    send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())))?;
+    send(EngineCommand::SetTimeSig(project.time_sig))?;
+    send(EngineCommand::Locate(SamplePos(start)))?;
     let pre_roll = if plugins.sources.is_empty() {
         PRE_ROLL
     } else {

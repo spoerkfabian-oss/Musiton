@@ -17,6 +17,7 @@ pub const BAR: i64 = 4 * PPQ;
 /// A sixteenth note in ticks.
 pub const STEP: i64 = PPQ / 4;
 
+mod energy_song;
 mod phonk_song;
 mod raw_song;
 
@@ -133,6 +134,12 @@ pub const TEMPLATES: &[Template] = &[
         group: "Dance",
         description: "Full song with snare-roll build-ups, noise riser, big room lead and pumping bass (140 BPM, A minor)",
         build: edm_big_room,
+    },
+    Template {
+        name: "Energy",
+        group: "Dance",
+        description: "A whole festival song by the music-theory agents: big-room drop, anthem breakdown, hardstyle drop with reverse bass, key-lift final (150 BPM, F minor, 96 bars)",
+        build: energy_song::energy_song,
     },
     Template {
         name: "Tekk",
