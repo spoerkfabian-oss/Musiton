@@ -43,8 +43,7 @@ fn rig(name: &str, tracks: usize) -> Rig {
     h.send(EngineCommand::SetInput(Some(Box::new(InputSource {
         samples,
         channels: 2,
-    }))))
-    .ok();
+    }))));
     let dropped = Arc::new(AtomicU64::new(0));
     let mut b = GraphBuilder::new();
     let out = b.add(Box::new(Mix::new(2)));
@@ -67,12 +66,10 @@ fn rig(name: &str, tracks: usize) -> Rig {
     b.set_output(out);
     h.send(EngineCommand::SwapGraph(Box::new(
         b.build(SR as f32, BLOCK).unwrap(),
-    )))
-    .ok();
+    )));
     h.send(EngineCommand::SetTempoMap(Box::new(TempoMap::constant(
         120.0,
-    ))))
-    .ok();
+    ))));
     Rig {
         h,
         e,
@@ -105,8 +102,8 @@ impl Rig {
 
     /// Stops, removes the recorders and returns all takes sorted by (key, start).
     fn finish(mut self) -> (Vec<RecordedTake>, u64) {
-        self.h.send(EngineCommand::SetRecording(false)).ok();
-        self.h.send(EngineCommand::Stop).ok();
+        self.h.send(EngineCommand::SetRecording(false));
+        self.h.send(EngineCommand::Stop);
         self.run(BLOCK, false);
         drop(self.e);
         let mut takes = Vec::new();
@@ -141,8 +138,8 @@ fn check_take(t: &RecordedTake, start: u64, frames: usize) {
 #[test]
 fn straight_recording_is_sample_aligned() {
     let mut r = rig("straight", 1);
-    r.h.send(EngineCommand::SetRecording(true)).ok();
-    r.h.send(EngineCommand::Play).ok();
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
     r.run(2 * SR as usize, false);
     let (takes, dropped) = r.finish();
     assert_eq!(dropped, 0);
@@ -153,10 +150,9 @@ fn straight_recording_is_sample_aligned() {
 #[test]
 fn loop_recording_creates_one_take_per_pass() {
     let mut r = rig("loop", 1);
-    r.h.send(EngineCommand::SetLoop(Some((Tick(0), Tick(4 * PPQ)))))
-        .ok();
-    r.h.send(EngineCommand::SetRecording(true)).ok();
-    r.h.send(EngineCommand::Play).ok();
+    r.h.send(EngineCommand::SetLoop(Some((Tick(0), Tick(4 * PPQ)))));
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
     // 2.5 bars, rounded down to whole blocks like a device would deliver them.
     let frames = (BAR * 5 / 2) as usize / BLOCK * BLOCK;
     r.run(frames, false);
@@ -193,10 +189,9 @@ fn punch_in_out_records_only_inside_the_range() {
     r.h.send(EngineCommand::SetPunch(Some((
         Tick(4 * PPQ),
         Tick(8 * PPQ),
-    ))))
-    .ok();
-    r.h.send(EngineCommand::SetRecording(true)).ok();
-    r.h.send(EngineCommand::Play).ok();
+    ))));
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
     r.run(3 * BAR as usize, false);
     let (takes, _) = r.finish();
     assert_eq!(takes.len(), 1);
@@ -206,8 +201,8 @@ fn punch_in_out_records_only_inside_the_range() {
 #[test]
 fn two_tracks_for_a_minute_without_dropouts() {
     let mut r = rig("soak", 2);
-    r.h.send(EngineCommand::SetRecording(true)).ok();
-    r.h.send(EngineCommand::Play).ok();
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
     let frames = 60 * SR as usize;
     r.run(frames, true);
     let (takes, dropped) = r.finish();
@@ -226,8 +221,7 @@ fn latency_probe_measures_a_loopback() {
     h.send(EngineCommand::SetInput(Some(Box::new(InputSource {
         samples,
         channels: 1,
-    }))))
-    .ok();
+    }))));
     // A "cable" from output to input that delays by 700 frames.
     let delay = 700;
     let mut cable: VecDeque<f32> = std::iter::repeat_n(0.0, delay).collect();

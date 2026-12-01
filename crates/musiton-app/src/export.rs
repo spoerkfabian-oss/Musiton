@@ -100,38 +100,26 @@ fn render_paced(
     let params = built.info.params(&project, None);
     let automation = built.info.automation(&project, &[]);
     let (mut h, mut e) = create(sr, BLOCK);
-    // A big song has more settings than the command queue holds: when it is full, let
-    // the (stopped) engine take what is queued, then go on.
-    let mut send = |cmd: EngineCommand| -> Option<()> {
-        let mut cmd = cmd;
-        for _ in 0..1_000 {
-            match h.send(cmd) {
-                Ok(()) => return Some(()),
-                Err(back) => {
-                    cmd = back;
-                    render_offline(&mut e, BLOCK, 2, BLOCK);
-                }
-            }
-        }
-        None
-    };
-    send(EngineCommand::SwapGraph(Box::new(built.graph)))?;
+    // A big song has more settings than the engine's queue holds: `deliver` hands all of
+    // them to the stopped engine before anything is rendered.
+    h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
     for ((node, id), val) in params {
-        send(EngineCommand::SetParam { node, id, val })?;
+        h.send(EngineCommand::SetParam { node, id, val });
     }
     if !automation.is_empty() {
-        send(EngineCommand::SetAutomation(Some(Box::new(automation))))?;
+        h.send(EngineCommand::SetAutomation(Some(Box::new(automation))));
     }
-    send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())))?;
-    send(EngineCommand::SetMeter(Box::new(project.meter())))?;
-    send(EngineCommand::Locate(SamplePos(start)))?;
+    h.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
+    h.send(EngineCommand::SetMeter(Box::new(project.meter())));
+    h.send(EngineCommand::Locate(SamplePos(start)));
+    musiton_engine::deliver(&mut h, &mut e);
     let pre_roll = if plugins.sources.is_empty() {
         PRE_ROLL
     } else {
         PLUGIN_FLUSH
     };
     render_offline(&mut e, pre_roll, 2, BLOCK);
-    h.send(EngineCommand::Play).ok()?;
+    h.send(EngineCommand::Play);
     let began = std::time::Instant::now();
     let mut left = Vec::with_capacity(frames);
     let mut right = Vec::with_capacity(frames);

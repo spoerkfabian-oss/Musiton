@@ -31,7 +31,7 @@ impl App {
             self.graph.info.resolve(project, track.id, target),
             &mut self.output,
         ) {
-            e.send_or_log(musiton_engine::EngineCommand::SetParam {
+            e.send(musiton_engine::EngineCommand::SetParam {
                 node,
                 id,
                 val: value as f32,

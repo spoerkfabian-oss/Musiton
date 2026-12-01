@@ -25,26 +25,26 @@ impl EngineSync {
     pub fn sync(&mut self, project: &Project, engine: &mut EngineHandle) {
         if self.tempo.as_ref() != Some(&project.tempo) {
             self.tempo = Some(project.tempo.clone());
-            engine.send_or_log(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
+            engine.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
         }
         let meter = project.meter();
         if self.meter.as_ref() != Some(&meter) {
-            engine.send_or_log(EngineCommand::SetMeter(Box::new(meter.clone())));
+            engine.send(EngineCommand::SetMeter(Box::new(meter.clone())));
             self.meter = Some(meter);
         }
         let range = project.loop_range.filter(|_| project.loop_enabled);
         if self.loop_range != Some(range) {
             self.loop_range = Some(range);
-            engine.send_or_log(EngineCommand::SetLoop(range));
+            engine.send(EngineCommand::SetLoop(range));
         }
         if self.metronome != Some(project.metronome) {
             self.metronome = Some(project.metronome);
-            engine.send_or_log(EngineCommand::SetMetronome(project.metronome));
+            engine.send(EngineCommand::SetMetronome(project.metronome));
         }
         let punch = project.punch_range.filter(|_| project.punch_enabled);
         if self.punch != Some(punch) {
             self.punch = Some(punch);
-            engine.send_or_log(EngineCommand::SetPunch(punch));
+            engine.send(EngineCommand::SetPunch(punch));
         }
     }
 }
@@ -472,7 +472,7 @@ impl Transport {
 
         if let Some(e) = engine {
             for cmd in cmds {
-                e.send_or_log(cmd);
+                e.send(cmd);
             }
             e.shared().set_test_tone(self.test_tone);
 

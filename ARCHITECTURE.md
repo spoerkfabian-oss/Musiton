@@ -21,7 +21,7 @@ Numbered so code comments and reviews can cite them. They hold for every change.
 | Rule | Statement |
 |---|---|
 | **R-1** | The audio thread (everything reachable from `AudioNode::process` and the cpal callback) never allocates, frees, locks, blocks, does I/O or panics. Debug builds abort on allocation there. |
-| **R-2** | Threads talk through `rtrb` SPSC rings (`EngineCommand`), atomics (`EngineShared`, meters) and `mpsc` for workers. Old objects leave the audio thread through the GC ring. |
+| **R-2** | Threads talk through `rtrb` SPSC rings (`EngineCommand` in two lanes, see §5), atomics (`EngineShared`, meters) and `mpsc` for workers. Old objects leave the audio thread through the GC ring. |
 | **R-3** | The running graph is replaced, not edited: structure changes build a new `CompiledGraph` (`SwapGraph`, 10 ms cross-fade); parameters go as `SetParam`, notes as `NodeData`. |
 | **R-4** | The `Project` in the UI thread is the single source of truth. Every change is an `Edit` through the undo stack; the app then diffs the project against what the engine has. |
 | **R-5** | A render does not depend on the device buffer size: automation and modulation are evaluated on the 32-sample song grid, events are sample-accurate. Golden tests render with several block sizes. |
@@ -216,10 +216,11 @@ pub enum EngineCommand { Play, Stop, Locate(SamplePos), SetLoop(..), SetTempoMap
    - **Structural changes** (audio clips, routing, sends, record setup, instrument type or samples, effect chains) build a new `CompiledGraph`. It goes over the ring as `SwapGraph`, and the engine cross-fades old and new for 10 ms. The old graph goes to the GC thread.
    - **Parameter changes** (fader, pan, mute/solo, device parameters, bypass) are `SetParam` commands.
    - **Note edits** are `NodeData` commands. They swap data inside the running `MidiTrack` node, so instruments keep sounding.
+3. **Command queue** (`musiton-engine/src/queue.rs`): two lanes. The *urgent* lane (1024) carries transport, recording setup, live notes and auditions; the *bulk* lane (8192) carries graphs, parameters, node data, tempo, meter and automation. The engine takes up to 256 commands per lane and block, urgent first. `EngineHandle::send` never drops a command: what does not fit waits on the UI side, in order, and `flush()` (every frame) sends it later; while waiting, a newer command for the same knob / node / tempo / meter / automation replaces the older one in place (never past a `SwapGraph`). `backlog()` reports waiting and queued commands; the status bar shows "Engine busy" when the engine falls behind. Offline (export, tests) `deliver` hands everything to the stopped engine.
 
 ## 6. Signal flow per block
 
-1. Drain the command ring.
+1. Take queued commands (urgent lane first, at most 256 per lane).
 2. Advance the transport. Split the block at loop boundaries and at 32-sample automation points aligned to the song position. Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size. Modulators (`Track::modulators`: LFO, envelope, macro; shapes in `musiton_core::modulation`) are part of the same `Automation` value: each `ModRoute` takes the knob's setting (or its lane's value) and adds every source times its depth, in normalized units. LFOs follow the song position while playing (free time while stopped); envelopes follow the track's clip notes and rest while stopped.
 3. Run the graph in topological order:
    1. **Per track:** clip audio, or MIDI events into the instrument.

@@ -25,15 +25,14 @@ fn metronome_engine(bpm: f64) -> (EngineHandle, Engine) {
     let m = b.add(Box::new(Metronome::new()));
     b.set_output(m);
     let g = b.build(SR, BLOCK).unwrap();
-    h.send(EngineCommand::SwapGraph(Box::new(g))).ok();
+    h.send(EngineCommand::SwapGraph(Box::new(g)));
     // Let the graph fade-in finish while stopped (the transport doesn't move).
     render_offline(&mut e, 1_024, 2, BLOCK);
     h.send(EngineCommand::SetTempoMap(Box::new(TempoMap::constant(
         bpm,
-    ))))
-    .ok();
-    h.send(EngineCommand::SetMetronome(true)).ok();
-    h.send(EngineCommand::Play).ok();
+    ))));
+    h.send(EngineCommand::SetMetronome(true));
+    h.send(EngineCommand::Play);
     (h, e)
 }
 
@@ -90,8 +89,7 @@ fn odd_time_signature() {
     let (mut h, mut e) = metronome_engine(120.0);
     h.send(EngineCommand::SetMeter(Box::new(Meter::constant(
         TimeSig::new(6, 8),
-    ))))
-    .ok();
+    ))));
     // 6/8 at 120 quarter-BPM: eighth note = 0.25 s = 12 000 samples; bar = 6 eighths.
     let out = left(&render_offline(&mut e, 2 * 72_000, 2, BLOCK));
     let clicks = onsets(&out);
@@ -110,7 +108,7 @@ fn metronome_follows_a_time_signature_change() {
             sig: TimeSig::new(6, 8),
         }],
     );
-    h.send(EngineCommand::SetMeter(Box::new(meter))).ok();
+    h.send(EngineCommand::SetMeter(Box::new(meter)));
     let out = left(&render_offline(&mut e, 96_000 + 72_000, 2, BLOCK));
     let expected: Vec<usize> = [0, 24_000, 48_000, 72_000]
         .into_iter()
@@ -123,13 +121,12 @@ fn metronome_follows_a_time_signature_change() {
 fn count_in_clicks_then_starts_playing() {
     // Metronome off: only the count-in clicks sound. One 4/4 bar at 120 BPM.
     let (mut h, mut e) = metronome_engine(120.0);
-    h.send(EngineCommand::SetMetronome(false)).ok();
+    h.send(EngineCommand::SetMetronome(false));
     h.send(EngineCommand::CountIn {
         beats: 4,
         beat_samples: 24_000,
         beats_per_bar: 4,
-    })
-    .ok();
+    });
     let out = left(&render_offline(&mut e, 96_000 - 100, 2, BLOCK));
     assert_eq!(onsets(&out), [0, 24_000, 48_000, 72_000]);
     assert!(!h.shared().playing(), "still counting in");
@@ -142,7 +139,7 @@ fn count_in_clicks_then_starts_playing() {
 #[test]
 fn stopped_transport_is_silent_and_does_not_move() {
     let (mut h, mut e) = metronome_engine(120.0);
-    h.send(EngineCommand::Stop).ok();
+    h.send(EngineCommand::Stop);
     let out = render_offline(&mut e, 48_000, 2, BLOCK);
     assert!(out.iter().all(|&s| s == 0.0));
     assert_eq!(h.shared().playhead(), 0);
@@ -152,7 +149,7 @@ fn stopped_transport_is_silent_and_does_not_move() {
 #[test]
 fn locate_moves_playhead() {
     let (mut h, mut e) = metronome_engine(120.0);
-    h.send(EngineCommand::Locate(SamplePos(12_000))).ok();
+    h.send(EngineCommand::Locate(SamplePos(12_000)));
     let out = left(&render_offline(&mut e, 48_000, 2, BLOCK));
     // Next beat after 0.25 s is at 0.5 s → 12 000 samples into the render.
     assert_eq!(onsets(&out), vec![12_000, 36_000]);
@@ -163,8 +160,7 @@ fn locate_moves_playhead() {
 fn loop_wraps_sample_accurately() {
     let (mut h, mut e) = metronome_engine(120.0);
     // Loop bar 1 only (4 beats = 96 000 samples).
-    h.send(EngineCommand::SetLoop(Some((Tick(0), Tick(4 * PPQ)))))
-        .ok();
+    h.send(EngineCommand::SetLoop(Some((Tick(0), Tick(4 * PPQ)))));
     let out = left(&render_offline(&mut e, 3 * 96_000, 2, 1000));
     let expected: Vec<usize> = (0..12).map(|k| k * 24_000).collect();
     assert_eq!(onsets(&out), expected);
@@ -185,8 +181,7 @@ fn tempo_change_while_playing_keeps_musical_position() {
     let mut out = left(&render_offline(&mut e, 30_000, 2, BLOCK));
     h.send(EngineCommand::SetTempoMap(Box::new(TempoMap::constant(
         60.0,
-    ))))
-    .ok();
+    ))));
     out.extend(left(&render_offline(&mut e, 150_000, 2, BLOCK)));
     // Beats at 0, 24 000; then position 1.25 beats → next beat (2) is 0.75 beat away = 36 000 samples.
     assert_eq!(onsets(&out), vec![0, 24_000, 66_000, 114_000, 162_000]);
@@ -200,7 +195,7 @@ fn tempo_map_with_steps() {
         TempoPoint::step(Tick(0), 120.0),
         TempoPoint::step(Tick(2 * PPQ), 60.0),
     ]);
-    h.send(EngineCommand::SetTempoMap(Box::new(map))).ok();
+    h.send(EngineCommand::SetTempoMap(Box::new(map)));
     let out = left(&render_offline(&mut e, 4 * 48_000, 2, BLOCK));
     assert_eq!(onsets(&out), vec![0, 24_000, 48_000, 96_000, 144_000]);
 }
@@ -217,7 +212,7 @@ fn metronome_follows_a_tempo_ramp() {
         },
         TempoPoint::step(Tick(4 * PPQ), 120.0),
     ]);
-    h.send(EngineCommand::SetTempoMap(Box::new(map))).ok();
+    h.send(EngineCommand::SetTempoMap(Box::new(map)));
     let out = left(&render_offline(&mut e, 4 * 48_000, 2, BLOCK));
     // Beat k of the ramp starts at 4·ln(1 + k/4) seconds (∫ 60/bpm over the beats so far).
     let mut expected: Vec<f64> = (0..4).map(|k| 4.0 * (1.0 + k as f64 / 4.0).ln()).collect();
@@ -248,10 +243,10 @@ fn graph_swap_is_click_free() {
         b.set_output(n);
         b.build(SR, BLOCK).unwrap()
     };
-    h.send(EngineCommand::SwapGraph(Box::new(build(0.5)))).ok();
+    h.send(EngineCommand::SwapGraph(Box::new(build(0.5))));
     let mut out = left(&render_offline(&mut e, 4_800, 2, BLOCK));
     for v in [-0.5, 0.25, 0.0] {
-        h.send(EngineCommand::SwapGraph(Box::new(build(v)))).ok();
+        h.send(EngineCommand::SwapGraph(Box::new(build(v))));
         out.extend(left(&render_offline(&mut e, 4_800, 2, BLOCK)));
     }
     // 10 ms fade = 480 samples; biggest change is 1.0 → step ≤ 1/480.
@@ -297,21 +292,19 @@ fn replaced_graph_is_freed_on_gc_thread_and_processing_never_allocates() {
     b.set_output(n);
     h.send(EngineCommand::SwapGraph(Box::new(
         b.build(SR, BLOCK).unwrap(),
-    )))
-    .ok();
+    )));
     let mut b = GraphBuilder::new();
     let m = b.add(Box::new(Metronome::new()));
     b.set_output(m);
     let next = b.build(SR, BLOCK).unwrap();
     let mut buf = vec![0.0_f32; 2 * BLOCK];
     no_alloc(|| e.process(&mut buf, 2));
-    h.send(EngineCommand::SwapGraph(Box::new(next))).ok();
+    h.send(EngineCommand::SwapGraph(Box::new(next)));
     h.send(EngineCommand::SetTempoMap(Box::new(TempoMap::constant(
         90.0,
-    ))))
-    .ok();
-    h.send(EngineCommand::Play).ok();
-    h.send(EngineCommand::SetMetronome(true)).ok();
+    ))));
+    h.send(EngineCommand::Play);
+    h.send(EngineCommand::SetMetronome(true));
     no_alloc(|| {
         for _ in 0..200 {
             e.process(&mut buf, 2);
@@ -325,4 +318,39 @@ fn replaced_graph_is_freed_on_gc_thread_and_processing_never_allocates() {
     }
     let id = dropped.lock().unwrap().expect("old graph was never freed");
     assert_ne!(id, std::thread::current().id());
+}
+
+#[test]
+fn play_is_not_held_up_by_thousands_of_knob_values_and_none_are_lost() {
+    let (mut h, mut e) = create(SR, BLOCK);
+    let mut b = GraphBuilder::new();
+    let c = b.add(Box::new(Const {
+        value: 0.0,
+        channels: 2,
+    }));
+    b.set_output(c);
+    h.send(EngineCommand::SwapGraph(Box::new(
+        b.build(SR, BLOCK).unwrap(),
+    )));
+    // More values than the engine's queue holds: the rest waits on the window's side.
+    for i in 0..20_000u32 {
+        h.send(EngineCommand::SetParam {
+            node: musiton_engine::graph::NodeIdx(i % 7),
+            id: musiton_core::ids::ParamId(u64::from(i)),
+            val: 0.5,
+        });
+    }
+    assert!(h.backlog().0 > 0);
+    h.send(EngineCommand::Play);
+    render_offline(&mut e, BLOCK, 2, BLOCK);
+    assert!(h.shared().playing(), "Play waited behind the knob values");
+    // Everything arrives over the next blocks when the window keeps flushing.
+    for _ in 0..200 {
+        h.flush();
+        render_offline(&mut e, BLOCK, 2, BLOCK);
+        if h.backlog() == (0, 0) {
+            break;
+        }
+    }
+    assert_eq!(h.backlog(), (0, 0));
 }

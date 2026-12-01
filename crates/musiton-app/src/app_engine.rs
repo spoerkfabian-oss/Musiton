@@ -14,6 +14,8 @@ impl App {
         let Some((_, engine)) = &mut self.output else {
             return;
         };
+        // Commands that did not fit into the engine's queue last frame go now.
+        engine.flush();
         // Plugin instances follow the engine's rate and the song's plugin devices.
         let reloaded = self.plugin_set.configure(
             &self.doc.project,
@@ -81,13 +83,9 @@ impl App {
                             }
                         }
                         self.graph.record_dropped = built.record_dropped;
-                        let swap = musiton_engine::EngineCommand::SwapGraph(Box::new(built.graph));
-                        if engine.send(swap).is_err() {
-                            // The command queue is full: build again next frame.
-                            self.graph.structure = None;
-                            self.graph.revision = None;
-                            return;
-                        }
+                        engine.send(musiton_engine::EngineCommand::SwapGraph(Box::new(
+                            built.graph,
+                        )));
                         self.graph.sent = built.info.params(&self.doc.project, live);
                         self.graph.sent_notes = engine_graph::all_notes(&self.doc.project);
                         self.graph.sent_pad_notes = pads::PadNotes::default();
@@ -112,17 +110,11 @@ impl App {
                     continue;
                 }
                 if let Some(node) = self.graph.info.midi_node(track) {
-                    let data = musiton_engine::EngineCommand::NodeData {
+                    self.graph.sent_notes.insert(track, notes.clone());
+                    engine.send(musiton_engine::EngineCommand::NodeData {
                         node,
-                        data: Box::new(notes.clone()),
-                    };
-                    if engine.send(data).is_ok() {
-                        self.graph.sent_notes.insert(track, notes);
-                    } else {
-                        // Queue full: the rest goes next frame.
-                        self.graph.notes_rev = None;
-                        break;
-                    }
+                        data: Box::new(notes),
+                    });
                 }
             }
         }
@@ -141,10 +133,7 @@ impl App {
                     id: key.1,
                     val: value,
                 };
-                if engine.send(cmd).is_err() {
-                    // Queue full: the remaining values are sent next frame.
-                    break;
-                }
+                engine.send(cmd);
                 self.graph.sent.insert(key, value);
             }
         }
@@ -162,7 +151,7 @@ impl App {
         if self.graph.sent_automation.as_ref() != Some(&auto) {
             self.graph.sent_automation = Some(auto.clone());
             let set = (!auto.is_empty()).then(|| Box::new(auto));
-            engine.send_or_log(musiton_engine::EngineCommand::SetAutomation(set));
+            engine.send(musiton_engine::EngineCommand::SetAutomation(set));
         }
     }
 
@@ -261,7 +250,7 @@ impl App {
                     plain
                 };
                 if let Some((_, e)) = &mut self.output {
-                    e.send_or_log(musiton_engine::EngineCommand::SetParam { node, id, val });
+                    e.send(musiton_engine::EngineCommand::SetParam { node, id, val });
                 }
                 self.graph.sent.remove(&(node, id));
             }

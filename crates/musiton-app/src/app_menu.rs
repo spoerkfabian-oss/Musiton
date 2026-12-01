@@ -313,6 +313,19 @@ impl App {
                     if ui.small_button("reset").clicked() {
                         shared.reset_xruns();
                     }
+                    // Shown only when the engine falls behind with the window's commands.
+                    let (waiting, queued) = engine.backlog();
+                    if waiting > 0 || queued > 1000 {
+                        ui.separator();
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("Engine busy: {} commands waiting", waiting + queued),
+                        )
+                        .on_hover_text(
+                            "The audio engine takes the window's changes a few hundred per \
+                             block; nothing is lost, it catches up by itself",
+                        );
+                    }
                 }
             } else {
                 ui.label("Audio: off");

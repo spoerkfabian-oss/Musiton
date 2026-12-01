@@ -1016,11 +1016,10 @@ mod tests {
         let g = build(&project, &assets, &PluginNodes::default(), 48_000.0, 512, 0)
             .unwrap()
             .graph;
-        h.send(EngineCommand::SwapGraph(Box::new(g))).ok();
+        h.send(EngineCommand::SwapGraph(Box::new(g)));
         render_offline(&mut e, 2_048, 2, 512); // graph fade-in while stopped
-        h.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())))
-            .ok();
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
+        h.send(EngineCommand::Play);
         let out = render_offline(&mut e, 8 * 24_000, 2, 333);
 
         let mut expected = vec![0.0_f32; 8 * 24_000];
@@ -1074,10 +1073,9 @@ mod tests {
             build(&project, &assets, &PluginNodes::default(), 48_000.0, 256, 0)
                 .unwrap()
                 .graph,
-        )))
-        .ok();
+        )));
         render_offline(&mut e, 1024, 2, 256);
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::Play);
         let out = render_offline(&mut e, 100, 2, 100);
         // Only the soloed track plays: 1.0 through two centred strips (−3 dB each).
         assert!(
@@ -1129,10 +1127,9 @@ mod tests {
             build(&project, &assets, &PluginNodes::default(), 48_000.0, 256, 0)
                 .unwrap()
                 .graph,
-        )))
-        .ok();
+        )));
         render_offline(&mut e, 1024, 2, 256);
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::Play);
         let out = render_offline(&mut e, 4096, 2, 256);
         let left: Vec<f32> = out.chunks_exact(2).map(|f| f[0]).collect();
         let hits: Vec<usize> = left
@@ -1188,9 +1185,9 @@ mod tests {
         let run = |project: &Project| {
             let built = build(project, &assets, &PluginNodes::default(), 48_000.0, 256, 0).unwrap();
             let (mut h, mut e) = create(48_000.0, 256);
-            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
             render_offline(&mut e, 1024, 2, 256);
-            h.send(EngineCommand::Play).ok();
+            h.send(EngineCommand::Play);
             (render_offline(&mut e, 96_000, 2, 256), built.info)
         };
         let c = std::f32::consts::FRAC_1_SQRT_2;
@@ -1275,12 +1272,12 @@ mod tests {
         let level = |project: &Project, from: usize, to: usize| {
             let built = build(project, &assets, &PluginNodes::default(), 48_000.0, 256, 0).unwrap();
             let (mut h, mut e) = create(48_000.0, 256);
-            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
             for ((node, pid), val) in built.info.params(project, None) {
-                h.send(EngineCommand::SetParam { node, id: pid, val }).ok();
+                h.send(EngineCommand::SetParam { node, id: pid, val });
             }
             render_offline(&mut e, 1024, 2, 256);
-            h.send(EngineCommand::Play).ok();
+            h.send(EngineCommand::Play);
             let out = render_offline(&mut e, 96_000, 2, 256);
             let left: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
             left[from..to].iter().fold(0.0_f32, |m, x| m.max(x.abs()))
@@ -1342,9 +1339,9 @@ mod tests {
             .unwrap();
             let (mut h, mut e) = create(48_000.0, block);
             let params = built.info.params(project, live.then_some(TrackId(1)));
-            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
             for ((node, id), val) in params {
-                h.send(EngineCommand::SetParam { node, id, val }).ok();
+                h.send(EngineCommand::SetParam { node, id, val });
             }
             render_offline(&mut e, 2048, 2, block);
             let taps = std::mem::take(&mut built.midi_taps);
@@ -1353,8 +1350,8 @@ mod tests {
 
         // Take 1: live playing while recording. Notes change on block boundaries.
         let (mut h, mut e, mut taps) = start(&project, true);
-        h.send(EngineCommand::SetRecording(true)).ok();
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::SetRecording(true));
+        h.send(EngineCommand::Play);
         let script = [
             (10, true, 60),
             (100, true, 64),
@@ -1367,8 +1364,7 @@ mod tests {
         for b in 0..600 {
             for &(at, on, key) in &script {
                 if at == b {
-                    h.send(EngineCommand::PreviewNote { on, key, vel: 1.0 })
-                        .ok();
+                    h.send(EngineCommand::PreviewNote { on, key, vel: 1.0 });
                 }
             }
             live.extend(render_offline(&mut e, block, 2, block));
@@ -1391,7 +1387,7 @@ mod tests {
         UndoStack::new().perform(&mut project, edit, false).unwrap();
         project.tracks[0].record.armed = false;
         let (mut h, mut e, _) = start(&project, false);
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::Play);
         let played = render_offline(&mut e, 600 * block, 2, block);
 
         assert!(live.iter().any(|&s| s != 0.0));
@@ -1456,9 +1452,9 @@ mod tests {
         let built = build(&project, &assets, &PluginNodes::default(), 48_000.0, 256, 0).unwrap();
         let params = built.info.params(&project, None);
         let (mut h, mut e) = create(48_000.0, 256);
-        h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+        h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
         render_offline(&mut e, 1024, 2, 256);
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::Play);
         let out = render_offline(&mut e, 24_000, 2, 256);
         let tail = |x: &[f32]| x.chunks(2).map(|f| f[0].abs()).fold(0.0_f32, f32::max);
         // The hit lasts 2 000 samples; the reverb is still audible well after it.
@@ -1470,11 +1466,10 @@ mod tests {
             node: reverb_node,
             id: FX_BYPASS,
             val: 1.0,
-        })
-        .ok();
-        h.send(EngineCommand::Locate(SamplePos(0))).ok();
+        });
+        h.send(EngineCommand::Locate(SamplePos(0)));
         render_offline(&mut e, 48_000, 2, 256);
-        h.send(EngineCommand::Locate(SamplePos(0))).ok();
+        h.send(EngineCommand::Locate(SamplePos(0)));
         let out = render_offline(&mut e, 24_000, 2, 256);
         assert!(
             tail(&out[2 * 6_000..2 * 12_000]) < 1e-6,
@@ -1511,9 +1506,9 @@ mod tests {
         let built = build(&project, &assets, &PluginNodes::default(), 48_000.0, 256, 0).unwrap();
         let analyzer = built.info.analyzers[&DeviceId(9)].clone();
         let (mut h, mut e) = create(48_000.0, 256);
-        h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+        h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
         render_offline(&mut e, 1024, 2, 256);
-        h.send(EngineCommand::Play).ok();
+        h.send(EngineCommand::Play);
         render_offline(&mut e, 8192, 2, 256);
         let latest = analyzer.latest(4096);
         assert!(latest.iter().any(|s| s.abs() > 0.1), "analyzer is silent");
@@ -1617,14 +1612,14 @@ mod tests {
             let auto = built.info.automation(project, &[]);
             let params = built.info.params(project, None);
             let (mut h, mut e) = create(48_000.0, 512);
-            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
             for ((node, pid), val) in params {
-                h.send(EngineCommand::SetParam { node, id: pid, val }).ok();
+                h.send(EngineCommand::SetParam { node, id: pid, val });
             }
             let set = (!auto.is_empty()).then(|| Box::new(auto));
-            h.send(EngineCommand::SetAutomation(set)).ok();
+            h.send(EngineCommand::SetAutomation(set));
             render_offline(&mut e, 1024, 2, 512);
-            h.send(EngineCommand::Play).ok();
+            h.send(EngineCommand::Play);
             render_offline(&mut e, 2 * 24_000, 2, block)
         };
         let auto = build(&project, &assets, &PluginNodes::default(), 48_000.0, 512, 0)
@@ -1707,16 +1702,15 @@ mod tests {
             assert_eq!(auto.lanes.len(), 1);
             let params = built.info.params(project, None);
             let (mut h, mut e) = create(48_000.0, 512);
-            h.send(EngineCommand::SwapGraph(Box::new(built.graph))).ok();
+            h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
             for ((node, pid), val) in params {
-                h.send(EngineCommand::SetParam { node, id: pid, val }).ok();
+                h.send(EngineCommand::SetParam { node, id: pid, val });
             }
             if automate {
-                h.send(EngineCommand::SetAutomation(Some(Box::new(auto))))
-                    .ok();
+                h.send(EngineCommand::SetAutomation(Some(Box::new(auto))));
             }
             render_offline(&mut e, 1024, 2, 512);
-            h.send(EngineCommand::Play).ok();
+            h.send(EngineCommand::Play);
             render_offline(&mut e, 4 * 24_000, 2, block)
         };
         let a = render(&project, 256, true);

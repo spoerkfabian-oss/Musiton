@@ -11,6 +11,7 @@ use crate::automation::AUTOMATION_BLOCK;
 use crate::command::{EngineCommand, Garbage, InputSource};
 use crate::graph::CompiledGraph;
 use crate::node::{Event, EventKind, ProcessContext};
+use crate::queue::CommandQueue;
 use crate::EngineShared;
 
 /// Test tone frequency in Hz.
@@ -23,11 +24,9 @@ pub const AUDITION_GAIN: f32 = 0.5;
 const TONE_FADE_MS: f32 = 10.0;
 /// Cross-fade time when a new graph replaces the running one.
 const GRAPH_FADE_MS: f32 = 10.0;
-/// Capacity of the UI → audio command ring.
-const COMMAND_CAPACITY: usize = 8192;
 /// Capacity of the audio → GC ring.
 const GARBAGE_CAPACITY: usize = 4096;
-/// Most commands handled per block (keeps the callback time bounded).
+/// Most commands handled per block and lane (keeps the callback time bounded).
 const MAX_COMMANDS_PER_BLOCK: usize = 256;
 /// Most live MIDI events handled per callback.
 const MAX_LIVE_EVENTS: usize = 256;
@@ -54,19 +53,21 @@ const GC_INTERVAL: Duration = Duration::from_millis(20);
 /// `max_block` is the largest number of frames processed at once; longer device buffers
 /// are split. Graphs sent to this engine must be built with the same `max_block`.
 pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
-    let (cmd_tx, cmd_rx) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
+    let (urgent_tx, urgent_rx) = rtrb::RingBuffer::new(crate::queue::URGENT_CAPACITY);
+    let (bulk_tx, bulk_rx) = rtrb::RingBuffer::new(crate::queue::BULK_CAPACITY);
     let (trash_tx, trash_rx) = rtrb::RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
     spawn_gc(trash_rx);
     let shared = EngineShared::new();
     let max_block = max_block.max(1);
     let handle = EngineHandle {
-        commands: cmd_tx,
+        queue: CommandQueue::new(urgent_tx, bulk_tx),
         shared: shared.clone(),
         sample_rate,
         max_block,
     };
     let engine = Engine {
-        commands: cmd_rx,
+        urgent: urgent_rx,
+        bulk: bulk_rx,
         trash: trash_tx,
         shared,
         sample_rate,
@@ -124,25 +125,30 @@ fn spawn_gc(mut trash: rtrb::Consumer<Garbage>) {
 
 /// UI-thread side: sends commands, reads status.
 pub struct EngineHandle {
-    commands: rtrb::Producer<EngineCommand>,
+    queue: CommandQueue,
     shared: Arc<EngineShared>,
     sample_rate: f32,
     max_block: usize,
 }
 
 impl EngineHandle {
-    /// Sends a command. Returns it back if the ring is full (engine not running).
-    pub fn send(&mut self, cmd: EngineCommand) -> Result<(), EngineCommand> {
-        self.commands
-            .push(cmd)
-            .map_err(|rtrb::PushError::Full(c)| c)
+    /// Sends a command. It is never lost: what does not fit into the engine's queue now
+    /// waits on this side and goes with [`Self::flush`]; a waiting value for the same
+    /// target (knob, node, tempo …) is replaced by the newer one.
+    pub fn send(&mut self, cmd: EngineCommand) {
+        self.queue.send(cmd);
     }
 
-    /// Sends a command; logs and drops it if the ring is full.
-    pub fn send_or_log(&mut self, cmd: EngineCommand) {
-        if self.send(cmd).is_err() {
-            tracing::warn!("engine command queue full, command dropped");
-        }
+    /// Sends waiting commands as far as the engine's queue has room. Call it regularly
+    /// (the app does every frame).
+    pub fn flush(&mut self) {
+        self.queue.flush();
+    }
+
+    /// Commands not yet taken by the engine: (waiting on this side, in the engine's
+    /// queue). Waiting commands that stay for long mean the engine cannot keep up.
+    pub fn backlog(&self) -> (usize, usize) {
+        (self.queue.waiting(), self.queue.in_lanes())
     }
 
     /// Status shared with the audio thread.
@@ -163,7 +169,10 @@ impl EngineHandle {
 
 /// Audio-thread side. Everything reachable from [`Engine::process`] is allocation-free.
 pub struct Engine {
-    commands: rtrb::Consumer<EngineCommand>,
+    /// Transport and live commands (taken first).
+    urgent: rtrb::Consumer<EngineCommand>,
+    /// Graphs, parameters and other data.
+    bulk: rtrb::Consumer<EngineCommand>,
     trash: rtrb::Producer<Garbage>,
     shared: Arc<EngineShared>,
     sample_rate: f32,
@@ -378,12 +387,25 @@ impl Engine {
         self.apply_commands(MAX_COMMANDS_PER_BLOCK);
     }
 
-    /// Applies up to `max` queued commands.
+    /// Applies up to `max` queued commands of each lane, the urgent lane first.
     fn apply_commands(&mut self, max: usize) {
         for _ in 0..max {
-            let Ok(cmd) = self.commands.pop() else {
+            let Ok(cmd) = self.urgent.pop() else {
                 break;
             };
+            self.apply(cmd);
+        }
+        for _ in 0..max {
+            let Ok(cmd) = self.bulk.pop() else {
+                break;
+            };
+            self.apply(cmd);
+        }
+    }
+
+    /// Applies one command.
+    fn apply(&mut self, cmd: EngineCommand) {
+        {
             match cmd {
                 EngineCommand::Play => {
                     self.count_in = None;
@@ -692,6 +714,18 @@ fn mix_graph(
                 *b += r;
             }
             [] => {}
+        }
+    }
+}
+
+/// Hands every command `handle` still holds to `engine` (offline use: export, tests),
+/// without rendering.
+pub fn deliver(handle: &mut EngineHandle, engine: &mut Engine) {
+    loop {
+        handle.flush();
+        engine.apply_commands(usize::MAX);
+        if handle.backlog() == (0, 0) {
+            break;
         }
     }
 }

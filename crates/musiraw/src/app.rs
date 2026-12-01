@@ -185,20 +185,20 @@ impl App {
         );
         match built {
             Ok(built) => {
-                engine.send_or_log(EngineCommand::SetTempoMap(Box::new(
+                engine.send(EngineCommand::SetTempoMap(Box::new(
                     self.project.tempo.clone(),
                 )));
-                engine.send_or_log(EngineCommand::SetMeter(Box::new(self.project.meter())));
-                engine.send_or_log(EngineCommand::SetLoop(None));
+                engine.send(EngineCommand::SetMeter(Box::new(self.project.meter())));
+                engine.send(EngineCommand::SetLoop(None));
                 let live = self
                     .project
                     .tracks
                     .first()
                     .and_then(|t| built.info.midi_node(t.id));
-                engine.send_or_log(EngineCommand::SwapGraph(Box::new(built.graph)));
+                engine.send(EngineCommand::SwapGraph(Box::new(built.graph)));
                 // Clicked chords sound on the chord track.
                 if let Some(node) = live {
-                    engine.send_or_log(EngineCommand::SetParam {
+                    engine.send(EngineCommand::SetParam {
                         node,
                         id: MIDI_TRACK_LIVE,
                         val: 1.0,
@@ -226,7 +226,7 @@ impl App {
 
     fn send(&mut self, cmd: EngineCommand) {
         if let Some((_, e)) = &mut self.audio {
-            e.send_or_log(cmd);
+            e.send(cmd);
         }
     }
 

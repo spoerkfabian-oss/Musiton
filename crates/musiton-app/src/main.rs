@@ -636,9 +636,9 @@ impl App {
                     let rate = out.info().sample_rate;
                     match audio::start_input(a.input_device.as_deref(), rate, a.buffer_size) {
                         Ok((stream, source)) => {
-                            engine.send_or_log(musiton_engine::EngineCommand::SetInput(Some(
-                                Box::new(source),
-                            )));
+                            engine.send(musiton_engine::EngineCommand::SetInput(Some(Box::new(
+                                source,
+                            ))));
                             self.input = Some(stream);
                         }
                         Err(e) => {
@@ -652,7 +652,7 @@ impl App {
                 if a.midi_enabled {
                     match musiton_io::midi::start_midi_input(a.midi_input.as_deref()) {
                         Ok((stream, rx)) => {
-                            engine.send_or_log(musiton_engine::EngineCommand::SetMidiInput(Some(
+                            engine.send(musiton_engine::EngineCommand::SetMidiInput(Some(
                                 Box::new(rx),
                             )));
                             self.midi = Some(stream);
@@ -763,7 +763,7 @@ impl App {
             return;
         };
         let rate = engine.sample_rate();
-        engine.send_or_log(musiton_engine::EngineCommand::Audition(Some(Box::new(
+        engine.send(musiton_engine::EngineCommand::Audition(Some(Box::new(
             chime(rate),
         ))));
     }
@@ -772,7 +772,7 @@ impl App {
     fn stop_preview(&mut self) {
         self.audition = None;
         if let Some((_, e)) = &mut self.output {
-            e.send_or_log(musiton_engine::EngineCommand::Audition(None));
+            e.send(musiton_engine::EngineCommand::Audition(None));
         }
     }
 
@@ -785,7 +785,7 @@ impl App {
             Ok(a) => {
                 self.audition = None;
                 if let Some((_, e)) = &mut self.output {
-                    e.send_or_log(musiton_engine::EngineCommand::Audition(Some(a)));
+                    e.send(musiton_engine::EngineCommand::Audition(Some(a)));
                 }
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => self.audition = None,
@@ -1237,7 +1237,7 @@ impl App {
         self.retry = None;
         self.midi_rec.clear();
         let sr = f64::from(engine.sample_rate());
-        engine.send_or_log(musiton_engine::EngineCommand::Locate(
+        engine.send(musiton_engine::EngineCommand::Locate(
             musiton_core::SamplePos(start),
         ));
         for cmd in transport::record_commands(
@@ -1247,7 +1247,7 @@ impl App {
             false,
             self.settings.ui.count_in_bars,
         ) {
-            engine.send_or_log(cmd);
+            engine.send(cmd);
         }
         self.set_status("Recording again".to_owned());
     }
@@ -1288,8 +1288,8 @@ impl App {
 
     fn stop_and_rewind(&mut self) {
         if let Some((_, e)) = &mut self.output {
-            e.send_or_log(musiton_engine::EngineCommand::Stop);
-            e.send_or_log(musiton_engine::EngineCommand::Locate(
+            e.send(musiton_engine::EngineCommand::Stop);
+            e.send(musiton_engine::EngineCommand::Locate(
                 musiton_core::SamplePos(0),
             ));
         }
@@ -1654,11 +1654,7 @@ impl App {
                 UiAction::SetPluginSandbox { device, on } => self.set_plugin_sandbox(device, on),
                 UiAction::PreviewNote { on, key } => {
                     if let Some((_, e)) = &mut self.output {
-                        e.send_or_log(musiton_engine::EngineCommand::PreviewNote {
-                            on,
-                            key,
-                            vel: 0.8,
-                        });
+                        e.send(musiton_engine::EngineCommand::PreviewNote { on, key, vel: 0.8 });
                     }
                 }
                 UiAction::NewDevice { track, mut devices } => {
@@ -1732,7 +1728,7 @@ impl App {
                     if let Some((_, engine)) = &mut self.output {
                         let sr = f64::from(engine.sample_rate());
                         let pos = self.doc.project.tempo.tick_to_sample(tick.0 as f64, sr);
-                        engine.send_or_log(musiton_engine::EngineCommand::Locate(
+                        engine.send(musiton_engine::EngineCommand::Locate(
                             musiton_core::SamplePos(pos.round().max(0.0) as u64),
                         ));
                     }
