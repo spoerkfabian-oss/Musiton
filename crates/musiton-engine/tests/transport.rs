@@ -354,3 +354,15 @@ fn play_is_not_held_up_by_thousands_of_knob_values_and_none_are_lost() {
     }
     assert_eq!(h.backlog(), (0, 0));
 }
+
+#[test]
+fn locate_after_a_tempo_change_lands_where_it_was_sent() {
+    let (mut h, mut e) = create(SR, BLOCK);
+    h.send(EngineCommand::SetTempoMap(Box::new(TempoMap::constant(
+        60.0,
+    ))));
+    h.send(EngineCommand::Locate(SamplePos(768_000)));
+    musiton_engine::deliver(&mut h, &mut e);
+    render_offline(&mut e, BLOCK, 2, BLOCK);
+    assert_eq!(h.shared().playhead(), 768_000);
+}

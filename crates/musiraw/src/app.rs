@@ -981,6 +981,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Commands that did not fit into the engine's queue go now.
+        if let Some((_, e)) = &mut self.audio {
+            e.flush();
+        }
         self.shortcuts(&ctx);
         self.end_previews();
         egui::Panel::top("musiraw-top").show(ui, |ui| {

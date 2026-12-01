@@ -11,7 +11,7 @@ use crate::automation::AUTOMATION_BLOCK;
 use crate::command::{EngineCommand, Garbage, InputSource};
 use crate::graph::CompiledGraph;
 use crate::node::{Event, EventKind, ProcessContext};
-use crate::queue::CommandQueue;
+use crate::queue::{CommandQueue, Fenced};
 use crate::EngineShared;
 
 /// Test tone frequency in Hz.
@@ -53,8 +53,8 @@ const GC_INTERVAL: Duration = Duration::from_millis(20);
 /// `max_block` is the largest number of frames processed at once; longer device buffers
 /// are split. Graphs sent to this engine must be built with the same `max_block`.
 pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
-    let (urgent_tx, urgent_rx) = rtrb::RingBuffer::new(crate::queue::URGENT_CAPACITY);
-    let (bulk_tx, bulk_rx) = rtrb::RingBuffer::new(crate::queue::BULK_CAPACITY);
+    let (urgent_tx, urgent_rx) = rtrb::RingBuffer::<Fenced>::new(crate::queue::URGENT_CAPACITY);
+    let (bulk_tx, bulk_rx) = rtrb::RingBuffer::<Fenced>::new(crate::queue::BULK_CAPACITY);
     let (trash_tx, trash_rx) = rtrb::RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
     spawn_gc(trash_rx);
     let shared = EngineShared::new();
@@ -68,6 +68,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
     let engine = Engine {
         urgent: urgent_rx,
         bulk: bulk_rx,
+        graphs_applied: 0,
         trash: trash_tx,
         shared,
         sample_rate,
@@ -170,9 +171,11 @@ impl EngineHandle {
 /// Audio-thread side. Everything reachable from [`Engine::process`] is allocation-free.
 pub struct Engine {
     /// Transport and live commands (taken first).
-    urgent: rtrb::Consumer<EngineCommand>,
+    urgent: rtrb::Consumer<Fenced>,
     /// Graphs, parameters and other data.
-    bulk: rtrb::Consumer<EngineCommand>,
+    bulk: rtrb::Consumer<Fenced>,
+    /// Graphs switched to so far (fenced commands wait for theirs).
+    graphs_applied: u64,
     trash: rtrb::Producer<Garbage>,
     shared: Arc<EngineShared>,
     sample_rate: f32,
@@ -387,20 +390,34 @@ impl Engine {
         self.apply_commands(MAX_COMMANDS_PER_BLOCK);
     }
 
-    /// Applies up to `max` queued commands of each lane, the urgent lane first.
+    /// Applies up to `max` queued commands of each lane: urgent first, then bulk, then
+    /// urgent commands that were waiting for a graph from the bulk lane.
     fn apply_commands(&mut self, max: usize) {
+        let urgent = self.apply_urgent(max);
         for _ in 0..max {
-            let Ok(cmd) = self.urgent.pop() else {
+            let Ok(f) = self.bulk.pop() else {
                 break;
             };
-            self.apply(cmd);
+            self.apply(f.cmd);
         }
-        for _ in 0..max {
-            let Ok(cmd) = self.bulk.pop() else {
+        self.apply_urgent(max.saturating_sub(urgent));
+    }
+
+    /// Applies urgent commands until one waits for a graph not switched to yet.
+    fn apply_urgent(&mut self, max: usize) -> usize {
+        let mut n = 0;
+        while n < max {
+            match self.urgent.peek() {
+                Ok(f) if f.fence <= self.graphs_applied => {}
+                _ => break,
+            }
+            let Ok(f) = self.urgent.pop() else {
                 break;
             };
-            self.apply(cmd);
+            self.apply(f.cmd);
+            n += 1;
         }
+        n
     }
 
     /// Applies one command.
@@ -479,6 +496,7 @@ impl Engine {
                 EngineCommand::SetPunch(range) => self.punch = range,
                 EngineCommand::SetMetronome(on) => self.metronome = on,
                 EngineCommand::SwapGraph(new) => {
+                    self.graphs_applied += 1;
                     if let Some(stale) = self.old_graph.take() {
                         self.retire(stale);
                     }
