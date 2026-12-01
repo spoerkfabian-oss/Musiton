@@ -13,6 +13,7 @@ mod app_remote;
 mod audio_dialog;
 mod auto_record;
 mod browser;
+mod clip_tools;
 mod command_search;
 mod controller;
 mod demo;
@@ -1680,6 +1681,10 @@ impl App {
                     }
                 }
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
+                UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
+                UiAction::ConsolidateAudio { track, clips } => {
+                    self.consolidate_audio(track, &clips);
+                }
                 UiAction::DropDevice { track, drop } => self.drop_device(track, drop),
                 UiAction::LoadSample { track, key } => self.load_sample(track, key),
                 UiAction::LoadSfz { track } => self.load_sfz(track),

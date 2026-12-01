@@ -27,6 +27,8 @@ fn clip(audio: Arc<AudioData>, start: i64, len: i64) -> PlayerClip {
         gain: 1.0,
         fade_in: Tick(0),
         fade_out: Tick(0),
+        decay: Tick(0),
+        sustain: 1.0,
         audio,
     }
 }
@@ -153,4 +155,23 @@ fn stopped_transport_is_silent() {
     };
     p.process(&ctx, &mut AudioIo::new(&[], &mut outs, 64), &[]);
     assert!(outs.iter().flatten().all(|&s| s == 0.0));
+}
+
+#[test]
+fn decay_falls_to_the_sustain_level_after_the_fade_in() {
+    let tempo = TempoMap::constant(120.0);
+    let ones = Arc::new(AudioData {
+        sample_rate: 48_000,
+        channels: vec![vec![1.0; 200_000]],
+    });
+    // Fade-in one beat (24 000 samples), decay one beat to half the level.
+    let mut c = clip(ones, 0, 4 * PPQ);
+    c.fade_in = Tick(PPQ);
+    c.decay = Tick(PPQ);
+    c.sustain = 0.5;
+    let (l, _) = render(&mut ClipPlayer::new(vec![c]), &tempo, 0, 96_000, 256);
+    assert!((l[12_000] - 0.5).abs() < 1e-4);
+    assert!((l[24_000] - 1.0).abs() < 1e-4);
+    assert!((l[36_000] - 0.75).abs() < 1e-4);
+    assert!((l[60_000] - 0.5).abs() < 1e-6);
 }

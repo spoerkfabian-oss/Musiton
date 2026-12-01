@@ -1,7 +1,7 @@
 //! Pure clip transformations used by the timeline (move, trim, fades, split).
 
 use musiton_core::{Meter, SamplePos, TempoMap, Tick};
-use musiton_project::{AudioClip, Clip, Warp};
+use musiton_project::{AudioClip, Clip, MidiClip, Warp};
 
 use crate::snap::Snap;
 
@@ -228,6 +228,44 @@ pub fn with_warp(a: &AudioClip, bpm: Option<f64>, tempo: &TempoMap, sample_rate:
     c
 }
 
+/// One MIDI clip made of `clips` (of one track), from the first start to the last end,
+/// with the notes and controller changes that play inside their own clip. `None` for
+/// fewer than two clips.
+pub fn consolidate_midi(clips: &[&MidiClip], id: musiton_core::ids::ClipId) -> Option<MidiClip> {
+    if clips.len() < 2 {
+        return None;
+    }
+    let start = clips.iter().map(|c| c.start.0).min()?;
+    let end = clips.iter().map(|c| c.start.0 + c.length.0).max()?;
+    let mut out = MidiClip {
+        id,
+        start: Tick(start),
+        length: Tick(end - start),
+        notes: Vec::new(),
+        cc: Vec::new(),
+    };
+    for c in clips {
+        let shift = c.start.0 - start;
+        let len = c.length.0;
+        out.notes
+            .extend(c.notes.iter().filter(|n| n.start.0 < len).map(|n| {
+                let mut n = *n;
+                n.length = Tick(n.length.0.min(len - n.start.0));
+                n.start = Tick(n.start.0 + shift);
+                n
+            }));
+        out.cc
+            .extend(c.cc.iter().filter(|e| e.tick.0 < len).map(|e| {
+                let mut e = *e;
+                e.tick = Tick(e.tick.0 + shift);
+                e
+            }));
+    }
+    out.notes.sort_by_key(|n| (n.start, n.pitch));
+    out.cc.sort_by_key(|e| e.tick);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +392,40 @@ mod tests {
         assert_eq!(at_100.length, Tick(8 * PPQ));
         let off = with_warp(&at_100, None, &tempo, SR);
         assert_eq!((off.warp, off.length), (None, c.length));
+    }
+
+    #[test]
+    fn consolidated_midi_keeps_the_notes_that_play() {
+        let note = |start: i64, len: i64, pitch: u8| musiton_project::Note {
+            pitch,
+            velocity: 100,
+            start: Tick(start),
+            length: Tick(len),
+            channel: 0,
+        };
+        let a = MidiClip {
+            id: ClipId(1),
+            start: Tick(PPQ),
+            length: Tick(PPQ),
+            notes: vec![note(0, 2 * PPQ, 60), note(PPQ, 10, 61)],
+            cc: Vec::new(),
+        };
+        let b = MidiClip {
+            id: ClipId(2),
+            start: Tick(4 * PPQ),
+            length: Tick(PPQ),
+            notes: vec![note(0, 10, 62)],
+            cc: Vec::new(),
+        };
+        assert!(consolidate_midi(&[&a], ClipId(3)).is_none());
+        let c = consolidate_midi(&[&b, &a], ClipId(3)).unwrap();
+        assert_eq!((c.start, c.length), (Tick(PPQ), Tick(4 * PPQ)));
+        let notes: Vec<(i64, i64, u8)> = c
+            .notes
+            .iter()
+            .map(|n| (n.start.0, n.length.0, n.pitch))
+            .collect();
+        // The note past the end of its clip is gone, the long one is cut at the clip end.
+        assert_eq!(notes, [(0, PPQ, 60), (3 * PPQ, 10, 62)]);
     }
 }

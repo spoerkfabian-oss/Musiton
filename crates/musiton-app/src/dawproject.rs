@@ -754,6 +754,8 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
                     gain_db: 0.0,
                     fade_in: fade("fadeInTime"),
                     fade_out: fade("fadeOutTime"),
+                    decay: Tick(0),
+                    sustain_db: 0.0,
                     muted: false,
                     warp,
                 }));
@@ -906,6 +908,8 @@ mod tests {
                 gain_db: 0.0,
                 fade_in: Tick(0),
                 fade_out: Tick(0),
+                decay: Tick(0),
+                sustain_db: 0.0,
                 muted: false,
                 warp: None,
             })],

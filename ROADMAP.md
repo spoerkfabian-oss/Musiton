@@ -210,10 +210,10 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Looper pads (8/16 pads, live loops that become clips)
 - [x] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
 - [x] Count-in, pause, discard-and-retry take
-- [ ] Clip tools: consolidate, reverse audio, insert / duplicate time, ADSR per audio clip
+- [x] Clip tools: consolidate, reverse audio, insert / duplicate time, ADSR per audio clip
 - [ ] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
 - [ ] Drum rack with choke groups and factory kits; A/B morph synth; note generators
-- [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, vocoder, multiband dynamics
+- [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
 - [ ] Preset ‹ › stepping and A/B compare for effects; smart samples (tempo / key detection, similar sounds)
 

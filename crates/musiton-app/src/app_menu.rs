@@ -170,6 +170,36 @@ impl App {
                     ui.close();
                 }
                 ui.separator();
+                let range = self.doc.project.loop_range.filter(|(a, b)| b > a);
+                if ui
+                    .add_enabled(range.is_some(), egui::Button::new("Insert time"))
+                    .on_hover_text(
+                        "Insert empty time as long as the loop range at its start: everything \
+                         after it moves right (clips across the start are split)",
+                    )
+                    .clicked()
+                {
+                    if let Some((a, b)) = range {
+                        let p = musiton_ui::time_edit::insert_time(&self.doc.project, a, b.0 - a.0);
+                        self.replace_project(p, "Inserted time");
+                    }
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(range.is_some(), egui::Button::new("Duplicate time"))
+                    .on_hover_text(
+                        "Play the loop range twice: its clips, automation, chords and tempo \
+                         changes are copied right after it, the rest moves right",
+                    )
+                    .clicked()
+                {
+                    if let Some((a, b)) = range {
+                        let p = musiton_ui::time_edit::duplicate_time(&self.doc.project, a, b);
+                        self.replace_project(p, "Duplicated time");
+                    }
+                    ui.close();
+                }
+                ui.separator();
                 if ui
                     .add_enabled(
                         !self.capture.is_empty(),

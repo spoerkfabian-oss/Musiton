@@ -6,7 +6,7 @@ A digital audio workstation (DAW) written in Rust. Windows 10/11 first; it also 
 
 ## What it can do
 
-- **Arrangement:** audio, instrument, bus and folder tracks; clips can be moved, trimmed, split, duplicated, faded and given their own gain. Snap grid and rubber-band selection.
+- **Arrangement:** audio, instrument, bus and folder tracks; clips can be moved, trimmed, split, duplicated, faded and given their own gain and volume envelope (decay / sustain), reversed and consolidated (Ctrl+J); Edit → Insert time / Duplicate time work on the loop range. Snap grid and rubber-band selection.
 - **Chord lane:** "Chords" above the tracks shows chord symbols on the timeline; double-click to add one, click to change or delete it, "Detect" fills it from the notes of the instrument tracks. The piano roll shades the tones of the chord above each part of the clip ("Chord tones").
 - **MIDI controllers:** right-click any knob of a built-in device → "Link to MIDI controller", then turn a knob on the controller (a small "CC" tag shows the link; saved with the song). Akai MPK mini, Novation Launchkey and Arturia MiniLab 3 are recognised: their eight knobs move the first eight knobs of the selected track's instrument. Other controllers: Options → MIDI controller… → "Learn knobs".
 - **DAWproject:** File → Export DAWproject… / Import DAWproject… exchanges songs with Bitwig Studio, Studio One, Cubase and other DAWs that read `.dawproject`: tracks and folders, volume / pan / mute, MIDI clips with notes, audio clips with their files, tempo and time signature changes, markers. Devices and automation stay behind (each DAW has its own); imported instrument tracks get a Polysynth. An import becomes a new song folder next to the file.

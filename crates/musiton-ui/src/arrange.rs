@@ -10,8 +10,8 @@ use musiton_core::ids::{AssetId, ClipId, TrackId};
 use musiton_core::params::ParamInfo;
 use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
 use musiton_project::{
-    AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, Edit, ParamTarget, Project, Track,
-    TrackKind,
+    AudioClip, AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, Edit, MidiClip,
+    ParamTarget, Project, Track, TrackKind,
 };
 
 use crate::clip_edit;
@@ -123,6 +123,8 @@ pub struct Arrange {
     pending: Vec<UiAction>,
     /// A MIDI clip to create (track, start, length) once the project is mutable again.
     pending_clip: Option<(TrackId, Tick, Tick)>,
+    /// "Consolidate selected clips" was chosen in a clip's menu.
+    pending_consolidate: bool,
     /// Show and edit automation instead of clips.
     pub automation_view: bool,
     /// The lane shown per track in automation view.
@@ -367,6 +369,10 @@ impl Arrange {
             });
             actions.push(UiAction::OpenEditor { track, clip });
             self.selected_clips = [clip].into_iter().collect();
+        }
+        if std::mem::take(&mut self.pending_consolidate) {
+            let list = self.selected_clip_list(project);
+            actions.extend(consolidate(project, &list));
         }
         actions.append(&mut self.pending);
         actions
@@ -722,6 +728,10 @@ impl Arrange {
                     })
                     .collect();
                 actions.push(batch(edits));
+                return;
+            }
+            if shortcut(Modifiers::COMMAND, Key::J) {
+                actions.extend(consolidate(project, &clips));
                 return;
             }
             if shortcut(Modifiers::NONE, Key::S) {
@@ -1474,6 +1484,21 @@ impl Arrange {
                 });
             }
         }
+        if matches!(clip, Clip::Midi(_))
+            && self.selected_clips.len() > 1
+            && self.selected_clips.contains(&clip.id())
+        {
+            resp.context_menu(|ui| {
+                if ui
+                    .button("Consolidate selected clips")
+                    .on_hover_text("Merge the selected clips of each track into one (Ctrl+J)")
+                    .clicked()
+                {
+                    self.pending_consolidate = true;
+                    ui.close();
+                }
+            });
+        }
         if let Clip::Audio(a) = clip {
             let track_id = input.project.tracks.get(input.index).map(|t| t.id);
             resp.context_menu(|ui| {
@@ -1538,6 +1563,30 @@ impl Arrange {
                         }
                     }
                 });
+                envelope_ui(ui, a, track_id, &mut self.pending);
+                if ui
+                    .button("Reverse audio")
+                    .on_hover_text("Play the clip backwards (writes a reversed copy of its file)")
+                    .clicked()
+                {
+                    if let Some(t) = track_id {
+                        self.pending.push(UiAction::ReverseClip {
+                            track: t,
+                            clip: a.id,
+                        });
+                    }
+                    ui.close();
+                }
+                if self.selected_clips.len() > 1
+                    && self.selected_clips.contains(&a.id)
+                    && ui
+                        .button("Consolidate selected clips")
+                        .on_hover_text("Mix the selected clips of each track into one (Ctrl+J)")
+                        .clicked()
+                {
+                    self.pending_consolidate = true;
+                    ui.close();
+                }
                 let label = if a.muted { "Unmute clip" } else { "Mute clip" };
                 if ui.button(label).clicked() {
                     if let Some(t) = track_id {
@@ -1553,7 +1602,7 @@ impl Arrange {
                     }
                     ui.close();
                 }
-                ui.weak("Ctrl+D duplicate · S split at playhead · Del delete");
+                ui.weak("Ctrl+D duplicate · Ctrl+J consolidate · S split at playhead · Del delete");
             });
         }
     }
@@ -2475,6 +2524,99 @@ fn tempo_range(points: &[TempoPoint]) -> (f64, f64) {
         (lo.min(p.bpm), hi.max(p.bpm))
     });
     ((min - 20.0).clamp(10.0, 60.0), (max + 20.0).max(180.0))
+}
+
+/// Decay and sustain of an audio clip's volume envelope (attack and release are the fades).
+fn envelope_ui(ui: &mut Ui, a: &AudioClip, track: Option<TrackId>, pending: &mut Vec<UiAction>) {
+    let mut beats = a.decay.0 as f64 / musiton_core::PPQ as f64;
+    let mut sustain = a.sustain_db;
+    ui.horizontal(|ui| {
+        ui.label("Envelope").on_hover_text(
+            "After the fade-in the level falls during the decay to the sustain level \
+                 and stays there until the fade-out",
+        );
+        let d = ui.add(
+            egui::DragValue::new(&mut beats)
+                .range(0.0..=64.0)
+                .speed(0.05)
+                .max_decimals(2)
+                .prefix("decay ")
+                .suffix(" beats"),
+        );
+        let s = ui.add(
+            egui::DragValue::new(&mut sustain)
+                .range(-60.0..=0.0)
+                .speed(0.2)
+                .max_decimals(1)
+                .prefix("sustain ")
+                .suffix(" dB"),
+        );
+        if let (true, Some(t)) = (d.changed() || s.changed(), track) {
+            let mut c = a.clone();
+            c.decay = Tick((beats * musiton_core::PPQ as f64).round() as i64);
+            c.sustain_db = sustain;
+            pending.push(UiAction::Edit {
+                edit: Edit::ReplaceClip {
+                    track: t,
+                    clip: Clip::Audio(c),
+                },
+                merge: !(d.drag_started() || s.drag_started()),
+            });
+        }
+    });
+}
+
+/// The steps that consolidate `clips`: per track with two or more of them, MIDI clips are
+/// merged here, audio clips are mixed by the app.
+fn consolidate(project: &mut Project, clips: &[(TrackId, Clip)]) -> Vec<UiAction> {
+    let mut tracks: Vec<TrackId> = clips.iter().map(|(t, _)| *t).collect();
+    tracks.dedup();
+    let mut out = Vec::new();
+    let mut edits = Vec::new();
+    for t in tracks {
+        let mine: Vec<&Clip> = clips
+            .iter()
+            .filter(|(x, _)| *x == t)
+            .map(|(_, c)| c)
+            .collect();
+        let midi: Vec<&MidiClip> = mine
+            .iter()
+            .filter_map(|c| match c {
+                Clip::Midi(m) => Some(m),
+                Clip::Audio(_) => None,
+            })
+            .collect();
+        if midi.len() == mine.len() {
+            let id = ClipId(project.next_id);
+            if let Some(m) = clip_edit::consolidate_midi(&midi, id) {
+                project.alloc_id();
+                edits.extend(mine.iter().map(|c| Edit::RemoveClip {
+                    track: t,
+                    clip: c.id(),
+                    removed: None,
+                }));
+                edits.push(Edit::AddClip {
+                    track: t,
+                    clip: Some(Clip::Midi(m)),
+                });
+            }
+        } else if mine.len() > 1 {
+            out.push(UiAction::ConsolidateAudio {
+                track: t,
+                clips: mine.iter().map(|c| c.id()).collect(),
+            });
+        }
+    }
+    if !edits.is_empty() {
+        out.insert(
+            0,
+            UiAction::Edit {
+                edit: Edit::Batch(edits),
+                merge: false,
+            },
+        );
+    }
+    out
 }
 
 #[cfg(test)]

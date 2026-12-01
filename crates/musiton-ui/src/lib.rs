@@ -18,6 +18,7 @@ pub mod scale;
 pub mod shortcuts;
 pub mod snap;
 pub mod step_seq;
+pub mod time_edit;
 pub mod view;
 
 use musiton_core::Tick;
@@ -129,6 +130,20 @@ pub enum UiAction {
         name: String,
         /// Parameter values.
         params: Vec<(u64, f32)>,
+    },
+    /// Play an audio clip backwards: the app writes a reversed copy of its file.
+    ReverseClip {
+        /// Track of the clip.
+        track: musiton_core::ids::TrackId,
+        /// The clip.
+        clip: musiton_core::ids::ClipId,
+    },
+    /// Mix audio clips of one track into one new file and one clip in their place.
+    ConsolidateAudio {
+        /// The track.
+        track: musiton_core::ids::TrackId,
+        /// Its clips to mix.
+        clips: Vec<musiton_core::ids::ClipId>,
     },
     /// Open a MIDI clip in the piano roll.
     OpenEditor {

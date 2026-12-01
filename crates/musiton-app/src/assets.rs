@@ -114,6 +114,11 @@ impl AssetStore {
         self.generation += 1;
     }
 
+    /// The audio of an asset as it was loaded (at the file's own rate).
+    pub fn original(&self, id: AssetId) -> Option<&Arc<AudioData>> {
+        self.audio.get(&id)
+    }
+
     /// Audio of an asset for playback at `rate`: the converted copy if there is one,
     /// otherwise the original (the clip player then interpolates).
     pub fn audio_at(&self, id: AssetId, rate: u32) -> Option<&Arc<AudioData>> {

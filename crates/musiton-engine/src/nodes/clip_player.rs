@@ -22,6 +22,10 @@ pub struct PlayerClip {
     pub fade_in: Tick,
     /// Fade-out length.
     pub fade_out: Tick,
+    /// Time after the fade-in in which the gain falls from full to `sustain`.
+    pub decay: Tick,
+    /// Gain factor held after the decay (1 = no envelope).
+    pub sustain: f32,
     /// The decoded file.
     pub audio: Arc<AudioData>,
 }
@@ -71,6 +75,9 @@ impl AudioNode for ClipPlayer {
             }
             let fade_in = (at(Tick(clip.start.0 + clip.fade_in.0)) - cs).max(0);
             let fade_out = (ce - at(Tick(clip.end.0 - clip.fade_out.0))).max(0);
+            let decay_end = (at(Tick(clip.start.0 + clip.fade_in.0 + clip.decay.0)) - cs).max(0);
+            let decay = (decay_end - fade_in).max(0);
+            let drop = 1.0 - clip.sustain;
             let len = ce - cs;
             let ratio = f64::from(clip.audio.sample_rate) / sr;
             let left = clip.audio.channel(0);
@@ -86,6 +93,10 @@ impl AudioNode for ClipPlayer {
                 let mut g = clip.gain;
                 if t < fade_in {
                     g *= t as f32 / fade_in as f32;
+                } else if t < decay_end {
+                    g *= 1.0 - drop * (t - fade_in) as f32 / decay as f32;
+                } else {
+                    g *= clip.sustain;
                 }
                 let remaining = len - t;
                 if remaining <= fade_out {

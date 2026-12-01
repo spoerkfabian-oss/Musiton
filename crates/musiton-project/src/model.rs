@@ -885,11 +885,25 @@ pub struct AudioClip {
     pub fade_in: Tick,
     /// Fade-out length.
     pub fade_out: Tick,
+    /// Envelope: time after the fade-in in which the level falls to `sustain_db`.
+    #[serde(skip_serializing_if = "is_zero_tick")]
+    pub decay: Tick,
+    /// Envelope: level (dB, ≤ 0) held after the decay. 0 = no envelope.
+    #[serde(skip_serializing_if = "is_zero_f32")]
+    pub sustain_db: f32,
     /// Muted clips are shown but not played (older recording takes).
     pub muted: bool,
     /// Follow the song tempo (time-stretched, pitch kept). `None` plays the file as is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warp: Option<Warp>,
+}
+
+fn is_zero_tick(t: &Tick) -> bool {
+    t.0 == 0
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
 }
 
 /// How a warped clip maps its audio to the song: the file's own tempo.
@@ -932,6 +946,8 @@ impl Default for AudioClip {
             gain_db: 0.0,
             fade_in: Tick(0),
             fade_out: Tick(0),
+            decay: Tick(0),
+            sustain_db: 0.0,
             muted: false,
             warp: None,
         }

@@ -253,7 +253,7 @@ impl Edit {
             Edit::SetDeviceParam { .. } => "Parameter change",
             Edit::SetPads(_) => "Pads",
             Edit::SetPunch(_) => "Punch range",
-            Edit::ReplaceProject(_) => "Restore version",
+            Edit::ReplaceProject(_) => "Whole-song change",
             Edit::SetChords(_) => "Chords",
             Edit::SetMidiMaps(_) => "MIDI controller link",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),

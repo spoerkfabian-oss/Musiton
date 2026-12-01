@@ -491,6 +491,32 @@ impl GraphInfo {
     }
 }
 
+/// How the clip player plays `a` at `rate`: a warped clip plays its time-stretched
+/// rendering 1:1 from its start and is silent (`None`) until that rendering is ready.
+pub fn player_clip(
+    a: &musiton_project::AudioClip,
+    tempo: &musiton_core::TempoMap,
+    assets: &AssetStore,
+    rate: u32,
+) -> Option<PlayerClip> {
+    let (audio, source_offset) = if a.warp.is_some() {
+        (assets.warped(crate::warp::key(a, tempo, rate))?, 0)
+    } else {
+        (assets.audio_at(a.asset, rate)?, a.source_offset.0)
+    };
+    Some(PlayerClip {
+        start: a.start,
+        end: Tick(a.start.0 + a.length.0),
+        source_offset,
+        gain: db_to_gain(a.gain_db),
+        fade_in: a.fade_in,
+        fade_out: a.fade_out,
+        decay: a.decay,
+        sustain: db_to_gain(a.sustain_db.min(0.0)),
+        audio: audio.clone(),
+    })
+}
+
 /// Builds: track sources → strips → buses/master → master strip → output (+ metronome).
 /// `input_channels` is the number of channels of the input device (0 = no input).
 pub fn build(
@@ -550,23 +576,7 @@ pub fn build(
                     .iter()
                     .filter_map(|c| match c {
                         Clip::Audio(a) if !a.muted => {
-                            let rate = sample_rate as u32;
-                            // A warped clip plays its time-stretched rendering 1:1 from its
-                            // start; it is silent until that rendering is ready.
-                            let (audio, source_offset) = if a.warp.is_some() {
-                                (assets.warped(crate::warp::key(a, &project.tempo, rate))?, 0)
-                            } else {
-                                (assets.audio_at(a.asset, rate)?, a.source_offset.0)
-                            };
-                            Some(PlayerClip {
-                                start: a.start,
-                                end: Tick(a.start.0 + a.length.0),
-                                source_offset,
-                                gain: db_to_gain(a.gain_db),
-                                fade_in: a.fade_in,
-                                fade_out: a.fade_out,
-                                audio: audio.clone(),
-                            })
+                            player_clip(a, &project.tempo, assets, sample_rate as u32)
                         }
                         _ => None,
                     })
@@ -950,6 +960,8 @@ mod tests {
             gain_db: 0.0,
             fade_in: Tick(0),
             fade_out: Tick(0),
+            decay: Tick(0),
+            sustain_db: 0.0,
             muted: false,
             warp: None,
         })
