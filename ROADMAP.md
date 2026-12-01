@@ -198,7 +198,7 @@ Per genre a project template (File → New from template: tracks, instruments, e
 - [x] Modulators (LFO, envelope, macro) for any knob of the built-in devices
 - [ ] Modulators on plugin parameters
 - [x] MIDI controllers: profiles for common controllers and "Link to controller" on any knob
-- [ ] Ableton Link (tempo sync with other apps)
+- [x] Ableton Link (tempo sync with other apps) — optional GPL build (`--features link`)
 
 ## Phase 20 — Ideas from LYNX SHARE, Nota and OpenDaw (owner decisions 2026-11-30)
 Ideas only: these projects are AGPL / GPL, no code is taken.

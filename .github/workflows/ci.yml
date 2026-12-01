@@ -29,6 +29,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy with Ableton Link (optional GPL build)
+        run: cargo clippy -p musiton-app --features link -- -D warnings
       - name: Test
         run: cargo test --workspace
       - name: Release build check

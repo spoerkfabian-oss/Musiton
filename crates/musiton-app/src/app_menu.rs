@@ -201,6 +201,21 @@ impl App {
                     self.show_controller = true;
                     ui.close();
                 }
+                #[cfg(feature = "link")]
+                {
+                    let mut on = self.link.as_ref().is_some_and(|l| l.enabled());
+                    let peers = self.link.as_ref().map_or(0, |l| l.peers());
+                    if ui
+                        .checkbox(&mut on, format!("Ableton Link ({peers} connected)"))
+                        .on_hover_text("Share tempo and play / stop with other apps on the network")
+                        .changed()
+                    {
+                        let bpm = self.doc.project.tempo.bpm_at(0.0);
+                        self.link
+                            .get_or_insert_with(|| link::LinkSync::new(bpm))
+                            .set_enabled(on);
+                    }
+                }
                 if ui.button("Sound library…").clicked() {
                     self.library.open = true;
                     ui.close();

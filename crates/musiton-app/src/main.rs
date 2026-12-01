@@ -18,6 +18,8 @@ mod controller;
 mod demo;
 mod document;
 mod export_dialog;
+#[cfg(feature = "link")]
+mod link;
 mod notices;
 mod pads;
 mod plugin_check;
@@ -278,6 +280,9 @@ struct App {
     show_controller: bool,
     /// A DAWproject import running in the background: the new song file, or why it failed.
     dawproject_import: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
+    /// Ableton Link session (builds with `--features link`).
+    #[cfg(feature = "link")]
+    link: Option<link::LinkSync>,
     /// Background conversion of the project's audio to the device rate.
     converting: Option<std::sync::mpsc::Receiver<assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).
@@ -504,6 +509,8 @@ impl App {
             knob_learn: None,
             show_controller: false,
             dawproject_import: None,
+            #[cfg(feature = "link")]
+            link: None,
             converting: None,
             conversion_failed: std::collections::HashSet::new(),
             warping: None,
@@ -1714,6 +1721,32 @@ impl App {
     }
 
     /// Playhead in ticks and whether the transport runs.
+    /// Shares tempo and play / stop with Ableton Link and follows changes from other apps.
+    #[cfg(feature = "link")]
+    fn update_link(&mut self, ctx: &egui::Context) {
+        let (tick, playing) = self.playhead();
+        let tick = tick.unwrap_or(0.0);
+        let bpm = self.doc.project.tempo.bpm_at(tick);
+        let Some(link) = &mut self.link else {
+            return;
+        };
+        let events = link.sync(bpm, playing);
+        if link.enabled() {
+            // Link messages arrive between frames: keep looking for them.
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        if let Some(bpm) = events.tempo {
+            let tempo = self.doc.project.tempo.with_bpm_at(tick, bpm);
+            self.apply_actions(vec![UiAction::Edit {
+                edit: musiton_project::Edit::SetTempo(tempo),
+                merge: true,
+            }]);
+        }
+        if events.playing.is_some_and(|p| p != playing) {
+            self.transport.toggle_play = true;
+        }
+    }
+
     fn playhead(&self) -> (Option<f64>, bool) {
         match &self.output {
             Some((_, e)) => {
@@ -1954,6 +1987,8 @@ impl App {
         self.update_conversion();
         self.midi_controls();
         self.update_dawproject_import();
+        #[cfg(feature = "link")]
+        self.update_link(&ctx);
         if self.dawproject_import.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
