@@ -320,37 +320,119 @@ fn replaced_graph_is_freed_on_gc_thread_and_processing_never_allocates() {
     assert_ne!(id, std::thread::current().id());
 }
 
-#[test]
-fn play_is_not_held_up_by_thousands_of_knob_values_and_none_are_lost() {
-    let (mut h, mut e) = create(SR, BLOCK);
+/// Silent stereo node that counts the parameter values it receives.
+struct CountParams(Arc<std::sync::atomic::AtomicUsize>);
+
+impl AudioNode for CountParams {
+    fn num_inputs(&self) -> usize {
+        0
+    }
+    fn num_outputs(&self) -> usize {
+        2
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn process(&mut self, _: &ProcessContext, io: &mut AudioIo, _: &[Event]) {
+        for ch in 0..2 {
+            io.output(ch).fill(0.0);
+        }
+    }
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _: musiton_core::ids::ParamId, _: f32) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn counting_graph(
+    count: &Arc<std::sync::atomic::AtomicUsize>,
+) -> (
+    musiton_engine::graph::CompiledGraph,
+    musiton_engine::graph::NodeIdx,
+) {
     let mut b = GraphBuilder::new();
-    let c = b.add(Box::new(Const {
-        value: 0.0,
-        channels: 2,
-    }));
-    b.set_output(c);
-    h.send(EngineCommand::SwapGraph(Box::new(
-        b.build(SR, BLOCK).unwrap(),
-    )));
-    // More values than the engine's queue holds: the rest waits on the window's side.
-    for i in 0..20_000u32 {
+    let n = b.add(Box::new(CountParams(count.clone())));
+    b.set_output(n);
+    (b.build(SR, BLOCK).unwrap(), n)
+}
+
+/// Runs one device callback of one block.
+fn block(e: &mut Engine) {
+    let mut out = vec![0.0; BLOCK * 2];
+    e.process(&mut out, 2);
+}
+
+fn params(h: &mut EngineHandle, node: musiton_engine::graph::NodeIdx, n: u64) {
+    for i in 0..n {
         h.send(EngineCommand::SetParam {
-            node: musiton_engine::graph::NodeIdx(i % 7),
-            id: musiton_core::ids::ParamId(u64::from(i)),
+            node,
+            id: musiton_core::ids::ParamId(i),
             val: 0.5,
         });
     }
+}
+
+#[test]
+fn play_is_not_held_up_by_thousands_of_knob_values_and_none_are_lost() {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut h, mut e) = create(SR, BLOCK);
+    let (g, node) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g)));
+    block(&mut e);
+    // More values than the engine's queue holds: the rest waits on the window's side.
+    params(&mut h, node, 20_000);
     assert!(h.backlog().0 > 0);
     h.send(EngineCommand::Play);
-    render_offline(&mut e, BLOCK, 2, BLOCK);
+    block(&mut e);
     assert!(h.shared().playing(), "Play waited behind the knob values");
-    // Everything arrives over the next blocks when the window keeps flushing.
-    for _ in 0..200 {
+    for _ in 0..1_000 {
         h.flush();
-        render_offline(&mut e, BLOCK, 2, BLOCK);
+        block(&mut e);
         if h.backlog() == (0, 0) {
             break;
         }
+    }
+    assert_eq!(h.backlog(), (0, 0));
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 20_000);
+}
+
+#[test]
+fn the_engine_holds_play_until_it_runs_the_graph_sent_before_it() {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut h, mut e) = create(SR, BLOCK);
+    let (g, node) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g)));
+    block(&mut e);
+    // 1000 values before the new graph: the engine takes 256 per block.
+    params(&mut h, node, 1_000);
+    let (g2, _) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g2)));
+    h.send(EngineCommand::SetRecording(true));
+    h.send(EngineCommand::Play);
+    block(&mut e);
+    assert!(!h.shared().playing() && !h.shared().recording());
+    let mut blocks = 1;
+    while !h.shared().playing() && blocks < 20 {
+        block(&mut e);
+        blocks += 1;
+    }
+    assert!(h.shared().playing() && h.shared().recording());
+    assert_eq!(blocks, 4, "graph after 1000 values at 256 per block");
+}
+
+#[test]
+fn a_stop_behind_a_held_play_cancels_it() {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (mut h, mut e) = create(SR, BLOCK);
+    let (g, node) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g)));
+    block(&mut e);
+    params(&mut h, node, 1_000);
+    let (g2, _) = counting_graph(&count);
+    h.send(EngineCommand::SwapGraph(Box::new(g2)));
+    h.send(EngineCommand::Play);
+    h.send(EngineCommand::Stop);
+    for _ in 0..10 {
+        block(&mut e);
+        assert!(!h.shared().playing());
     }
     assert_eq!(h.backlog(), (0, 0));
 }

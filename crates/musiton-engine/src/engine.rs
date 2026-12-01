@@ -398,126 +398,146 @@ impl Engine {
             let Ok(f) = self.bulk.pop() else {
                 break;
             };
+            if matches!(f.cmd, EngineCommand::SwapGraph(_)) {
+                self.graphs_applied = self.graphs_applied.max(f.graph);
+            }
             self.apply(f.cmd);
         }
         self.apply_urgent(max.saturating_sub(urgent));
     }
 
-    /// Applies urgent commands until one waits for a graph not switched to yet.
+    /// Applies urgent commands until one waits for a graph the engine does not run yet.
+    /// A held command is dropped when a Stop follows it in the lane (the user stopped
+    /// before it could start), and a held live-input switch whose graph has already been
+    /// replaced is dropped (its node number belongs to the old graph).
     fn apply_urgent(&mut self, max: usize) -> usize {
         let mut n = 0;
         while n < max {
-            match self.urgent.peek() {
-                Ok(f) if f.fence <= self.graphs_applied => {}
-                _ => break,
+            let (graph, live_switch) = match self.urgent.peek() {
+                Ok(f) => (f.graph, matches!(f.cmd, EngineCommand::SetParam { .. })),
+                Err(_) => break,
+            };
+            let held = graph > self.graphs_applied;
+            if held && !self.stop_follows() {
+                break;
             }
             let Ok(f) = self.urgent.pop() else {
                 break;
             };
-            self.apply(f.cmd);
+            let stale = live_switch && graph != 0 && graph < self.graphs_applied;
+            if !held && !stale {
+                self.apply(f.cmd);
+            }
             n += 1;
         }
         n
     }
 
+    /// Whether a Stop waits in the urgent lane behind its first command.
+    fn stop_follows(&mut self) -> bool {
+        let Ok(chunk) = self.urgent.read_chunk(self.urgent.slots()) else {
+            return false;
+        };
+        let (a, b) = chunk.as_slices();
+        a.iter()
+            .chain(b)
+            .skip(1)
+            .any(|f| matches!(f.cmd, EngineCommand::Stop))
+    }
+
     /// Applies one command.
     fn apply(&mut self, cmd: EngineCommand) {
-        {
-            match cmd {
-                EngineCommand::Play => {
-                    self.count_in = None;
-                    self.playing = true;
-                }
-                EngineCommand::Stop => {
-                    self.count_in = None;
-                    self.playing = false;
-                }
-                EngineCommand::Locate(SamplePos(p)) => {
-                    self.count_in = None;
-                    self.pos = p;
-                }
-                EngineCommand::CountIn {
-                    beats,
-                    beat_samples,
-                    beats_per_bar,
-                } => {
-                    self.playing = false;
-                    self.count_in = (beats > 0 && beat_samples > 0).then_some(CountIn {
-                        left: u64::from(beats) * beat_samples,
-                        elapsed: 0,
-                        beat: beat_samples,
-                        per_bar: u64::from(beats_per_bar.max(1)),
-                    });
-                }
-                EngineCommand::SetLoop(range) => self.loop_range = range,
-                EngineCommand::SetTempoMap(new) => {
-                    let sr = f64::from(self.sample_rate);
-                    let tick = self.tempo.sample_to_tick(self.pos as f64, sr);
-                    self.pos = new.tick_to_sample(tick, sr).round().max(0.0) as u64;
-                    let old = std::mem::replace(&mut self.tempo, new);
+        match cmd {
+            EngineCommand::Play => {
+                self.count_in = None;
+                self.playing = true;
+            }
+            EngineCommand::Stop => {
+                self.count_in = None;
+                self.playing = false;
+            }
+            EngineCommand::Locate(SamplePos(p)) => {
+                self.count_in = None;
+                self.pos = p;
+            }
+            EngineCommand::CountIn {
+                beats,
+                beat_samples,
+                beats_per_bar,
+            } => {
+                self.playing = false;
+                self.count_in = (beats > 0 && beat_samples > 0).then_some(CountIn {
+                    left: u64::from(beats) * beat_samples,
+                    elapsed: 0,
+                    beat: beat_samples,
+                    per_bar: u64::from(beats_per_bar.max(1)),
+                });
+            }
+            EngineCommand::SetLoop(range) => self.loop_range = range,
+            EngineCommand::SetTempoMap(new) => {
+                let sr = f64::from(self.sample_rate);
+                let tick = self.tempo.sample_to_tick(self.pos as f64, sr);
+                self.pos = new.tick_to_sample(tick, sr).round().max(0.0) as u64;
+                let old = std::mem::replace(&mut self.tempo, new);
+                self.retire(old);
+            }
+            EngineCommand::SetMeter(new) => {
+                let old = std::mem::replace(&mut self.meter, new);
+                self.retire(old);
+            }
+            EngineCommand::SetInput(new) => {
+                self.input_started = false;
+                if let Some(old) = std::mem::replace(&mut self.input, new) {
                     self.retire(old);
                 }
-                EngineCommand::SetMeter(new) => {
-                    let old = std::mem::replace(&mut self.meter, new);
+            }
+            EngineCommand::SetRecording(on) => self.recording = on,
+            EngineCommand::SetAutomation(new) => {
+                if let Some(old) = std::mem::replace(&mut self.automation, new) {
                     self.retire(old);
                 }
-                EngineCommand::SetInput(new) => {
-                    self.input_started = false;
-                    if let Some(old) = std::mem::replace(&mut self.input, new) {
-                        self.retire(old);
+            }
+            EngineCommand::SetMidiInput(new) => {
+                if let Some(old) = std::mem::replace(&mut self.midi_in, new) {
+                    self.retire(old);
+                }
+            }
+            EngineCommand::PreviewNote { on, key, vel } => {
+                let key = key.min(127);
+                self.push_live(if on {
+                    EventKind::NoteOn { ch: 0, key, vel }
+                } else {
+                    EventKind::NoteOff { ch: 0, key }
+                });
+            }
+            EngineCommand::Audition(new) => {
+                if let Some((old, _)) = std::mem::replace(&mut self.audition, new.map(|a| (a, 0))) {
+                    self.retire(old);
+                }
+            }
+            EngineCommand::SetPunch(range) => self.punch = range,
+            EngineCommand::SetMetronome(on) => self.metronome = on,
+            EngineCommand::SwapGraph(new) => {
+                if let Some(stale) = self.old_graph.take() {
+                    self.retire(stale);
+                }
+                self.old_graph = self.graph.replace(new);
+                self.fade_pos = 0;
+            }
+            EngineCommand::NodeData { node, data } => {
+                let rest = match self.graph.as_mut() {
+                    Some(g) => g.send_data(node, data),
+                    None => Some(data),
+                };
+                if let Some(old) = rest {
+                    if let Err(rtrb::PushError::Full(g)) = self.trash.push(old) {
+                        std::mem::forget(g);
                     }
                 }
-                EngineCommand::SetRecording(on) => self.recording = on,
-                EngineCommand::SetAutomation(new) => {
-                    if let Some(old) = std::mem::replace(&mut self.automation, new) {
-                        self.retire(old);
-                    }
-                }
-                EngineCommand::SetMidiInput(new) => {
-                    if let Some(old) = std::mem::replace(&mut self.midi_in, new) {
-                        self.retire(old);
-                    }
-                }
-                EngineCommand::PreviewNote { on, key, vel } => {
-                    let key = key.min(127);
-                    self.push_live(if on {
-                        EventKind::NoteOn { ch: 0, key, vel }
-                    } else {
-                        EventKind::NoteOff { ch: 0, key }
-                    });
-                }
-                EngineCommand::Audition(new) => {
-                    if let Some((old, _)) =
-                        std::mem::replace(&mut self.audition, new.map(|a| (a, 0)))
-                    {
-                        self.retire(old);
-                    }
-                }
-                EngineCommand::SetPunch(range) => self.punch = range,
-                EngineCommand::SetMetronome(on) => self.metronome = on,
-                EngineCommand::SwapGraph(new) => {
-                    self.graphs_applied += 1;
-                    if let Some(stale) = self.old_graph.take() {
-                        self.retire(stale);
-                    }
-                    self.old_graph = self.graph.replace(new);
-                    self.fade_pos = 0;
-                }
-                EngineCommand::NodeData { node, data } => {
-                    let rest = match self.graph.as_mut() {
-                        Some(g) => g.send_data(node, data),
-                        None => Some(data),
-                    };
-                    if let Some(old) = rest {
-                        if let Err(rtrb::PushError::Full(g)) = self.trash.push(old) {
-                            std::mem::forget(g);
-                        }
-                    }
-                }
-                EngineCommand::SetParam { node, id, val } => {
-                    if let Some(g) = self.graph.as_mut() {
-                        g.set_param(node, id, val);
-                    }
+            }
+            EngineCommand::SetParam { node, id, val } => {
+                if let Some(g) = self.graph.as_mut() {
+                    g.set_param(node, id, val);
                 }
             }
         }

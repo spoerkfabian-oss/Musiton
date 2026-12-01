@@ -2071,6 +2071,12 @@ impl App {
         self.update_automation_recording(&ctx);
         self.finish_sfz_loads();
         self.update_graph();
+        if let Some((_, engine)) = &self.output {
+            if engine.backlog().0 > 0 {
+                // Waiting commands go out with the next frame: keep frames coming.
+                ctx.request_repaint_after(Duration::from_millis(10));
+            }
+        }
         if let Some(notices::NoticeAction::ShowInFolder(path)) = self.notices.show(&ctx) {
             if let Err(e) = notices::show_in_folder(&path) {
                 self.notices

@@ -981,9 +981,13 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // Commands that did not fit into the engine's queue go now.
+        // Commands that did not fit into the engine's queue go now (and the next frame
+        // comes soon while some still wait).
         if let Some((_, e)) = &mut self.audio {
             e.flush();
+            if e.backlog().0 > 0 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(10));
+            }
         }
         self.shortcuts(&ctx);
         self.end_previews();
