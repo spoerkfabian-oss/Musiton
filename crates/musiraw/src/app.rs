@@ -644,6 +644,18 @@ impl App {
             {
                 self.edit("controls", |s| s.controls = Default::default());
             }
+            ui.separator();
+            let mut loud = self.song.loud;
+            if ui
+                .toggle_value(&mut loud, "Loud")
+                .on_hover_text(
+                    "A limiter on the whole song: louder, peaks stay under −0.3 dB \
+                     (the export too)",
+                )
+                .changed()
+            {
+                self.edit("loudness", |s| s.loud = loud);
+            }
         });
     }
 

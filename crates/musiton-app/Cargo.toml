@@ -76,6 +76,21 @@ resources = [
 
 [package.metadata.packager.nsis]
 installer-icon = "assets/icon.ico"
+# Start-menu entry for MusiRaw next to Musiton's (same folder; removed on uninstall before
+# the packager's own section deletes the then empty folder).
+preinstall-section = '''
+Section MusiRawShortcut
+  !insertmacro MUI_STARTMENU_WRITE_BEGIN Application
+    CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
+    CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\MusiRaw.lnk" "$INSTDIR\musiraw.exe"
+  !insertmacro MUI_STARTMENU_WRITE_END
+SectionEnd
+
+Section un.MusiRawShortcut
+  !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
+  Delete "$SMPROGRAMS\$AppStartMenuFolder\MusiRaw.lnk"
+SectionEnd
+'''
 
 [[package.metadata.packager.file-associations]]
 extensions = ["musiton"]

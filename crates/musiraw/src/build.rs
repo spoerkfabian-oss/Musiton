@@ -5,11 +5,13 @@
 use musiton_app::templates::{
     assemble, chord_velocity, drums, key, note, raw_chord_part, raw_sub_part, Part, STEP,
 };
-use musiton_core::ids::MarkerId;
+use musiton_core::ids::{DeviceId, MarkerId, TrackId};
 use musiton_core::Tick;
-use musiton_devices::effects::reverb;
+use musiton_devices::effects::{limiter, reverb};
 use musiton_devices::polysynth::id as ps;
-use musiton_project::{Marker, Note, Project};
+use musiton_project::{
+    ChannelStrip, DeviceSlot, Marker, Note, OutputRoute, Project, Track, TrackKind,
+};
 
 use crate::song::{RawSong, Style};
 
@@ -176,7 +178,40 @@ pub fn project(song: &RawSong) -> Project {
     );
     project.loop_enabled = false;
     project.markers = markers;
+    if song.loud {
+        loud_master(&mut project);
+    }
     project
+}
+
+/// Gain into the limiter of the "Loud" switch, in dB.
+const LOUD_DRIVE_DB: f32 = 6.0;
+
+/// Routes every track into a "Master bus" with a limiter: louder, peaks at −0.3 dBFS. Only
+/// a limiter, so the Raw sound keeps its mono centre and its tone.
+fn loud_master(project: &mut Project) {
+    let id = TrackId(project.alloc_id());
+    let mut lim = DeviceSlot::builtin(DeviceId(project.alloc_id()), "limiter");
+    lim.set_param(limiter::id::INPUT, Some(LOUD_DRIVE_DB));
+    lim.set_param(limiter::id::CEILING, Some(-0.3));
+    lim.set_param(limiter::id::RELEASE, Some(0.05));
+    for t in &mut project.tracks {
+        t.output = OutputRoute::Bus(id);
+    }
+    project.tracks.push(Track {
+        id,
+        name: "Master bus".to_owned(),
+        color: [120, 120, 120],
+        kind: TrackKind::Bus,
+        devices: vec![lim],
+        // Makes up the −3 dB centre pan law of this strip and the master strip, so the
+        // limiter's ceiling is the song's peak.
+        strip: ChannelStrip {
+            gain_db: 6.0,
+            ..ChannelStrip::default()
+        },
+        ..Track::default()
+    });
 }
 
 #[cfg(test)]
@@ -194,6 +229,39 @@ mod tests {
                 _ => None,
             })
             .unwrap_or_default()
+    }
+
+    fn render(song: &RawSong) -> (f32, f32) {
+        let mix = musiton_app::export::render_project(
+            &project(song),
+            &musiton_app::assets::AssetStore::default(),
+            &musiton_app::engine_graph::PluginNodes::default(),
+            0,
+            48_000 * 6,
+            &|_| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let all: Vec<f32> = mix.iter().flatten().copied().collect();
+        let peak = all.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        let rms = (all.iter().map(|s| s * s).sum::<f32>() / all.len() as f32).sqrt();
+        (20.0 * peak.log10(), 20.0 * rms.log10())
+    }
+
+    #[test]
+    fn loud_raises_the_level_and_keeps_the_peak_under_the_ceiling() {
+        let quiet = render(&RawSong::default());
+        let loud = render(&RawSong {
+            loud: true,
+            ..RawSong::default()
+        });
+        assert!(loud.0 <= -0.2, "peak {:.2} dB", loud.0);
+        assert!(
+            loud.1 > quiet.1 + 3.0,
+            "rms {:.1} → {:.1} dB",
+            quiet.1,
+            loud.1
+        );
     }
 
     #[test]

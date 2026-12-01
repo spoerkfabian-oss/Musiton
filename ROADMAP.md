@@ -221,4 +221,5 @@ A second program (`musiraw`) in the same workspace with its own simple screen fo
 - [x] A few big controls for the Raw synth instead of many knobs (bright, body, glide, room, sub; three chord sounds, three subs, two kits)
 - [x] Click a chord: just intonation and the measured Raw voicing follow (chords of the key with numerals, all chords on request)
 - [x] Sections (intro / part / chorus …) and song order, the five Raw styles, Raw template drums, play / record / export WAV, open in Musiton
-- [ ] Windows Start-menu shortcut for MusiRaw (the installer ships the program next to Musiton)
+- [x] Windows Start-menu shortcut for MusiRaw (the installer ships the program next to Musiton)
+- [x] "Loud" switch: a limiter on the whole song

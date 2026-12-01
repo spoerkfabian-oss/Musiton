@@ -174,6 +174,8 @@ pub struct RawSong {
     pub sections: Vec<Section>,
     /// Section indices in playing order.
     pub order: Vec<usize>,
+    /// Louder master: a limiter on a master bus (off = the dynamic Raw sound).
+    pub loud: bool,
 }
 
 impl Default for RawSong {
@@ -220,6 +222,7 @@ impl Default for RawSong {
                 },
             ],
             order: vec![0, 1, 2, 1, 2],
+            loud: false,
         }
     }
 }
