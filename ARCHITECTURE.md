@@ -63,7 +63,7 @@ musiton/
 │                           # `app_engine.rs`, `app_media.rs`, `app_menu.rs`, `app_midi.rs`,
 │                           # `app_plugins.rs`, `app_remote.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
-│                           # (`templates.rs`, one builder for both; `templates/raw_song.rs` is a whole arranged song), genre sound packs, sound library
+│                           # (`templates.rs`, one builder for both), genre sound packs, sound library
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
 │                           # threads (`assets.rs`: `SfzLoader`), self-update from GitHub
 │                           # releases (`update.rs`), browser with categories, folder tree, search,
