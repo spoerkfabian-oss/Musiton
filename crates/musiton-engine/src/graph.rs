@@ -3,6 +3,7 @@
 use musiton_core::ids::ParamId;
 
 use crate::node::{AudioIo, AudioNode, Event, ProcessContext};
+use crate::parallel::Workers;
 
 /// Index of a node as returned by [`GraphBuilder::add`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,6 +116,22 @@ impl GraphBuilder {
         if order.len() != n {
             return Err(GraphError::Cycle);
         }
+        // Level = longest path from a source: nodes of one level do not depend on each
+        // other and may run at the same time.
+        let mut level = vec![0usize; n];
+        for &i in &order {
+            for e in self.edges.iter().filter(|e| e.src == i) {
+                level[e.dst] = level[e.dst].max(level[i] + 1);
+            }
+        }
+        order.sort_by_key(|&i| level[i]);
+        let mut levels: Vec<(usize, usize)> = Vec::new();
+        for (slot, &i) in order.iter().enumerate() {
+            match levels.last_mut() {
+                Some(last) if level[order[last.0]] == level[i] => last.1 = slot + 1,
+                _ => levels.push((slot, slot + 1)),
+            }
+        }
         let mut slot_of = vec![0usize; n];
         for (slot, &node) in order.iter().enumerate() {
             slot_of[node] = slot;
@@ -123,6 +140,7 @@ impl GraphBuilder {
         let max_block = max_block.max(1);
         let mut nodes: Vec<Option<Box<dyn AudioNode>>> = self.nodes.into_iter().map(Some).collect();
         let mut slots = Vec::with_capacity(n);
+        let mut outs = Vec::with_capacity(n);
         for &node_i in &order {
             let Some(mut node) = nodes[node_i].take() else {
                 continue;
@@ -138,9 +156,9 @@ impl GraphBuilder {
                     dst_ch: e.dst_ch,
                 })
                 .collect();
+            outs.push(vec![vec![0.0; max_block]; node.num_outputs()]);
             slots.push(Slot {
                 inputs: vec![vec![0.0; max_block]; node.num_inputs()],
-                outputs: vec![vec![0.0; max_block]; node.num_outputs()],
                 node,
                 feeds,
             });
@@ -148,6 +166,8 @@ impl GraphBuilder {
         let output = slot_of[out_idx.0 as usize];
         Ok(CompiledGraph {
             slots,
+            outs,
+            levels,
             slot_of,
             output,
             max_block,
@@ -161,16 +181,58 @@ struct Feed {
     dst_ch: usize,
 }
 
+/// A node with its input buffers (its output buffers are in [`CompiledGraph::outs`], so
+/// the outputs of finished levels can be read while the next level runs).
 struct Slot {
     node: Box<dyn AudioNode>,
     inputs: Vec<Vec<f32>>,
-    outputs: Vec<Vec<f32>>,
     feeds: Vec<Feed>,
+}
+
+impl Slot {
+    /// Sums the feeds from `done` (outputs of earlier slots) into the inputs and runs the
+    /// node into `outputs`.
+    fn run(
+        &mut self,
+        outputs: &mut [Vec<f32>],
+        done: &[Vec<Vec<f32>>],
+        ctx: &ProcessContext,
+        frames: usize,
+    ) {
+        for buf in &mut self.inputs {
+            if let Some(b) = buf.get_mut(..frames) {
+                b.fill(0.0);
+            }
+        }
+        for f in &self.feeds {
+            let src = done
+                .get(f.src)
+                .and_then(|o| o.get(f.src_ch))
+                .and_then(|b| b.get(..frames));
+            let dst = self
+                .inputs
+                .get_mut(f.dst_ch)
+                .and_then(|b| b.get_mut(..frames));
+            if let (Some(src), Some(dst)) = (src, dst) {
+                for (d, s) in dst.iter_mut().zip(src) {
+                    *d += *s;
+                }
+            }
+        }
+        let events: &[Event] = &[];
+        let mut io = AudioIo::new(&self.inputs, outputs, frames);
+        self.node.process(ctx, &mut io, events);
+    }
 }
 
 /// A ready-to-run graph. Built off the audio thread, then sent to the engine.
 pub struct CompiledGraph {
+    /// Nodes in run order (grouped by level).
     slots: Vec<Slot>,
+    /// Output buffers per slot.
+    outs: Vec<Vec<Vec<f32>>>,
+    /// Slot ranges of the levels, in run order.
+    levels: Vec<(usize, usize)>,
     slot_of: Vec<usize>,
     output: usize,
     max_block: usize,
@@ -182,52 +244,48 @@ impl CompiledGraph {
         self.max_block
     }
 
-    /// Runs all nodes for `ctx.frames` frames (must be ≤ [`Self::max_block`]).
-    pub fn process(&mut self, ctx: &ProcessContext) {
+    /// Runs all nodes for `ctx.frames` frames (must be ≤ [`Self::max_block`]). With
+    /// `workers`, the nodes of each level run on several cores; the result is the same,
+    /// sample for sample.
+    pub fn process(&mut self, ctx: &ProcessContext, workers: Option<&mut Workers>) {
         let frames = ctx.frames.min(self.max_block);
-        let events: &[Event] = &[];
-        for i in 0..self.slots.len() {
-            let (done, rest) = self.slots.split_at_mut(i);
-            let Some(slot) = rest.first_mut() else {
+        let mut workers = workers.filter(|w| w.threads() > 0);
+        for &(start, end) in &self.levels {
+            let (Some(slots), Some((done, rest))) = (
+                self.slots.get_mut(start..end),
+                (start <= self.outs.len()).then(|| self.outs.split_at_mut(start)),
+            ) else {
                 break;
             };
-            for buf in &mut slot.inputs {
-                if let Some(b) = buf.get_mut(..frames) {
-                    b.fill(0.0);
+            let Some(outs) = rest.get_mut(..end - start) else {
+                break;
+            };
+            let done: &[Vec<Vec<f32>>] = done;
+            match workers.as_deref_mut() {
+                Some(w) if slots.len() > 1 => {
+                    w.for_each_pair(slots, outs, &|slot, out| slot.run(out, done, ctx, frames));
                 }
-            }
-            for f in &slot.feeds {
-                let src = done
-                    .get(f.src)
-                    .and_then(|s| s.outputs.get(f.src_ch))
-                    .and_then(|b| b.get(..frames));
-                let dst = slot
-                    .inputs
-                    .get_mut(f.dst_ch)
-                    .and_then(|b| b.get_mut(..frames));
-                if let (Some(src), Some(dst)) = (src, dst) {
-                    for (d, s) in dst.iter_mut().zip(src) {
-                        *d += *s;
+                _ => {
+                    for (slot, out) in slots.iter_mut().zip(outs.iter_mut()) {
+                        slot.run(out, done, ctx, frames);
                     }
                 }
             }
-            let mut io = AudioIo::new(&slot.inputs, &mut slot.outputs, frames);
-            slot.node.process(ctx, &mut io, events);
         }
     }
 
     /// Output channel `ch` of the output node after [`Self::process`] (empty if missing).
     pub fn output(&self, ch: usize, frames: usize) -> &[f32] {
-        self.slots
+        self.outs
             .get(self.output)
-            .and_then(|s| s.outputs.get(ch))
+            .and_then(|o| o.get(ch))
             .and_then(|b| b.get(..frames))
             .unwrap_or(&[])
     }
 
     /// Number of output channels of the output node.
     pub fn num_outputs(&self) -> usize {
-        self.slots.get(self.output).map_or(0, |s| s.outputs.len())
+        self.outs.get(self.output).map_or(0, Vec::len)
     }
 
     /// Sets a parameter on a node.

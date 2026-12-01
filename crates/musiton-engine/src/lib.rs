@@ -10,6 +10,7 @@ mod engine;
 pub mod graph;
 pub mod node;
 pub mod nodes;
+pub mod parallel;
 pub mod rt;
 mod shared;
 

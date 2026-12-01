@@ -9,7 +9,7 @@ The owner does not program; you write all the code. Read `ARCHITECTURE.md`, `ROA
 - Before every commit: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` must all pass.
 - At the end of each phase: tick the boxes in `ROADMAP.md`, add a short entry to `NOTES.md` (what was built, decisions made, known issues), push.
 - Only stop to ask the owner when: a decision is irreversible (file format, licence, public API break), a dependency needs a paid licence or SDK download, or something is truly blocking. Otherwise make the sensible choice and record it in `NOTES.md`.
-- Agents (owner decision 2026-12-01): `planner` plans non-trivial tasks; after a change one `code-reviewer` checks it; the three-reviewer team (`team-review` skill) only when the owner asks; `coder-a` + `coder-b` (`pair-coding` skill) only for very big and difficult tasks. Music work uses the genre experts and sound makers in `.claude/agents/`.
+- Agents (owner decision 2026-12-01): `planner` plans non-trivial tasks; reviews: always one `code-reviewer` after every change, all three reviewers (`team-review` skill) only when the owner asks; `coder-a` + `coder-b` (`pair-coding` skill) only for very big and difficult tasks. Music work uses the genre experts and sound makers in `.claude/agents/`.
 - Explain user-visible results in plain language (what to click to test it), not in code terms.
 
 ## Real-time audio rules (non-negotiable)
@@ -26,7 +26,7 @@ Use instead: `rtrb` SPSC rings for messages, atomics for scalars, pre-allocated 
 ## Code conventions
 - Rust stable, edition 2021, MSRV pinned in `rust-toolchain.toml`.
 - Cargo workspace; crate boundaries as in `ARCHITECTURE.md`. `musiton-engine` must never depend on `musiton-ui`.
-- `unsafe` only in `musiton-plugin-host` (FFI) and clearly commented `// SAFETY:` blocks.
+- `unsafe` only in `musiton-plugin-host` (FFI) and in `musiton-engine/src/parallel.rs` (multi-core scheduler, owner decision 2026-12-01), always in clearly commented `// SAFETY:` blocks.
 - Errors: `thiserror` in libraries, `anyhow` only in the app binary.
 - Logging: `tracing` (never on the audio thread; push log events into a ring and log from the UI thread).
 - Samples are `f32`, internal sample positions `u64`, musical time in ticks `i64` (PPQ = 960).

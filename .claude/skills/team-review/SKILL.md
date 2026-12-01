@@ -1,6 +1,6 @@
 ---
 name: team-review
-description: Review a change with all three code reviewers (code-reviewer, code-reviewer-safety, code-reviewer-design), let them check each other's findings, and keep what they agree on. Use ONLY when the owner asks for a team review / three reviewers / a thorough review; a normal review uses the single code-reviewer agent.
+description: Review a change with all three code reviewers (code-reviewer, code-reviewer-safety, code-reviewer-design), let them check each other's findings, and keep what they agree on. Use ONLY when the owner asks for it (three reviewers / team review / thorough review); otherwise every change is always checked by the single code-reviewer.
 ---
 
 # Team review (three reviewers, compared)

@@ -100,6 +100,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
             m
         },
         audition: None,
+        workers: crate::parallel::Workers::for_this_computer(),
     };
     (handle, engine)
 }
@@ -198,6 +199,8 @@ pub struct Engine {
     count_in: Option<CountIn>,
     /// The count-in's clicks.
     count_click: crate::nodes::Metronome,
+    /// Threads that run independent nodes (track chains) on other cores.
+    workers: crate::parallel::Workers,
     /// Sound being previewed and the next frame of it to play.
     audition: Option<(Box<crate::command::Audition>, usize)>,
 }
@@ -566,11 +569,11 @@ impl Engine {
         let fade_len = self.fade_len;
         let fade_in = |i: usize| ((fade_start + i) as f32 / fade_len as f32).min(1.0);
         if let Some(g) = self.graph.as_mut() {
-            g.process(&ctx);
+            g.process(&ctx, Some(&mut self.workers));
             mix_graph(g, out, channels, frames, fade_in);
         }
         if let Some(old) = self.old_graph.as_mut() {
-            old.process(&ctx);
+            old.process(&ctx, Some(&mut self.workers));
             mix_graph(old, out, channels, frames, |i| 1.0 - fade_in(i));
         }
         if self.fade_pos < self.fade_len {

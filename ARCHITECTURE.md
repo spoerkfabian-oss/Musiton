@@ -28,7 +28,7 @@ Numbered so code comments and reviews can cite them. They hold for every change.
 | **R-6** | Time types: samples `f32`, sample positions `u64`, musical time in ticks `i64` (PPQ 960). The `TempoMap` is the only conversion between ticks and samples. |
 | **R-7** | IDs are newtypes (`TrackId`, `ClipId`, `DeviceId` …) and are never reused (`next_id` is not undone). Raw indices never cross a thread boundary. |
 | **R-8** | Songs stay loadable: new fields are optional (`#[serde(default)]`), device parameters are appended and never renumbered, type ids never renamed; breaking changes need a migration in `musiton-project/src/file.rs` and the owner's approval. |
-| **R-9** | Crate direction as below; `musiton-engine` never depends on `musiton-ui` or `musiton-project`. `unsafe` only in `musiton-plugin-host`, each block with a `// SAFETY:` comment. |
+| **R-9** | Crate direction as below; `musiton-engine` never depends on `musiton-ui` or `musiton-project`. `unsafe` only in `musiton-plugin-host` and in `musiton-engine`'s `parallel` module (the crate denies it everywhere else), each block with a `// SAFETY:` comment. |
 | **R-10** | Errors: `thiserror` in libraries, `anyhow` only in the app; problems reach the user as notice cards or dialogs, never as a crash. Logging with `tracing`, never from the audio thread. |
 | **R-11** | Every DSP node has an offline test; sound changes are intended, recorded in NOTES.md and re-blessed with `MUSITON_BLESS=1`. Owner-approved sounds stay as they are unless the owner asks. |
 
@@ -115,6 +115,7 @@ musiraw → app (library part), core, engine, io, project, devices
 |---|---|---|
 | UI (main) | egui, owns the `Project` and its undo stack, builds engine graphs | `EngineCommand` ring → audio; reads `EngineShared` atomics |
 | Audio output (cpal callback) | runs the engine block by block; catches panics (release) and outputs silence | rings + atomics only |
+| DSP workers (`musiton-dsp-N`, up to 3) | help the audio thread run one graph level at a time (`parallel::Workers`): the graph is sorted into levels of nodes that do not depend on each other (all track chains, then buses, …); the audio thread publishes a level, every thread claims nodes by compare-exchange, the audio thread spins until all are done. Same samples as one core. Workers spin / yield for 2 ms after their last node, then sleep in 0.5 ms steps; a panicking node is contained on a worker and ends the job cleanly on the audio thread (the audio thread never waits for a sleeping worker: it does the work itself). `MUSITON_THREADS` = total threads (1 = off) | atomics only |
 | Audio input (cpal callback) | copies input frames into a ring read by the output callback | ring |
 | Disk (recording) | writes recorded chunks into WAV takes | ring from the audio thread, channel to the UI |
 | GC | drops objects the audio thread retired (old graphs, tempo maps, node data) | ring from the audio thread |

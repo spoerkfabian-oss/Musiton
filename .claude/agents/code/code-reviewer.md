@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: General code reviewer for any project — correctness bugs, edge cases, broken project rules. The default single reviewer after a change. Read-only: it reports findings, it does not edit. Part of the three-reviewer team (with code-reviewer-safety and code-reviewer-design) when a team review is requested.
+description: General code reviewer for any project — correctness bugs, edge cases, broken project rules. Always runs after every change (one reviewer; all three only when the owner asks for them). Read-only: it reports findings, it does not edit. Part of the three-reviewer team (with code-reviewer-safety and code-reviewer-design) when a team review is requested.
 tools: Read, Grep, Glob, Bash
 ---
 
