@@ -9,6 +9,7 @@ The owner does not program; you write all the code. Read `ARCHITECTURE.md`, `ROA
 - Before every commit: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` must all pass.
 - At the end of each phase: tick the boxes in `ROADMAP.md`, add a short entry to `NOTES.md` (what was built, decisions made, known issues), push.
 - Only stop to ask the owner when: a decision is irreversible (file format, licence, public API break), a dependency needs a paid licence or SDK download, or something is truly blocking. Otherwise make the sensible choice and record it in `NOTES.md`.
+- Agents (owner decision 2026-12-01): `planner` plans non-trivial tasks; after a change one `code-reviewer` checks it; the three-reviewer team (`team-review` skill) only when the owner asks; `coder-a` + `coder-b` (`pair-coding` skill) only for very big and difficult tasks. Music work uses the genre experts and sound makers in `.claude/agents/`.
 - Explain user-visible results in plain language (what to click to test it), not in code terms.
 
 ## Real-time audio rules (non-negotiable)
