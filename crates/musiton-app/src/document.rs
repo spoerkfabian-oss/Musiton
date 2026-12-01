@@ -181,6 +181,72 @@ impl Document {
     }
 }
 
+/// Copies the files the song uses (audio assets, SFZ instruments with their sample
+/// folders) from `old` to `new` after "Save as" into another folder. Files already there
+/// stay; paths outside the song folder are left alone.
+pub fn copy_song_files(
+    project: &musiton_project::Project,
+    old: &Path,
+    new: &Path,
+) -> Result<(), String> {
+    if old == new {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    let mut copy = |rel: &str| {
+        if !musiton_app::assets::inside_song(rel) {
+            return;
+        }
+        let (from, to) = (old.join(rel), new.join(rel));
+        if !from.exists() || to.exists() {
+            return;
+        }
+        let result = if from.is_dir() {
+            copy_dir(&from, &to)
+        } else {
+            to.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::copy(&from, &to).map(|_| ()))
+        };
+        if let Err(e) = result {
+            errors.push(format!("{rel}: {e}"));
+        }
+    };
+    for a in &project.assets {
+        copy(&a.file);
+    }
+    for t in &project.tracks {
+        for d in &t.devices {
+            if let Some(sfz) = d.sfz() {
+                // The instrument's folder holds its samples.
+                match Path::new(sfz).parent().and_then(Path::to_str) {
+                    Some(dir) if !dir.is_empty() => copy(dir),
+                    _ => copy(sfz),
+                }
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else if !target.exists() {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +282,37 @@ mod tests {
             Some(PathBuf::from("/data/autosave/Untitled.musiton"))
         );
         assert_eq!(doc.autosave_path(None), None);
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use musiton_core::ids::AssetId;
+
+    #[test]
+    fn save_as_takes_the_audio_along_and_stays_inside_the_song() {
+        let base = std::env::temp_dir().join(format!("musiton-copy-{}", std::process::id()));
+        let (old, new) = (base.join("A"), base.join("B"));
+        std::fs::create_dir_all(old.join("audio")).unwrap();
+        std::fs::write(old.join("audio/kick.wav"), b"RIFF").unwrap();
+        std::fs::write(base.join("secret.txt"), b"x").unwrap();
+        let mut p = musiton_project::Project::default();
+        for (i, f) in ["audio/kick.wav", "../secret.txt", "/etc/passwd"]
+            .iter()
+            .enumerate()
+        {
+            p.assets.push(musiton_project::Asset {
+                id: AssetId(i as u64),
+                file: (*f).to_owned(),
+            });
+        }
+        copy_song_files(&p, &old, &new).unwrap();
+        assert!(new.join("audio/kick.wav").exists());
+        assert!(!new.join("secret.txt").exists());
+        use musiton_app::assets::inside_song;
+        assert!(inside_song("audio/a.wav"));
+        assert!(!inside_song("../a.wav") && !inside_song("/a.wav") && !inside_song(""));
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

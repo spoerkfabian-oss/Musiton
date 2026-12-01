@@ -97,7 +97,7 @@ impl FxSlot {
         let quiet_out = (0..io.num_outputs()).all(|ch| peak(io.output(ch)) < SILENCE);
         if quiet_in && quiet_out {
             self.quiet += io.frames();
-            self.asleep = self.quiet >= self.sleep_after;
+            self.asleep = self.quiet >= self.sleep_after.max(self.inner.tail_frames());
         } else {
             self.quiet = 0;
         }

@@ -44,7 +44,8 @@ impl AssetStore {
         };
         let mut failed = Vec::new();
         for asset in &project.assets {
-            let Some(dir) = dir else {
+            // Song files only point into their own folder (relative, no `..`).
+            let Some(dir) = dir.filter(|_| inside_song(&asset.file)) else {
                 failed.push((asset.id, asset.file.clone()));
                 continue;
             };
@@ -73,6 +74,7 @@ impl AssetStore {
             .filter(|a| !self.audio.contains_key(&a.id))
             .collect();
         for asset in missing {
+            let dir = dir.filter(|_| inside_song(&asset.file));
             match dir.map(|d| musiton_io::file::decode_file(&d.join(&asset.file))) {
                 Some(Ok(audio)) => self.insert(asset.id, audio),
                 _ => failed.push((asset.id, asset.file.clone())),
@@ -316,6 +318,19 @@ pub fn place_take(
     let at = |s: i64| Tick(tempo.sample_to_tick(s.max(0) as f64, sample_rate).round() as i64);
     let (a, b) = (at(first), at(last));
     (b.0 > a.0).then_some((a, b, skip))
+}
+
+/// A path from a song file that stays inside the song folder (relative, no `..`).
+pub fn inside_song(rel: &str) -> bool {
+    let p = std::path::Path::new(rel);
+    !rel.is_empty()
+        && p.is_relative()
+        && p.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
 }
 
 #[cfg(test)]

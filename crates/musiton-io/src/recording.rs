@@ -3,7 +3,7 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
@@ -49,12 +49,16 @@ struct OpenTake {
     path: PathBuf,
     start: u64,
     next: u64,
+    /// Frames written since the WAV header was last updated.
+    unflushed: u64,
 }
 
 /// A running disk thread. It ends by itself when all recorders are gone (graph replaced).
 pub struct DiskWriter {
     rx: mpsc::Receiver<Result<RecordedTake, String>>,
     done: Arc<AtomicBool>,
+    /// Polling rounds in a row with no open take and no new audio.
+    quiet: Arc<AtomicU64>,
 }
 
 impl DiskWriter {
@@ -62,23 +66,32 @@ impl DiskWriter {
     pub fn spawn(jobs: Vec<RecordJob>) -> Self {
         let (tx, rx) = mpsc::channel();
         let done = Arc::new(AtomicBool::new(false));
+        let quiet = Arc::new(AtomicU64::new(0));
         let thread_done = done.clone();
+        let thread_quiet = quiet.clone();
         let spawned = std::thread::Builder::new()
             .name("musiton-disk".into())
             .spawn(move || {
-                run(jobs, &tx);
+                run(jobs, &tx, &thread_quiet);
                 thread_done.store(true, Ordering::Relaxed);
             });
         if let Err(e) = spawned {
             tracing::error!("cannot start the disk thread: {e}");
             done.store(true, Ordering::Relaxed);
         }
-        Self { rx, done }
+        Self { rx, done, quiet }
     }
 
     /// Takes finished since the last call.
     pub fn poll(&self) -> Vec<Result<RecordedTake, String>> {
         self.rx.try_iter().collect()
+    }
+
+    /// `true` when every take that was recording has been finished and handed over
+    /// (several polling rounds without an open take or new audio), or the thread ended.
+    /// Call it after the engine stopped recording.
+    pub fn settled(&self) -> bool {
+        self.finished() || self.quiet.load(Ordering::Acquire) >= 3
     }
 
     /// `true` once the thread has written everything and stopped.
@@ -87,12 +100,18 @@ impl DiskWriter {
     }
 }
 
-fn run(mut jobs: Vec<RecordJob>, tx: &mpsc::Sender<Result<RecordedTake, String>>) {
+fn run(
+    mut jobs: Vec<RecordJob>,
+    tx: &mpsc::Sender<Result<RecordedTake, String>>,
+    quiet: &AtomicU64,
+) {
     let mut open: Vec<Option<OpenTake>> = jobs.iter().map(|_| None).collect();
     loop {
         let mut all_done = true;
+        let mut active = false;
         for (job, take) in jobs.iter_mut().zip(open.iter_mut()) {
             while let Ok(chunk) = job.rx.pop() {
+                active = true;
                 if let Err(e) = handle(job, take, &chunk, tx) {
                     let _ = tx.send(Err(e));
                 }
@@ -100,6 +119,11 @@ fn run(mut jobs: Vec<RecordJob>, tx: &mpsc::Sender<Result<RecordedTake, String>>
             if !job.rx.is_abandoned() {
                 all_done = false;
             }
+        }
+        if active || open.iter().any(Option::is_some) {
+            quiet.store(0, Ordering::Release);
+        } else {
+            quiet.fetch_add(1, Ordering::Release);
         }
         if all_done {
             for (job, take) in jobs.iter().zip(open.iter_mut()) {
@@ -139,6 +163,7 @@ fn handle(
             path,
             start: chunk.pos,
             next: chunk.pos,
+            unflushed: 0,
         });
     }
     let Some(t) = take.as_mut() else {
@@ -151,6 +176,13 @@ fn handle(
         }
     }
     t.next += frames as u64;
+    t.unflushed += frames as u64;
+    if t.unflushed >= u64::from(job.sample_rate) {
+        // Once a second the header gets the current length, so a take survives a crash
+        // or power cut up to the last second.
+        t.writer.flush().map_err(|e| e.to_string())?;
+        t.unflushed = 0;
+    }
     Ok(())
 }
 

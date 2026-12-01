@@ -1149,13 +1149,7 @@ impl App {
         }
         self.writers.retain(|w| !w.finished());
         if self.retry.is_some() {
-            // "Retry": the takes go away, files included.
-            let dir = self.doc.dir().map(|d| d.join("audio"));
-            for take in takes.into_iter().flatten() {
-                if let Some(dir) = &dir {
-                    let _ = std::fs::remove_file(dir.join(&take.file_name));
-                }
-            }
+            self.discard_takes(takes);
             return;
         }
         let latency = self.record_latency();
@@ -1222,6 +1216,16 @@ impl App {
     }
 
     /// After "Retry": once the thrown-away takes are finished, goes back and records again.
+    /// Deletes the files of takes thrown away by "Retry".
+    fn discard_takes(&self, takes: Vec<Result<musiton_io::recording::RecordedTake, String>>) {
+        let dir = self.doc.dir().map(|d| d.join("audio"));
+        for take in takes.into_iter().flatten() {
+            if let Some(dir) = &dir {
+                let _ = std::fs::remove_file(dir.join(&take.file_name));
+            }
+        }
+    }
+
     fn restart_retry(&mut self) {
         let Some(start) = self.retry else {
             return;
@@ -1231,9 +1235,16 @@ impl App {
             return;
         };
         let shared = engine.shared();
-        if shared.recording() || shared.playing() || !self.writers.is_empty() {
+        // Wait until the stopped take has been written and handed over (the disk threads
+        // keep running while tracks stay armed, so do not wait for them to end).
+        if shared.recording() || shared.playing() || !self.writers.iter().all(|w| w.settled()) {
             return;
         }
+        let late: Vec<_> = self.writers.iter().flat_map(|w| w.poll()).collect();
+        self.discard_takes(late);
+        let Some((_, engine)) = &mut self.output else {
+            return;
+        };
         self.retry = None;
         self.midi_rec.clear();
         let sr = f64::from(engine.sample_rate());
@@ -1415,10 +1426,21 @@ impl App {
         if let Some(dir) = self.default_dir() {
             dialog = dialog.set_directory(dir);
         }
-        match dialog.save_file() {
-            Some(chosen) => self.save_to(&musiton_project::project_dir_for(&chosen)),
-            None => false,
+        let Some(chosen) = dialog.save_file() else {
+            return false;
+        };
+        let old_dir = self.doc.dir().map(Path::to_path_buf);
+        let path = musiton_project::project_dir_for(&chosen);
+        if !self.save_to(&path) {
+            return false;
         }
+        // The song's audio lives next to it: take it along to the new folder.
+        if let (Some(old), Some(new)) = (old_dir, path.parent()) {
+            if let Err(e) = document::copy_song_files(&self.doc.project, &old, new) {
+                self.error = Some(format!("Some audio files could not be copied: {e}"));
+            }
+        }
+        true
     }
 
     fn save_to(&mut self, path: &Path) -> bool {

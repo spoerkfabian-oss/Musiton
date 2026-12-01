@@ -193,6 +193,12 @@ pub trait AudioNode: Send {
     fn sleeps_in_silence(&self) -> bool {
         false
     }
+    /// Frames this node may still output after its input went silent although its output
+    /// is silent for a while in between (e.g. a delay's next echo). A sleeping slot waits
+    /// at least this long.
+    fn tail_frames(&self) -> usize {
+        0
+    }
     /// Parameters this node exposes.
     fn params(&self) -> &[ParamInfo] {
         &[]

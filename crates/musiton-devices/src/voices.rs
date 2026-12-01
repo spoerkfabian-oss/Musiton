@@ -5,6 +5,9 @@ use musiton_core::ids::ParamId;
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_engine::node::{Event, EventKind};
 
+/// Distance at which a smoothed value jumps onto its target (far below audibility).
+const SNAP: f32 = 1e-7;
+
 use crate::controllers::{Change, Controllers};
 
 /// One sound of a polyphonic instrument.
@@ -166,11 +169,14 @@ impl<const N: usize> Params<N> {
         }
     }
 
-    /// Moves every value one sample towards its target.
+    /// Moves every value one sample towards its target (snapping onto it at the end).
     #[inline]
     pub fn tick(&mut self) {
         for (v, t) in self.value.iter_mut().zip(&self.target) {
-            *v = t + (*v - t) * self.coef;
+            let next = t + (*v - t) * self.coef;
+            // Land exactly on the target: approaching 0 would otherwise end in denormal
+            // numbers, which some CPUs compute up to 100 times slower.
+            *v = if (next - t).abs() < SNAP { *t } else { next };
         }
     }
 
@@ -305,6 +311,19 @@ impl<const N: usize> Drift<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static ONE: [ParamInfo; 1] = [ParamInfo::new(0, "Mix", 0.0, 1.0, 1.0)];
+
+    #[test]
+    fn a_value_smoothed_to_zero_ends_exactly_at_zero() {
+        let mut p = Params::new(&ONE);
+        p.prepare(48_000.0);
+        p.set(ParamId(0), 0.0);
+        for _ in 0..48_000 {
+            p.tick();
+        }
+        assert_eq!(p.get(0), 0.0);
+    }
 
     #[test]
     fn drift_wanders_slowly_and_scatters_per_note() {

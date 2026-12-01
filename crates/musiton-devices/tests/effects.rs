@@ -233,3 +233,38 @@ fn utility_gain_and_phase() {
     let mut u = fx("utility", &[]);
     u.set_param(ParamId(99), 1.0);
 }
+
+#[test]
+fn a_sleeping_delay_still_plays_its_late_echoes() {
+    // Time 2 s, feedback 0.5: after a click the output is silent for 2 s between echoes,
+    // longer than the 0.5 s after which effects may sleep.
+    let inner = fx(
+        "delay",
+        &[
+            (delay::id::TIME, 2.0),
+            (delay::id::SYNC, 0.0),
+            (delay::id::FEEDBACK, 0.5),
+            (delay::id::MIX, 1.0),
+        ],
+    );
+    let mut slot = musiton_engine::nodes::FxSlot::new(inner, false);
+    let frames = SR as usize * 5;
+    let mut click = vec![0.0; frames];
+    click[0] = 1.0;
+    let out = run(&mut slot, &[click.clone(), click], 256, &[], &mut |_, _| {});
+    let peak = |from: f32, to: f32| {
+        out[0][(from * SR) as usize..(to * SR) as usize]
+            .iter()
+            .fold(0.0_f32, |m, v| m.max(v.abs()))
+    };
+    assert!(
+        peak(1.9, 2.1) > 0.1,
+        "first echo at 2 s: {}",
+        peak(1.9, 2.1)
+    );
+    assert!(
+        peak(3.9, 4.1) > 0.05,
+        "second echo at 4 s: {}",
+        peak(3.9, 4.1)
+    );
+}

@@ -100,6 +100,16 @@ mod tests {
         let n = std::iter::from_fn(|| r.is_ramping().then(|| r.next_value())).count();
         assert_eq!(n, 240);
     }
+
+    #[test]
+    fn one_pole_lands_exactly_on_zero_instead_of_denormals() {
+        let mut p = OnePole::new(1.0, 10.0, 48_000.0);
+        p.set(0.0);
+        for _ in 0..48_000 {
+            p.next_value();
+        }
+        assert_eq!(p.next_value(), 0.0);
+    }
 }
 
 /// One-pole smoother: follows its target exponentially (~99 % after `ms`).
@@ -150,6 +160,11 @@ impl OnePole {
     #[inline]
     pub fn next_value(&mut self) -> f32 {
         self.value += (self.target - self.value) * self.coef;
+        // Land exactly on the target instead of creeping towards it in denormal numbers
+        // (which some CPUs compute up to 100 times slower).
+        if (self.target - self.value).abs() < 1e-7 {
+            self.value = self.target;
+        }
         self.value
     }
 }

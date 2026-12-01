@@ -502,7 +502,20 @@ pub fn player_clip(
     let (audio, source_offset) = if a.warp.is_some() {
         (assets.warped(crate::warp::key(a, tempo, rate))?, 0)
     } else {
-        (assets.audio_at(a.asset, rate)?, a.source_offset.0)
+        // `source_offset` counts frames of the original file; the copy converted to the
+        // device rate has other frame numbers.
+        let audio = assets.audio_at(a.asset, rate)?;
+        let original = assets
+            .original(a.asset)
+            .map_or(audio.sample_rate, |o| o.sample_rate)
+            .max(1);
+        let offset = if audio.sample_rate == original {
+            a.source_offset.0
+        } else {
+            (a.source_offset.0 as f64 * f64::from(audio.sample_rate) / f64::from(original)).round()
+                as u64
+        };
+        (audio, offset)
     };
     Some(PlayerClip {
         start: a.start,
@@ -1756,5 +1769,48 @@ mod tests {
         assert_eq!(clip_controller(bend, 127), (bend, 1.0));
         assert_eq!(clip_controller(1, 127), (1, 1.0));
         assert_eq!(clip_controller(200, 0).0, 127);
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+    use musiton_core::audio::AudioData;
+    use musiton_core::ids::{AssetId, ClipId};
+    use musiton_core::{SamplePos, TempoMap};
+    use musiton_project::AudioClip;
+
+    #[test]
+    fn a_clip_offset_is_scaled_to_the_converted_copy() {
+        let mut assets = AssetStore::default();
+        let id = AssetId(1);
+        assets.insert(
+            id,
+            AudioData {
+                sample_rate: 44_100,
+                channels: vec![vec![0.0; 44_100]],
+            },
+        );
+        assets.insert_playback(
+            id,
+            AudioData {
+                sample_rate: 48_000,
+                channels: vec![vec![0.0; 48_000]],
+            },
+        );
+        let clip = AudioClip {
+            id: ClipId(2),
+            asset: id,
+            length: Tick(960),
+            source_offset: SamplePos(44_100 / 2),
+            ..AudioClip::default()
+        };
+        let tempo = TempoMap::constant(120.0);
+        // Half a second into the file is frame 24 000 of the 48 kHz copy.
+        let at_48k = player_clip(&clip, &tempo, &assets, 48_000).unwrap();
+        assert_eq!(at_48k.source_offset, 24_000);
+        // Without a converted copy at the device rate the original plays: no scaling.
+        let at_96k = player_clip(&clip, &tempo, &assets, 96_000).unwrap();
+        assert_eq!(at_96k.source_offset, 22_050);
     }
 }

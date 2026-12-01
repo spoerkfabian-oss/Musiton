@@ -237,3 +237,50 @@ fn latency_probe_measures_a_loopback() {
     }
     assert_eq!(h.shared().probe_result(), delay as i64);
 }
+
+#[test]
+fn a_stopped_take_is_handed_over_while_the_track_stays_armed() {
+    // "Retry" waits for this: the recorders (graph) stay, so the disk thread keeps
+    // running, but the take that ended must be finished and reported as settled.
+    let mut r = rig("settled", 1);
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
+    r.run(SR as usize / 2, false);
+    assert!(!r.writer.settled());
+    r.h.send(EngineCommand::SetRecording(false));
+    r.h.send(EngineCommand::Stop);
+    r.run(BLOCK * 4, false);
+    let mut waited = 0;
+    while !r.writer.settled() && waited < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        waited += 1;
+    }
+    assert!(r.writer.settled());
+    assert!(!r.writer.finished(), "the disk thread must keep running");
+    let takes: Vec<_> = r.writer.poll().into_iter().flatten().collect();
+    assert_eq!(takes.len(), 1);
+    let _ = std::fs::remove_dir_all(&r.dir);
+}
+
+#[test]
+fn a_running_take_is_readable_after_a_crash() {
+    let mut r = rig("crash", 1);
+    r.h.send(EngineCommand::SetRecording(true));
+    r.h.send(EngineCommand::Play);
+    r.run(3 * SR as usize, false);
+    // Give the disk thread time to write, then read the open file as a crash would leave it.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let file = std::fs::read_dir(&r.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "wav"))
+        .expect("take file");
+    let audio = musiton_io::file::decode_file(&file).expect("readable");
+    assert!(
+        audio.frames() >= 2 * SR as usize,
+        "{} frames",
+        audio.frames()
+    );
+    let _ = std::fs::remove_dir_all(&r.dir);
+}

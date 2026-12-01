@@ -115,6 +115,19 @@ impl AudioNode for Delay {
         true
     }
 
+    /// Echoes keep coming after the input stops: as many repeats as the feedback needs
+    /// to fall by 120 dB (at most a minute).
+    fn tail_frames(&self) -> usize {
+        let fb = self.v(id::FEEDBACK).clamp(0.0, 0.999);
+        let repeats = if fb < 1e-3 {
+            1.0
+        } else {
+            (1e-6_f32.ln() / fb.ln()).ceil() + 1.0
+        };
+        let time = self.time.target().max(1.0);
+        (time * repeats).min(60.0 * self.sample_rate) as usize
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

@@ -55,7 +55,9 @@ pub fn todo(project: &Project, assets: &AssetStore, rate: u32) -> (HashSet<u64>,
     for clip in clips(project) {
         let k = key(&clip, &project.tempo, rate);
         if keys.insert(k) && assets.warped(k).is_none() {
-            if let Some(audio) = assets.audio_at(clip.asset, rate) {
+            // The original file: the clip's offset counts its frames (the stretcher
+            // reads any rate).
+            if let Some(audio) = assets.original(clip.asset) {
                 jobs.push((k, clip, audio.clone()));
             }
         }
