@@ -763,8 +763,10 @@ fn restoring_a_version_is_one_undo_step() {
         name: "Now".into(),
         ..Track::default()
     });
-    let mut old = Project::default();
-    old.tempo = TempoMap::constant(90.0);
+    let old = Project {
+        tempo: TempoMap::constant(90.0),
+        ..Project::default()
+    };
     let now = p.clone();
     let mut undo = UndoStack::new();
     undo.perform(&mut p, Edit::ReplaceProject(Box::new(old.clone())), false)

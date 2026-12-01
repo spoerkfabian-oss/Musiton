@@ -51,7 +51,7 @@ pub fn list(song: &Path) -> Vec<Version> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.number.cmp(&a.number));
+    out.sort_by_key(|v| std::cmp::Reverse(v.number));
     out
 }
 
