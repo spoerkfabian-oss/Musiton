@@ -9,7 +9,9 @@
 //!
 //! Bars are counted from 1 as in the plan; a step is a sixteenth (0 … 15).
 
-use super::{assemble, automate, automate_volume, master_bus, preset, Part, Project, BAR, STEP};
+use musiton_app::templates::{
+    assemble, automate, automate_volume, master_bus, preset, Part, BAR, STEP,
+};
 use musiton_core::ids::MarkerId;
 use musiton_core::Tick;
 use musiton_devices::drums::id as dr;
@@ -17,6 +19,7 @@ use musiton_devices::effects::{
     autofilter, compressor, delay, ducker, reverb, saturation, transient,
 };
 use musiton_devices::polysynth::id as ps;
+use musiton_project::Project;
 use musiton_project::{Marker, Note};
 
 /// Length of the song in bars.
@@ -36,7 +39,7 @@ fn at(bar: i64, step: i64) -> i64 {
 }
 
 fn note(pitch: u8, start: i64, len: i64, vel: u8) -> Note {
-    super::note(pitch, vel.clamp(1, 127), start, len.max(10))
+    musiton_app::templates::note(pitch, vel.clamp(1, 127), start, len.max(10))
 }
 
 /// Position of a bar in the four-bar loop (1 … 4).

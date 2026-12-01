@@ -17,8 +17,6 @@ pub const BAR: i64 = 4 * PPQ;
 /// A sixteenth note in ticks.
 pub const STEP: i64 = PPQ / 4;
 
-mod energy_song;
-mod phonk_song;
 mod raw_song;
 
 /// General MIDI drum keys of the built-in drum synth.
@@ -100,12 +98,6 @@ pub const TEMPLATES: &[Template] = &[
         build: raw_song::raw_song,
     },
     Template {
-        name: "Phonk song",
-        group: "Phonk & trap",
-        description: "A whole original drift-phonk song made to go viral: cowbell hook from second 0, the beat drops at 0:15 with a colour chord, 72 bars at 130 BPM in F# minor, loops into its start",
-        build: phonk_song::phonk_song,
-    },
-    Template {
         name: "Trap",
         group: "Phonk & trap",
         description: "Gliding 808, hi-hat rolls, clap on 3, bell melody and pad (140 BPM, C minor)",
@@ -134,12 +126,6 @@ pub const TEMPLATES: &[Template] = &[
         group: "Dance",
         description: "Full song with snare-roll build-ups, noise riser, big room lead and pumping bass (140 BPM, A minor)",
         build: edm_big_room,
-    },
-    Template {
-        name: "Energy",
-        group: "Dance",
-        description: "A whole festival song by the music-theory agents: big-room drop, anthem breakdown, hardstyle drop with reverse bass, key-lift final (150 BPM, F minor, 96 bars)",
-        build: energy_song::energy_song,
     },
     Template {
         name: "Tekk",
@@ -1226,7 +1212,7 @@ fn sidechain(project: &mut Project, from: &str, targets: &[&str]) {
 }
 
 /// Automation of parameter `param` of the device at `slot` on track `name`: (bar, value).
-fn automate(project: &mut Project, name: &str, slot: usize, param: u64, points: &[(f64, f32)]) {
+pub fn automate(project: &mut Project, name: &str, slot: usize, param: u64, points: &[(f64, f32)]) {
     let Some(t) = project.tracks.iter_mut().find(|t| t.name == name) else {
         return;
     };
@@ -1248,7 +1234,7 @@ fn automate(project: &mut Project, name: &str, slot: usize, param: u64, points: 
 }
 
 /// Track volume automation on track `name`: (bar, dB).
-fn automate_volume(project: &mut Project, name: &str, points: &[(f64, f32)]) {
+pub fn automate_volume(project: &mut Project, name: &str, points: &[(f64, f32)]) {
     if let Some(t) = project.tracks.iter_mut().find(|t| t.name == name) {
         add_lane(t, ParamTarget::Volume, points, |v| {
             musiton_project::VOLUME_PARAM.to_normalized(v)
@@ -1625,7 +1611,9 @@ fn edm_big_room() -> Project {
 
 /// Mastering like the reference songs (loud and dense): every track goes through a "Master
 /// bus" with a gentle glue compressor and a limiter driven by `drive_db`.
-fn master_bus(project: &mut Project, drive_db: f32) {
+/// Routes every track into a master bus: tone EQ, width, glue compressor, soft clipper
+/// and a limiter driven by `drive_db`.
+pub fn master_bus(project: &mut Project, drive_db: f32) {
     let id = TrackId(project.alloc_id());
     let mut glue = DeviceSlot::builtin(DeviceId(project.alloc_id()), "compressor");
     for (p, v) in [

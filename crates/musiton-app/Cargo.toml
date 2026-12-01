@@ -17,6 +17,12 @@ path = "src/main.rs"
 name = "musiton-mcp"
 path = "src/mcp_main.rs"
 
+# The agents' songs (not shipped): `cargo run --example make_songs`. Their tests run with
+# the others.
+[[example]]
+name = "make_songs"
+test = true
+
 [dependencies]
 musiton-core.workspace = true
 musiton-engine.workspace = true
