@@ -62,13 +62,29 @@ impl App {
                 }
             }
             C::Save { path } => {
-                if path.is_some() {
-                    self.doc.path = path;
-                }
-                if self.doc.path.is_none() {
+                let Some(target) = path
+                    .map(|p| musiton_project::project_dir_for(&p))
+                    .or_else(|| self.doc.path.clone())
+                else {
                     return fail("the song has no file yet: give a path".into());
+                };
+                // Only song files, and never over another file than this song's own.
+                if target.extension().and_then(|e| e.to_str()) != Some(musiton_project::EXTENSION) {
+                    return fail(format!(
+                        "the path must end in .{}",
+                        musiton_project::EXTENSION
+                    ));
                 }
-                let saved = self.save();
+                if target.exists() && self.doc.path.as_ref() != Some(&target) {
+                    return fail(format!("{} already exists", target.display()));
+                }
+                let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
+                let saved = self.save_to(&target);
+                if let (true, Some(old), Some(new)) = (saved, old_dir, target.parent()) {
+                    if let Err(e) = crate::document::copy_song_files(&self.doc.project, &old, new) {
+                        return fail(format!("saved, but audio files could not be copied: {e}"));
+                    }
+                }
                 Some(json!({"ok": saved}))
             }
             C::Play | C::Stop => {
@@ -84,6 +100,9 @@ impl App {
                 Some(json!({"ok": true}))
             }
             C::Screenshot { path } => {
+                if path.extension().and_then(|e| e.to_str()) != Some("png") {
+                    return fail("the screenshot path must end in .png".into());
+                }
                 let reply = reply.clone();
                 ctx.request_screenshot(move |image| {
                     let answer = match remote::save_png(&image, &path) {

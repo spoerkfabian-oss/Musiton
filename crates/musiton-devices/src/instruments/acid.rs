@@ -106,6 +106,11 @@ impl Default for Acid {
 impl Acid {
     fn note_on(&mut self, key: u8, vel: f32) {
         self.released &= !(1u128 << (key & 127));
+        // A key struck again (e.g. under the pedal) is held once, not twice.
+        if let Some(i) = self.stack.iter().take(self.held).position(|&k| k == key) {
+            self.stack.copy_within(i + 1..self.held, i);
+            self.held -= 1;
+        }
         let legato = self.held > 0 && self.gate;
         if self.held == STACK {
             self.stack.copy_within(1.., 0);
@@ -317,6 +322,21 @@ mod tests {
         assert!(s.gate);
         assert_eq!(s.held, 1);
         assert_eq!(s.target, 48.0);
+    }
+
+    #[test]
+    fn a_key_struck_twice_under_the_pedal_ends_on_pedal_up() {
+        let mut s = Acid::default();
+        s.controllers.set(64, 1.0);
+        for _ in 0..2 {
+            s.note_on(48, 1.0);
+            s.note_off(48);
+        }
+        if s.controllers.set(64, 0.0) == Change::PedalUp {
+            s.pedal_up();
+        }
+        assert!(!s.gate);
+        assert_eq!(s.held, 0);
     }
 
     fn render(events: &[Event], frames: usize) -> Vec<f32> {

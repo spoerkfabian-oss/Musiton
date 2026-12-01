@@ -29,6 +29,9 @@ pub enum SfzError {
     /// The file has no playable region.
     #[error("{0} has no regions with samples")]
     Empty(PathBuf),
+    /// The text grows beyond any real instrument (defines or includes gone wild).
+    #[error("{0} expands to more than 64 MB of text")]
+    TooLarge(PathBuf),
 }
 
 /// When a region plays.
@@ -344,10 +347,16 @@ fn load(
             .min();
         let Some((at, directive)) = next else {
             out.push_str(&substitute(rest, defines));
+            if out.len() > MAX_EXPANDED {
+                return Err(SfzError::TooLarge(path.to_path_buf()));
+            }
             out.push('\n');
             return Ok(());
         };
         out.push_str(&substitute(&rest[..at], defines));
+        if out.len() > MAX_EXPANDED {
+            return Err(SfzError::TooLarge(path.to_path_buf()));
+        }
         out.push(' ');
         let after = rest[at + directive.len()..].trim_start_matches([' ', '\t']);
         if directive == "#define" {
@@ -380,14 +389,17 @@ fn substitute(text: &str, defines: &HashMap<String, String>) -> String {
     keys.sort_by_key(|k| std::cmp::Reverse(k.len()));
     let mut out = text.to_owned();
     for k in keys {
-        if let Some(v) = defines.get(k) {
-            out = out.replace(k.as_str(), v);
-        }
-        // Defines that contain other defines can double the text each time: stop at a
+        let Some(v) = defines.get(k) else {
+            continue;
+        };
+        // Defines can make the text explode (a long value used many times, or defines
+        // that contain other defines): check the size before replacing and stop at a
         // size no real instrument reaches (the rest stays unexpanded and fails to parse).
-        if out.len() > MAX_EXPANDED {
+        let grows = v.len().saturating_sub(k.len());
+        if grows > 0 && out.len() + out.matches(k.as_str()).count() * grows > MAX_EXPANDED {
             break;
         }
+        out = out.replace(k.as_str(), v);
     }
     out
 }

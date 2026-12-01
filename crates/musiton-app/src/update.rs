@@ -29,6 +29,10 @@ pub struct Release {
     pub portable_url: String,
     /// Download of the installer.
     pub setup_url: String,
+    /// SHA-256 (hex) GitHub publishes for the portable package, if any.
+    pub portable_sha256: Option<String>,
+    /// SHA-256 (hex) of the installer, if any.
+    pub setup_sha256: Option<String>,
 }
 
 /// This program's build number, if it was built by CI.
@@ -44,18 +48,23 @@ pub fn parse_release(json: &str) -> Option<Release> {
         .strip_prefix("build-")?
         .parse()
         .ok()?;
-    let asset = |name: &str| {
+    let field = |name: &str, key: &str| {
         v["assets"].as_array()?.iter().find_map(|a| {
             (a["name"].as_str() == Some(name))
-                .then(|| a["browser_download_url"].as_str().map(str::to_owned))
+                .then(|| a[key].as_str().map(str::to_owned))
                 .flatten()
         })
+    };
+    let digest = |name: &str| {
+        field(name, "digest").and_then(|d| d.strip_prefix("sha256:").map(str::to_ascii_lowercase))
     };
     Some(Release {
         build,
         notes: v["body"].as_str().unwrap_or_default().trim().to_owned(),
-        portable_url: asset(PORTABLE_ASSET)?,
-        setup_url: asset(SETUP_ASSET)?,
+        portable_url: field(PORTABLE_ASSET, "browser_download_url")?,
+        setup_url: field(SETUP_ASSET, "browser_download_url")?,
+        portable_sha256: digest(PORTABLE_ASSET),
+        setup_sha256: digest(SETUP_ASSET),
     })
 }
 
@@ -112,6 +121,7 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
         Install::Portable(_) => {
             let part = dir.join(format!("{PORTABLE_ASSET}.part"));
             library::download(&agent, &release.portable_url, &part, job)?;
+            verify(&part, release.portable_sha256.as_deref())?;
             job.set(Status::Unpacking(0, 0));
             let target = dir.join("files");
             if target.exists() {
@@ -127,11 +137,33 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
         Install::Setup => {
             let part = dir.join(format!("{SETUP_ASSET}.part"));
             library::download(&agent, &release.setup_url, &part, job)?;
+            verify(&part, release.setup_sha256.as_deref())?;
             let setup = dir.join(SETUP_ASSET);
             std::fs::rename(&part, &setup)?;
             Ok(Ready::Setup(setup))
         }
     }
+}
+
+/// Checks a downloaded file against the SHA-256 GitHub published for it; a damaged or
+/// replaced download is deleted (the next try starts from scratch).
+fn verify(file: &Path, sha256: Option<&str>) -> anyhow::Result<()> {
+    use sha2::{Digest, Sha256};
+    let Some(expected) = sha256 else {
+        return Ok(());
+    };
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(file)?, &mut hasher)?;
+    let got: String = hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if got != expected {
+        let _ = std::fs::remove_file(file);
+        anyhow::bail!("the download is damaged (checksum does not match); please try again");
+    }
+    Ok(())
 }
 
 /// Quotes `s` for a single-quoted PowerShell string.
@@ -151,8 +183,14 @@ pub fn script(ready: &Ready, exe: &Path, pid: u32) -> String {
         Ready::Portable(src) => {
             let dest = exe.parent().unwrap_or(exe);
             // robocopy merges folders and retries files that are still locked.
+            // Exit codes 8 and above mean files could not be copied: say so instead of
+            // starting a half-updated Musiton silently.
             s += &format!(
                 "robocopy {} {} /E /R:10 /W:1 /NFL /NDL /NJH /NJS | Out-Null\r\n\
+                 if ($LASTEXITCODE -ge 8) {{\r\n\
+                 Add-Type -AssemblyName PresentationFramework\r\n\
+                 [System.Windows.MessageBox]::Show('The Musiton update could not replace all files (are they in use?). Please run the update again or install it with the setup.', 'Musiton update') | Out-Null\r\n\
+                 }}\r\n\
                  Start-Process -FilePath {}\r\n",
                 ps_quote(src),
                 ps_quote(dest),
@@ -383,10 +421,23 @@ mod tests {
         "tag_name": "build-42",
         "body": "fix: something\n",
         "assets": [
-            {"name": "Musiton-setup.exe", "browser_download_url": "https://x/setup.exe"},
+            {"name": "Musiton-setup.exe", "browser_download_url": "https://x/setup.exe",
+             "digest": "sha256:ABCDEF"},
             {"name": "Musiton-portable.zip", "browser_download_url": "https://x/portable.zip"}
         ]
     }"#;
+
+    #[test]
+    fn a_download_must_match_its_published_checksum() {
+        let f = std::env::temp_dir().join(format!("musiton-verify-{}", std::process::id()));
+        std::fs::write(&f, b"abc").unwrap();
+        // SHA-256 of "abc".
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify(&f, Some(good)).is_ok());
+        assert!(verify(&f, None).is_ok());
+        assert!(verify(&f, Some(&good.replace('b', "c"))).is_err());
+        assert!(!f.exists(), "a damaged download is deleted");
+    }
 
     #[test]
     fn reads_the_newest_release() {
@@ -395,6 +446,8 @@ mod tests {
         assert_eq!(r.notes, "fix: something");
         assert_eq!(r.portable_url, "https://x/portable.zip");
         assert_eq!(r.setup_url, "https://x/setup.exe");
+        assert_eq!(r.setup_sha256.as_deref(), Some("abcdef"));
+        assert_eq!(r.portable_sha256, None);
         assert!(parse_release(&ANSWER.replace("build-42", "v1.0")).is_none());
         assert!(parse_release(&ANSWER.replace("Musiton-setup.exe", "other.exe")).is_none());
     }

@@ -57,7 +57,12 @@ pub fn todo(project: &Project, assets: &AssetStore, rate: u32) -> (HashSet<u64>,
         if keys.insert(k) && assets.warped(k).is_none() {
             // The copy at the playback rate (the stretcher copies its samples 1:1); the
             // clip's offset counts frames of the original file, so it is scaled to it.
-            if let Some(audio) = assets.audio_at(clip.asset, rate) {
+            // Wait for the copy at `rate` (the stretcher copies samples 1:1; a file at
+            // another rate would play at the wrong pitch, and the result is cached).
+            if let Some(audio) = assets
+                .audio_at(clip.asset, rate)
+                .filter(|a| a.sample_rate == rate)
+            {
                 let original = assets
                     .original(clip.asset)
                     .map_or(audio.sample_rate, |o| o.sample_rate)

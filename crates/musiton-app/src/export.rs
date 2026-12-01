@@ -247,11 +247,24 @@ fn run(
             let mut solo = project.clone();
             for x in &mut solo.tracks {
                 x.strip.solo = x.id == t.id;
+                // Solo-safe buses (reverb returns) stay, so stems keep their effects; a
+                // solo-safe source track would end up in every stem.
+                x.strip.solo_safe &= x.kind == TrackKind::Bus;
             }
-            renders.push((
-                stem_path(&job.path, song, &t.name, job.options.format.extension()),
-                solo,
-            ));
+            let mut path = stem_path(&job.path, song, &t.name, job.options.format.extension());
+            // Tracks with the same (cleaned) name get numbered files instead of one
+            // overwriting the other.
+            let mut n = 2;
+            while renders.iter().any(|(p, _)| *p == path) {
+                path = stem_path(
+                    &job.path,
+                    song,
+                    &format!("{} {n}", t.name),
+                    job.options.format.extension(),
+                );
+                n += 1;
+            }
+            renders.push((path, solo));
         }
     } else {
         renders.push((job.path.clone(), project.clone()));
@@ -458,7 +471,13 @@ mod tests {
         let mut second = project.tracks[0].clone();
         second.id = musiton_core::ids::TrackId(2);
         second.name = "Lead/2".into();
+        // Silent: its stem must be silent although the first track plays (solo works).
+        second.clips.clear();
+        let mut third = second.clone();
+        third.id = musiton_core::ids::TrackId(3);
+        third.name = "Lead:2".into();
         project.tracks.push(second);
+        project.tracks.push(third);
         let dir = std::env::temp_dir().join(format!("musiton-stems-{}", std::process::id()));
         let job = ExportJob {
             range: (Tick(0), Tick(musiton_core::PPQ)),
@@ -484,10 +503,21 @@ mod tests {
         .unwrap();
         assert!(files.loudness.is_none());
         let files = files.files;
-        assert_eq!(files.len(), 2);
+        assert_eq!(files.len(), 3);
         assert!(files[1].ends_with("Song - Lead_2.flac"));
+        // Same cleaned name: a second file instead of overwriting the first.
+        assert!(files[2].ends_with("Song - Lead_2 2.flac"));
         let a = musiton_io::file::decode_file(&files[0]).unwrap();
         assert_eq!(a.frames(), 24_000 + 4_800);
+        let peak = |f: &std::path::Path| {
+            let d = musiton_io::file::decode_file(f).unwrap();
+            d.channels[0].iter().fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        assert!(peak(&files[0]) > 0.1);
+        assert!(
+            peak(&files[1]) < 1e-4,
+            "the silent track's stem holds only that track"
+        );
         assert!(run(
             &job,
             &project,

@@ -725,17 +725,23 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
                         .collect()
                 })
                 .unwrap_or_default();
-            let (offset_secs, secs_per_beat) = match warps.as_slice() {
+            // Song seconds at content beat `x` (the clip shows `play_start` at `start`).
+            let song_secs = |x: f64| {
+                p.tempo
+                    .tick_to_seconds(start.0 as f64 + (x - play_start) * PPQ as f64)
+            };
+            let (offset_secs, warp) = match warps.as_slice() {
                 [(t0, c0), .., (t1, c1)] if t1 > t0 => {
                     let rate = (c1 - c0) / (t1 - t0);
-                    (c0 + (play_start - t0) * rate, Some(rate))
+                    // Compare with the song's own seconds over the same beats, so a plain
+                    // clip across a tempo change is not taken for a warped one.
+                    let song_rate = (song_secs(*t1) - song_secs(*t0)) / (t1 - t0);
+                    let warp = (rate > 0.0 && (rate / song_rate - 1.0).abs() > 0.005)
+                        .then(|| Warp { bpm: 60.0 / rate });
+                    (c0 + (play_start - t0) * rate, warp)
                 }
                 _ => (play_start, None),
             };
-            let song_secs_per_beat = 60.0 / p.tempo.bpm_at(start.0 as f64);
-            let warp = secs_per_beat
-                .filter(|r| (r / song_secs_per_beat - 1.0).abs() > 0.005 && *r > 0.0)
-                .map(|r| Warp { bpm: 60.0 / r });
             let fade = |key: &str| {
                 if c.attr("fadeTimeUnit") == Some("beats") {
                     ticks(c.num(key).unwrap_or(0.0))
@@ -916,6 +922,11 @@ mod tests {
             ..Track::default()
         });
         p.next_id = 60;
+        // The tempo jumps in the middle of the clip: a plain clip must stay plain.
+        p.tempo = TempoMap::from_points(vec![
+            TempoPoint::step(Tick(0), 120.0),
+            TempoPoint::step(Tick(4 * PPQ + PPQ / 2), 140.0),
+        ]);
         let file = dir.join("loop.dawproject");
         export(&p, Some(&dir.join("src")), "Loop", &file).unwrap();
         let back = import(&file, &dir.join("dst"), 48_000).unwrap();
@@ -926,7 +937,10 @@ mod tests {
         };
         assert_eq!((a.start, a.length), (Tick(4 * PPQ), Tick(PPQ)));
         assert_eq!(a.source_offset, SamplePos(12_000));
-        assert!(a.warp.is_none(), "same tempo: not warped");
+        assert!(
+            a.warp.is_none(),
+            "a plain clip across a tempo change is not warped"
+        );
         assert!(!dir.join("dst/.dawproject-import").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
