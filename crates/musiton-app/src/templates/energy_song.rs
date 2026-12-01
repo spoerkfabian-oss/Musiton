@@ -306,6 +306,19 @@ fn anthem_notes() -> Vec<Note> {
 
 fn pluck_notes() -> Vec<Note> {
     let mut out = Vec::new();
+    // Drop 1b: a sixteenth arpeggio of the chord, an octave above the voicing's top.
+    for bar in 25..=32 {
+        let top = &chord(bar).voicing()[2..];
+        for s in 0..16 {
+            let k = top[(s % 3) as usize] + 12;
+            out.push(note(
+                k,
+                at(bar, s),
+                STEP - 20,
+                if s % 4 == 0 { 85 } else { 65 },
+            ));
+        }
+    }
     for bar in 41..=48 {
         put(&mut out, bar, anthem_bar(bar, 41), 0, -10);
     }
@@ -340,7 +353,7 @@ fn piano_notes() -> Vec<Note> {
 /// Held supersaw chords (break B, drop 2, final) and the last chord.
 fn chord_notes() -> Vec<Note> {
     let mut out = Vec::new();
-    for bar in (41..=48).chain(57..=72).chain(77..=92) {
+    for bar in (17..=32).chain(41..=48).chain(57..=72).chain(77..=92) {
         for &k in chord(bar).voicing() {
             out.push(note(
                 (i32::from(k) + lift(bar)) as u8,
@@ -358,7 +371,7 @@ fn chord_notes() -> Vec<Note> {
 
 fn string_notes() -> Vec<Note> {
     let mut out = Vec::new();
-    for bar in (33..=48).chain(57..=72).chain(77..=92) {
+    for bar in (17..=48).chain(57..=72).chain(77..=92) {
         let c = chord(bar);
         let l = lift(bar);
         out.push(note(
@@ -879,7 +892,7 @@ pub fn energy_song() -> Project {
                 (POLY, "Hyper supersaw"),
                 &[],
                 vec![
-                    pump(-28.0, 8.0, 0.15),
+                    pump(-18.0, 3.0, 0.1),
                     filter(0.0, 16_000.0),
                     dotted_delay(0.15),
                     room(0.3),
@@ -892,7 +905,12 @@ pub fn energy_song() -> Project {
                 -2.0,
                 (POLY, "Euphoric supersaw"),
                 &[],
-                vec![pump(-28.0, 8.0, 0.15), filter(0.0, 16_000.0), room(0.3)],
+                vec![
+                    pump(-24.0, 4.0, 0.12),
+                    pump(-18.0, 3.0, 0.1),
+                    filter(0.0, 16_000.0),
+                    room(0.3),
+                ],
                 chord_notes(),
             ),
             part(
@@ -919,7 +937,7 @@ pub fn energy_song() -> Project {
                 -2.0,
                 ("strings", "Lush strings"),
                 &[],
-                vec![pump(-28.0, 8.0, 0.15), room(0.3)],
+                vec![pump(-18.0, 3.0, 0.1), room(0.3)],
                 string_notes(),
             ),
             part(
@@ -958,6 +976,15 @@ pub fn energy_song() -> Project {
         };
         if let Some(c) = t.devices.get_mut(1) {
             c.sidechain = src;
+        }
+        // The chords pump with both kicks: big room in drop 1, hardstyle in drop 2.
+        if t.name == "Chords" {
+            if let Some(c) = t.devices.get_mut(1) {
+                c.sidechain = br;
+            }
+            if let Some(c) = t.devices.get_mut(2) {
+                c.sidechain = hs;
+            }
         }
     }
     automation(&mut project);
@@ -1019,7 +1046,15 @@ fn automation(project: &mut Project) {
     automate_volume(
         project,
         "Strings",
-        &pts(&[(1.0, -6.0), (56.9, -6.0), (57.0, 0.0)]),
+        &pts(&[
+            (1.0, -6.0),
+            (16.95, -6.0),
+            (17.0, 0.0),
+            (32.95, 0.0),
+            (33.0, -6.0),
+            (56.9, -6.0),
+            (57.0, 0.0),
+        ]),
     );
     // Big-room kick: high-pass sweeping down in the intro (slot 3 = auto filter).
     automate(
@@ -1059,10 +1094,14 @@ fn automation(project: &mut Project) {
     automate(
         project,
         "Chords",
-        2,
+        3,
         autofilter::id::CUTOFF,
         &pts(&[
             (1.0, 1_200.0),
+            (16.95, 1_200.0),
+            (17.0, 16_000.0),
+            (32.95, 16_000.0),
+            (33.0, 1_200.0),
             (41.0, 1_200.0),
             (48.9, 2_000.0),
             (49.0, 300.0),
@@ -1126,9 +1165,13 @@ mod tests {
         assert!((0..4).all(|b| br.iter().any(|n| n.start.0 == at(17, b * 4))));
         assert!((0..4).all(|b| hs.iter().any(|n| n.start.0 == at(57, b * 4))));
         assert!(br.iter().all(|n| n.start.0 < at(57, 0)));
-        // The anthem enters the song in the break before drop 2.
+        // The anthem enters the song in the break (piano) before drop 2; the anthem
+        // track itself starts with build 2.
         let first = |name: &str| notes(&p, name).iter().map(|n| n.start.0).min();
-        assert_eq!(first("Pluck"), Some(at(41, 0)));
+        assert_eq!(first("Piano"), Some(at(33, 0)));
+        assert_eq!(first("Anthem"), Some(at(49, 0)));
+        // Drop 1 has chords under the riff.
+        assert!(notes(&p, "Chords").iter().any(|n| n.start.0 == at(17, 0)));
         // The final is a semitone up: the anthem's first note F4 → F#4.
         let anthem = notes(&p, "Anthem");
         assert!(anthem
