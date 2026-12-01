@@ -392,10 +392,11 @@ impl Edit {
                 *track = Some(p.tracks.remove(*index));
             }
             Edit::RemoveTrack { removed, .. } => {
-                let (i, t) = removed.take().ok_or(EditError::State)?;
-                if i > p.tracks.len() {
+                // Check before taking, so a failed revert leaves the edit intact.
+                if removed.as_ref().is_some_and(|(i, _)| *i > p.tracks.len()) {
                     return Err(EditError::BadIndex);
                 }
+                let (i, t) = removed.take().ok_or(EditError::State)?;
                 p.tracks.insert(i, t);
             }
             Edit::MoveTrack { from, to } => move_item(&mut p.tracks, *to, *from)?,
@@ -405,18 +406,18 @@ impl Edit {
             }
             Edit::RemoveClip { track, removed, .. } => {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
-                let (i, c) = removed.take().ok_or(EditError::State)?;
-                if i > t.clips.len() {
+                if removed.as_ref().is_some_and(|(i, _)| *i > t.clips.len()) {
                     return Err(EditError::BadIndex);
                 }
+                let (i, c) = removed.take().ok_or(EditError::State)?;
                 t.clips.insert(i, c);
             }
             Edit::AddMarker(marker) => *marker = Some(p.markers.pop().ok_or(EditError::NoMarker)?),
             Edit::RemoveMarker { removed, .. } => {
-                let (i, m) = removed.take().ok_or(EditError::State)?;
-                if i > p.markers.len() {
+                if removed.as_ref().is_some_and(|(i, _)| *i > p.markers.len()) {
                     return Err(EditError::BadIndex);
                 }
+                let (i, m) = removed.take().ok_or(EditError::State)?;
                 p.markers.insert(i, m);
             }
             Edit::MoveClipToTrack {
@@ -425,6 +426,11 @@ impl Edit {
                 to,
                 index,
             } => {
+                // Every check first: a failed revert changes nothing.
+                let at = (*index).ok_or(EditError::State)?;
+                if at > p.track(*from).ok_or(EditError::NoTrack)?.clips.len() {
+                    return Err(EditError::BadIndex);
+                }
                 let dst = p.track_mut(*to).ok_or(EditError::NoTrack)?;
                 let i = dst
                     .clips
@@ -433,11 +439,8 @@ impl Edit {
                     .ok_or(EditError::NoClip)?;
                 let c = dst.clips.remove(i);
                 let src = p.track_mut(*from).ok_or(EditError::NoTrack)?;
-                let at = index.take().ok_or(EditError::State)?;
-                if at > src.clips.len() {
-                    return Err(EditError::BadIndex);
-                }
-                src.clips.insert(at, c);
+                *index = None;
+                src.clips.insert(at.min(src.clips.len()), c);
             }
             Edit::AddAsset(asset) => *asset = Some(p.assets.pop().ok_or(EditError::State)?),
             Edit::Batch(edits) => {

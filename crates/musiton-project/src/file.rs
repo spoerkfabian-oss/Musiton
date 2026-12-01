@@ -58,10 +58,22 @@ pub fn save(project: &Project, path: &Path) -> Result<(), ProjectError> {
 pub fn write_file(project: &Project, path: &Path) -> Result<(), ProjectError> {
     let text = ron::ser::to_string_pretty(project, ron::ser::PrettyConfig::default())
         .map_err(|e| ProjectError::Parse(e.to_string()))?;
-    let tmp = path.with_extension(format!("{EXTENSION}.tmp"));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    write_atomic(path, text.as_bytes())?;
     Ok(())
+}
+
+/// Writes `bytes` to `path` so that a crash or power cut leaves either the old or the new
+/// file, never a half-written one: a temp file next to it, flushed to disk, then renamed.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
 }
 
 /// Reads a project, upgrading older formats via [`migrate`].

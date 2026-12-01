@@ -158,6 +158,8 @@ impl Section {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RawSong {
+    /// File format version (see [`RawSong::VERSION`]).
+    pub version: u32,
     /// Key root (0 = C).
     pub key: u8,
     /// Minor key.
@@ -193,6 +195,7 @@ impl Default for RawSong {
             slot(1, Quality::Dom9, 4),
         ];
         Self {
+            version: Self::VERSION,
             key: 11,
             minor: false,
             bpm: Style::Raw.bpm(),
@@ -228,14 +231,27 @@ impl Default for RawSong {
 }
 
 impl RawSong {
-    /// Reads a song.
+    /// Current file format version (older files without the field load as this one).
+    pub const VERSION: u32 = 1;
+
+    /// Reads a song; refuses files written by a newer MusiRaw.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+        let song: Self = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        anyhow::ensure!(
+            song.version <= Self::VERSION,
+            "this song was saved by a newer MusiRaw (format {}); please update",
+            song.version
+        );
+        Ok(song)
     }
 
-    /// Writes the song.
+    /// Writes the song (atomically: a crash leaves the old or the new file).
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        let song = Self {
+            version: Self::VERSION,
+            ..self.clone()
+        };
+        musiton_project::write_atomic(path, serde_json::to_string_pretty(&song)?.as_bytes())?;
         Ok(())
     }
 
@@ -264,6 +280,21 @@ impl RawSong {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_are_saved_with_a_version_and_newer_ones_are_refused() {
+        let path = std::env::temp_dir().join(format!("musiraw-v-{}.musiraw", std::process::id()));
+        let song = RawSong::default();
+        song.save(&path).unwrap();
+        assert_eq!(RawSong::load(&path).unwrap(), song);
+        let newer = RawSong {
+            version: RawSong::VERSION + 1,
+            ..RawSong::default()
+        };
+        std::fs::write(&path, serde_json::to_string(&newer).unwrap()).unwrap();
+        assert!(RawSong::load(&path).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn songs_round_trip_and_old_files_get_defaults() {

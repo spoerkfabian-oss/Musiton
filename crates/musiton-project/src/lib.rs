@@ -9,7 +9,8 @@ mod pads;
 pub use chords::{chord_at, ChordMark, NOTE_NAMES, SHAPES};
 pub use edit::{Edit, EditError, UndoStack};
 pub use file::{
-    load, migrate, project_dir_for, save, write_file, ProjectError, CURRENT_VERSION, EXTENSION,
+    load, migrate, project_dir_for, save, write_atomic, write_file, ProjectError, CURRENT_VERSION,
+    EXTENSION,
 };
 pub use model::{
     Asset, AudioClip, AutoMode, AutoPoint, AutomationLane, CcEvent, ChannelStrip, Clip, DeviceKind,

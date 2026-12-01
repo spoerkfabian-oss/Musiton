@@ -55,9 +55,21 @@ pub fn todo(project: &Project, assets: &AssetStore, rate: u32) -> (HashSet<u64>,
     for clip in clips(project) {
         let k = key(&clip, &project.tempo, rate);
         if keys.insert(k) && assets.warped(k).is_none() {
-            // The original file: the clip's offset counts its frames (the stretcher
-            // reads any rate).
-            if let Some(audio) = assets.original(clip.asset) {
+            // The copy at the playback rate (the stretcher copies its samples 1:1); the
+            // clip's offset counts frames of the original file, so it is scaled to it.
+            if let Some(audio) = assets.audio_at(clip.asset, rate) {
+                let original = assets
+                    .original(clip.asset)
+                    .map_or(audio.sample_rate, |o| o.sample_rate)
+                    .max(1);
+                let mut clip = clip.clone();
+                if audio.sample_rate != original {
+                    clip.source_offset = musiton_core::SamplePos(
+                        (clip.source_offset.0 as f64 * f64::from(audio.sample_rate)
+                            / f64::from(original))
+                        .round() as u64,
+                    );
+                }
                 jobs.push((k, clip, audio.clone()));
             }
         }

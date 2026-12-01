@@ -181,9 +181,9 @@ impl Document {
     }
 }
 
-/// Copies the files the song uses (audio assets, SFZ instruments with their sample
-/// folders) from `old` to `new` after "Save as" into another folder. Files already there
-/// stay; paths outside the song folder are left alone.
+/// Copies the audio files the song uses from `old` to `new` after "Save as" into another
+/// folder (SFZ instruments are referenced by absolute paths and stay where they are).
+/// Files already there stay; paths outside the song folder are left alone.
 pub fn copy_song_files(
     project: &musiton_project::Project,
     old: &Path,
@@ -201,13 +201,10 @@ pub fn copy_song_files(
         if !from.exists() || to.exists() {
             return;
         }
-        let result = if from.is_dir() {
-            copy_dir(&from, &to)
-        } else {
-            to.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::copy(&from, &to).map(|_| ()))
-        };
+        let result = to
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::copy(&from, &to).map(|_| ()));
         if let Err(e) = result {
             errors.push(format!("{rel}: {e}"));
         }
@@ -215,36 +212,11 @@ pub fn copy_song_files(
     for a in &project.assets {
         copy(&a.file);
     }
-    for t in &project.tracks {
-        for d in &t.devices {
-            if let Some(sfz) = d.sfz() {
-                // The instrument's folder holds its samples.
-                match Path::new(sfz).parent().and_then(Path::to_str) {
-                    Some(dir) if !dir.is_empty() => copy(dir),
-                    _ => copy(sfz),
-                }
-            }
-        }
-    }
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors.join("; "))
     }
-}
-
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else if !target.exists() {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -383,9 +383,17 @@ fn substitute(text: &str, defines: &HashMap<String, String>) -> String {
         if let Some(v) = defines.get(k) {
             out = out.replace(k.as_str(), v);
         }
+        // Defines that contain other defines can double the text each time: stop at a
+        // size no real instrument reaches (the rest stays unexpanded and fails to parse).
+        if out.len() > MAX_EXPANDED {
+            break;
+        }
     }
     out
 }
+
+/// Largest text one `substitute` call may produce (64 MiB).
+const MAX_EXPANDED: usize = 64 << 20;
 
 /// Removes `//` line comments and `/* */` block comments.
 fn strip_comments(text: &str) -> String {
@@ -790,5 +798,24 @@ mod tests {
         assert_eq!(noise.cc_ranges, vec![(20, 1.0, 100.0)]);
         assert!(noise.lokey > noise.hikey, "negative keys: no notes play it");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chained_defines_cannot_blow_up_the_text() {
+        // Each name is two copies of the next-shorter one (longest names are replaced
+        // first): 64 · 2^29 bytes if expanded without a limit.
+        let name = |i: usize| format!("${}", "A".repeat(i + 1));
+        let mut defines = HashMap::new();
+        defines.insert(name(0), "x".repeat(64));
+        for i in 1..30 {
+            defines.insert(name(i), format!("{}{}", name(i - 1), name(i - 1)));
+        }
+        let out = substitute(&name(29), &defines);
+        assert!(
+            out.len() > MAX_EXPANDED / 2,
+            "it really expands: {} bytes",
+            out.len()
+        );
+        assert!(out.len() <= 2 * MAX_EXPANDED + 64, "{} bytes", out.len());
     }
 }

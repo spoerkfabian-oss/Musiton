@@ -68,6 +68,8 @@ pub struct Acid {
     /// Held keys, most recent last.
     stack: [u8; STACK],
     held: usize,
+    /// Keys let go while the sustain pedal was down (bit per key).
+    released: u128,
     pitch: f32,
     target: f32,
     /// Amplitude (follows the gate with a few milliseconds of attack and release).
@@ -89,6 +91,7 @@ impl Default for Acid {
             filter: Ladder::default(),
             stack: [0; STACK],
             held: 0,
+            released: 0,
             pitch: 36.0,
             target: 36.0,
             amp: 0.0,
@@ -102,6 +105,7 @@ impl Default for Acid {
 
 impl Acid {
     fn note_on(&mut self, key: u8, vel: f32) {
+        self.released &= !(1u128 << (key & 127));
         let legato = self.held > 0 && self.gate;
         if self.held == STACK {
             self.stack.copy_within(1.., 0);
@@ -123,9 +127,20 @@ impl Acid {
 
     fn note_off(&mut self, key: u8) {
         if self.controllers.sustain {
+            self.released |= 1u128 << (key & 127);
             return;
         }
         self.remove(key);
+    }
+
+    /// Pedal up: lets go of the keys released while it was down (keys still held stay).
+    fn pedal_up(&mut self) {
+        let released = std::mem::take(&mut self.released);
+        for key in 0..128u8 {
+            if released & (1u128 << key) != 0 {
+                self.remove(key);
+            }
+        }
     }
 
     fn remove(&mut self, key: u8) {
@@ -143,6 +158,7 @@ impl Acid {
 
     fn release_all(&mut self) {
         self.held = 0;
+        self.released = 0;
         self.gate = false;
     }
 
@@ -221,8 +237,7 @@ impl AudioNode for Acid {
                 EventKind::Param { id, val } => s.p.set(id, val),
                 EventKind::Cc { cc, val, .. } => {
                     if s.controllers.set(cc, val) == Change::PedalUp {
-                        // Keys released while the pedal was down are let go now.
-                        s.release_all();
+                        s.pedal_up();
                     }
                 }
             },
@@ -287,6 +302,22 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
 mod tests {
     use super::*;
     use musiton_core::{MeterSegment, TempoMap};
+
+    #[test]
+    fn pedal_up_keeps_keys_that_are_still_held() {
+        let mut s = Acid::default();
+        s.note_on(48, 1.0);
+        s.controllers.set(64, 1.0);
+        s.note_on(52, 1.0);
+        s.note_off(52);
+        if s.controllers.set(64, 0.0) == Change::PedalUp {
+            s.pedal_up();
+        }
+        // C is still down: the gate stays open and the bass slides back to it.
+        assert!(s.gate);
+        assert_eq!(s.held, 1);
+        assert_eq!(s.target, 48.0);
+    }
 
     fn render(events: &[Event], frames: usize) -> Vec<f32> {
         let mut s = Acid::default();

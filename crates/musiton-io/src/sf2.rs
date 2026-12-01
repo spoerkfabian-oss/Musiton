@@ -246,13 +246,17 @@ impl SoundFont {
                             f.read_exact(&mut sh)?;
                             let sub_len = u64::from(u32_at(&sh, 4));
                             if &sh[0..4] == b"smpl" {
-                                smpl = Some((sub_pos + 8, sub_len / 2));
+                                // Never more samples than the file holds.
+                                let room = file_len.saturating_sub(sub_pos + 8);
+                                smpl = Some((sub_pos + 8, sub_len.min(room) / 2));
                             }
                             sub_pos += 8 + sub_len + (sub_len & 1);
                         }
                     }
                     b"pdta" => {
-                        let mut data = vec![0u8; len.saturating_sub(4) as usize];
+                        // The size comes from the file: never read past its end.
+                        let room = file_len.saturating_sub(pos + 12);
+                        let mut data = vec![0u8; len.saturating_sub(4).min(room) as usize];
                         f.read_exact(&mut data)?;
                         pdta = Some(data);
                     }
@@ -645,6 +649,22 @@ mod tests {
         let path = std::env::temp_dir().join(format!("musiton-sf2-bad-{}.sf2", std::process::id()));
         std::fs::write(&path, b"RIFF\x04\x00\x00\x00WAVE").unwrap();
         assert!(matches!(SoundFont::open(&path), Err(Sf2Error::Format(_))));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_lying_chunk_size_does_not_allocate_gigabytes() {
+        let path =
+            std::env::temp_dir().join(format!("musiton-sf2-huge-{}.sf2", std::process::id()));
+        let mut f = b"RIFF\x00\x00\x00\x00sfbk".to_vec();
+        // A "pdta" list that claims 4 GiB but holds 8 bytes.
+        f.extend_from_slice(b"LIST");
+        f.extend_from_slice(&u32::MAX.to_le_bytes());
+        f.extend_from_slice(b"pdta");
+        f.extend_from_slice(&[0u8; 8]);
+        std::fs::write(&path, &f).unwrap();
+        // It fails cleanly (no sample data) instead of reserving 4 GiB first.
+        assert!(SoundFont::open(&path).is_err());
         let _ = std::fs::remove_file(&path);
     }
 }

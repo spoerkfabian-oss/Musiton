@@ -1419,6 +1419,15 @@ impl App {
     }
 
     fn save_as(&mut self) -> bool {
+        // Takes being written go into the current song folder: finish them first.
+        let recording = self
+            .output
+            .as_ref()
+            .is_some_and(|(_, e)| e.shared().recording());
+        if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+            self.set_status("Stop recording first: the takes are still being written");
+            return false;
+        }
         let mut dialog = rfd::FileDialog::new()
             .set_title("Save project as")
             .add_filter("Musiton project", &[EXTENSION])

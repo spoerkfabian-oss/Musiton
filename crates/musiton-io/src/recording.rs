@@ -14,6 +14,9 @@ use crate::file::{decode_file, free_name};
 
 /// How often the disk thread checks for new audio.
 const POLL: Duration = Duration::from_millis(5);
+/// Rounds without audio after which an open take counts as ended (2 s; the device
+/// would have to stall that long).
+const TAKE_TIMEOUT_ROUNDS: u32 = 400;
 
 /// One track being recorded.
 pub struct RecordJob {
@@ -51,6 +54,8 @@ struct OpenTake {
     next: u64,
     /// Frames written since the WAV header was last updated.
     unflushed: u64,
+    /// Polling rounds without new audio (the recorder sends every block while recording).
+    idle: u32,
 }
 
 /// A running disk thread. It ends by itself when all recorders are gone (graph replaced).
@@ -110,11 +115,21 @@ fn run(
         let mut all_done = true;
         let mut active = false;
         for (job, take) in jobs.iter_mut().zip(open.iter_mut()) {
+            let mut got = false;
             while let Ok(chunk) = job.rx.pop() {
                 active = true;
+                got = true;
                 if let Err(e) = handle(job, take, &chunk, tx) {
                     let _ = tx.send(Err(e));
                 }
+            }
+            if let Some(t) = take.as_mut() {
+                t.idle = if got { 0 } else { t.idle + 1 };
+            }
+            // No audio for two seconds although the take is open: its end marker was
+            // lost (full ring), so the take ends here.
+            if take.as_ref().is_some_and(|t| t.idle >= TAKE_TIMEOUT_ROUNDS) {
+                finish(job, take, tx);
             }
             if !job.rx.is_abandoned() {
                 all_done = false;
@@ -164,6 +179,7 @@ fn handle(
             start: chunk.pos,
             next: chunk.pos,
             unflushed: 0,
+            idle: 0,
         });
     }
     let Some(t) = take.as_mut() else {

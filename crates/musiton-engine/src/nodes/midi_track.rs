@@ -223,6 +223,29 @@ impl MidiTrack {
     }
 }
 
+/// Order of events at the same sample.
+fn rank(kind: &EventKind) -> u8 {
+    match kind {
+        EventKind::AllNotesOff => 0,
+        EventKind::NoteOff { .. } => 2,
+        EventKind::NoteOn { .. } => 3,
+        _ => 1,
+    }
+}
+
+/// Stable in-place insertion sort by (offset, rank): no allocation, and fast for the
+/// nearly sorted lists a block produces.
+fn sort_events(events: &mut [Event]) {
+    let key = |e: &Event| (e.offset, rank(&e.kind));
+    for i in 1..events.len() {
+        let mut j = i;
+        while j > 0 && key(&events[j - 1]) > key(&events[j]) {
+            events.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
 impl AudioNode for MidiTrack {
     fn num_inputs(&self) -> usize {
         0
@@ -350,9 +373,9 @@ impl AudioNode for MidiTrack {
             }
         }
 
-        // Offs before ons at the same sample, so a repeated note retriggers.
-        self.events
-            .sort_unstable_by_key(|e| (e.offset, matches!(e.kind, EventKind::NoteOn { .. })));
+        // At the same sample: all-notes-off first, then controllers, offs, ons (a repeated
+        // note retriggers, a chased pedal survives a jump); otherwise the order of arrival.
+        sort_events(&mut self.events);
         self.instrument.process(ctx, io, &self.events);
     }
 
@@ -401,5 +424,50 @@ impl AudioNode for MidiTrack {
             }
             Err(other) => self.instrument.receive(other),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_sample_events_keep_a_fixed_order() {
+        let ev = |offset: u32, kind: EventKind| Event { offset, kind };
+        // Many controllers so an unstable sort would shuffle them.
+        let mut events: Vec<Event> = (0..40u8)
+            .map(|cc| {
+                ev(
+                    0,
+                    EventKind::Cc {
+                        ch: 0,
+                        cc,
+                        val: 0.5,
+                    },
+                )
+            })
+            .collect();
+        events.push(ev(
+            0,
+            EventKind::NoteOn {
+                ch: 0,
+                key: 60,
+                vel: 1.0,
+            },
+        ));
+        events.push(ev(0, EventKind::NoteOff { ch: 0, key: 60 }));
+        events.insert(20, ev(0, EventKind::AllNotesOff));
+        sort_events(&mut events);
+        assert!(matches!(events[0].kind, EventKind::AllNotesOff));
+        let ccs: Vec<u8> = events
+            .iter()
+            .filter_map(|e| match e.kind {
+                EventKind::Cc { cc, .. } => Some(cc),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ccs, (0..40).collect::<Vec<_>>());
+        assert!(matches!(events[41].kind, EventKind::NoteOff { .. }));
+        assert!(matches!(events[42].kind, EventKind::NoteOn { .. }));
     }
 }

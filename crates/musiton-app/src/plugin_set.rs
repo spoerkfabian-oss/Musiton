@@ -384,15 +384,26 @@ impl PluginSet {
             return Ok(());
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // Every plugin is saved even if one fails; each file is replaced atomically.
+        let mut errors = Vec::new();
         for id in ids {
-            if let Some(p) = self.instances.get(&id) {
-                let state = p.state().map_err(|e| e.to_string())?;
-                std::fs::write(state_file(dir, id), state).map_err(|e| e.to_string())?;
-            } else if let Some(state) = self.placeholders.get(&id) {
-                std::fs::write(state_file(dir, id), state).map_err(|e| e.to_string())?;
+            let state = match (self.instances.get(&id), self.placeholders.get(&id)) {
+                (Some(p), _) => p.state().map_err(|e| e.to_string()),
+                (None, Some(state)) => Ok(state.clone()),
+                (None, None) => continue,
+            };
+            let written = state.and_then(|s| {
+                musiton_project::write_atomic(&state_file(dir, id), &s).map_err(|e| e.to_string())
+            });
+            if let Err(e) = written {
+                errors.push(e);
             }
         }
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     /// Fresh instances with the current states at `rate`, for an export (it must not
