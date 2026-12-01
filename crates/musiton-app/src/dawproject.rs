@@ -983,4 +983,68 @@ mod tests {
         );
         assert!(parse("<Other/>").is_err());
     }
+
+    #[test]
+    fn a_file_written_by_another_daw_imports() {
+        // Shaped like the DAWproject README example (Bitwig): a master track, one note
+        // track routed to it, ids on every element, a clip with notes in beats.
+        let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<Project version="1.0">
+  <Application name="Bitwig Studio" version="5.0"/>
+  <Transport>
+    <Tempo unit="bpm" value="149.0" id="id0" name="Tempo"/>
+    <TimeSignature denominator="4" numerator="4" id="id1"/>
+  </Transport>
+  <Structure>
+    <Track contentType="notes" loaded="true" id="id2" name="Bass" color="#a2eabf">
+      <Channel audioChannels="2" destination="id15" role="regular" solo="false" id="id3">
+        <Volume max="2.0" min="0.0" unit="linear" value="0.659" id="id4" name="Volume"/>
+        <Pan max="1.0" min="0.0" unit="normalized" value="0.5" id="id5" name="Pan"/>
+      </Channel>
+    </Track>
+    <Track contentType="audio notes" loaded="true" id="id14" name="Master">
+      <Channel audioChannels="2" role="master" solo="false" id="id15"/>
+    </Track>
+  </Structure>
+  <Arrangement id="id17">
+    <Lanes timeUnit="beats" id="id18">
+      <Lanes track="id2" id="id19">
+        <Clips id="id20">
+          <Clip time="0.0" duration="8.0" playStart="0.0">
+            <Notes id="id21">
+              <Note time="0.0" duration="0.25" channel="0" key="65" vel="0.95" rel="0.5"/>
+              <Note time="1.0" duration="0.25" channel="0" key="65" vel="0.95" rel="0.5"/>
+            </Notes>
+          </Clip>
+        </Clips>
+      </Lanes>
+    </Lanes>
+  </Arrangement>
+</Project>"##;
+        let dir = std::env::temp_dir().join(format!("musiton-dawforeign-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("bitwig.dawproject");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+            zip.start_file("project.xml", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
+            zip.finish().unwrap();
+        }
+        let p = import(&file, &dir.join("song"), 48_000).unwrap();
+        assert!((p.tempo.bpm_at(0.0) - 149.0).abs() < 1e-6);
+        let bass = p
+            .tracks
+            .iter()
+            .find(|t| t.name == "Bass")
+            .expect("Bass track");
+        let Some(Clip::Midi(m)) = bass.clips.first() else {
+            panic!("no MIDI clip");
+        };
+        assert_eq!(m.length, Tick(8 * PPQ));
+        let notes: Vec<(i64, u8)> = m.notes.iter().map(|n| (n.start.0, n.pitch)).collect();
+        assert_eq!(notes, [(0, 65), (PPQ, 65)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

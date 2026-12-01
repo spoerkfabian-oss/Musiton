@@ -234,7 +234,7 @@ enum Pending {
 
 /// Automation targets of every track and what they were built for.
 type AutoTargetCache = (
-    (u64, usize),
+    (u64, u64),
     std::collections::HashMap<
         musiton_core::ids::TrackId,
         Vec<(
@@ -2071,7 +2071,11 @@ impl App {
         let mut actions = Vec::new();
         // The automation targets of every track change only with the song or the loaded
         // plugins: built once per change, not every frame.
-        let key = (self.doc.revision, self.plugin_set.count());
+        // The asset generation changes with every opened song (revisions restart at 0).
+        let key = (
+            self.doc.revision,
+            self.plugin_set.count() as u64 ^ (self.assets.generation << 16),
+        );
         if self.auto_targets.as_ref().map(|c| c.0) != Some(key) {
             let plugin_params = self.plugin_set.params();
             let map = self

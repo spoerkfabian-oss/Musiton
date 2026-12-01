@@ -268,3 +268,30 @@ fn a_sleeping_delay_still_plays_its_late_echoes() {
         peak(3.9, 4.1)
     );
 }
+
+/// Every effect sounds the same whatever block size the device asks for (R-5).
+#[test]
+fn every_effect_is_independent_of_the_block_size() {
+    let input = test_signal();
+    for t in musiton_devices::EFFECTS {
+        let a = run(
+            fx(t.type_id, &[]).as_mut(),
+            &input,
+            256,
+            &[],
+            &mut |_, _| {},
+        );
+        let b = run(fx(t.type_id, &[]).as_mut(), &input, 61, &[], &mut |_, _| {});
+        for ch in 0..2 {
+            let diff = a[ch]
+                .iter()
+                .zip(&b[ch])
+                .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
+            assert!(
+                diff < 1e-3,
+                "{}: blocks of 256 and 61 differ by {diff}",
+                t.type_id
+            );
+        }
+    }
+}

@@ -76,6 +76,11 @@ fn tools() -> Vec<Tool> {
     ]
 }
 
+/// Names of all tools the server offers.
+pub fn tool_names() -> Vec<&'static str> {
+    tools().into_iter().map(|t| t.0).collect()
+}
+
 /// The `tools/list` answer.
 fn list() -> Value {
     let tools: Vec<Value> = tools()

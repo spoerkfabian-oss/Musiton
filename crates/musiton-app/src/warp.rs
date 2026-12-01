@@ -93,20 +93,24 @@ pub fn render_missing(project: &Project, assets: &mut AssetStore, rate: u32) {
 pub fn render(clip: &AudioClip, audio: &AudioData, tempo: &TempoMap, rate: u32) -> AudioData {
     // The stretcher copies samples 1:1: a file at another rate is converted first (its
     // offset with it), or it would play at the wrong pitch.
-    if audio.sample_rate != rate && audio.sample_rate > 0 {
-        if let Ok(converted) = musiton_io::file::resample(audio.clone(), rate) {
-            let mut clip = clip.clone();
-            clip.source_offset = musiton_core::SamplePos(
-                (clip.source_offset.0 as f64 * f64::from(rate) / f64::from(audio.sample_rate))
-                    .round() as u64,
-            );
-            return render(&clip, &converted, tempo, rate);
-        }
-    }
     let sr = f64::from(rate);
     let start = tempo.tick_to_seconds(clip.start.0 as f64);
     let end = tempo.tick_to_seconds((clip.start.0 + clip.length.0) as f64);
     let out_len = ((end - start) * sr).round().max(0.0) as usize;
+    if audio.sample_rate != rate {
+        let Ok(converted) = musiton_io::file::resample(audio.clone(), rate) else {
+            // Silence rather than the wrong pitch.
+            return AudioData {
+                sample_rate: rate,
+                channels: vec![vec![0.0; out_len]; audio.channels.len().max(1)],
+            };
+        };
+        let mut clip = clip.clone();
+        clip.source_offset = musiton_core::SamplePos(
+            (clip.source_offset.0 as f64 * sr / f64::from(audio.sample_rate.max(1))).round() as u64,
+        );
+        return render(&clip, &converted, tempo, rate);
+    }
     let file_rate = f64::from(audio.sample_rate);
     let offset = clip.source_offset.0 as f64;
     let source_at = |n: usize| {

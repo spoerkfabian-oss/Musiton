@@ -194,6 +194,9 @@ impl Strings {
             let d = p.get(id::DETUNE) / 200.0;
             let drift = p.get(id::DRIFT);
             let retarget = self.counter.is_multiple_of(Drift::<4>::STEP);
+            // Filter coefficients every 8 samples of the song, not of the block, so the
+            // sound does not depend on the device's buffer size.
+            let filter_update = self.counter.is_multiple_of(8);
             self.counter = self.counter.wrapping_add(1);
             let vibrato = p.get(id::VIBRATO);
             let bow = p.get(id::BOW);
@@ -224,7 +227,7 @@ impl Strings {
                 v.lp += (s - v.lp) * bright;
                 sum += v.lp * e;
             }
-            if i % 8 == 0 {
+            if filter_update {
                 self.tone.set(p.get(id::TONE), 0.1, sr);
             }
             let mut x = self.tone.process(sum, FilterMode::LowPass) * HEADROOM;

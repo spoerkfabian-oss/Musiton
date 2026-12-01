@@ -9,7 +9,7 @@ How Musiton is built. This describes the code as it is. Parts that are still pla
 - A mixer with buses and sends.
 - Built-in instruments and effects.
 - Automation.
-- VST3 hosting **(planned, phase 12)**.
+- VST3 and CLAP hosting (in-process or sandboxed).
 - Offline export.
 
 Windows first; Linux must compile and pass CI.
@@ -24,7 +24,7 @@ Numbered so code comments and reviews can cite them. They hold for every change.
 | **R-2** | Threads talk through `rtrb` SPSC rings (`EngineCommand` in two lanes, see §5), atomics (`EngineShared`, meters) and `mpsc` for workers. Old objects leave the audio thread through the GC ring. |
 | **R-3** | The running graph is replaced, not edited: structure changes build a new `CompiledGraph` (`SwapGraph`, 10 ms cross-fade); parameters go as `SetParam`, notes as `NodeData`. |
 | **R-4** | The `Project` in the UI thread is the single source of truth. Every change is an `Edit` through the undo stack; the app then diffs the project against what the engine has. |
-| **R-5** | A render does not depend on the device buffer size: automation and modulation are evaluated on the 32-sample song grid, events are sample-accurate. Golden tests render with several block sizes. |
+| **R-5** | A render does not depend on the device buffer size: automation and modulation are evaluated on the 32-sample song grid, events are sample-accurate. Every effect and instrument is rendered with blocks of 256 and 61 frames and must match (`every_effect_…` / `every_instrument_is_independent_of_the_block_size`); the app's graph golden renders at 256, 100 and 333. Per-sample work that runs every *n* samples counts samples of the song, never the index inside a block. |
 | **R-6** | Time types: samples `f32`, sample positions `u64`, musical time in ticks `i64` (PPQ 960). The `TempoMap` is the only conversion between ticks and samples. |
 | **R-7** | IDs are newtypes (`TrackId`, `ClipId`, `DeviceId` …) and are never reused (`next_id` is not undone). Raw indices never cross a thread boundary. |
 | **R-8** | Songs stay loadable: new fields are optional (`#[serde(default)]`), device parameters are appended and never renumbered, type ids never renamed; breaking changes need a migration in `musiton-project/src/file.rs` and the owner's approval. |
@@ -39,29 +39,37 @@ musiton/
 ├─ crates/
 │  ├─ musiton-core/         # time (ticks, samples, TempoMap, TimeSig, Meter), ID newtypes, units (dB, pan law),
 │  │                        # AudioData/Peaks, ParamInfo. No dependency on other Musiton crates.
-│  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad filters, ADSR,
+│  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad + ladder filters, ADSR,
 │  │                        # delay line, smoothing, FFT, mipmap resampling, WSOLA time-stretch, anti-aliased
-│  │                        # waveshaper (ADAA). No threads, no I/O.
-│  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph, transport, command ring,
-│  │                        # GC thread, automation, nodes (clip player, MIDI track, strip, FX slot, …)
+│  │                        # waveshaper (ADAA), 2× oversampling, loudness (LUFS). No threads, no I/O.
+│  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph (levels), transport,
+│  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
+│  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
+│  │                        # player, MIDI track, strip, FX slot, …)
 │  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, SFZ player, FM,
 │  │                        #   wavetable, acid bass, organ, electric piano, plucked strings, string
 │  │                        #   ensemble, drum synth, mallets) and effects in effects/; shared voice
 │  │                        #   handling in voices.rs. One registry in lib.rs (INSTRUMENTS, EFFECTS):
-│  │                        #   each entry has its parameters, presets and a `create` function
+│  │                        #   each entry has its parameters, presets and a `create` function;
+│  │                        #   genres.rs (genre environments), controllers.rs (MIDI controllers)
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo
-│  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture: live pictures), looper pads, GM names, shortcuts
-│  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances); the only crate allowed to use `unsafe`
+│  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
+│  │                        # live pictures), step sequencer, chord lane, looper pads, GM names, shortcuts;
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, cc_edit, comp
+│  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
 │  └─ musiton-app/          # the `musiton` binary: wires everything; settings, autosave, crash recovery,
 │                           # (`lib.rs` shares engine_graph, assets, export, templates, library,
-│                           # settings, warp and midi_record with MusiRaw)
+│                           # settings, warp, midi_record, dawproject, control and mcp with MusiRaw
+│                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_engine.rs`, `app_media.rs`, `app_menu.rs`, `app_midi.rs`,
-│                           # `app_plugins.rs`, `app_remote.rs`),
+│                           # `app_pads.rs`, `app_plugins.rs`, `app_remote.rs`; clip tools in
+│                           # `clip_tools.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `link.rs`, MIDI controllers in `controller.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
 │                           # (`templates.rs`, one builder for both), genre sound packs, sound library
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
@@ -77,7 +85,8 @@ Dependency direction (arrows point to dependencies):
 ```
 dsp (none)          engine → core, dsp        devices → core, dsp, engine
 io → core, engine   project → core            ui → core, project
-app → core, engine, io, project, ui, devices
+plugin-host → core, engine
+app → core, dsp, engine, io, project, ui, devices, plugin-host
 musiraw → app (library part), core, engine, io, project, devices
 ```
 
@@ -193,21 +202,24 @@ pub struct ProcessContext<'a> {
     pub live_midi: &'a [Event],
 }
 pub struct Event { pub offset: u32 /* sample within block */, pub kind: EventKind }
-pub enum EventKind { NoteOn { ch, key, vel }, NoteOff { ch, key }, Cc { ch, cc, val } }
+pub enum EventKind { NoteOn { ch, key, vel }, NoteOff { ch, key }, Cc { ch, cc, val },
+    AllNotesOff, Param { id, val } }
 pub trait AudioNode: Send {
     fn num_inputs(&self) -> usize; fn num_outputs(&self) -> usize;
     fn prepare(&mut self, sample_rate: f32, max_block: usize);   // allocate here, never in process
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]);
     fn reset(&mut self);
-    fn latency(&self) -> u32 { 0 }                               // for PDC (planned)
+    fn latency(&self) -> u32 { 0 }                               // delay compensation
+    fn sleeps_in_silence(&self) -> bool { false }                // effects may sleep (FxSlot)
+    fn tail_frames(&self) -> usize { 0 }                         // silent gaps before more sound
     fn params(&self) -> &[ParamInfo] { &[] }
     fn set_param(&mut self, id: ParamId, value: f32) {}
     fn receive(&mut self, data: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>>; // NodeData swap
 }
-pub enum EngineCommand { Play, Stop, Locate(SamplePos), SetLoop(..), SetTempoMap(Box<TempoMap>),
-    SetMeter(Box<Meter>), SetMetronome(bool), SetInput(..), SetRecording(bool), SetPunch(..),
-    SetMidiInput(..), PreviewNote{..}, SetAutomation(..), SwapGraph(Box<CompiledGraph>),
-    NodeData{..}, SetParam{ node, id, val } }
+pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..),
+    SetTempoMap(Box<TempoMap>), SetMeter(Box<Meter>), SetMetronome(bool), SetInput(..),
+    SetRecording(bool), SetPunch(..), SetMidiInput(..), PreviewNote{..}, Audition(..),
+    SetAutomation(..), SwapGraph(Box<CompiledGraph>), NodeData{..}, SetParam{ node, id, val } }
 ```
 
 **Key pattern:**
@@ -243,7 +255,8 @@ MySong/
 ├─ audio/             # imported (converted to the project rate, 32-bit float WAV) and recorded files
 ├─ autosave/          # MySong.musiton autosave copy
 ├─ peaks/             # reserved for a waveform cache (peaks are computed in memory today)
-└─ plugins/           # (planned) VST3 state per device
+├─ plugins/           # plugin states (one file per device, written atomically)
+└─ versions/          # saved song versions (File → Versions…)
 ```
 
 - Every struct uses `#[serde(default)]`, so new fields need no migration. Optional new fields are left out of the file when unused, so files of older versions stay unchanged.

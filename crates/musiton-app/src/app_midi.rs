@@ -33,10 +33,12 @@ impl App {
             .map_or("MIDI".to_owned(), |s| s.to_string_lossy().into_owned());
         let colors = musiton_ui::arrange::TRACK_COLORS;
         for (i, t) in tracks.iter().enumerate() {
+            // The clip covers the notes and the controller changes (whole bars).
             let end = t
                 .notes
                 .iter()
                 .map(|n| n.start + n.length)
+                .chain(t.cc.iter().map(|c| c.tick + 1))
                 .max()
                 .unwrap_or(bar);
             let id = musiton_core::ids::TrackId(p.alloc_id());

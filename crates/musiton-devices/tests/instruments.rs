@@ -138,3 +138,32 @@ fn wavetable_high_notes_do_not_alias() {
         assert!(db < -30.0, "alias at {alias} Hz: {db:.1} dB");
     }
 }
+
+/// Every instrument sounds the same whatever block size the device asks for (R-5).
+#[test]
+fn every_instrument_is_independent_of_the_block_size() {
+    let mut failed = Vec::new();
+    for t in synths() {
+        let preset = t.presets.first().map_or(&[][..], |p| p.1);
+        let events = phrase(&t);
+        let silence = [vec![0.0; 48_000], vec![0.0; 48_000]];
+        let render = |block| {
+            let mut n = create_instrument(t.type_id, preset, &[]);
+            run(n.as_mut(), &silence, block, &events, &mut |_, _| {})
+        };
+        let (a, b) = (render(256), render(61));
+        for ch in 0..2 {
+            let diff = a[ch]
+                .iter()
+                .zip(&b[ch])
+                .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
+            if diff >= 1e-3 {
+                failed.push(format!("{} ({diff})", t.type_id));
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "block size changes the sound: {failed:?}"
+    );
+}

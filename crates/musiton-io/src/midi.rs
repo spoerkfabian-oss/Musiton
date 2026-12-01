@@ -218,7 +218,8 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
                 _ => {}
             }
         }
-        if !t.notes.is_empty() {
+        // Tracks with only controller changes (a pedal or mod-wheel track) are kept too.
+        if !t.notes.is_empty() || !t.cc.is_empty() {
             t.notes.sort_by_key(|n| (n.start, n.key));
             t.cc.sort_by_key(|c| c.tick);
             out.push(t);
@@ -377,6 +378,62 @@ mod tests {
         assert!((bpm.unwrap() - 97.0).abs() < 0.01);
         std::fs::write(&path, b"MThd nonsense").unwrap();
         assert!(read_smf(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_at_another_resolution_and_controller_tracks_import() {
+        let dir = std::env::temp_dir().join(format!("musiton-midi480-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("480.mid");
+        let ev = |delta: u32, kind| TrackEvent {
+            delta: u28::new(delta),
+            kind,
+        };
+        let midi = |message| TrackEventKind::Midi {
+            channel: u4::new(0),
+            message,
+        };
+        let mut smf = Smf::new(Header::new(
+            Format::Parallel,
+            Timing::Metrical(u15::new(480)),
+        ));
+        smf.tracks.push(vec![
+            ev(
+                480,
+                midi(MidiMessage::NoteOn {
+                    key: u7::new(60),
+                    vel: u7::new(100),
+                }),
+            ),
+            ev(
+                240,
+                midi(MidiMessage::NoteOff {
+                    key: u7::new(60),
+                    vel: u7::new(0),
+                }),
+            ),
+            ev(0, TrackEventKind::Meta(MetaMessage::EndOfTrack)),
+        ]);
+        smf.tracks.push(vec![
+            ev(
+                960,
+                midi(MidiMessage::Controller {
+                    controller: u7::new(64),
+                    value: u7::new(127),
+                }),
+            ),
+            ev(0, TrackEventKind::Meta(MetaMessage::EndOfTrack)),
+        ]);
+        smf.save(&path).unwrap();
+        let (tracks, _) = read_smf(&path).unwrap();
+        assert_eq!(tracks.len(), 2, "the controller-only track is kept");
+        // 480 ticks at PPQ 480 are one beat: 960 ticks in Musiton.
+        assert_eq!(
+            (tracks[0].notes[0].start, tracks[0].notes[0].length),
+            (960, 480)
+        );
+        assert_eq!(tracks[1].cc[0].tick, 1920);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

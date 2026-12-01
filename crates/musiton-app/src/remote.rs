@@ -485,22 +485,9 @@ mod tests {
         let args = json!({"track": "Bass", "bar": 1, "bars": 2, "notes": [], "bpm": 120,
             "name": "x", "instrument": "polysynth", "effect": "eq", "device": 0, "param": "Gain",
             "value": 1, "clip": 1, "path": "x.png", "template": "House"});
-        for name in [
-            "get_song",
-            "get_catalog",
-            "get_state",
-            "new_song",
-            "add_track",
-            "add_clip",
-            "set_tempo",
-            "undo",
-            "redo",
-            "play",
-            "stop",
-            "locate",
-            "save",
-            "screenshot",
-        ] {
+        let names = musiton_app::mcp::tool_names();
+        assert_eq!(names.len(), 22);
+        for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);
             assert!(parsed.is_ok(), "{name}: {parsed:?}");
