@@ -2,7 +2,7 @@
 
 use musiton_core::ids::ParamId;
 pub use musiton_core::params::{ParamInfo, ParamKind};
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 
 /// Everything a node may know about the current block. Positions refer to the first frame.
 pub struct ProcessContext<'a> {
@@ -16,8 +16,8 @@ pub struct ProcessContext<'a> {
     pub sample_pos: u64,
     /// Current tempo map.
     pub tempo: &'a TempoMap,
-    /// Current time signature.
-    pub time_sig: TimeSig,
+    /// Time signature at the start of the block, with the bar where it began.
+    pub meter: MeterSegment,
     /// Whether the metronome is switched on.
     pub metronome: bool,
     /// Audio input channels for this block (from the input device; may be empty).

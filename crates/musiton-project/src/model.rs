@@ -1,7 +1,7 @@
 //! Serializable project data. Every field has a default so newer fields load from older files.
 
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
-use musiton_core::{SamplePos, TempoMap, Tick, TimeSig, PPQ};
+use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
 use serde::{Deserialize, Serialize};
 
 use crate::file::CURRENT_VERSION;
@@ -16,8 +16,11 @@ pub struct Project {
     pub sample_rate: u32,
     /// Tempo changes.
     pub tempo: TempoMap,
-    /// Time signature (one for the whole song for now).
+    /// Time signature at the song start.
     pub time_sig: TimeSig,
+    /// Later time signature changes (each at the start of a bar).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meter_changes: Vec<MeterChange>,
     /// Tracks in display order.
     pub tracks: Vec<Track>,
     /// Master channel.
@@ -68,6 +71,7 @@ impl Default for Project {
             sample_rate: 48_000,
             tempo: TempoMap::default(),
             time_sig: TimeSig::default(),
+            meter_changes: Vec::new(),
             tracks: Vec::new(),
             master: ChannelStrip::default(),
             assets: Vec::new(),
@@ -86,6 +90,11 @@ impl Default for Project {
 }
 
 impl Project {
+    /// Where the bars and beats are (start signature plus changes).
+    pub fn meter(&self) -> Meter {
+        Meter::new(self.time_sig, &self.meter_changes)
+    }
+
     /// Returns a fresh id number (never reused within this project).
     pub fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;

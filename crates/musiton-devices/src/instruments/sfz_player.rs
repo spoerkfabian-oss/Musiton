@@ -667,7 +667,7 @@ impl AudioNode for SfzPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     /// Windowed single-frequency DFT magnitude.
     fn magnitude(x: &[f32], hz: f64) -> f64 {
@@ -709,7 +709,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

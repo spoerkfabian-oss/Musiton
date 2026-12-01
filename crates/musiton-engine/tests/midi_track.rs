@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use musiton_core::{TempoMap, Tick, TimeSig, PPQ};
+use musiton_core::{MeterSegment, TempoMap, Tick, PPQ};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 use musiton_engine::nodes::{MidiNote, MidiTrack, RecMidi, MIDI_TRACK_LIVE};
 
@@ -59,7 +59,7 @@ fn run(track: &mut MidiTrack, runs: &[Run], block: usize) {
                 playing: r.playing,
                 sample_pos: r.pos + if r.playing { done as u64 } else { 0 },
                 tempo: &tempo,
-                time_sig: TimeSig::default(),
+                meter: MeterSegment::default(),
                 metronome: false,
                 inputs: &[],
                 recording: r.recording,

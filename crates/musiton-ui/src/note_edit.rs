@@ -1,6 +1,6 @@
 //! Pure note operations used by the piano roll.
 
-use musiton_core::{Tick, TimeSig};
+use musiton_core::{Meter, Tick};
 use musiton_project::Note;
 
 use crate::snap::Snap;
@@ -9,11 +9,11 @@ use crate::snap::Snap;
 pub const MIN_NOTE: i64 = 10;
 
 /// Moves note starts towards the grid by `strength` (0 = unchanged, 1 = fully on grid).
-pub fn quantize(notes: &mut [Note], idx: &[usize], snap: Snap, sig: TimeSig, strength: f32) {
+pub fn quantize(notes: &mut [Note], idx: &[usize], snap: Snap, meter: &Meter, strength: f32) {
     let strength = f64::from(strength.clamp(0.0, 1.0));
     for &i in idx {
         if let Some(n) = notes.get_mut(i) {
-            let target = snap.round(n.start.0 as f64, sig).0 as f64;
+            let target = snap.round(n.start.0 as f64, meter).0 as f64;
             let s = n.start.0 as f64;
             n.start = Tick((s + (target - s) * strength).round() as i64);
         }
@@ -171,7 +171,7 @@ pub fn moved(
     dt: f64,
     dp: i32,
     snap: Snap,
-    sig: TimeSig,
+    meter: &Meter,
 ) -> Vec<Note> {
     let mut out = orig.to_vec();
     let anchor = idx
@@ -180,7 +180,7 @@ pub fn moved(
         .map(|n| n.start.0)
         .min()
         .unwrap_or(0);
-    let shift = snap.round(anchor as f64 + dt, sig).0.max(0) - anchor;
+    let shift = snap.round(anchor as f64 + dt, meter).0.max(0) - anchor;
     for &i in idx {
         if let Some(n) = out.get_mut(i) {
             n.start = Tick(n.start.0 + shift);
@@ -197,14 +197,14 @@ pub fn resized(
     grabbed: usize,
     dt: f64,
     snap: Snap,
-    sig: TimeSig,
+    meter: &Meter,
 ) -> Vec<Note> {
     let mut out = orig.to_vec();
     let Some(g) = orig.get(grabbed) else {
         return out;
     };
     let end = g.start.0 + g.length.0;
-    let change = snap.round(end as f64 + dt, sig).0 - end;
+    let change = snap.round(end as f64 + dt, meter).0 - end;
     for &i in idx {
         if let Some(n) = out.get_mut(i) {
             n.length = Tick((n.length.0 + change).max(MIN_NOTE));
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn quantize_with_strength() {
-        let s = TimeSig::default();
+        let s = &Meter::default();
         let mut v = vec![n(1000, 100, 60), n(1900, 100, 62)];
         quantize(&mut v, &[0, 1], Q, s, 1.0);
         assert_eq!((v[0].start, v[1].start), (Tick(960), Tick(1920)));
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn move_and_resize_snap() {
-        let s = TimeSig::default();
+        let s = &Meter::default();
         let v = vec![n(960, 480, 60), n(1440, 480, 64)];
         let m = moved(&v, &[0, 1], 500.0, 2, Q, s);
         assert_eq!(

@@ -397,8 +397,11 @@ impl Processor for ClapProcessor {
             flags |= TransportFlags::IS_PLAYING;
         }
         let beats = tick / PPQ as f64;
-        let per_bar = f64::from(ctx.time_sig.num) * 4.0 / f64::from(ctx.time_sig.den.max(1));
-        let bar = (beats / per_bar).floor();
+        let m = ctx.meter;
+        let per_bar = f64::from(m.sig.num) * 4.0 / f64::from(m.sig.den.max(1));
+        let origin = m.tick as f64 / PPQ as f64;
+        let in_meter = ((beats - origin) / per_bar).floor();
+        let bar = m.bar as f64 + in_meter;
         let transport = TransportEvent {
             header: EventHeader::new_core(0, EventFlags::empty()),
             flags,
@@ -410,10 +413,10 @@ impl Processor for ClapProcessor {
             loop_end_beats: BeatTime::from_int(0),
             loop_start_seconds: SecondsTime::from_int(0),
             loop_end_seconds: SecondsTime::from_int(0),
-            bar_start: BeatTime::from_float(bar * per_bar),
+            bar_start: BeatTime::from_float(origin + in_meter * per_bar),
             bar_number: bar as i32,
-            time_signature_numerator: u16::from(ctx.time_sig.num),
-            time_signature_denominator: u16::from(ctx.time_sig.den),
+            time_signature_numerator: u16::from(m.sig.num),
+            time_signature_denominator: u16::from(m.sig.den),
         };
 
         let Ok(started) = self.processor.ensure_processing_started() else {
@@ -693,7 +696,7 @@ impl Controller for ClapController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     fn find(name: &str) -> Option<(std::path::PathBuf, String)> {
         let path = std::path::PathBuf::from(format!("/usr/lib/clap/{name}.clap"));
@@ -714,7 +717,7 @@ mod tests {
                 playing: true,
                 sample_pos: (b * 256) as u64,
                 tempo: &tempo,
-                time_sig: TimeSig::default(),
+                meter: MeterSegment::default(),
                 metronome: false,
                 inputs: &[],
                 recording: false,

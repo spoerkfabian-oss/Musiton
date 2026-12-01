@@ -558,6 +558,7 @@ impl Processor for Vst3Processor {
         c.state = (StatesAndFlags_::kTempoValid
             | StatesAndFlags_::kTimeSigValid
             | StatesAndFlags_::kProjectTimeMusicValid
+            | StatesAndFlags_::kBarPositionValid
             | if ctx.playing {
                 StatesAndFlags_::kPlaying
             } else {
@@ -567,8 +568,12 @@ impl Processor for Vst3Processor {
         c.projectTimeSamples = ctx.sample_pos as i64;
         c.projectTimeMusic = tick / PPQ as f64;
         c.tempo = ctx.tempo.bpm_at(tick);
-        c.timeSigNumerator = i32::from(ctx.time_sig.num);
-        c.timeSigDenominator = i32::from(ctx.time_sig.den);
+        let m = ctx.meter;
+        c.timeSigNumerator = i32::from(m.sig.num);
+        c.timeSigDenominator = i32::from(m.sig.den);
+        let per_bar = f64::from(m.sig.num) * 4.0 / f64::from(m.sig.den.max(1));
+        let origin = m.tick as f64 / PPQ as f64;
+        c.barPositionMusic = origin + ((tick / PPQ as f64 - origin) / per_bar).floor() * per_bar;
 
         let mut data = ProcessData {
             processMode: kRealtime as i32,
@@ -829,7 +834,7 @@ impl Controller for Vst3Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     fn ctx<'a>(tempo: &'a TempoMap, frames: usize, pos: u64) -> ProcessContext<'a> {
         ProcessContext {
@@ -838,7 +843,7 @@ mod tests {
             playing: true,
             sample_pos: pos,
             tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

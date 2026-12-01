@@ -1,7 +1,7 @@
 //! Messages from the UI thread to the audio thread.
 
 use musiton_core::ids::ParamId;
-use musiton_core::{SamplePos, TempoMap, Tick, TimeSig};
+use musiton_core::{Meter, SamplePos, TempoMap, Tick};
 
 use crate::graph::{CompiledGraph, NodeIdx};
 
@@ -32,8 +32,8 @@ pub enum EngineCommand {
     SetLoop(Option<(Tick, Tick)>),
     /// Replace the tempo map; the musical position is kept.
     SetTempoMap(Box<TempoMap>),
-    /// Replace the time signature.
-    SetTimeSig(TimeSig),
+    /// Replace the time signatures (the old map is dropped on the GC thread).
+    SetMeter(Box<Meter>),
     /// Switch the metronome on/off.
     SetMetronome(bool),
     /// Use a new audio input (or none).

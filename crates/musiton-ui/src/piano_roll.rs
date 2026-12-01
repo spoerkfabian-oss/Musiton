@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use egui::{Color32, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui};
 use musiton_core::ids::{ClipId, TrackId};
-use musiton_core::{Tick, TimeSig};
+use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
 use crate::cc_edit;
@@ -160,7 +160,8 @@ impl PianoRoll {
             ui.weak("Double-click an instrument track to create a MIDI clip, or double-click a MIDI clip to edit it.");
             return actions;
         };
-        let sig = project.time_sig;
+        // Notes are relative to the clip: its grid uses the signature at the clip start.
+        let sig = project.meter().sig_at(clip.start);
         if std::mem::take(&mut self.center) {
             let (lo, hi) = clip.notes.iter().fold((127, 0), |(lo, hi), n| {
                 (lo.min(i32::from(n.pitch)), hi.max(i32::from(n.pitch)))
@@ -512,7 +513,7 @@ impl PianoRoll {
             &mut notes,
             &self.sel_or_all(clip),
             self.snap,
-            sig,
+            &Meter::constant(sig),
             self.strength,
         );
         actions.push(Self::commit(track, clip, notes));
@@ -577,7 +578,7 @@ impl PianoRoll {
         }
         if crate::take_paste(ui) && !self.clipboard.is_empty() {
             let at = match self.hover_tick {
-                Some(t) => self.snap.floor(t, sig).0,
+                Some(t) => self.snap.floor(t, &Meter::constant(sig)).0,
                 None => clip
                     .notes
                     .iter()
@@ -605,8 +606,14 @@ impl PianoRoll {
                 0
             };
             if dt != 0 {
-                let notes =
-                    note_edit::moved(&clip.notes, &self.sel(), dt as f64, 0, Snap::Off, sig);
+                let notes = note_edit::moved(
+                    &clip.notes,
+                    &self.sel(),
+                    dt as f64,
+                    0,
+                    Snap::Off,
+                    &Meter::constant(sig),
+                );
                 if notes != clip.notes {
                     actions.push(Self::commit(track, clip, notes));
                 }
@@ -1018,7 +1025,7 @@ impl PianoRoll {
         Note {
             pitch: key.clamp(0, 127) as u8,
             velocity: 100,
-            start: self.snap.floor(tick, sig),
+            start: self.snap.floor(tick, &Meter::constant(sig)),
             length: Tick(
                 self.snap
                     .step(sig)
@@ -1110,10 +1117,22 @@ impl PianoRoll {
         let working = match d.kind {
             DragKind::Move { .. } => {
                 let dp = self.key_at(grid, p.y) - self.key_at(grid, d.origin.y);
-                Some(note_edit::moved(&d.orig, &d.idx, dt, dp, self.snap, sig))
+                Some(note_edit::moved(
+                    &d.orig,
+                    &d.idx,
+                    dt,
+                    dp,
+                    self.snap,
+                    &Meter::constant(sig),
+                ))
             }
             DragKind::Resize { grabbed } => Some(note_edit::resized(
-                &d.orig, &d.idx, grabbed, dt, self.snap, sig,
+                &d.orig,
+                &d.idx,
+                grabbed,
+                dt,
+                self.snap,
+                &Meter::constant(sig),
             )),
             DragKind::Velocity { .. } => {
                 let v = ((vel.bottom() - p.y) / (vel.height() - 4.0) * 127.0)

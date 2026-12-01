@@ -1,6 +1,6 @@
 //! Snap grid.
 
-use musiton_core::{Tick, TimeSig, PPQ};
+use musiton_core::{Meter, Tick, TimeSig, PPQ};
 
 /// Grid that positions snap to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -86,19 +86,37 @@ impl Snap {
         }
     }
 
-    /// Rounds `tick` to the nearest grid line.
-    pub fn round(self, tick: f64, sig: TimeSig) -> Tick {
-        match self.step(sig) {
-            Some(step) => Tick(((tick / step as f64).round() as i64) * step),
-            None => Tick(tick.round() as i64),
+    /// Rounds `tick` to the nearest grid line. Bars follow the time signature changes;
+    /// note grids start again at each change (a bar start).
+    pub fn round(self, tick: f64, meter: &Meter) -> Tick {
+        let (floor, next) = self.around(tick, meter);
+        if tick - floor.0 as f64 >= next.0 as f64 - tick {
+            next
+        } else {
+            floor
         }
     }
 
     /// Rounds `tick` down to the grid line at or before it.
-    pub fn floor(self, tick: f64, sig: TimeSig) -> Tick {
-        match self.step(sig) {
-            Some(step) => Tick(((tick / step as f64).floor() as i64) * step),
-            None => Tick(tick.floor() as i64),
+    pub fn floor(self, tick: f64, meter: &Meter) -> Tick {
+        self.around(tick, meter).0
+    }
+
+    /// The grid lines at or before `tick` and after it.
+    fn around(self, tick: f64, meter: &Meter) -> (Tick, Tick) {
+        let t = Tick(tick.floor() as i64);
+        match self {
+            Snap::Off => (Tick(tick.floor() as i64), Tick(tick.floor() as i64 + 1)),
+            Snap::Bar => {
+                let bar = meter.bar_index(t);
+                (meter.bar_tick(bar), meter.bar_tick(bar + 1))
+            }
+            Snap::Note { .. } => {
+                let step = self.step(meter.sig_at(t)).unwrap_or(1).max(1);
+                let origin = meter.segment_start(t).0;
+                let k = ((tick - origin as f64) / step as f64).floor() as i64;
+                (Tick(origin + k * step), Tick(origin + (k + 1) * step))
+            }
         }
     }
 
@@ -115,6 +133,7 @@ impl Snap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use musiton_core::MeterChange;
 
     #[test]
     fn steps() {
@@ -150,16 +169,17 @@ mod tests {
 
     #[test]
     fn rounding() {
-        let s = TimeSig::default();
+        let s = Meter::default();
         let q = Snap::Note {
             n: 4,
             triplet: false,
         };
-        assert_eq!(q.round(1400.0, s), Tick(960));
-        assert_eq!(q.round(1500.0, s), Tick(1920));
-        assert_eq!(q.floor(1919.0, s), Tick(960));
-        assert_eq!(Snap::Off.round(12.6, s), Tick(13));
-        assert_eq!(q.round(-500.0, s), Tick(-960));
+        assert_eq!(q.round(1400.0, &s), Tick(960));
+        assert_eq!(q.round(1500.0, &s), Tick(1920));
+        assert_eq!(q.floor(1919.0, &s), Tick(960));
+        assert_eq!(Snap::Off.round(12.6, &s), Tick(13));
+        assert_eq!(Snap::Off.floor(12.6, &s), Tick(12));
+        assert_eq!(q.round(-500.0, &s), Tick(-960));
         assert_eq!(
             Snap::Note {
                 n: 8,
@@ -168,5 +188,32 @@ mod tests {
             .label(),
             "1/8T"
         );
+    }
+
+    #[test]
+    fn rounding_follows_time_signature_changes() {
+        // 4/4, then 3/4 from bar 2 (tick 3840), then 4/4 from bar 3 (tick 6720).
+        let m = Meter::new(
+            TimeSig::default(),
+            &[
+                MeterChange {
+                    bar: 2,
+                    sig: TimeSig::new(3, 4),
+                },
+                MeterChange {
+                    bar: 3,
+                    sig: TimeSig::new(4, 4),
+                },
+            ],
+        );
+        assert_eq!(Snap::Bar.round(6_000.0, &m), Tick(6_720));
+        assert_eq!(Snap::Bar.floor(6_000.0, &m), Tick(3_840));
+        let half = Snap::Note {
+            n: 2,
+            triplet: false,
+        };
+        // Half notes count from the change at 6720, not from the song start.
+        assert_eq!(half.floor(7_000.0, &m), Tick(6_720));
+        assert_eq!(half.floor(8_700.0, &m), Tick(8_640));
     }
 }

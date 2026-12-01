@@ -1,7 +1,7 @@
 //! Undoable edits. Every change to a [`Project`] made by the user goes through an [`Edit`].
 
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
-use musiton_core::{TempoMap, Tick, TimeSig};
+use musiton_core::{MeterChange, TempoMap, Tick, TimeSig};
 
 use crate::{
     Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, Modulator, OutputRoute, Project,
@@ -110,8 +110,10 @@ pub enum Edit {
     },
     /// Replace the tempo map.
     SetTempo(TempoMap),
-    /// Replace the time signature.
+    /// Replace the time signature at the song start.
     SetTimeSig(TimeSig),
+    /// Replace the later time signature changes.
+    SetMeterChanges(Vec<MeterChange>),
     /// Change the loop range.
     SetLoop(Option<(Tick, Tick)>),
     /// Add a marker.
@@ -227,7 +229,7 @@ impl Edit {
             Edit::RemoveClip { .. } => "Delete clip",
             Edit::MoveClip { .. } => "Move clip",
             Edit::SetTempo(_) => "Tempo change",
-            Edit::SetTimeSig(_) => "Time signature",
+            Edit::SetTimeSig(_) | Edit::SetMeterChanges(_) => "Time signature",
             Edit::SetLoop(_) => "Loop range",
             Edit::AddMarker(_) => "Add marker",
             Edit::RemoveMarker { .. } => "Delete marker",
@@ -282,6 +284,7 @@ impl Edit {
             }
             (Edit::SetTempo(_), Edit::SetTempo(_))
             | (Edit::SetTimeSig(_), Edit::SetTimeSig(_))
+            | (Edit::SetMeterChanges(_), Edit::SetMeterChanges(_))
             | (Edit::SetLoop(_), Edit::SetLoop(_))
             | (Edit::SetPunch(_), Edit::SetPunch(_))
             | (Edit::SetVideo(_), Edit::SetVideo(_)) => true,
@@ -469,6 +472,7 @@ impl Edit {
             }
             Edit::SetTempo(map) => std::mem::swap(&mut p.tempo, map),
             Edit::SetTimeSig(sig) => std::mem::swap(&mut p.time_sig, sig),
+            Edit::SetMeterChanges(changes) => std::mem::swap(&mut p.meter_changes, changes),
             Edit::SetLoop(range) => std::mem::swap(&mut p.loop_range, range),
             Edit::SetRecord { id, record } => {
                 let t = p.track_mut(*id).ok_or(EditError::NoTrack)?;

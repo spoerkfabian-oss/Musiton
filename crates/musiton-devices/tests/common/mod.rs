@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 pub const SR: f32 = 48_000.0;
@@ -49,7 +49,7 @@ pub fn run(
             playing: true,
             sample_pos: done as u64,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

@@ -93,16 +93,19 @@ impl AudioNode for Ducker {
         let period = match self.v(id::RATE).round() as i32 {
             1 => 0.5,
             2 => 2.0,
-            3 => f64::from(ctx.time_sig.num.max(1)) * 4.0 / f64::from(ctx.time_sig.den.max(1)),
+            3 => f64::from(ctx.meter.sig.num.max(1)) * 4.0 / f64::from(ctx.meter.sig.den.max(1)),
             _ => 1.0,
         };
-        // Beats at the block start and per sample (linear over one block).
+        // Beats at the block start (counted from the start of the current time signature,
+        // a bar start) and per sample (linear over one block).
         let (start, step) = if ctx.playing {
-            let a = ctx.tempo.sample_to_tick(ctx.sample_pos as f64, sr) / PPQ as f64;
+            let origin = ctx.meter.tick as f64 / PPQ as f64;
+            let a = ctx.tempo.sample_to_tick(ctx.sample_pos as f64, sr) / PPQ as f64 - origin;
             let b = ctx
                 .tempo
                 .sample_to_tick((ctx.sample_pos + n as u64) as f64, sr)
-                / PPQ as f64;
+                / PPQ as f64
+                - origin;
             (a, (b - a) / n.max(1) as f64)
         } else {
             let tick = ctx.tempo.sample_to_tick(ctx.sample_pos as f64, sr);
@@ -152,7 +155,7 @@ impl AudioNode for Ducker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     fn run(d: &mut Ducker, playing: bool, frames: usize) -> Vec<f32> {
         let tempo = TempoMap::constant(120.0);
@@ -164,7 +167,7 @@ mod tests {
             playing,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

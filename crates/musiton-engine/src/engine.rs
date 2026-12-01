@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use musiton_core::{SamplePos, TempoMap, Tick, TimeSig};
+use musiton_core::{Meter, SamplePos, TempoMap, Tick};
 use musiton_dsp::osc::SineOsc;
 use musiton_dsp::smooth::LinearRamp;
 
@@ -66,7 +66,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         pos: 0,
         loop_range: None,
         tempo: Box::new(TempoMap::default()),
-        time_sig: TimeSig::default(),
+        meter: Box::new(Meter::default()),
         metronome: false,
         graph: None,
         old_graph: None,
@@ -156,7 +156,7 @@ pub struct Engine {
     pos: u64,
     loop_range: Option<(Tick, Tick)>,
     tempo: Box<TempoMap>,
-    time_sig: TimeSig,
+    meter: Box<Meter>,
     metronome: bool,
     graph: Option<Box<CompiledGraph>>,
     old_graph: Option<Box<CompiledGraph>>,
@@ -340,7 +340,10 @@ impl Engine {
                     let old = std::mem::replace(&mut self.tempo, new);
                     self.retire(old);
                 }
-                EngineCommand::SetTimeSig(sig) => self.time_sig = sig,
+                EngineCommand::SetMeter(new) => {
+                    let old = std::mem::replace(&mut self.meter, new);
+                    self.retire(old);
+                }
                 EngineCommand::SetInput(new) => {
                     self.input_started = false;
                     if let Some(old) = std::mem::replace(&mut self.input, new) {
@@ -474,7 +477,9 @@ impl Engine {
             playing: self.playing,
             sample_pos: pos,
             tempo: &self.tempo,
-            time_sig: self.time_sig,
+            meter: self.meter.segment(Tick(
+                self.tempo.sample_to_tick(pos as f64, sr).floor() as i64
+            )),
             metronome: self.metronome,
             inputs: self.input_buf.get(..in_ch).unwrap_or(&[]),
             recording: self.recording && self.playing,

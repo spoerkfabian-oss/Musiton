@@ -6,7 +6,6 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use musiton_core::time::BarBeatTick;
 use musiton_core::{Tick, PPQ};
 use musiton_project::{Clip, DeviceKind, Project, Track};
 
@@ -131,8 +130,16 @@ pub fn describe(p: &Project) -> String {
         sig.den,
         p.genre.as_deref().unwrap_or("(all)")
     );
+    let meter = p.meter();
+    for c in meter.changes() {
+        let _ = writeln!(
+            out,
+            "Time signature from bar {}: {}/{}",
+            c.bar, c.sig.num, c.sig.den
+        );
+    }
     for pt in p.tempo.points() {
-        let at = BarBeatTick::from_tick(pt.tick, sig);
+        let at = meter.bbt(pt.tick);
         let _ = writeln!(
             out,
             "Tempo at {}.{}: {:.1} BPM{}",
@@ -143,7 +150,7 @@ pub fn describe(p: &Project) -> String {
         );
     }
     let pos = |t: i64| {
-        let b = BarBeatTick::from_tick(Tick(t), sig);
+        let b = meter.bbt(Tick(t));
         format!("{}.{}.{}", b.bar, b.beat, b.tick / (PPQ / 4) + 1)
     };
     for t in &p.tracks {

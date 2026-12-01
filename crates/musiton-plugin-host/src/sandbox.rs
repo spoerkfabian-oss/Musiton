@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap, TimeSig};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +68,9 @@ struct Header {
     bpm: f64,
     sig_num: u64,
     sig_den: u64,
+    /// Tick and bar index where the current time signature began.
+    sig_tick: i64,
+    sig_bar: i64,
     n_events: u64,
     events: [WireEvent; MAX_EVENTS],
 }
@@ -522,8 +525,10 @@ impl Processor for SandboxProcessor {
             h.sample_pos = ctx.sample_pos;
             h.tick = tick;
             h.bpm = ctx.tempo.bpm_at(tick);
-            h.sig_num = u64::from(ctx.time_sig.num);
-            h.sig_den = u64::from(ctx.time_sig.den);
+            h.sig_num = u64::from(ctx.meter.sig.num);
+            h.sig_den = u64::from(ctx.meter.sig.den);
+            h.sig_tick = ctx.meter.tick;
+            h.sig_bar = ctx.meter.bar;
             let next = h.request.load(Ordering::Relaxed) + 1;
             h.request.store(next, Ordering::Release);
             self.awaiting = Some(next);
@@ -922,7 +927,11 @@ fn serve_audio(
         }
         // Under the constant tempo, this sample position falls on the parent's tick.
         let sample_pos = tempo.tick_to_sample(h.tick, rate).max(0.0) as u64;
-        let sig = TimeSig::new(h.sig_num.clamp(1, 32) as u8, h.sig_den.clamp(1, 32) as u8);
+        let meter = MeterSegment {
+            tick: h.sig_tick,
+            bar: h.sig_bar,
+            sig: TimeSig::new(h.sig_num.clamp(1, 32) as u8, h.sig_den.clamp(1, 32) as u8),
+        };
         let playing = h.playing != 0;
         events.clear();
         for w in h.events.iter().take((h.n_events as usize).min(MAX_EVENTS)) {
@@ -963,7 +972,7 @@ fn serve_audio(
             playing,
             sample_pos,
             tempo: &tempo,
-            time_sig: sig,
+            meter,
             metronome: false,
             inputs: &[],
             recording: false,

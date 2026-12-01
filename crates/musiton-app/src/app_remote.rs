@@ -79,10 +79,8 @@ impl App {
                 Some(json!({"ok": true}))
             }
             C::Locate { bar } => {
-                let sig = self.doc.project.time_sig;
-                let per_bar = musiton_core::PPQ * 4 * i64::from(sig.num) / i64::from(sig.den);
-                let tick = ((bar - 1.0).max(0.0) * per_bar as f64).round() as i64;
-                self.apply_actions(vec![UiAction::Locate(musiton_core::Tick(tick))]);
+                let tick = self.doc.project.meter().at_bars((bar - 1.0).max(0.0));
+                self.apply_actions(vec![UiAction::Locate(tick)]);
                 Some(json!({"ok": true}))
             }
             C::Screenshot { path } => {
@@ -110,7 +108,7 @@ impl App {
             // Input commands are handled by the injector.
             C::Song => {
                 let p = &self.doc.project;
-                let bar = p.time_sig.ticks_per_bar() as f64;
+                let meter = p.meter();
                 let tracks: Vec<_> = p
                     .tracks
                     .iter()
@@ -121,8 +119,8 @@ impl App {
                             .map(|c| {
                                 json!({
                                     "id": c.id().0,
-                                    "bar": c.start().0 as f64 / bar + 1.0,
-                                    "bars": c.length().0 as f64 / bar,
+                                    "bar": meter.bars_at(c.start()) + 1.0,
+                                    "bars": meter.bars_at(c.end()) - meter.bars_at(c.start()),
                                     "midi": matches!(c, musiton_project::Clip::Midi(_)),
                                 })
                             })

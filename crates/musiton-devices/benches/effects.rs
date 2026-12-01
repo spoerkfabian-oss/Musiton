@@ -2,7 +2,7 @@
 //! 256-sample blocks. Run with `cargo bench -p musiton-devices`.
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 use musiton_devices::{create_effect, create_instrument, EFFECTS, INSTRUMENTS};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
@@ -22,7 +22,7 @@ fn second(node: &mut dyn AudioNode, events: &[Event]) {
             playing: true,
             sample_pos: (k * BLOCK) as u64,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

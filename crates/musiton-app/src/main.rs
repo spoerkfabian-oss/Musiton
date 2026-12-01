@@ -1873,7 +1873,7 @@ impl App {
                     Some(BrowserAction::MakeSounds) => self.show_sounds(),
                     Some(BrowserAction::Import(file)) => {
                         let at = self.playhead().0.unwrap_or(0.0);
-                        let at = self.arrange.snap.floor(at, self.doc.project.time_sig);
+                        let at = self.arrange.snap.floor(at, &self.doc.project.meter());
                         let track = self.arrange.selected.filter(|_| browser::is_sfz(&file));
                         self.import(vec![file], track, at);
                     }

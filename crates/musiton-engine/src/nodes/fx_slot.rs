@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn bypass_keeps_the_effects_latency() {
         use crate::nodes::LatencyDelay;
-        use musiton_core::{TempoMap, TimeSig};
+        use musiton_core::{MeterSegment, TempoMap};
         let tempo = TempoMap::default();
         let ctx = ProcessContext {
             sample_rate: 48_000.0,
@@ -281,7 +281,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn silent_effects_sleep_and_wake_with_the_next_sound() {
-        use musiton_core::{TempoMap, TimeSig};
+        use musiton_core::{MeterSegment, TempoMap};
         let tempo = TempoMap::default();
         let ctx = ProcessContext {
             sample_rate: 48_000.0,
@@ -337,7 +337,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

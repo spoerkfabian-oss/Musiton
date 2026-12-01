@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use musiton_core::ids::{ClipId, TrackId};
-use musiton_core::Tick;
+use musiton_core::{Meter, Tick};
 use musiton_engine::nodes::{MidiNote, RecMidi};
 use musiton_project::{Clip, Edit, Note, Pad, Project, PAD_COUNT};
 use musiton_ui::pads::PadState;
@@ -84,13 +84,12 @@ pub struct Launcher {
     last: Option<f64>,
 }
 
-fn bar_floor(tick: f64, bar: i64) -> i64 {
-    (tick as i64).div_euclid(bar) * bar
+fn bar_floor(tick: f64, meter: &Meter) -> i64 {
+    meter.bar_start(Tick(tick.floor() as i64)).0
 }
 
-fn bar_ceil(tick: f64, bar: i64) -> i64 {
-    let t = tick.ceil() as i64;
-    (t + bar - 1).div_euclid(bar) * bar
+fn bar_ceil(tick: f64, meter: &Meter) -> i64 {
+    meter.bar_ceil(Tick(tick.ceil() as i64)).0
 }
 
 impl Launcher {
@@ -155,10 +154,10 @@ impl Launcher {
     /// a resting one starts there (stopping the other pad of its track). While the song
     /// is stopped the pad starts at the current bar and the song starts.
     pub fn press(&mut self, project: &Project, i: usize, now: f64, playing: bool) -> Vec<Request> {
-        let bar = project.time_sig.ticks_per_bar();
+        let meter = project.meter();
         if let Some(p) = self.plays.iter_mut().find(|p| p.pad == i) {
             if playing && now >= p.start as f64 {
-                p.stop = Some(bar_ceil(now, bar));
+                p.stop = Some(bar_ceil(now, &meter));
             } else {
                 self.plays.retain(|p| p.pad != i);
             }
@@ -168,9 +167,9 @@ impl Launcher {
             return Vec::new();
         };
         let start = if playing {
-            bar_ceil(now, bar)
+            bar_ceil(now, &meter)
         } else {
-            bar_floor(now, bar)
+            bar_floor(now, &meter)
         };
         self.launch(i, pad.track, start, start);
         if playing {
@@ -202,7 +201,7 @@ impl Launcher {
             self.plays.clear();
             return;
         }
-        let at = bar_ceil(now, project.time_sig.ticks_per_bar());
+        let at = bar_ceil(now, &project.meter());
         self.plays.retain(|p| (p.start as f64) <= now);
         for p in &mut self.plays {
             p.stop = Some(p.stop.map_or(at, |s| s.min(at)));
@@ -219,18 +218,20 @@ impl Launcher {
         now: f64,
         playing: bool,
     ) -> Vec<Request> {
-        let bar = project.time_sig.ticks_per_bar();
+        let meter = project.meter();
         let start = if playing {
-            bar_ceil(now, bar)
+            bar_ceil(now, &meter)
         } else {
-            bar_floor(now, bar)
+            bar_floor(now, &meter)
         };
         self.plays.retain(|p| p.pad != i);
         self.capture = Some(Capture {
             pad: i,
             track,
             start,
-            end: start + bar * i64::from(self.record_bars.max(1)),
+            end: meter
+                .bar_tick(meter.bar_index(Tick(start)) + i64::from(self.record_bars.max(1)))
+                .0,
             events: Vec::new(),
         });
         if playing {
@@ -266,7 +267,7 @@ impl Launcher {
         } else {
             self.last.take()
         };
-        let bar = project.time_sig.ticks_per_bar();
+        let meter = project.meter();
         if let Some(c) = self.capture.take() {
             if playing && now >= c.end as f64 {
                 // A finished recording becomes the pad and plays on at once.
@@ -285,7 +286,7 @@ impl Launcher {
         if !playing {
             if let Some(last) = last {
                 // The song stopped: the runs end at the next bar.
-                self.finish_all(project, bar_ceil(last, bar));
+                self.finish_all(project, bar_ceil(last, &meter));
                 out.extend(self.take_clips(project).map(|e| Request::Edit(Box::new(e))));
             }
             return out;
@@ -293,9 +294,9 @@ impl Launcher {
         // Jumped back (loop or locate): the runs so far end there and go on from the bar
         // of the new position, in time with their loops.
         if let Some(last) = last.filter(|l| now + 1.0 < *l) {
-            let restart = bar_floor(now, bar);
+            let restart = bar_floor(now, &meter);
             let running: Vec<Play> = self.plays.clone();
-            self.finish_all(project, bar_ceil(last, bar));
+            self.finish_all(project, bar_ceil(last, &meter));
             for p in running.into_iter().filter(|p| p.stop.is_none()) {
                 self.launch(p.pad, p.track, p.anchor, restart);
             }

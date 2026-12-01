@@ -8,7 +8,7 @@ use egui::{Align2, Color32, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, U
 use musiton_core::audio::Peaks;
 use musiton_core::ids::{AssetId, ClipId, TrackId};
 use musiton_core::params::ParamInfo;
-use musiton_core::{TempoMap, TempoPoint, Tick, TimeSig};
+use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
 use musiton_project::{
     AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, Edit, ParamTarget, Project, Track,
     TrackKind,
@@ -213,7 +213,7 @@ impl Arrange {
             }
         }
 
-        let grid = self.grid(project.time_sig, lane_width);
+        let grid = self.grid(&project.meter(), lane_width);
         self.ruler(
             ui,
             project,
@@ -318,7 +318,7 @@ impl Arrange {
             actions.push(UiAction::Import {
                 files,
                 track: None,
-                at: self.snap.round(tick, project.time_sig),
+                at: self.snap.round(tick, &project.meter()),
             });
         }
         self.update_box_select(ui);
@@ -363,14 +363,14 @@ impl Arrange {
         let Some(d) = &self.drag else {
             return Vec::new();
         };
-        let sig = project.time_sig;
+        let meter = project.meter();
         let last = project.tracks.len().saturating_sub(1) as isize;
         d.items
             .iter()
             .flat_map(|(ti, c)| {
                 let sr = f64::from(project.sample_rate);
                 if d.kind == DragKind::Repeat {
-                    let until = self.snap.round(c.end().0 as f64 + d.delta_ticks, sig);
+                    let until = self.snap.round(c.end().0 as f64 + d.delta_ticks, &meter);
                     let copies = clip_edit::repeats(c, until, &project.tempo, sr);
                     return std::iter::once(c.clone())
                         .chain(copies)
@@ -380,12 +380,12 @@ impl Arrange {
                 let tempo = &project.tempo;
                 let at = c.start().0 as f64 + d.delta_ticks;
                 let clip = match d.kind {
-                    DragKind::Move => clip_edit::moved(c, d.delta_ticks, self.snap, sig),
+                    DragKind::Move => clip_edit::moved(c, d.delta_ticks, self.snap, &meter),
                     DragKind::TrimStart => {
-                        clip_edit::trimmed_start(c, d.delta_ticks, self.snap, sig, tempo, sr)
+                        clip_edit::trimmed_start(c, d.delta_ticks, self.snap, &meter, tempo, sr)
                     }
                     DragKind::TrimEnd | DragKind::Repeat => {
-                        clip_edit::trimmed_end(c, d.delta_ticks, self.snap, sig, tempo, sr, None)
+                        clip_edit::trimmed_end(c, d.delta_ticks, self.snap, &meter, tempo, sr, None)
                     }
                     DragKind::FadeIn => {
                         let fade_end = match c {
@@ -652,10 +652,8 @@ impl Arrange {
                 }
                 return;
             }
-            let step = self
-                .snap
-                .step(project.time_sig)
-                .unwrap_or(project.time_sig.ticks_per_beat());
+            let sig = project.time_sig;
+            let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat());
             let nudge = if shortcut(Modifiers::NONE, Key::ArrowLeft) {
                 -step
             } else if shortcut(Modifiers::NONE, Key::ArrowRight) {
@@ -759,7 +757,7 @@ impl Arrange {
         } else {
             clip_span(selected.iter().map(|(_, c)| c))
         };
-        let (a, b) = span.unwrap_or((0, 4 * project.time_sig.ticks_per_bar()));
+        let (a, b) = span.unwrap_or((0, project.meter().bar_tick(4).0));
         self.view.fit(a as f64, b as f64, width);
     }
 
@@ -771,7 +769,7 @@ impl Arrange {
         };
         let at = self
             .snap
-            .round(playhead.unwrap_or(0.0).max(0.0), project.time_sig)
+            .round(playhead.unwrap_or(0.0).max(0.0), &project.meter())
             .0;
         let one_track = self
             .clipboard
@@ -810,26 +808,22 @@ impl Arrange {
         }
     }
 
-    /// Grid lines visible in a lane `width` px wide.
-    fn grid(&self, sig: TimeSig, width: f32) -> Vec<GridLine> {
-        let bar_ticks = sig.ticks_per_bar();
-        let beat_ticks = sig.ticks_per_beat();
-        let bar_px = bar_ticks as f32 * self.view.px_per_tick;
-        let beat_px = beat_ticks as f32 * self.view.px_per_tick;
-        let label_step = self.view.bar_label_step(sig, 48.0);
-        let snap_step = self
-            .snap
-            .step(sig)
-            .filter(|s| *s < beat_ticks && *s as f32 * self.view.px_per_tick >= 14.0);
-        let first_bar = (self.view.scroll / bar_ticks as f64).floor() as i64;
+    /// Grid lines visible in a lane `width` px wide (bars follow the time signatures).
+    fn grid(&self, meter: &Meter, width: f32) -> Vec<GridLine> {
+        let view_start = Tick(self.view.scroll.floor() as i64);
+        let view_end = Tick(self.view.tick(width).ceil() as i64);
+        let label_step = self.view.bar_label_step(meter.sig_at(view_start), 48.0);
         let mut lines = Vec::new();
-        let mut bar = first_bar;
-        loop {
-            let bar_tick = bar * bar_ticks;
-            let x = self.view.x(bar_tick as f64);
-            if x > width {
-                break;
-            }
+        for (bar, bar_tick, sig) in meter.bars(view_start, view_end) {
+            let bar_ticks = sig.ticks_per_bar();
+            let beat_ticks = sig.ticks_per_beat();
+            let bar_px = bar_ticks as f32 * self.view.px_per_tick;
+            let beat_px = beat_ticks as f32 * self.view.px_per_tick;
+            let snap_step = self
+                .snap
+                .step(sig)
+                .filter(|s| *s < beat_ticks && *s as f32 * self.view.px_per_tick >= 14.0);
+            let x = self.view.x(bar_tick.0 as f64);
             if bar % label_step == 0 {
                 lines.push(GridLine { x, level: 3, bar });
             } else if bar_px >= 6.0 {
@@ -837,7 +831,7 @@ impl Arrange {
             }
             if beat_px >= 12.0 {
                 for b in 0..i64::from(sig.num) {
-                    let beat_tick = bar_tick + b * beat_ticks;
+                    let beat_tick = bar_tick.0 + b * beat_ticks;
                     if b > 0 {
                         lines.push(GridLine {
                             x: self.view.x(beat_tick as f64),
@@ -858,9 +852,8 @@ impl Arrange {
                     }
                 }
             }
-            bar += 1;
         }
-        lines.retain(|l| l.x >= 0.0);
+        lines.retain(|l| l.x >= 0.0 && l.x <= width);
         lines
     }
 
@@ -887,7 +880,7 @@ impl Arrange {
         if resp.clicked() || resp.dragged() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let tick = self.view.tick(p.x - rect.left()).max(0.0);
-                actions.push(UiAction::Locate(self.snap.round(tick, project.time_sig)));
+                actions.push(UiAction::Locate(self.snap.round(tick, &project.meter())));
             }
         }
         let painter = ui.painter_at(rect);
@@ -929,6 +922,20 @@ impl Arrange {
                     (l.bar + 1).to_string(),
                     FontId::proportional(12.0),
                     text,
+                );
+            }
+        }
+        // Time signature changes: "3/4" at the bottom of the ruler where each one starts.
+        let meter = project.meter();
+        for c in meter.changes() {
+            let x = rect.left() + self.view.x(meter.bar_tick(c.bar - 1).0 as f64);
+            if rect.x_range().contains(x) {
+                painter.text(
+                    Pos2::new(x + 3.0, rect.bottom() - 1.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("{}/{}", c.sig.num, c.sig.den),
+                    FontId::proportional(10.0),
+                    visuals.warn_fg_color,
                 );
             }
         }
@@ -1220,17 +1227,15 @@ impl Arrange {
         }
         if resp.double_clicked() && track.kind == TrackKind::Instrument {
             if let Some(p) = resp.interact_pointer_pos() {
-                let sig = input.project.time_sig;
-                let bar = sig.ticks_per_bar();
-                let start = Snap::Bar.floor(self.view.tick(p.x - rect.left()).max(0.0), sig);
-                self.pending_clip = Some((track.id, start, Tick(bar)));
+                let meter = input.project.meter();
+                let start = Snap::Bar.floor(self.view.tick(p.x - rect.left()).max(0.0), &meter);
+                self.pending_clip = Some((track.id, start, Tick(meter.bar_len_at(start))));
             }
         }
+        let meter = input.project.meter();
         let pointer_tick = |p: Pos2| {
-            self.snap.round(
-                self.view.tick(p.x - rect.left()).max(0.0),
-                input.project.time_sig,
-            )
+            self.snap
+                .round(self.view.tick(p.x - rect.left()).max(0.0), &meter)
         };
         if let Some(path) = resp.dnd_release_payload::<PathBuf>() {
             actions.push(UiAction::Import {
@@ -1830,7 +1835,7 @@ impl Arrange {
                     && (y_of(pt.bpm) - p.y).abs() <= POINT_R + 3.0
             })
         };
-        let sig = project.time_sig;
+        let meter = project.meter();
         let set = |points: Vec<TempoPoint>, merge: bool| UiAction::Edit {
             edit: Edit::SetTempo(TempoMap::from_points(points)),
             merge,
@@ -1856,7 +1861,7 @@ impl Arrange {
             if let Some(p) = pointer.filter(|p| hit(*p).is_none()) {
                 let tick = self
                     .snap
-                    .round(self.view.tick(p.x - rect.left()).max(0.0), sig);
+                    .round(self.view.tick(p.x - rect.left()).max(0.0), &meter);
                 let mut v = points.clone();
                 v.retain(|pt| pt.tick != tick || tick.0 == 0);
                 v.push(TempoPoint::step(tick, bpm_of(p.y)));
@@ -1886,7 +1891,7 @@ impl Arrange {
                     if i > 0 {
                         let t = self
                             .snap
-                            .round(self.view.tick(p.x - rect.left()).max(0.0), sig);
+                            .round(self.view.tick(p.x - rect.left()).max(0.0), &meter);
                         pt.tick = Tick(t.0.clamp(min, max.max(min)));
                     }
                     pt.bpm = bpm_of(p.y);
@@ -2049,7 +2054,7 @@ impl Arrange {
             Sense::click_and_drag(),
         );
         let tick_at = |x: f32| self.view.tick(x - rect.left()).max(0.0);
-        let sig = project.time_sig;
+        let meter = project.meter();
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 let t = tick_at(p.x) as i64;
@@ -2068,8 +2073,8 @@ impl Arrange {
                 .input(|i| i.pointer.latest_pos())
                 .map_or(from, |p| tick_at(p.x));
             let (t0, t1) = (
-                self.snap.round(from.min(to), sig),
-                self.snap.round(from.max(to), sig),
+                self.snap.round(from.min(to), &meter),
+                self.snap.round(from.max(to), &meter),
             );
             painter.rect_filled(
                 Rect::from_min_max(
@@ -2203,7 +2208,7 @@ impl Arrange {
         let y_of = |v: f32| area.bottom() - v.clamp(0.0, 1.0) * area.height();
         let v_of = |y: f32| ((area.bottom() - y) / area.height()).clamp(0.0, 1.0);
         let x_of = |t: i64| rect.left() + self.view.x(t as f64);
-        let sig = project.time_sig;
+        let meter = project.meter();
 
         // Drag preview.
         if let (Some(d), Some(p)) = (dragging.as_ref(), pointer) {
@@ -2215,7 +2220,7 @@ impl Arrange {
                 }
             } else if let Some(pt) = points.get_mut(d.index) {
                 let tick = self.view.tick(p.x - rect.left()).max(0.0);
-                pt.tick = self.snap.round(tick, sig);
+                pt.tick = self.snap.round(tick, &meter);
                 pt.value = v_of(p.y);
             }
             points.sort_by_key(|p| p.tick);
@@ -2294,7 +2299,7 @@ impl Arrange {
             if let Some(p) = resp.interact_pointer_pos().filter(|p| hit(*p).is_none()) {
                 let tick = self
                     .snap
-                    .round(self.view.tick(p.x - rect.left()).max(0.0), sig);
+                    .round(self.view.tick(p.x - rect.left()).max(0.0), &meter);
                 let value = v_of(p.y);
                 actions.push(Self::auto_edit(track, target, |l| {
                     l.points.retain(|pt| pt.tick != tick);

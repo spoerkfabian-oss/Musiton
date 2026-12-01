@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use musiton_core::ids::ParamId;
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 use musiton_engine::node::{AudioIo, AudioNode, ProcessContext};
 use musiton_engine::nodes::{
     pan_gains, Meter, SendGain, Strip, STRIP_AUDIBLE, STRIP_GAIN, STRIP_PAN,
@@ -42,7 +42,7 @@ fn run(
             playing: true,
             sample_pos: done as u64,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

@@ -188,7 +188,7 @@ impl App {
                 engine.send_or_log(EngineCommand::SetTempoMap(Box::new(
                     self.project.tempo.clone(),
                 )));
-                engine.send_or_log(EngineCommand::SetTimeSig(self.project.time_sig));
+                engine.send_or_log(EngineCommand::SetMeter(Box::new(self.project.meter())));
                 engine.send_or_log(EngineCommand::SetLoop(None));
                 let live = self
                     .project

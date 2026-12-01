@@ -71,7 +71,7 @@ impl AudioNode for LatencyDelay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     #[test]
     fn delays_by_exactly_the_given_frames_across_blocks() {
@@ -82,7 +82,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

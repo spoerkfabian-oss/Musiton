@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 use musiton_plugin_host::{find_plugin_files, Plugin, PluginFormat, PluginInfo};
 
@@ -258,7 +258,7 @@ fn render(node: &mut dyn AudioNode, instrument: bool, slow: bool) -> f32 {
             playing: true,
             sample_pos: pos,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

@@ -1,7 +1,7 @@
 //! Polysynth tests.
 
 use super::*;
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 
 fn render(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<f32> {
     render_stereo(s, events, frames).swap_remove(0)
@@ -16,7 +16,7 @@ fn render_stereo(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<Vec<
         playing: true,
         sample_pos: 0,
         tempo: &tempo,
-        time_sig: TimeSig::default(),
+        meter: MeterSegment::default(),
         metronome: false,
         inputs: &[],
         recording: false,

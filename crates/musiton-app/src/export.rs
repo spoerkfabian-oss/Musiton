@@ -123,7 +123,7 @@ fn render_paced(
         send(EngineCommand::SetAutomation(Some(Box::new(automation))))?;
     }
     send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())))?;
-    send(EngineCommand::SetTimeSig(project.time_sig))?;
+    send(EngineCommand::SetMeter(Box::new(project.meter())))?;
     send(EngineCommand::Locate(SamplePos(start)))?;
     let pre_roll = if plugins.sources.is_empty() {
         PRE_ROLL

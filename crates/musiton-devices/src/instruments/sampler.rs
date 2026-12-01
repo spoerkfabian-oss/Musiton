@@ -385,7 +385,7 @@ impl AudioNode for Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     fn sine(hz: f32, secs: f32) -> Arc<AudioData> {
         let n = (48_000.0 * secs) as usize;
@@ -406,7 +406,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

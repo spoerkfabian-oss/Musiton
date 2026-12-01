@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 
 use common::{assert_golden, onsets, Const};
-use musiton_core::{SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
+use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
 use musiton_engine::graph::GraphBuilder;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 use musiton_engine::nodes::Metronome;
@@ -88,12 +88,35 @@ fn any_bpm_and_block_size_gives_exact_beat_positions() {
 #[test]
 fn odd_time_signature() {
     let (mut h, mut e) = metronome_engine(120.0);
-    h.send(EngineCommand::SetTimeSig(TimeSig::new(6, 8))).ok();
+    h.send(EngineCommand::SetMeter(Box::new(Meter::constant(
+        TimeSig::new(6, 8),
+    ))))
+    .ok();
     // 6/8 at 120 quarter-BPM: eighth note = 0.25 s = 12 000 samples; bar = 6 eighths.
     let out = left(&render_offline(&mut e, 2 * 72_000, 2, BLOCK));
     let clicks = onsets(&out);
     assert_eq!(clicks.len(), 12);
     assert!(clicks.iter().enumerate().all(|(k, &s)| s == k * 12_000));
+}
+
+#[test]
+fn metronome_follows_a_time_signature_change() {
+    // One bar of 4/4 (quarter = 24 000 samples), then 6/8 (eighth = 12 000 samples).
+    let (mut h, mut e) = metronome_engine(120.0);
+    let meter = Meter::new(
+        TimeSig::new(4, 4),
+        &[MeterChange {
+            bar: 2,
+            sig: TimeSig::new(6, 8),
+        }],
+    );
+    h.send(EngineCommand::SetMeter(Box::new(meter))).ok();
+    let out = left(&render_offline(&mut e, 96_000 + 72_000, 2, BLOCK));
+    let expected: Vec<usize> = [0, 24_000, 48_000, 72_000]
+        .into_iter()
+        .chain((0..6).map(|k| 96_000 + k * 12_000))
+        .collect();
+    assert_eq!(onsets(&out), expected);
 }
 
 #[test]

@@ -73,7 +73,7 @@ pub fn to_edit(
     if notes.is_empty() && ccs.is_empty() {
         return None;
     }
-    let bar = project.time_sig.ticks_per_bar();
+    let meter = project.meter();
     let starts = notes
         .iter()
         .map(|n| n.0 .0)
@@ -84,8 +84,8 @@ pub fn to_edit(
         .chain(ccs.iter().map(|c| c.0 .0 + 1));
     let first = starts.min()?;
     let last = ends.max()?;
-    let start = first.div_euclid(bar) * bar;
-    let end = (last + bar - 1).div_euclid(bar) * bar;
+    let start = meter.bar_start(Tick(first)).0;
+    let end = meter.bar_ceil(Tick(last)).0;
 
     let mut edits = Vec::new();
     if !overdub {

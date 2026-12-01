@@ -275,6 +275,214 @@ impl TimeSig {
     }
 }
 
+/// A time signature change at the start of a bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct MeterChange {
+    /// Bar number (1-based) where the new signature starts.
+    pub bar: i64,
+    /// The new signature.
+    pub sig: TimeSig,
+}
+
+/// One stretch of constant time signature (what the audio thread gets per block).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MeterSegment {
+    /// Start in ticks (a bar start).
+    pub tick: i64,
+    /// Index (0-based) of its first bar.
+    pub bar: i64,
+    /// The signature.
+    pub sig: TimeSig,
+}
+
+impl MeterSegment {
+    /// The whole song in one signature.
+    pub fn constant(sig: TimeSig) -> Self {
+        Self {
+            tick: 0,
+            bar: 0,
+            sig,
+        }
+    }
+}
+
+/// The time signatures of a song: where bars and beats are. Built from the first
+/// signature and the changes; lookups do not allocate (usable on the audio thread).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Meter {
+    /// Sorted by tick; never empty.
+    segments: Vec<MeterSegment>,
+}
+
+impl Default for Meter {
+    fn default() -> Self {
+        Self::constant(TimeSig::default())
+    }
+}
+
+impl Meter {
+    /// One signature for the whole song.
+    pub fn constant(sig: TimeSig) -> Self {
+        Self {
+            segments: vec![MeterSegment {
+                tick: 0,
+                bar: 0,
+                sig,
+            }],
+        }
+    }
+
+    /// `first` from bar 1, then each change from its bar (a change at bar 1 replaces
+    /// `first`; later changes at the same bar win; changes equal to the running
+    /// signature are dropped).
+    pub fn new(first: TimeSig, changes: &[MeterChange]) -> Self {
+        let mut sorted: Vec<MeterChange> = changes.to_vec();
+        sorted.sort_by_key(|c| c.bar.max(1));
+        let mut meter = Self::constant(first);
+        for c in sorted {
+            let bar = c.bar.max(1) - 1;
+            let tick = meter.bar_tick(bar).0;
+            let Some(last) = meter.segments.last_mut() else {
+                continue;
+            };
+            if last.bar == bar {
+                last.sig = c.sig;
+            } else if last.sig != c.sig {
+                meter.segments.push(MeterSegment {
+                    tick,
+                    bar,
+                    sig: c.sig,
+                });
+            }
+        }
+        // Merging at the same bar can leave two equal neighbours.
+        meter.segments.dedup_by(|b, a| a.sig == b.sig);
+        meter
+    }
+
+    /// The signature changes after bar 1 (for saving).
+    pub fn changes(&self) -> Vec<MeterChange> {
+        self.segments
+            .iter()
+            .skip(1)
+            .map(|s| MeterChange {
+                bar: s.bar + 1,
+                sig: s.sig,
+            })
+            .collect()
+    }
+
+    /// Whether the signature never changes.
+    pub fn is_constant(&self) -> bool {
+        self.segments.len() <= 1
+    }
+
+    /// The stretch of constant signature containing `tick`.
+    pub fn segment(&self, tick: Tick) -> MeterSegment {
+        self.segment_at_tick(tick.0)
+    }
+
+    fn segment_at_tick(&self, tick: i64) -> MeterSegment {
+        let i = self.segments.partition_point(|s| s.tick <= tick);
+        self.segments
+            .get(i.saturating_sub(1))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn segment_at_bar(&self, bar: i64) -> MeterSegment {
+        let i = self.segments.partition_point(|s| s.bar <= bar);
+        self.segments
+            .get(i.saturating_sub(1))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Signature at `tick`.
+    pub fn sig_at(&self, tick: Tick) -> TimeSig {
+        self.segment_at_tick(tick.0).sig
+    }
+
+    /// Signature of bar `bar` (0-based).
+    pub fn sig_of_bar(&self, bar: i64) -> TimeSig {
+        self.segment_at_bar(bar).sig
+    }
+
+    /// Index (0-based) of the bar containing `tick` (negative before the song start).
+    pub fn bar_index(&self, tick: Tick) -> i64 {
+        let s = self.segment_at_tick(tick.0);
+        s.bar + (tick.0 - s.tick).div_euclid(s.sig.ticks_per_bar().max(1))
+    }
+
+    /// Start of bar `bar` (0-based).
+    pub fn bar_tick(&self, bar: i64) -> Tick {
+        let s = self.segment_at_bar(bar);
+        Tick(s.tick + (bar - s.bar) * s.sig.ticks_per_bar())
+    }
+
+    /// Start of the bar containing `tick`.
+    pub fn bar_start(&self, tick: Tick) -> Tick {
+        self.bar_tick(self.bar_index(tick))
+    }
+
+    /// Start of the first bar at or after `tick`.
+    pub fn bar_ceil(&self, tick: Tick) -> Tick {
+        let start = self.bar_start(tick);
+        if start == tick {
+            start
+        } else {
+            self.bar_tick(self.bar_index(tick) + 1)
+        }
+    }
+
+    /// Tick at a fractional bar position (0.0 = song start, 1.5 = middle of bar 2).
+    pub fn at_bars(&self, bars: f64) -> Tick {
+        let whole = bars.floor() as i64;
+        let start = self.bar_tick(whole).0;
+        let len = self.sig_of_bar(whole).ticks_per_bar() as f64;
+        Tick(start + ((bars - whole as f64) * len).round() as i64)
+    }
+
+    /// Fractional bar position of `tick` (the inverse of [`Meter::at_bars`]).
+    pub fn bars_at(&self, tick: Tick) -> f64 {
+        let bar = self.bar_index(tick);
+        let start = self.bar_tick(bar).0;
+        let len = self.sig_of_bar(bar).ticks_per_bar().max(1) as f64;
+        bar as f64 + (tick.0 - start) as f64 / len
+    }
+
+    /// Length of the bar containing `tick`.
+    pub fn bar_len_at(&self, tick: Tick) -> i64 {
+        self.sig_at(tick).ticks_per_bar()
+    }
+
+    /// Start of the stretch of constant signature containing `tick` (a bar start).
+    pub fn segment_start(&self, tick: Tick) -> Tick {
+        Tick(self.segment_at_tick(tick.0).tick)
+    }
+
+    /// Bar, beat and tick of `tick`.
+    pub fn bbt(&self, tick: Tick) -> BarBeatTick {
+        let bar = self.bar_index(tick);
+        let sig = self.sig_of_bar(bar);
+        let in_bar = tick.0 - self.bar_tick(bar).0;
+        let beat_len = sig.ticks_per_beat().max(1);
+        BarBeatTick {
+            bar: bar + 1,
+            beat: in_bar / beat_len + 1,
+            tick: in_bar % beat_len,
+        }
+    }
+
+    /// Bar lines (index, tick, signature) from the bar containing `from` up to `to`.
+    pub fn bars(&self, from: Tick, to: Tick) -> impl Iterator<Item = (i64, Tick, TimeSig)> + '_ {
+        let first = self.bar_index(from);
+        (first..)
+            .map(|b| (b, self.bar_tick(b), self.sig_of_bar(b)))
+            .take_while(move |(_, t, _)| t.0 <= to.0)
+    }
+}
+
 /// A position as bar.beat.tick, 1-based bar and beat (e.g. `1.1.000` = song start).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BarBeatTick {
@@ -312,6 +520,66 @@ mod tests {
     use super::*;
     use approx::assert_relative_eq;
     use proptest::prelude::*;
+
+    #[test]
+    fn meter_changes_move_the_bars() {
+        // 4/4 for two bars, then 3/4 from bar 3, then 6/8 from bar 5.
+        let m = Meter::new(
+            TimeSig::new(4, 4),
+            &[
+                MeterChange {
+                    bar: 5,
+                    sig: TimeSig::new(6, 8),
+                },
+                MeterChange {
+                    bar: 3,
+                    sig: TimeSig::new(3, 4),
+                },
+            ],
+        );
+        assert_eq!(m.bar_tick(2), Tick(8 * PPQ));
+        assert_eq!(m.bar_tick(3), Tick(11 * PPQ));
+        assert_eq!(m.bar_tick(4), Tick(14 * PPQ));
+        assert_eq!(m.bar_tick(5), Tick(17 * PPQ));
+        assert_eq!(m.bar_index(Tick(12 * PPQ)), 3);
+        assert_eq!(m.sig_at(Tick(15 * PPQ)), TimeSig::new(6, 8));
+        let bbt = m.bbt(Tick(14 * PPQ + PPQ / 2 + 10));
+        assert_eq!((bbt.bar, bbt.beat, bbt.tick), (5, 2, 10));
+        assert_eq!(m.bar_start(Tick(13 * PPQ)), Tick(11 * PPQ));
+        assert_eq!(m.bar_ceil(Tick(13 * PPQ)), Tick(14 * PPQ));
+        assert_eq!(m.bar_ceil(Tick(14 * PPQ)), Tick(14 * PPQ));
+        assert_eq!(m.at_bars(2.5), Tick(9 * PPQ + PPQ / 2));
+        assert!((m.bars_at(Tick(9 * PPQ + PPQ / 2)) - 2.5).abs() < 1e-9);
+        assert_eq!(
+            m.changes(),
+            vec![
+                MeterChange {
+                    bar: 3,
+                    sig: TimeSig::new(3, 4)
+                },
+                MeterChange {
+                    bar: 5,
+                    sig: TimeSig::new(6, 8)
+                }
+            ]
+        );
+        let lines: Vec<i64> = m
+            .bars(Tick(0), Tick(14 * PPQ))
+            .map(|(_, t, _)| t.0 / PPQ)
+            .collect();
+        assert_eq!(lines, [0, 4, 8, 11, 14]);
+    }
+
+    #[test]
+    fn meter_matches_the_single_signature() {
+        let sig = TimeSig::new(7, 8);
+        let m = Meter::new(sig, &[MeterChange { bar: 4, sig }]);
+        assert!(m.is_constant());
+        for t in [0, 1, 419, 420, 5_000, 123_456] {
+            assert_eq!(m.bbt(Tick(t)), BarBeatTick::from_tick(Tick(t), sig));
+        }
+        assert_eq!(m.bar_index(Tick(-1)), -1);
+    }
 
     #[test]
     fn constant_120_bpm() {

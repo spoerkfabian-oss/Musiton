@@ -286,7 +286,7 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{TempoMap, TimeSig};
+    use musiton_core::{MeterSegment, TempoMap};
 
     fn render(events: &[Event], frames: usize) -> Vec<f32> {
         let mut s = Acid::default();
@@ -299,7 +299,7 @@ mod tests {
             playing: true,
             sample_pos: 0,
             tempo: &tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,

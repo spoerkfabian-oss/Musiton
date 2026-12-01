@@ -77,15 +77,22 @@ impl AudioNode for Metronome {
 
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
         let sr = f64::from(ctx.sample_rate);
-        let beat_len = ctx.time_sig.ticks_per_beat();
-        let beats_per_bar = i64::from(ctx.time_sig.num);
+        // Beats are counted from the start of the current time signature (a bar start).
+        let origin = ctx.meter.tick;
+        let beat_len = ctx.meter.sig.ticks_per_beat();
+        let beats_per_bar = i64::from(ctx.meter.sig.num);
         let pos = ctx.sample_pos as i64;
         let active = ctx.playing && ctx.metronome && beat_len > 0;
-        let beat_sample =
-            |k: i64| ctx.tempo.tick_to_sample((k * beat_len) as f64, sr).round() as i64 - pos;
+        let beat_sample = |k: i64| {
+            ctx.tempo
+                .tick_to_sample((origin + k * beat_len) as f64, sr)
+                .round() as i64
+                - pos
+        };
 
         // First beat whose (rounded) sample position is inside or after this block.
-        let mut k = (ctx.tempo.sample_to_tick(pos as f64, sr) / beat_len as f64).floor() as i64 - 1;
+        let now = ctx.tempo.sample_to_tick(pos as f64, sr) - origin as f64;
+        let mut k = (now / beat_len.max(1) as f64).floor() as i64 - 1;
         let mut next = beat_sample(k);
         while active && next < 0 {
             k += 1;

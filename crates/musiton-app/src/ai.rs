@@ -282,7 +282,7 @@ fn device_params(t: &Track, index: usize) -> Result<(&DeviceSlot, &'static [Para
 
 /// The undo step for `edit` and what to tell the caller (new ids).
 pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String> {
-    let bar = p.time_sig.ticks_per_bar();
+    let meter = p.meter();
     Ok(match edit {
         SongEdit::AddTrack {
             name,
@@ -443,11 +443,12 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             if at < 1.0 || bars <= 0.0 {
                 return Err("bar starts at 1 and the clip needs a length".into());
             }
-            let length = (bars * bar as f64).round() as i64;
+            let start = meter.at_bars(at - 1.0);
+            let length = meter.at_bars(at - 1.0 + bars).0 - start.0;
             let clip = ClipId(p.alloc_id());
             let midi = MidiClip {
                 id: clip,
-                start: Tick(((at - 1.0) * bar as f64).round() as i64),
+                start,
                 length: Tick(length),
                 notes: notes(&specs, length)?,
                 cc: Vec::new(),

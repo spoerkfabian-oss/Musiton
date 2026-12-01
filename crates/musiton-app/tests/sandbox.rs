@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use musiton_core::{TempoMap, TimeSig};
+use musiton_core::{MeterSegment, TempoMap};
 use musiton_engine::node::{AudioIo, Event, EventKind, ProcessContext};
 use musiton_plugin_host::{Plugin, PluginFormat};
 
@@ -13,7 +13,7 @@ fn ctx(tempo: &TempoMap, pos: u64) -> ProcessContext<'_> {
         playing: true,
         sample_pos: pos,
         tempo,
-        time_sig: TimeSig::default(),
+        meter: MeterSegment::default(),
         metronome: false,
         inputs: &[],
         recording: false,

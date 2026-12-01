@@ -33,7 +33,6 @@ Newest entries are at the bottom of the log. Issues that were fixed later are ma
 - WASAPI dropout detection is only the "callback too slow" heuristic. Input gaps also count as dropouts.
 - Input and output on different devices drift slowly against each other. Use one interface for both.
 - Live MIDI timing resolution is one audio block (≤ 5 ms at 256 samples).
-- The time signature is one value for the whole song (tempo changes and ramps are editable in the tempo lane).
 - After undoing a relink, the audio stays loaded until the project is reopened.
 - Recordings and imports are loaded fully into memory. The `peaks/` disk cache is not used yet.
 - Piano-roll "lasso" is a rectangle selection.
@@ -687,3 +686,5 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - Sampler: a stolen voice fades out over 4 ms next to the new note instead of being cut (the cut clicked; tested).
 - A folder moved into another folder takes all its tracks along; a folder cannot move into its own subfolder.
 - "Locate…" / "Search folder…" in the missing-files dialog convert in the background (spinner in the dialog).
+- Time signature changes: `musiton_core::Meter` (start signature + `MeterChange { bar, sig }` at bar starts; saved as `meter_changes`, omitted when empty, so older files load unchanged). Transport: "Time sig" edits the signature at the playhead; "+" starts a new one at the playhead's bar, "×" removes it; the ruler shows "3/4" where a change begins. Grid, bar/note snap (note grids restart at each change), metronome (beats counted from the change), ducker, plugins (CLAP bar start/number, VST3 bar position), pads, MIDI recording, the AI/MCP bar positions and `--print-song` follow it. The audio thread gets the signature at the block start (`MeterSegment`, no allocation). Clips and notes stay at their ticks when a change is added (as in other DAWs); the piano roll uses the signature at the clip start.
+- The position display rounded a sample position down, so after "Locate" to bar 3 it showed 2.4.959; it now rounds.

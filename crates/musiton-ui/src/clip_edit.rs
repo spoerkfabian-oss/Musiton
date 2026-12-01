@@ -1,6 +1,6 @@
 //! Pure clip transformations used by the timeline (move, trim, fades, split).
 
-use musiton_core::{SamplePos, TempoMap, Tick, TimeSig};
+use musiton_core::{Meter, SamplePos, TempoMap, Tick};
 use musiton_project::{AudioClip, Clip, Warp};
 
 use crate::snap::Snap;
@@ -34,9 +34,9 @@ pub fn clip_tick_after(
 }
 
 /// Clip moved by `delta` ticks with its start snapped to the grid (never before 0).
-pub fn moved(clip: &Clip, delta: f64, snap: Snap, sig: TimeSig) -> Clip {
+pub fn moved(clip: &Clip, delta: f64, snap: Snap, meter: &Meter) -> Clip {
     let mut c = clip.clone();
-    let start = snap.round(clip.start().0 as f64 + delta, sig).0.max(0);
+    let start = snap.round(clip.start().0 as f64 + delta, meter).0.max(0);
     c.set_start(Tick(start));
     c
 }
@@ -47,12 +47,12 @@ pub fn trimmed_start(
     clip: &Clip,
     delta: f64,
     snap: Snap,
-    sig: TimeSig,
+    meter: &Meter,
     tempo: &TempoMap,
     sample_rate: f64,
 ) -> Clip {
     let end = clip.end().0;
-    let mut start = snap.round(clip.start().0 as f64 + delta, sig).0;
+    let mut start = snap.round(clip.start().0 as f64 + delta, meter).0;
     start = start.clamp(0, end - MIN_CLIP_TICKS);
     let mut c = clip.clone();
     match &mut c {
@@ -87,13 +87,13 @@ pub fn trimmed_end(
     clip: &Clip,
     delta: f64,
     snap: Snap,
-    sig: TimeSig,
+    meter: &Meter,
     tempo: &TempoMap,
     sample_rate: f64,
     file_frames: Option<usize>,
 ) -> Clip {
     let start = clip.start().0;
-    let mut end = snap.round(clip.end().0 as f64 + delta, sig).0;
+    let mut end = snap.round(clip.end().0 as f64 + delta, meter).0;
     end = end.max(start + MIN_CLIP_TICKS);
     let mut c = clip.clone();
     match &mut c {
@@ -122,12 +122,11 @@ pub fn repeats(clip: &Clip, until: Tick, tempo: &TempoMap, sample_rate: f64) -> 
         c.set_start(Tick(at));
         let room = until.0 - at;
         if room < len {
-            let sig = TimeSig::default();
             c = trimmed_end(
                 &c,
                 (room - len) as f64,
                 Snap::Off,
-                sig,
+                &Meter::default(),
                 tempo,
                 sample_rate,
                 None,
@@ -274,7 +273,7 @@ mod tests {
     #[test]
     fn move_snaps_start() {
         let c = audio(3840, 960, 0);
-        let s = TimeSig::default();
+        let s = &Meter::default();
         assert_eq!(moved(&c, 1000.0, Snap::Bar, s).start(), Tick(3840));
         assert_eq!(moved(&c, 2500.0, Snap::Bar, s).start(), Tick(7680));
         assert_eq!(moved(&c, -9999.0, Snap::Off, s).start(), Tick(0));
@@ -285,12 +284,12 @@ mod tests {
         let tempo = TempoMap::constant(120.0);
         let c = audio(PPQ * 4, PPQ * 4, 0);
         // Moving the left edge one beat right skips one beat (24 000 frames) of audio.
-        let t = trimmed_start(&c, PPQ as f64, Snap::Off, TimeSig::default(), &tempo, SR);
+        let t = trimmed_start(&c, PPQ as f64, Snap::Off, &Meter::default(), &tempo, SR);
         assert_eq!(a(&t).start, Tick(PPQ * 5));
         assert_eq!(a(&t).length, Tick(PPQ * 3));
         assert_eq!(a(&t).source_offset, SamplePos(24_000));
         // Can't extend before the file start.
-        let t = trimmed_start(&c, -(PPQ as f64), Snap::Off, TimeSig::default(), &tempo, SR);
+        let t = trimmed_start(&c, -(PPQ as f64), Snap::Off, &Meter::default(), &tempo, SR);
         assert_eq!(a(&t).start, Tick(PPQ * 4));
         assert_eq!(a(&t).source_offset, SamplePos(0));
     }
@@ -303,7 +302,7 @@ mod tests {
             &c,
             100.0 * PPQ as f64,
             Snap::Off,
-            TimeSig::default(),
+            &Meter::default(),
             &tempo,
             SR,
             Some(48_000),
@@ -313,7 +312,7 @@ mod tests {
             &c,
             -10.0 * PPQ as f64,
             Snap::Off,
-            TimeSig::default(),
+            &Meter::default(),
             &tempo,
             SR,
             None,

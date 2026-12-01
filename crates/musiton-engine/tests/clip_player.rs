@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use musiton_core::audio::AudioData;
-use musiton_core::{TempoMap, Tick, TimeSig, PPQ};
+use musiton_core::{MeterSegment, TempoMap, Tick, PPQ};
 use musiton_engine::node::{AudioIo, AudioNode, ProcessContext};
 use musiton_engine::nodes::{ClipPlayer, PlayerClip};
 
@@ -52,7 +52,7 @@ fn render(
             playing: true,
             sample_pos: pos + done as u64,
             tempo,
-            time_sig: TimeSig::default(),
+            meter: MeterSegment::default(),
             metronome: false,
             inputs: &[],
             recording: false,
@@ -144,7 +144,7 @@ fn stopped_transport_is_silent() {
         playing: false,
         sample_pos: 0,
         tempo: &tempo,
-        time_sig: TimeSig::default(),
+        meter: MeterSegment::default(),
         metronome: false,
         inputs: &[],
         recording: false,

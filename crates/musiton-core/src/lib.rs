@@ -7,4 +7,7 @@ pub mod params;
 pub mod time;
 pub mod units;
 
-pub use time::{BarBeatTick, SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
+pub use time::{
+    BarBeatTick, Meter, MeterChange, MeterSegment, SamplePos, TempoMap, TempoPoint, Tick, TimeSig,
+    PPQ,
+};

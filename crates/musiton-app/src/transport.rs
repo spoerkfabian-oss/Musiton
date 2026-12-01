@@ -1,7 +1,7 @@
 //! Transport bar: play/stop, position, tempo, time signature, metronome, loop.
 
 use eframe::egui;
-use musiton_core::{BarBeatTick, SamplePos, TempoMap, Tick, TimeSig};
+use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
 use musiton_engine::{EngineCommand, EngineHandle};
 use musiton_project::{Edit, Project};
 
@@ -9,7 +9,7 @@ use musiton_project::{Edit, Project};
 #[derive(Default)]
 pub struct EngineSync {
     tempo: Option<TempoMap>,
-    time_sig: Option<TimeSig>,
+    meter: Option<Meter>,
     loop_range: Option<Option<(Tick, Tick)>>,
     metronome: Option<bool>,
     punch: Option<Option<(Tick, Tick)>>,
@@ -27,9 +27,10 @@ impl EngineSync {
             self.tempo = Some(project.tempo.clone());
             engine.send_or_log(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
         }
-        if self.time_sig != Some(project.time_sig) {
-            self.time_sig = Some(project.time_sig);
-            engine.send_or_log(EngineCommand::SetTimeSig(project.time_sig));
+        let meter = project.meter();
+        if self.meter.as_ref() != Some(&meter) {
+            engine.send_or_log(EngineCommand::SetMeter(Box::new(meter.clone())));
+            self.meter = Some(meter);
         }
         let range = project.loop_range.filter(|_| project.loop_enabled);
         if self.loop_range != Some(range) {
@@ -53,11 +54,11 @@ impl EngineSync {
 fn bar_range(
     ui: &mut egui::Ui,
     range: Option<(Tick, Tick)>,
-    bar: i64,
+    meter: &Meter,
 ) -> Option<((Tick, Tick), bool)> {
-    let (start, end) = range.unwrap_or((Tick(0), Tick(4 * bar)));
-    let mut start_bar = start.0 / bar + 1;
-    let mut len_bars = ((end.0 - start.0) / bar).max(1);
+    let (start, end) = range.unwrap_or((Tick(0), meter.bar_tick(4)));
+    let mut start_bar = meter.bar_index(start) + 1;
+    let mut len_bars = (meter.bar_index(Tick(end.0 - 1)) + 1 - (start_bar - 1)).max(1);
     ui.label("from bar");
     let r1 = ui.add(egui::DragValue::new(&mut start_bar).range(1..=999));
     ui.label("length");
@@ -69,9 +70,14 @@ fn bar_range(
     if !(r1.changed() || r2.changed()) {
         return None;
     }
-    let s = (start_bar - 1) * bar;
     let merge = (r1.dragged() && !r1.drag_started()) || (r2.dragged() && !r2.drag_started());
-    Some(((Tick(s), Tick(s + len_bars * bar)), merge))
+    Some((
+        (
+            meter.bar_tick(start_bar - 1),
+            meter.bar_tick(start_bar - 1 + len_bars),
+        ),
+        merge,
+    ))
 }
 
 /// What the transport bar wants the app to do.
@@ -234,7 +240,17 @@ impl Transport {
             }
 
             ui.label("Time sig");
-            let mut sig = project.time_sig;
+            // The signature at the playhead: the song's first one or a later change.
+            let meter = project.meter();
+            let playhead_bar = meter.bar_index(Tick(playhead_tick.round() as i64)) + 1;
+            let change = project
+                .meter_changes
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.bar > 1 && c.bar <= playhead_bar)
+                .max_by_key(|(_, c)| c.bar)
+                .map(|(i, c)| (i, *c));
+            let mut sig = change.map_or(project.time_sig, |(_, c)| c.sig);
             let mut sig_changed = ui
                 .add(egui::DragValue::new(&mut sig.num).range(1..=32))
                 .changed();
@@ -250,7 +266,51 @@ impl Transport {
                     }
                 });
             if sig_changed {
-                out.edits.push((Edit::SetTimeSig(sig), false));
+                match change {
+                    Some((i, _)) => {
+                        let mut changes = project.meter_changes.clone();
+                        if let Some(c) = changes.get_mut(i) {
+                            c.sig = sig;
+                        }
+                        out.edits.push((Edit::SetMeterChanges(changes), false));
+                    }
+                    None => out.edits.push((Edit::SetTimeSig(sig), false)),
+                }
+            }
+            match change {
+                Some((i, c)) => {
+                    ui.weak(format!("from bar {}", c.bar));
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Remove this time signature change")
+                        .clicked()
+                    {
+                        let mut changes = project.meter_changes.clone();
+                        changes.remove(i);
+                        out.edits.push((Edit::SetMeterChanges(changes), false));
+                    }
+                }
+                None if playhead_bar > 1
+                    && ui
+                        .small_button("+")
+                        .on_hover_text(format!(
+                            "Start a new time signature at bar {playhead_bar} (the playhead's bar)"
+                        ))
+                        .clicked() =>
+                {
+                    let mut changes = project.meter_changes.clone();
+                    changes.push(MeterChange {
+                        bar: playhead_bar,
+                        // Something different, so the change shows; edit it next.
+                        sig: if sig == TimeSig::new(4, 4) {
+                            TimeSig::new(3, 4)
+                        } else {
+                            TimeSig::new(4, 4)
+                        },
+                    });
+                    out.edits.push((Edit::SetMeterChanges(changes), false));
+                }
+                None => {}
             }
             ui.separator();
 
@@ -268,8 +328,7 @@ impl Transport {
             {
                 out.settings_changed = true;
             }
-            let bar = project.time_sig.ticks_per_bar();
-            if let Some((r, merge)) = bar_range(ui, project.loop_range, bar) {
+            if let Some((r, merge)) = bar_range(ui, project.loop_range, &meter) {
                 out.edits.push((Edit::SetLoop(Some(r)), merge));
             }
             ui.separator();
@@ -281,7 +340,7 @@ impl Transport {
                 out.settings_changed = true;
             }
             if project.punch_enabled {
-                if let Some((r, merge)) = bar_range(ui, project.punch_range, bar) {
+                if let Some((r, merge)) = bar_range(ui, project.punch_range, &meter) {
                     out.edits.push((Edit::SetPunch(Some(r)), merge));
                 }
                 if project.punch_range.is_none() {
@@ -308,7 +367,8 @@ impl Transport {
             let sr = f64::from(e.sample_rate());
             let pos = e.shared().playhead() as f64;
             let tick = project.tempo.sample_to_tick(pos, sr);
-            let bbt = BarBeatTick::from_tick(Tick(tick.floor() as i64), project.time_sig);
+            // Rounded: a sample position maps back to a tick a hair early.
+            let bbt = project.meter().bbt(Tick(tick.round() as i64));
             let secs = pos / sr;
             ui.monospace(
                 egui::RichText::new(format!(

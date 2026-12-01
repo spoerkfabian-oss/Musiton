@@ -37,7 +37,7 @@ Numbered so code comments and reviews can cite them. They hold for every change.
 ```
 musiton/
 ├─ crates/
-│  ├─ musiton-core/         # time (ticks, samples, TempoMap, TimeSig), ID newtypes, units (dB, pan law),
+│  ├─ musiton-core/         # time (ticks, samples, TempoMap, TimeSig, Meter), ID newtypes, units (dB, pan law),
 │  │                        # AudioData/Peaks, ParamInfo. No dependency on other Musiton crates.
 │  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad filters, ADSR,
 │  │                        # delay line, smoothing, FFT, mipmap resampling, WSOLA time-stretch, anti-aliased
@@ -138,13 +138,15 @@ pub struct Tick(pub i64);              // musical position
 pub struct SamplePos(pub u64);         // absolute sample position
 pub struct TempoMap { /* points + cached seconds per point; binary-search lookups, RT-safe */ }
 pub struct TempoPoint { tick: Tick, bpm: f64, ramp: bool } // ramp = linear glide to the next point
-pub struct TimeSig { num: u8, den: u8 }                   // one signature per song
+pub struct TimeSig { num: u8, den: u8 }
+pub struct Meter { segments: Vec<MeterSegment> }          // start signature + changes at bar starts;
+                                                          // bar/beat lookups (bbt, bar_tick, bar_start …)
 pub struct ParamInfo { id, name, min, max, default, kind /* linear/log/int/toggle/choice */, unit }
 
 // ---- musiton-project (UI-side source of truth, serialized as RON) ----
 pub struct Project {
     pub version: u32, pub sample_rate: u32,
-    pub tempo: TempoMap, pub time_sig: TimeSig,
+    pub tempo: TempoMap, pub time_sig: TimeSig, pub meter_changes: Vec<MeterChange>,
     pub tracks: Vec<Track>,                 // in display order
     pub master: ChannelStrip,
     pub assets: Vec<Asset>,                 // audio files in the project folder
@@ -185,7 +187,7 @@ pub enum Edit { AddTrack{..}, RemoveTrack{..}, MoveTrack{..}, SetStrip{..}, AddC
 // ---- musiton-engine (audio side) ----
 pub struct ProcessContext<'a> {
     pub sample_rate: f32, pub frames: usize, pub playing: bool, pub sample_pos: u64,
-    pub tempo: &'a TempoMap, pub time_sig: TimeSig, pub metronome: bool,
+    pub tempo: &'a TempoMap, pub meter: MeterSegment /* signature at the block start + where it began */, pub metronome: bool,
     pub inputs: &'a [Vec<f32>], pub recording: bool, pub punch: Option<(u64, u64)>,
     pub live_midi: &'a [Event],
 }
@@ -202,7 +204,7 @@ pub trait AudioNode: Send {
     fn receive(&mut self, data: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>>; // NodeData swap
 }
 pub enum EngineCommand { Play, Stop, Locate(SamplePos), SetLoop(..), SetTempoMap(Box<TempoMap>),
-    SetTimeSig(TimeSig), SetMetronome(bool), SetInput(..), SetRecording(bool), SetPunch(..),
+    SetMeter(Box<Meter>), SetMetronome(bool), SetInput(..), SetRecording(bool), SetPunch(..),
     SetMidiInput(..), PreviewNote{..}, SetAutomation(..), SwapGraph(Box<CompiledGraph>),
     NodeData{..}, SetParam{ node, id, val } }
 ```
