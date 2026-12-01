@@ -26,6 +26,17 @@ pub enum EngineCommand {
     Play,
     /// Stop the transport (position stays).
     Stop,
+    /// Count in before playing: `beats` metronome clicks `beat_samples` apart (accent on
+    /// every `beats_per_bar`-th), the song standing still; then play starts. Play, Stop and
+    /// Locate cancel it.
+    CountIn {
+        /// Number of clicks.
+        beats: u32,
+        /// Samples between clicks.
+        beat_samples: u64,
+        /// Clicks per bar (accent).
+        beats_per_bar: u32,
+    },
     /// Jump to a position.
     Locate(SamplePos),
     /// Set or clear the loop range (musical, so it follows tempo changes).

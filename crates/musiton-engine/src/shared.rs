@@ -15,6 +15,8 @@ pub struct EngineShared {
     /// Last latency measurement: frames, or [`PROBE_NONE`] / [`PROBE_TIMEOUT`].
     probe_result: AtomicI64,
     recording: AtomicBool,
+    /// Beats left of a count-in (0 = none).
+    count_in: AtomicU32,
     /// Last controller seen on the MIDI input: 1<<24 | ch<<16 | cc<<8 | value (0 = none).
     last_cc: AtomicU32,
 }
@@ -35,6 +37,7 @@ impl Default for EngineShared {
             probe_request: AtomicBool::new(false),
             probe_result: AtomicI64::new(PROBE_NONE),
             recording: AtomicBool::new(false),
+            count_in: AtomicU32::new(0),
             last_cc: AtomicU32::new(0),
         }
     }
@@ -80,6 +83,15 @@ impl EngineShared {
     pub fn last_cc(&self) -> Option<(u8, u8, u8)> {
         let v = self.last_cc.load(Ordering::Relaxed);
         (v >> 24 == 1).then_some(((v >> 16) as u8, (v >> 8) as u8, v as u8))
+    }
+
+    pub(crate) fn publish_count_in(&self, beats_left: u32) {
+        self.count_in.store(beats_left, Ordering::Relaxed);
+    }
+
+    /// Beats left of a running count-in (0 = none).
+    pub fn count_in(&self) -> u32 {
+        self.count_in.load(Ordering::Relaxed)
     }
 
     /// Whether recording is armed in the engine.

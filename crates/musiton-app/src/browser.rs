@@ -195,7 +195,12 @@ impl Browser {
         );
         ui.add_space(6.0);
         ui.weak("Places");
-        pick(ui, Category::Project, "This song", "The song's folder");
+        pick(
+            ui,
+            Category::Project,
+            "This song",
+            "The song's audio: recordings and imported files",
+        );
         let mut remove = None;
         for (i, place) in input.places.iter().enumerate() {
             let on = self.category == Category::Place(i);
@@ -275,7 +280,7 @@ impl Browser {
                 }
             },
             Category::Project => match input.project.clone() {
-                Some(dir) => self.folder(ui, &dir, &query),
+                Some(dir) => self.song_folder(ui, &dir, &query),
                 None => {
                     ui.weak("Save the song to see its folder here.");
                     None
@@ -318,6 +323,39 @@ impl Browser {
             return action;
         }
         self.tree(ui, root)
+    }
+
+    /// "This song": only the song's own sound folders (`audio/`, `samples/`), not the rest
+    /// of the folder the song file happens to be in (a song saved in Downloads would
+    /// otherwise list everything there).
+    fn song_folder(&mut self, ui: &mut egui::Ui, dir: &Path, query: &str) -> Option<BrowserAction> {
+        let roots: Vec<PathBuf> = SONG_SOUND_FOLDERS
+            .iter()
+            .map(|f| dir.join(f))
+            .filter(|d| d.is_dir())
+            .collect();
+        if roots.is_empty() {
+            ui.weak("No audio in this song yet. Recordings and imported files appear here.");
+            return None;
+        }
+        let single = roots.len() == 1;
+        let mut action = None;
+        for root in roots {
+            let r = if single {
+                self.folder(ui, &root, query)
+            } else {
+                egui::CollapsingHeader::new(name(&root))
+                    .id_salt(("song-dir", &root))
+                    .default_open(true)
+                    .show(ui, |ui| self.folder(ui, &root, query))
+                    .body_returned
+                    .flatten()
+            };
+            if r.is_some() {
+                action = r;
+            }
+        }
+        action
     }
 
     fn tree(&mut self, ui: &mut egui::Ui, dir: &Path) -> Option<BrowserAction> {
@@ -514,6 +552,9 @@ fn builtin_slot(type_id: &str, values: &[(u64, f32)]) -> DeviceSlot {
 }
 
 /// Sub-folders first, then audio and SFZ files, each sorted by name; hidden ones left out.
+/// Subfolders of a song folder that hold its sounds.
+const SONG_SOUND_FOLDERS: [&str; 2] = ["audio", "samples"];
+
 fn list(dir: &Path) -> Vec<(PathBuf, bool)> {
     let mut entries: Vec<(PathBuf, bool)> = std::fs::read_dir(dir)
         .map(|it| {

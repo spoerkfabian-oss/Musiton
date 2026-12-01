@@ -120,6 +120,26 @@ fn metronome_follows_a_time_signature_change() {
 }
 
 #[test]
+fn count_in_clicks_then_starts_playing() {
+    // Metronome off: only the count-in clicks sound. One 4/4 bar at 120 BPM.
+    let (mut h, mut e) = metronome_engine(120.0);
+    h.send(EngineCommand::SetMetronome(false)).ok();
+    h.send(EngineCommand::CountIn {
+        beats: 4,
+        beat_samples: 24_000,
+        beats_per_bar: 4,
+    })
+    .ok();
+    let out = left(&render_offline(&mut e, 96_000 - 100, 2, BLOCK));
+    assert_eq!(onsets(&out), [0, 24_000, 48_000, 72_000]);
+    assert!(!h.shared().playing(), "still counting in");
+    assert_eq!(h.shared().playhead(), 0, "the song stands still");
+    let _ = render_offline(&mut e, 200, 2, BLOCK);
+    assert!(h.shared().playing(), "plays after the count-in");
+    assert_eq!(h.shared().playhead(), 100, "from where it stood");
+}
+
+#[test]
 fn stopped_transport_is_silent_and_does_not_move() {
     let (mut h, mut e) = metronome_engine(120.0);
     h.send(EngineCommand::Stop).ok();

@@ -34,7 +34,8 @@ impl Metronome {
         Self::default()
     }
 
-    fn trigger(&mut self, accent: bool) {
+    /// Starts a click (louder and higher on the bar's first beat).
+    pub(crate) fn trigger(&mut self, accent: bool) {
         let (hz, level) = if accent {
             (ACCENT_HZ, ACCENT_LEVEL)
         } else {
@@ -46,8 +47,9 @@ impl Metronome {
         self.remaining = self.len;
     }
 
+    /// The next sample of the click (0 when none sounds).
     #[inline]
-    fn next_sample(&mut self) -> f32 {
+    pub(crate) fn next_sample(&mut self) -> f32 {
         if self.remaining == 0 {
             return 0.0;
         }

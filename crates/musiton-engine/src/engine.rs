@@ -37,6 +37,15 @@ pub const MAX_INPUT_CHANNELS: usize = 16;
 const MAX_INPUT_BACKLOG: usize = 2048;
 /// Level on input 1 that counts as "the measurement click arrived".
 const PROBE_THRESHOLD: f32 = 0.1;
+/// A running count-in (all in samples).
+#[derive(Debug, Clone, Copy)]
+struct CountIn {
+    left: u64,
+    elapsed: u64,
+    beat: u64,
+    per_bar: u64,
+}
+
 /// How often the GC thread wakes up.
 const GC_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -84,6 +93,12 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         automation: None,
         free_frames: 0,
         live: Vec::with_capacity(MAX_LIVE_EVENTS),
+        count_in: None,
+        count_click: {
+            let mut m = crate::nodes::Metronome::new();
+            crate::node::AudioNode::prepare(&mut m, sample_rate, max_block);
+            m
+        },
         audition: None,
     };
     (handle, engine)
@@ -179,6 +194,10 @@ pub struct Engine {
     free_frames: u64,
     /// Live MIDI for the next segment (cleared after it was handed to the graph).
     live: Vec<Event>,
+    /// Running count-in.
+    count_in: Option<CountIn>,
+    /// The count-in's clicks.
+    count_click: crate::nodes::Metronome,
     /// Sound being previewed and the next frame of it to play.
     audition: Option<(Box<crate::command::Audition>, usize)>,
 }
@@ -205,6 +224,10 @@ impl Engine {
         let mut done = 0;
         while done < frames {
             let mut n = (frames - done).min(self.max_block);
+            if let Some(c) = &self.count_in {
+                // The count-in ends exactly at a segment boundary, where play starts.
+                n = n.min(c.left as usize).max(1);
+            }
             let loop_samples = self.loop_samples();
             if let Some((_, end)) = loop_samples {
                 n = n.min((end - self.pos) as usize);
@@ -213,7 +236,10 @@ impl Engine {
                 break;
             };
             self.render_segment(seg, channels, n);
-            if self.playing {
+            // A count-in that ends here starts playing with the next segment.
+            let playing = self.playing;
+            self.mix_count_in(seg, channels, n);
+            if playing {
                 self.pos += n as u64;
                 if let Some((start, end)) = loop_samples {
                     if self.pos >= end {
@@ -225,6 +251,33 @@ impl Engine {
         }
         self.shared.publish_transport(self.playing, self.pos);
         self.shared.publish_recording(self.recording);
+        self.shared.publish_count_in(self.count_in.map_or(0, |c| {
+            u32::try_from(c.left.div_ceil(c.beat.max(1))).unwrap_or(u32::MAX)
+        }));
+    }
+
+    /// Adds the count-in clicks to a segment and starts playing when it is over.
+    fn mix_count_in(&mut self, out: &mut [f32], channels: usize, frames: usize) {
+        let Some(c) = &mut self.count_in else {
+            return;
+        };
+        for (i, frame) in out.chunks_exact_mut(channels).take(frames).enumerate() {
+            let t = c.elapsed + i as u64;
+            if t.is_multiple_of(c.beat) {
+                self.count_click
+                    .trigger((t / c.beat).is_multiple_of(c.per_bar));
+            }
+            let s = self.count_click.next_sample();
+            for x in frame.iter_mut() {
+                *x += s;
+            }
+        }
+        c.elapsed += frames as u64;
+        c.left = c.left.saturating_sub(frames as u64);
+        if c.left == 0 {
+            self.count_in = None;
+            self.playing = true;
+        }
     }
 
     fn push_live(&mut self, kind: EventKind) {
@@ -329,9 +382,31 @@ impl Engine {
                 break;
             };
             match cmd {
-                EngineCommand::Play => self.playing = true,
-                EngineCommand::Stop => self.playing = false,
-                EngineCommand::Locate(SamplePos(p)) => self.pos = p,
+                EngineCommand::Play => {
+                    self.count_in = None;
+                    self.playing = true;
+                }
+                EngineCommand::Stop => {
+                    self.count_in = None;
+                    self.playing = false;
+                }
+                EngineCommand::Locate(SamplePos(p)) => {
+                    self.count_in = None;
+                    self.pos = p;
+                }
+                EngineCommand::CountIn {
+                    beats,
+                    beat_samples,
+                    beats_per_bar,
+                } => {
+                    self.playing = false;
+                    self.count_in = (beats > 0 && beat_samples > 0).then_some(CountIn {
+                        left: u64::from(beats) * beat_samples,
+                        elapsed: 0,
+                        beat: beat_samples,
+                        per_bar: u64::from(beats_per_bar.max(1)),
+                    });
+                }
                 EngineCommand::SetLoop(range) => self.loop_range = range,
                 EngineCommand::SetTempoMap(new) => {
                     let sr = f64::from(self.sample_rate);

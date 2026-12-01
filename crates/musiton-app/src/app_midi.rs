@@ -235,8 +235,6 @@ impl App {
         }
     }
 
-    /// The track that plays live MIDI: the first armed instrument track, else the
-    /// selected track if it is an instrument track.
     /// The connected controller's knob numbers: learned ones, else its profile.
     pub(crate) fn controller_knobs(&self) -> Option<[u8; 8]> {
         self.settings.ui.controller_knobs.or_else(|| {
@@ -363,6 +361,8 @@ impl App {
         }
     }
 
+    /// The track that plays live MIDI: the first armed instrument track, else the
+    /// selected track if it is an instrument track.
     pub(crate) fn live_midi_track(&self) -> Option<musiton_core::ids::TrackId> {
         let p = &self.doc.project;
         let is_inst = |t: &musiton_project::Track| t.kind == musiton_project::TrackKind::Instrument;
