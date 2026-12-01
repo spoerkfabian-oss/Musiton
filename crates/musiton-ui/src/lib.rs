@@ -3,6 +3,7 @@
 
 pub mod arrange;
 pub mod cc_edit;
+pub mod chord_lane;
 pub mod clip_edit;
 pub mod clip_view;
 pub mod comp;

@@ -12,41 +12,7 @@ use musiton_project::{Clip, DeviceKind, Project, Track};
 /// Command-line switch.
 pub const ARG: &str = "--print-song";
 
-const NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
-
-/// Chord shapes recognised: (intervals above the root, suffix).
-const SHAPES: [(&[u8], &str); 28] = [
-    (&[0, 4, 7], ""),
-    (&[0, 3, 7], "m"),
-    (&[0, 3, 6], "dim"),
-    (&[0, 4, 8], "aug"),
-    (&[0, 2, 7], "sus2"),
-    (&[0, 5, 7], "sus4"),
-    (&[0, 4, 7, 10], "7"),
-    (&[0, 4, 7, 11], "maj7"),
-    (&[0, 3, 7, 10], "m7"),
-    (&[0, 3, 6, 10], "m7b5"),
-    (&[0, 3, 6, 9], "dim7"),
-    (&[0, 2, 4, 7], "add9"),
-    (&[0, 2, 4, 7, 10], "9"),
-    (&[0, 2, 4, 7, 11], "maj9"),
-    (&[0, 2, 3, 7, 10], "m9"),
-    (&[0, 4, 7, 9], "6"),
-    (&[0, 3, 7, 9], "m6"),
-    (&[0, 5, 7, 10], "7sus4"),
-    (&[0, 2, 5, 7, 10], "9sus4"),
-    (&[0, 2, 4, 7, 9], "6/9"),
-    (&[0, 2, 3, 5, 7, 10], "m11"),
-    (&[0, 2, 4, 7, 9, 10], "13"),
-    (&[0, 4, 6, 7, 11], "maj7#11"),
-    (&[0, 2, 4, 6, 7, 11], "maj9#11"),
-    (&[0, 2, 3, 7], "m(add9)"),
-    (&[0, 3, 7, 11], "m(maj7)"),
-    (&[0, 1, 4, 7, 10], "7b9"),
-    (&[0, 2, 7, 10], "7sus2"),
-];
+const NAMES: [&str; 12] = musiton_project::NOTE_NAMES;
 
 /// "C4"-style name of a MIDI key.
 pub fn note_name(key: u8) -> String {
@@ -59,27 +25,7 @@ pub fn note_name(key: u8) -> String {
 
 /// The chord name of `keys` (e.g. "Am7", "C/E"), or `None` when no shape fits.
 pub fn chord_name(keys: &[u8]) -> Option<String> {
-    let mut classes: Vec<u8> = keys.iter().map(|k| k % 12).collect();
-    classes.sort_unstable();
-    classes.dedup();
-    if classes.len() < 3 {
-        return None;
-    }
-    let bass = keys.iter().min()? % 12;
-    // The bass note as root first (A C E G is Am7, not C6/A).
-    let roots = std::iter::once(bass).chain(classes.iter().copied().filter(|c| *c != bass));
-    for root in roots {
-        let mut rel: Vec<u8> = classes.iter().map(|c| (c + 12 - root) % 12).collect();
-        rel.sort_unstable();
-        if let Some((_, suffix)) = SHAPES.iter().find(|(s, _)| *s == rel.as_slice()) {
-            let mut name = format!("{}{suffix}", NAMES[usize::from(root)]);
-            if bass != root {
-                let _ = write!(name, "/{}", NAMES[usize::from(bass)]);
-            }
-            return Some(name);
-        }
-    }
-    None
+    musiton_project::ChordMark::detect(Tick(0), keys).map(|c| c.name())
 }
 
 /// A note length as a musical fraction ("1/4", "3/16", "2 bars").
@@ -137,6 +83,17 @@ pub fn describe(p: &Project) -> String {
             "Time signature from bar {}: {}/{}",
             c.bar, c.sig.num, c.sig.den
         );
+    }
+    if !p.chords.is_empty() {
+        let lane: Vec<String> = p
+            .chords
+            .iter()
+            .map(|c| {
+                let at = meter.bbt(c.tick);
+                format!("{} ({}.{})", c.name(), at.bar, at.beat)
+            })
+            .collect();
+        let _ = writeln!(out, "Chord lane: {}", lane.join(", "));
     }
     for pt in p.tempo.points() {
         let at = meter.bbt(pt.tick);

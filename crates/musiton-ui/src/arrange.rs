@@ -138,6 +138,9 @@ pub struct Arrange {
     collapsed: HashSet<TrackId>,
     /// Show the tempo lane under the ruler.
     pub show_tempo: bool,
+    /// Whether the chord lane is shown.
+    pub show_chords: bool,
+    chord_lane: crate::chord_lane::ChordLane,
     /// Show the takes of audio tracks as rows under them (comping).
     pub show_takes: bool,
     /// Take swipe in progress: track, take, start tick.
@@ -224,6 +227,17 @@ impl Arrange {
             &mut actions,
         );
 
+        if self.show_chords {
+            self.chord_lane.show(
+                ui,
+                project,
+                &self.view,
+                self.snap,
+                lane_left,
+                playhead,
+                &mut actions,
+            );
+        }
         if self.show_tempo {
             self.tempo_lane(ui, project, lane_left, playhead, &mut actions);
         }
@@ -520,6 +534,8 @@ impl Arrange {
                 });
             ui.toggle_value(&mut self.automation_view, "Automation")
                 .on_hover_text("Show and edit automation (A)");
+            ui.toggle_value(&mut self.show_chords, "Chords")
+                .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
             ui.toggle_value(&mut self.show_tempo, "Tempo")
                 .on_hover_text("Show the tempo lane: tempo changes and ramps");
             ui.toggle_value(&mut self.show_takes, "Takes")
@@ -1590,7 +1606,7 @@ fn batch(edits: Vec<Edit>) -> UiAction {
     }
 }
 
-fn playhead_color() -> Color32 {
+pub(crate) fn playhead_color() -> Color32 {
     Color32::from_rgb(255, 210, 80)
 }
 

@@ -48,6 +48,9 @@ pub struct Project {
     /// instruments and presets that fit. `None` = everything.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub genre: Option<String>,
+    /// Chord lane, sorted by position.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chords: Vec<crate::ChordMark>,
     /// Looper pads (`None` = empty pad).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pads: Vec<Option<crate::Pad>>,
@@ -84,6 +87,7 @@ impl Default for Project {
             next_id: 1,
             video: None,
             genre: None,
+            chords: Vec::new(),
             pads: Vec::new(),
         }
     }

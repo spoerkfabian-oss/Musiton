@@ -192,7 +192,7 @@ Per genre a project template (File → New from template: tracks, instruments, e
 - [ ] Free CC0 sample packs per genre through the sound library downloader (licence checked per pack)
 
 ## Phase 19 — Bigger features
-- [ ] Chord lane under the ruler; the piano roll can follow it
+- [x] Chord lane under the ruler; the piano roll can follow it
 - [x] Project versions (named snapshots of a song)
 - [ ] DAWproject (`.dawproject`) import and export
 - [x] Modulators (LFO, envelope, macro) for any knob of the built-in devices

@@ -88,6 +88,11 @@ pub struct PianoRoll {
     ghosts: bool,
     /// Other clips' notes for this frame: (start relative to this clip, length, pitch).
     ghost_notes: Vec<(i64, i64, u8)>,
+    /// Shade the tones of the chord-lane chord sounding above each part of the clip.
+    chord_tones: bool,
+    /// The chord-lane chords over this clip: (start, end relative to the clip, pitch
+    /// classes, root).
+    chord_spans: Vec<(i64, i64, Vec<u8>, u8)>,
     /// Scale whose keys are highlighted (and that chords are built from).
     scale: Option<Scale>,
     /// Notes per drawn chord (1 = single notes).
@@ -124,6 +129,8 @@ impl Default for PianoRoll {
             hover_tick: None,
             ghosts: true,
             ghost_notes: Vec::new(),
+            chord_tones: true,
+            chord_spans: Vec::new(),
             scale: None,
             chord_size: 1,
             arp_order: ArpOrder::Up,
@@ -172,6 +179,17 @@ impl PianoRoll {
             } else {
                 ((lo + hi) / 2 + visible / 2).clamp(20, 127)
             };
+        }
+        self.chord_spans.clear();
+        if self.chord_tones {
+            let marks = &project.chords;
+            for (i, m) in marks.iter().enumerate() {
+                let end = marks.get(i + 1).map_or(i64::MAX, |n| n.tick.0);
+                let (a, b) = (m.tick.0 - clip.start.0, end.saturating_sub(clip.start.0));
+                if b > 0 && a < clip.length.0 {
+                    self.chord_spans.push((a, b, m.pitch_classes(), m.root));
+                }
+            }
         }
         self.ghost_notes.clear();
         if self.ghosts {
@@ -729,6 +747,23 @@ impl PianoRoll {
                 }
                 None => {}
             }
+            for (a, b, classes, root) in &self.chord_spans {
+                let pc = (k % 12) as u8;
+                if !classes.contains(&pc) {
+                    continue;
+                }
+                let x0 = (grid.left() + self.view.x(*a as f64)).max(grid.left());
+                let x1 =
+                    (grid.left() + self.view.x((*b).min(clip.length.0) as f64)).min(grid.right());
+                if x1 > x0 {
+                    let alpha = if pc == *root { 60 } else { 36 };
+                    painter.rect_filled(
+                        Rect::from_x_y_ranges(x0..=x1, row.y_range()),
+                        0.0,
+                        Color32::from_rgba_unmultiplied(110, 200, 140, alpha),
+                    );
+                }
+            }
             if k % 12 == 0 {
                 let y = self.y_of(grid, k) + KEY_HEIGHT;
                 painter.hline(grid.x_range(), y, Stroke::new(1.0, Color32::from_gray(45)));
@@ -939,6 +974,10 @@ impl PianoRoll {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut self.ghosts, "Ghosts")
                 .on_hover_text("Show the notes of the other clips that play at the same time");
+            ui.toggle_value(&mut self.chord_tones, "Chord tones")
+                .on_hover_text(
+                    "Shade the notes of the chord-lane chords (green; the root stronger)",
+                );
             ui.separator();
             ui.label("Scale");
             let label = self.scale.map_or("Off".to_owned(), |s| {
