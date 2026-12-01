@@ -34,9 +34,7 @@ Newest entries are at the bottom of the log. Issues that were fixed later are ma
 - Input and output on different devices drift slowly against each other. Use one interface for both.
 - Live MIDI timing resolution is one audio block (≤ 5 ms at 256 samples).
 - The time signature is one value for the whole song (tempo changes and ramps are editable in the tempo lane).
-- Saturation is not oversampled. In the sampler, a stolen voice can click when all 16 voices are busy.
-- Moving a folder into another folder moves only the folder row, not its tracks.
-- After undoing a relink, the audio stays loaded until the project is reopened. "Locate…" converts on the UI thread, so long files cause a short freeze.
+- After undoing a relink, the audio stays loaded until the project is reopened.
 - Recordings and imports are loaded fully into memory. The `peaks/` disk cache is not used yet.
 - Piano-roll "lasso" is a rectangle selection.
 
@@ -219,7 +217,7 @@ Newest entries are at the bottom of the log. Issues that were fixed later are ma
 - All continuous parameters are smoothed (one-pole ~20 ms; biquad coefficients glide; delay time ~80 ms → tape-style pitch glide instead of clicks; reverb size 1.5 s). Envelope sustain now glides too (was a jump in synth and sampler).
 - Compressor sidechain: the node has inputs 3/4 and a "Sidechain" switch; choosing a sidechain source in the UI is in "Later" (sidechain routing UI).
 - The limiter reports 72 samples of latency; latency compensation (PDC) arrives with phase 12.
-- Saturation is not oversampled (some aliasing at high drive on bright material).
+- Saturation is not oversampled (some aliasing at high drive on bright material). *(Fixed later: 2× oversampling.)*
 
 **Tests / benches:** golden render per effect (`crates/musiton-devices/tests/golden/*.wav`, tolerance 1e-4), behaviour tests (EQ gain, compressor ratio, delay time + tempo sync, reverb decay ≈ −60 dB/decay time, limiter ceiling + latency, saturation harmonics, utility), a generic **knob test**: for every continuous parameter of every effect and instrument, jumping between min and max every 2048 samples may not create steps larger than the parameter's own steady-state output (this found and fixed clicks in reverb decay/size and envelope sustain). Phase 6 acceptance completed: `drum_bus_with_reverb_send`. CPU (`cargo bench -p musiton-devices`, 1 s of audio, release build in this container): utility 0.17 ms, compressor 1.4 ms, EQ/delay/saturation ~1.8 ms, limiter 2.8 ms, reverb 5.8 ms, polysynth 8 voices 14 ms, sampler 8 voices 20 ms.
 
@@ -682,3 +680,10 @@ The owner approved this state ("jetzt passt es"); keep it. `crates/musiton-app/s
 - Owner (2026-12-01): "don't ship the songs with the base, just create them". The agents' songs (Phonk song, Energy) are no longer templates; their builders moved to `crates/musiton-app/examples/songs/` and `cargo run --example make_songs` writes them as `.musiton` files; their tests still run with `cargo test`. The template helpers they use (`automate`, `automate_volume`, `master_bus`) are public in the library. Raw song and the two EDM templates stay templates (made before this decision).
 - Owner (2026-12-01): the remaining whole-song templates (Raw song, EDM melodic, EDM big room) are removed too ("not that good anyway"), with the helpers only they used (EDM drums, snare roll, riser, sidechain, sections). 11 templates remain, all short starting points. Owner's report "export cancelled" on Energy: the big-song render bug fixed in 7cecb7e (installer build 130 has it); the Energy file exports fine with the current code.
 
+
+## Hardening (2026-12-01)
+- Owner: "Buffer size" had no choices on Windows. WASAPI shared mode reports one fixed buffer size (the device period, often 480 frames = 10 ms), which matched none of the standard sizes. The list now shows that size and the standard sizes above it, with a note that Windows sets the smallest one; 256 samples need a device whose Windows period is that short.
+- Saturation runs its shaper at 2× the sample rate (`musiton_dsp::oversample`, 63-tap Kaiser half-band FIR, flat to about 20 kHz, ≈ 80 dB rejection), latency 31 samples (reported for delay compensation; the dry path of Mix is delayed by the same amount). Golden render `saturation.wav` re-blessed.
+- Sampler: a stolen voice fades out over 4 ms next to the new note instead of being cut (the cut clicked; tested).
+- A folder moved into another folder takes all its tracks along; a folder cannot move into its own subfolder.
+- "Locate…" / "Search folder…" in the missing-files dialog convert in the background (spinner in the dialog).

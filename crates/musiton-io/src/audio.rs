@@ -308,11 +308,20 @@ pub fn supported_sample_rates(ranges: &[(u32, u32)]) -> Vec<u32> {
 }
 
 /// Standard buffer sizes within `range`; all of them if the driver doesn't say.
+///
+/// Windows shared mode (WASAPI) reports one fixed size, the device period (often 480
+/// frames = 10 ms at 48 kHz), which is rarely a power of two. Shared mode accepts any
+/// larger buffer, so that size is offered together with the standard sizes above it.
 pub fn supported_buffer_sizes(range: Option<(u32, u32)>) -> Vec<u32> {
-    STANDARD_BUFFER_SIZES
-        .into_iter()
-        .filter(|s| range.is_none_or(|(lo, hi)| (lo..=hi).contains(s)))
-        .collect()
+    match range {
+        Some((lo, hi)) if lo == hi => std::iter::once(lo)
+            .chain(STANDARD_BUFFER_SIZES.into_iter().filter(|&s| s > lo))
+            .collect(),
+        _ => STANDARD_BUFFER_SIZES
+            .into_iter()
+            .filter(|s| range.is_none_or(|(lo, hi)| (lo..=hi).contains(s)))
+            .collect(),
+    }
 }
 
 /// Opens the requested device and starts a new engine on it.
@@ -606,6 +615,15 @@ mod tests {
             vec![128, 256, 512]
         );
         assert_eq!(supported_buffer_sizes(None), STANDARD_BUFFER_SIZES.to_vec());
+        // WASAPI shared mode: one device period, larger sizes still allowed.
+        assert_eq!(
+            supported_buffer_sizes(Some((480, 480))),
+            vec![480, 512, 1024, 2048]
+        );
+        assert_eq!(
+            supported_buffer_sizes(Some((256, 256))),
+            vec![256, 512, 1024, 2048]
+        );
     }
 
     #[test]

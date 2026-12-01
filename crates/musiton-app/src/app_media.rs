@@ -230,16 +230,23 @@ impl App {
         }
     }
 
-    /// The "missing audio files" dialog.
+    /// The "missing audio files" dialog. Located files are converted in the background.
     pub(crate) fn relink_ui(&mut self, ctx: &egui::Context) {
-        for action in self.relink.show(ctx) {
-            let relink::RelinkAction::Use(id, src) = action else {
-                continue;
-            };
-            let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
-                continue;
-            };
-            match musiton_io::file::import_audio(&src, &dir, self.doc.project.sample_rate) {
+        let located: Vec<_> = self
+            .relink
+            .show(ctx)
+            .into_iter()
+            .filter_map(|action| match action {
+                relink::RelinkAction::Use(id, src) => Some((id, src)),
+                relink::RelinkAction::Close => None,
+            })
+            .collect();
+        if let Some(dir) = self.doc.dir().map(Path::to_path_buf) {
+            let rate = self.doc.project.sample_rate;
+            self.relink.convert(located, dir, rate);
+        }
+        for (id, src, result) in self.relink.finished() {
+            match result {
                 Ok(imported) => {
                     let edit = musiton_project::Edit::RelinkAsset {
                         id,
@@ -257,6 +264,9 @@ impl App {
                     self.error = Some(format!("Could not use {}:\n{e}", src.display()));
                 }
             }
+        }
+        if self.relink.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
 

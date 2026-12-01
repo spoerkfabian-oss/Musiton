@@ -1,7 +1,9 @@
 //! Saturation: soft/hard/tube-style waveshaping with tone filter and dry/wet mix.
+//! The shaper runs at twice the sample rate, so heavy drive does not alias.
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::oversample::{Oversampler2x, LATENCY};
 use musiton_dsp::smooth::OnePole;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
@@ -53,6 +55,10 @@ pub struct Saturation {
     values: [f32; PARAMS.len()],
     lp: [f32; 2],
     dc: [(f32, f32); 2],
+    oversampler: [Oversampler2x; 2],
+    /// Dry signal delayed by the oversampler's latency, so the mix stays in phase.
+    dry: [[f32; LATENCY as usize]; 2],
+    dry_pos: usize,
     sample_rate: f32,
     drive: OnePole,
     out: OnePole,
@@ -66,6 +72,9 @@ impl Default for Saturation {
             values: PARAMS.map(|p| p.default),
             lp: [0.0; 2],
             dc: [(0.0, 0.0); 2],
+            oversampler: Default::default(),
+            dry: [[0.0; LATENCY as usize]; 2],
+            dry_pos: 0,
             sample_rate: 48_000.0,
             drive: OnePole::default(),
             out: OnePole::default(),
@@ -116,8 +125,14 @@ impl AudioNode for Saturation {
             );
             let lp = 1.0 - (-std::f32::consts::TAU * self.tone.next_value() / sr).exp();
             for ch in 0..2 {
-                let x = io.input(ch).get(i).copied().unwrap_or(0.0);
-                let s = shape(x * d, kind);
+                let input = io.input(ch).get(i).copied().unwrap_or(0.0);
+                let Some(os) = self.oversampler.get_mut(ch) else {
+                    continue;
+                };
+                let s = os.process(input * d, |v| shape(v, kind));
+                let x = self.dry[ch]
+                    .get_mut(self.dry_pos)
+                    .map_or(input, |slot| std::mem::replace(slot, input));
                 let (x1, y1) = self.dc[ch];
                 let y = s - x1 + r * y1;
                 self.dc[ch] = (s, y);
@@ -126,11 +141,17 @@ impl AudioNode for Saturation {
                     *out = x * (1.0 - m) + self.lp[ch] * o * m;
                 }
             }
+            self.dry_pos = (self.dry_pos + 1) % LATENCY as usize;
         }
     }
     fn reset(&mut self) {
         self.lp = [0.0; 2];
         self.dc = [(0.0, 0.0); 2];
+        self.oversampler.iter_mut().for_each(Oversampler2x::reset);
+        self.dry = [[0.0; LATENCY as usize]; 2];
+    }
+    fn latency(&self) -> u32 {
+        LATENCY
     }
     fn params(&self) -> &[ParamInfo] {
         &PARAMS

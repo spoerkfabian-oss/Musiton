@@ -84,8 +84,25 @@ impl Zone {
     }
 }
 
+/// The sound of a stolen voice, faded out over [`STEAL_FADE`] instead of cut off (a cut
+/// in the middle of a waveform clicks).
+#[derive(Debug, Clone, Copy, Default)]
+struct Fade {
+    zone: usize,
+    pos: f64,
+    ratio: f64,
+    /// Current gain (velocity × envelope level when stolen), falling to 0.
+    gain: f32,
+    /// Gain lost per sample.
+    step: f32,
+}
+
+/// Fade-out time of a stolen voice in seconds.
+const STEAL_FADE: f32 = 0.004;
+
 #[derive(Debug, Clone, Default)]
 struct Voice {
+    fade: Option<Fade>,
     key: Option<u8>,
     zone: usize,
     pos: f64,
@@ -167,9 +184,20 @@ impl Sampler {
         let Some(v) = idx.and_then(|i| self.voices.get_mut(i)) else {
             return;
         };
+        if v.playing {
+            // A stolen voice keeps its envelope level (no jump) and restarts the sample;
+            // the old sound fades out next to it.
+            let gain = v.gain * v.env.level();
+            v.fade = Some(Fade {
+                zone: v.zone,
+                pos: v.pos,
+                ratio: v.ratio,
+                gain,
+                step: gain / (STEAL_FADE * self.sample_rate).max(1.0),
+            });
+        }
         v.key = Some(key);
         v.zone = zone_idx;
-        // A stolen voice keeps its envelope level (no jump) but restarts the sample.
         v.pos = 0.0;
         v.ratio = ratio;
         v.gain = 1.0 - sens + sens * vel;
@@ -237,6 +265,22 @@ impl Sampler {
             let vol = self.volume.next_value();
             let mut out = [0.0_f32; 2];
             for v in &mut self.voices {
+                if let Some(f) = &mut v.fade {
+                    if let Some(z) = self.zones.get(f.zone).filter(|z| f.pos < z.len as f64) {
+                        let left = z.channels.first();
+                        let right = z.channels.get(1).or(left);
+                        for (ch, src) in [left, right].into_iter().enumerate() {
+                            if let Some(m) = src {
+                                out[ch] += m.read(f.pos, f.ratio) * f.gain;
+                            }
+                        }
+                    }
+                    f.pos += f.ratio;
+                    f.gain -= f.step;
+                    if f.gain <= 0.0 {
+                        v.fade = None;
+                    }
+                }
                 if !v.playing {
                     continue;
                 }
@@ -408,6 +452,29 @@ mod tests {
             "octave up: {}",
             crossings(&up)
         );
+    }
+
+    #[test]
+    fn a_stolen_voice_fades_out_without_a_click() {
+        let z = Zone::new(60, &sine(50.0, 2.0));
+        let mut s = sampler(
+            vec![z],
+            &[(id::VELOCITY, 0.0), (id::ATTACK, 0.0), (id::SUSTAIN, 1.0)],
+        );
+        // 16 voices busy; the 17th note steals the first one in the middle of its wave.
+        let mut events: Vec<Event> = (0..VOICES as u32)
+            .map(|i| ev(i * 100, 60, true, 1.0))
+            .collect();
+        events.push(ev(3_000, 60, true, 1.0));
+        let out = render(&mut s, &events, 4_000);
+        let step = |a: usize, b: usize| {
+            out[a..b]
+                .windows(2)
+                .fold(0.0_f32, |m, w| m.max((w[1] - w[0]).abs()))
+        };
+        let normal = step(2_000, 2_990);
+        let at_steal = step(2_990, 3_020);
+        assert!(at_steal < 2.0 * normal, "{at_steal} vs {normal}");
     }
 
     #[test]

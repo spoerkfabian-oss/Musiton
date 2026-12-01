@@ -236,6 +236,15 @@ impl AudioDialog {
                 size as f32 * 1000.0 / rate as f32
             ));
         }
+        if sizes
+            .first()
+            .is_some_and(|s| !audio::STANDARD_BUFFER_SIZES.contains(s))
+        {
+            ui.weak(
+                "Windows shares this device with other apps, so the smallest buffer is the \
+                 one Windows sets for it.",
+            );
+        }
         ui.separator();
         let mut action = None;
         ui.strong("Recording latency");

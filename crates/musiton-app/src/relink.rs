@@ -1,6 +1,7 @@
 //! "Missing audio files" dialog: locate files one by one or search a folder for them.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
 use eframe::egui;
 use musiton_core::ids::AssetId;
@@ -14,6 +15,9 @@ pub enum RelinkAction {
     Close,
 }
 
+/// A located file, converted into the project folder (or why it failed).
+pub type Converted = (AssetId, PathBuf, Result<musiton_io::file::Imported, String>);
+
 /// The dialog state: the missing files (asset id, path relative to the project).
 #[derive(Debug, Default)]
 pub struct RelinkDialog {
@@ -21,9 +25,49 @@ pub struct RelinkDialog {
     pub missing: Vec<(AssetId, String)>,
     /// Result of the last folder search.
     note: String,
+    /// Channel of the background conversions (created on first use).
+    channel: Option<(mpsc::Sender<Converted>, mpsc::Receiver<Converted>)>,
+    /// Located files still being converted.
+    left: usize,
 }
 
 impl RelinkDialog {
+    /// Converts the located files into `project_dir` in the background (long files would
+    /// otherwise freeze the window).
+    pub fn convert(&mut self, files: Vec<(AssetId, PathBuf)>, project_dir: PathBuf, rate: u32) {
+        if files.is_empty() {
+            return;
+        }
+        self.left += files.len();
+        let (tx, _) = self.channel.get_or_insert_with(mpsc::channel);
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for (id, src) in files {
+                let result = musiton_io::file::import_audio(&src, &project_dir, rate)
+                    .map_err(|e| e.to_string());
+                if tx.send((id, src, result)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Conversions finished since the last call.
+    pub fn finished(&mut self) -> Vec<Converted> {
+        let done: Vec<Converted> = self
+            .channel
+            .as_ref()
+            .map(|(_, rx)| rx.try_iter().collect())
+            .unwrap_or_default();
+        self.left = self.left.saturating_sub(done.len());
+        done
+    }
+
+    /// Whether files are still being converted.
+    pub fn busy(&self) -> bool {
+        self.left > 0
+    }
+
     /// Shows the dialog while files are missing.
     pub fn show(&mut self, ctx: &egui::Context) -> Vec<RelinkAction> {
         let mut out = Vec::new();
@@ -71,6 +115,12 @@ impl RelinkDialog {
             });
             if !self.note.is_empty() {
                 ui.weak(&self.note);
+            }
+            if self.left > 0 {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(format!("Converting {} file(s)…", self.left));
+                });
             }
         });
         if out.contains(&RelinkAction::Close) {

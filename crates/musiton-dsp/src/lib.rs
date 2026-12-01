@@ -7,6 +7,7 @@ pub mod fft;
 pub mod filter;
 pub mod loudness;
 pub mod osc;
+pub mod oversample;
 pub mod resample;
 pub mod shaper;
 pub mod smooth;

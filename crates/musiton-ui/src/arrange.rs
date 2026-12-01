@@ -2391,28 +2391,47 @@ fn folder_toggle(ui: &mut Ui, open: bool) -> egui::Response {
 const FOLDER_INDENT: f32 = 14.0;
 
 /// One undo step that moves `id` into `folder` (`None` = top level) and places it after
-/// the folder's last track, so folder contents stay together.
+/// the folder's last track, so folder contents stay together. A folder takes its whole
+/// contents along. Moving a folder into itself or one of its subfolders does nothing.
 fn move_into_folder(project: &Project, id: TrackId, folder: Option<TrackId>) -> Option<UiAction> {
-    let from = project.track_index(id)?;
-    let mut edits = Vec::new();
-    if let Some(f) = folder {
-        let end = project
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.id != id && (t.id == f || project.ancestors(t.id).any(|a| a == f)))
-            .map(|(i, _)| i)
-            .max()?;
-        let to = if from < end { end } else { end + 1 };
-        if to != from {
-            edits.push(Edit::MoveTrack { from, to });
-        }
+    let inside = |t: TrackId, f: TrackId| t == f || project.ancestors(t).any(|a| a == f);
+    if folder.is_some_and(|f| inside(f, id)) {
+        return None;
     }
+    project.track_index(id)?;
+    let order: Vec<TrackId> = project.tracks.iter().map(|t| t.id).collect();
+    let (block, mut rest): (Vec<TrackId>, Vec<TrackId>) =
+        order.iter().partition(|&&t| inside(t, id));
+    if let Some(f) = folder {
+        let end = rest.iter().rposition(|&t| inside(t, f))?;
+        let at = end + 1;
+        rest.splice(at..at, block);
+    } else {
+        // Moving out keeps the position.
+        rest = order.clone();
+    }
+    let mut edits = reorder(order, &rest);
     edits.push(Edit::SetParent { id, parent: folder });
     Some(UiAction::Edit {
         edit: Edit::Batch(edits),
         merge: false,
     })
+}
+
+/// `MoveTrack` edits that turn the track order `current` into `target` (same tracks).
+fn reorder(mut current: Vec<TrackId>, target: &[TrackId]) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for (to, id) in target.iter().enumerate() {
+        let Some(from) = current.iter().position(|t| t == id) else {
+            continue;
+        };
+        if from != to {
+            let t = current.remove(from);
+            current.insert(to, t);
+            edits.push(Edit::MoveTrack { from, to });
+        }
+    }
+    edits
 }
 
 /// What a row of the track list shows.
@@ -2496,6 +2515,35 @@ mod tests {
         let a = move_into_folder(&p, TrackId(3), None);
         apply(&mut p, a);
         assert_eq!(order(&p), [(1, None), (2, None), (3, None), (4, Some(2))]);
+    }
+
+    #[test]
+    fn a_folder_moves_into_another_folder_with_its_tracks() {
+        // 1, folder 2 [3], 4, folder 5 [6]: folder 2 moves into folder 5.
+        let mut p = project();
+        for (id, kind, parent) in [(5, TrackKind::Folder, None), (6, TrackKind::Audio, Some(5))] {
+            p.tracks.push(Track {
+                id: TrackId(id),
+                kind,
+                parent: parent.map(TrackId),
+                ..Track::default()
+            });
+        }
+        let a = move_into_folder(&p, TrackId(2), Some(TrackId(5)));
+        apply(&mut p, a);
+        assert_eq!(
+            order(&p),
+            [
+                (1, None),
+                (4, None),
+                (5, None),
+                (6, Some(5)),
+                (2, Some(5)),
+                (3, Some(2))
+            ]
+        );
+        // A folder cannot move into its own subfolder.
+        assert!(move_into_folder(&p, TrackId(5), Some(TrackId(2))).is_none());
     }
 
     #[test]
