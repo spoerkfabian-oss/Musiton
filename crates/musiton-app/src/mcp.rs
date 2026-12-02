@@ -69,6 +69,10 @@ fn tools() -> Vec<Tool> {
         ("set_notes", "Replace all notes of a MIDI clip.", json!({"track": track(), "clip": {"type": "integer"}, "notes": notes()}), vec!["track", "clip", "notes"], Edit),
         ("remove_clip", "Delete a clip.", json!({"track": track(), "clip": {"type": "integer"}}), vec!["track", "clip"], Edit),
         ("set_tempo", "One tempo for the whole song (BPM).", json!({"bpm": {"type": "number"}}), vec!["bpm"], Edit),
+        ("add_bus", "Add a bus track at the end (group or effect return, like \"+ Bus\"). Returns the track id.", json!({"name": {"type": "string"}}), vec!["name"], Edit),
+        ("set_output", "Route a track's output to a bus track, or back to the master with \"master\".", json!({"track": track(), "output": {"description": "Bus track id or name, or \"master\"", "type": ["integer", "string"]}}), vec!["track", "output"], Edit),
+        ("set_sidechain", "Choose the track a compressor's or gate's sidechain listens to (taken before that track's fader), e.g. duck the bass with the kick. null or \"off\" turns it off.", json!({"track": track(), "device": {"type": "integer", "description": "Index of the compressor or gate in the chain"}, "source": {"description": "Source track id or name; null or \"off\" = off", "type": ["integer", "string", "null"]}}), vec!["track", "device", "source"], Edit),
+        ("add_send", "Send a track to a bus track (or change the level of its existing send there).", json!({"track": track(), "bus": {"description": "Bus track id or name", "type": ["integer", "string"]}, "level_db": {"type": "number", "description": "Send level in dB, −60..6 (default −6)"}, "pre_fader": {"type": "boolean", "description": "Take the send before the fader (default false)"}}), vec!["track", "bus"], Edit),
         ("undo", "Undo the last change (assistant changes are one step each).", json!({}), vec![], Command("undo")),
         ("redo", "Redo the last undone change.", json!({}), vec![], Command("redo")),
         ("play", "Start playback.", json!({}), vec![], Command("play")),
@@ -236,6 +240,22 @@ mod tests {
             &send,
         );
         assert_eq!(sent.borrow()[1]["cmd"], "play");
+        for (name, args) in [
+            ("add_bus", json!({"name": "Drums"})),
+            ("set_output", json!({"track": "Kick", "output": "Drums"})),
+            (
+                "set_sidechain",
+                json!({"track": "Bass", "device": 1, "source": null}),
+            ),
+            (
+                "add_send",
+                json!({"track": "Bass", "bus": 5, "level_db": -12}),
+            ),
+        ] {
+            let cmd = command(name, &args).unwrap();
+            assert_eq!(cmd["cmd"], "edit");
+            assert_eq!(cmd["edit"]["action"], name);
+        }
         let unknown = handle(&json!({"id": 5, "method": "nope"}), &send).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
         let gone = |_: Value| anyhow::bail!("Musiton not reachable on port 1: refused");

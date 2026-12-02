@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use musiton_core::{Tick, PPQ};
-use musiton_project::{Clip, DeviceKind, Project, Track};
+use musiton_project::{Clip, DeviceKind, OutputRoute, Project, Track};
 
 /// Command-line switch.
 pub const ARG: &str = "--print-song";
@@ -47,21 +47,45 @@ fn length_name(ticks: i64, bar: i64) -> String {
     format!("{ticks} ticks")
 }
 
-fn devices(t: &Track) -> String {
+/// The name of track `id` ("?" when it is gone).
+fn track_name(p: &Project, id: musiton_core::ids::TrackId) -> &str {
+    p.track(id).map_or("?", |t| t.name.as_str())
+}
+
+fn devices(p: &Project, t: &Track) -> String {
     t.devices
         .iter()
-        .map(|d| match &d.kind {
-            DeviceKind::Plugin { name, .. } => format!("{name} (plugin)"),
-            _ => {
-                let changed = match &d.kind {
-                    DeviceKind::Builtin { params, .. } => params.len(),
-                    _ => 0,
-                };
-                format!("{} ({changed} settings changed)", d.type_id())
+        .map(|d| {
+            let text = match &d.kind {
+                DeviceKind::Plugin { name, .. } => format!("{name} (plugin)"),
+                DeviceKind::Builtin { params, .. } => {
+                    format!("{} ({} settings changed)", d.type_id(), params.len())
+                }
+            };
+            match d.sidechain {
+                Some(s) => format!("{text} [sidechain from \"{}\"]", track_name(p, s)),
+                None => text,
             }
         })
         .collect::<Vec<_>>()
         .join(" → ")
+}
+
+/// Output and sends of `t`, or `None` when it only goes to the master.
+fn routing(p: &Project, t: &Track) -> Option<String> {
+    let mut parts = Vec::new();
+    if let OutputRoute::Bus(b) = t.output {
+        parts.push(format!("output to bus \"{}\"", track_name(p, b)));
+    }
+    for s in &t.strip.sends {
+        parts.push(format!(
+            "send to \"{}\" {:+.1} dB{}",
+            track_name(p, s.target),
+            s.level_db,
+            if s.pre_fader { " pre-fader" } else { "" }
+        ));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// The whole song as text.
@@ -120,8 +144,11 @@ pub fn describe(p: &Project) -> String {
             t.strip.pan,
             if t.strip.mute { ", muted" } else { "" }
         );
+        if let Some(r) = routing(p, t) {
+            let _ = writeln!(out, "Routing: {r}");
+        }
         if !t.devices.is_empty() {
-            let _ = writeln!(out, "Devices: {}", devices(t));
+            let _ = writeln!(out, "Devices: {}", devices(p, t));
         }
         for c in &t.clips {
             match c {
@@ -236,6 +263,44 @@ mod tests {
         assert_eq!(length_name(3 * PPQ / 4, 4 * PPQ), "3/16");
         assert_eq!(length_name(8 * PPQ, 4 * PPQ), "2 bars");
         assert_eq!(note_name(60), "C4");
+    }
+
+    #[test]
+    fn routing_and_sidechains_are_printed() {
+        use musiton_core::ids::{DeviceId, TrackId};
+        use musiton_project::{DeviceSlot, SendRoute, TrackKind};
+        let mut p = Project::default();
+        let mut comp = DeviceSlot::builtin(DeviceId(10), "compressor");
+        comp.sidechain = Some(TrackId(1));
+        let mut bass = Track {
+            id: TrackId(2),
+            name: "Bass".into(),
+            output: OutputRoute::Bus(TrackId(3)),
+            devices: vec![comp],
+            ..Track::default()
+        };
+        bass.strip.sends.push(SendRoute {
+            target: TrackId(3),
+            level_db: -12.0,
+            pre_fader: true,
+        });
+        p.tracks = vec![
+            Track {
+                id: TrackId(1),
+                name: "Kick".into(),
+                ..Track::default()
+            },
+            bass,
+            Track {
+                id: TrackId(3),
+                name: "Low".into(),
+                kind: TrackKind::Bus,
+                ..Track::default()
+            },
+        ];
+        let text = describe(&p);
+        assert!(text.contains("Routing: output to bus \"Low\", send to \"Low\" -12.0 dB pre-fader"));
+        assert!(text.contains("compressor (0 settings changed) [sidechain from \"Kick\"]"));
     }
 
     #[test]

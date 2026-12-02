@@ -1,13 +1,16 @@
 //! Song edits for AI control (`musiton --mcp`, through the control port): add tracks,
-//! instruments, effects, clips and notes, set parameters, mix and tempo. Each edit becomes
-//! one undo step, so a person can take back whatever an assistant did.
+//! instruments, effects, clips and notes, buses, outputs, sends and sidechains, set
+//! parameters, mix and tempo. Each edit becomes one undo step, so a person can take back
+//! whatever an assistant did.
 
 use std::collections::BTreeMap;
 
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::{TempoMap, Tick, PPQ};
-use musiton_project::{Clip, DeviceSlot, Edit, MidiClip, Note, Project, Track, TrackKind};
+use musiton_project::{
+    Clip, DeviceSlot, Edit, MidiClip, Note, OutputRoute, Project, SendRoute, Track, TrackKind,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -159,6 +162,67 @@ pub enum SongEdit {
         /// Beats per minute.
         bpm: f64,
     },
+    /// A new bus track at the end (like the arrangement's "+ Bus").
+    AddBus {
+        /// Track name.
+        name: String,
+    },
+    /// Route a track's output to a bus or back to the master.
+    SetOutput {
+        /// The track.
+        track: TrackRef,
+        /// A bus track, or "master".
+        output: TrackRef,
+    },
+    /// Choose the track a compressor's or gate's sidechain listens to.
+    SetSidechain {
+        /// The track.
+        track: TrackRef,
+        /// Index of the effect in the chain.
+        device: usize,
+        /// Source track; `None` (null) or "off" turns the sidechain off.
+        #[serde(default)]
+        source: Option<TrackRef>,
+    },
+    /// Add a send to a bus, or change the level of an existing one.
+    AddSend {
+        /// The sending track.
+        track: TrackRef,
+        /// The receiving bus track.
+        bus: TrackRef,
+        /// Send level in dB (default −6).
+        #[serde(default)]
+        level_db: Option<f32>,
+        /// Taken before the fader.
+        #[serde(default)]
+        pre_fader: Option<bool>,
+    },
+}
+
+/// Whether `r` names the master channel rather than a track.
+fn is_master(r: &TrackRef) -> bool {
+    matches!(r, TrackRef::Name(n) if n.eq_ignore_ascii_case("master"))
+}
+
+/// Whether `r` means "no track" ("off" / "none").
+fn is_off(r: &TrackRef) -> bool {
+    matches!(r, TrackRef::Name(n) if n.eq_ignore_ascii_case("off") || n.eq_ignore_ascii_case("none"))
+}
+
+/// The bus track `r` names, checked: a bus that `from` may route to without a loop.
+fn find_bus(p: &Project, from: TrackId, r: &TrackRef) -> Result<TrackId, String> {
+    let bus = find_track(p, r)?;
+    let b = p.track(bus).ok_or("no track")?;
+    if b.kind != TrackKind::Bus {
+        return Err(format!("{} is not a bus track", b.name));
+    }
+    if !p.valid_bus_targets(from).contains(&bus) {
+        return Err(format!(
+            "routing into {} would create a feedback loop",
+            b.name
+        ));
+    }
+    Ok(bus)
 }
 
 /// MIDI key of a note name ("C4" = 60, "F#2", "Bb3", "C-1").
@@ -495,7 +559,139 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             }
             (Edit::SetTempo(TempoMap::constant(bpm)), json!({}))
         }
+        SongEdit::AddBus { name } => {
+            let id = TrackId(p.alloc_id());
+            let colors = &musiton_ui::arrange::TRACK_COLORS;
+            let track = Track {
+                id,
+                name,
+                kind: TrackKind::Bus,
+                color: colors[p.tracks.len() % colors.len()],
+                ..Track::default()
+            };
+            (
+                Edit::AddTrack {
+                    index: p.tracks.len(),
+                    track: Some(track),
+                },
+                json!({"track": id.0}),
+            )
+        }
+        SongEdit::SetOutput { track, output } => {
+            let id = find_track(p, &track)?;
+            let output = if is_master(&output) {
+                OutputRoute::Master
+            } else {
+                OutputRoute::Bus(find_bus(p, id, &output)?)
+            };
+            (Edit::SetOutput { id, output }, json!({}))
+        }
+        SongEdit::SetSidechain {
+            track,
+            device,
+            source,
+        } => {
+            let id = find_track(p, &track)?;
+            let source = match source.filter(|s| !is_off(s)) {
+                Some(s) => Some(find_track(p, &s)?),
+                None => None,
+            };
+            let t = p.track(id).ok_or("no track")?;
+            let d = t
+                .devices
+                .get(device)
+                .ok_or_else(|| format!("{} has no device {device}", t.name))?;
+            let instrument = device == 0 && t.kind == TrackKind::Instrument;
+            let takes_sidechain = !instrument
+                && musiton_devices::effect_type(d.type_id())
+                    .is_some_and(|ty| ty.sidechain_param.is_some());
+            if !takes_sidechain {
+                return Err(format!(
+                    "device {device} ({}) has no sidechain input; compressor and gate do",
+                    d.type_id()
+                ));
+            }
+            if let Some(src) = source {
+                if !p.sidechain_ok(id, src) {
+                    return Err(format!(
+                        "{} cannot feed this sidechain (same track, folder, or a feedback loop)",
+                        p.track(src).map_or("?", |x| x.name.as_str())
+                    ));
+                }
+            }
+            let mut devices = t.devices.clone();
+            if let Some(x) = devices.get_mut(device) {
+                x.sidechain = source;
+            }
+            (
+                Edit::SetDevices { track: id, devices },
+                json!({"sidechain": source.map(|s| s.0)}),
+            )
+        }
+        SongEdit::AddSend {
+            track,
+            bus,
+            level_db,
+            pre_fader,
+        } => {
+            let id = find_track(p, &track)?;
+            let bus = find_bus(p, id, &bus)?;
+            let mut strip = p.track(id).ok_or("no track")?.strip.clone();
+            let i = match strip.sends.iter().position(|s| s.target == bus) {
+                Some(i) => i,
+                None => {
+                    strip.sends.push(SendRoute {
+                        target: bus,
+                        ..SendRoute::default()
+                    });
+                    strip.sends.len() - 1
+                }
+            };
+            if let Some(s) = strip.sends.get_mut(i) {
+                if let Some(v) = level_db {
+                    s.level_db = v.clamp(-60.0, 6.0);
+                }
+                if let Some(v) = pre_fader {
+                    s.pre_fader = v;
+                }
+            }
+            (
+                Edit::SetStrip {
+                    track: Some(id),
+                    strip,
+                },
+                json!({}),
+            )
+        }
     })
+}
+
+/// Where `t`'s output goes: "master" or the bus as `{"id", "name"}`.
+pub fn output_json(p: &Project, t: &Track) -> Value {
+    match t.output {
+        OutputRoute::Master => json!("master"),
+        OutputRoute::Bus(b) => json!({"id": b.0, "name": p.track(b).map(|x| x.name.as_str())}),
+    }
+}
+
+/// `t`'s sends as `[{"bus", "name", "level_db", "pre_fader"}]`.
+pub fn sends_json(p: &Project, t: &Track) -> Value {
+    t.strip
+        .sends
+        .iter()
+        .map(|s| {
+            json!({"bus": s.target.0, "name": p.track(s.target).map(|x| x.name.as_str()),
+                "level_db": s.level_db, "pre_fader": s.pre_fader})
+        })
+        .collect()
+}
+
+/// The sidechain source of `d` as `{"id", "name"}`, or null.
+pub fn sidechain_json(p: &Project, d: &DeviceSlot) -> Value {
+    d.sidechain.map_or(
+        Value::Null,
+        |s| json!({"id": s.0, "name": p.track(s).map(|x| x.name.as_str())}),
+    )
 }
 
 /// Every built-in instrument and effect with its parameters (name, range, unit, options)
@@ -596,5 +792,111 @@ mod tests {
         .unwrap();
         assert!(edit_for(&mut p, bad).is_err());
         assert!(catalog()["instruments"].as_array().unwrap().len() >= 12);
+    }
+
+    fn try_apply(p: &mut Project, json: Value) -> Result<Value, String> {
+        let e: SongEdit = serde_json::from_value(json).unwrap();
+        let (mut edit, out) = edit_for(p, e)?;
+        edit.apply(p).unwrap();
+        Ok(out)
+    }
+
+    #[test]
+    fn an_assistant_routes_buses_sends_and_sidechains() {
+        let mut p = Project::default();
+        let id = |v: Value| v["track"].as_u64().unwrap();
+        let kick = id(apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Kick", "instrument": "drums"}),
+        ));
+        let bass = id(apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Bass", "instrument": "acid"}),
+        ));
+        let bus = id(apply(&mut p, json!({"action": "add_bus", "name": "Drums"})));
+        let fx = id(apply(&mut p, json!({"action": "add_bus", "name": "Space"})));
+        assert_eq!(p.track(TrackId(bus)).unwrap().kind, TrackKind::Bus);
+
+        // Output to a bus by name, then back to the master.
+        apply(
+            &mut p,
+            json!({"action": "set_output", "track": "kick", "output": "drums"}),
+        );
+        assert_eq!(
+            p.track(TrackId(kick)).unwrap().output,
+            OutputRoute::Bus(TrackId(bus))
+        );
+        // Only buses, and no loops.
+        assert!(try_apply(
+            &mut p,
+            json!({"action": "set_output", "track": "kick", "output": bass}),
+        )
+        .is_err());
+        assert!(try_apply(
+            &mut p,
+            json!({"action": "set_output", "track": bus, "output": bus}),
+        )
+        .is_err());
+        apply(
+            &mut p,
+            json!({"action": "set_output", "track": kick, "output": "Master"}),
+        );
+        assert_eq!(p.track(TrackId(kick)).unwrap().output, OutputRoute::Master);
+
+        // A send, then a level change on the same send.
+        apply(
+            &mut p,
+            json!({"action": "add_send", "track": "Bass", "bus": "Space"}),
+        );
+        apply(
+            &mut p,
+            json!({"action": "add_send", "track": "Bass", "bus": fx, "level_db": -12, "pre_fader": true}),
+        );
+        let sends = &p.track(TrackId(bass)).unwrap().strip.sends;
+        assert_eq!(sends.len(), 1);
+        assert_eq!(sends[0].target, TrackId(fx));
+        assert_eq!(sends[0].level_db, -12.0);
+        assert!(sends[0].pre_fader);
+
+        // Sidechain: the bass compressor listens to the kick.
+        let comp = apply(
+            &mut p,
+            json!({"action": "add_effect", "track": "Bass", "effect": "compressor"}),
+        )["device"]
+            .as_u64()
+            .unwrap();
+        let out = apply(
+            &mut p,
+            json!({"action": "set_sidechain", "track": "Bass", "device": comp, "source": "Kick"}),
+        );
+        assert_eq!(out["sidechain"], kick);
+        let slot = |p: &Project| p.track(TrackId(bass)).unwrap().devices[comp as usize].sidechain;
+        assert_eq!(slot(&p), Some(TrackId(kick)));
+        // The instrument has no sidechain; a track cannot listen to itself.
+        assert!(try_apply(
+            &mut p,
+            json!({"action": "set_sidechain", "track": "Bass", "device": 0, "source": "Kick"}),
+        )
+        .is_err());
+        assert!(try_apply(
+            &mut p,
+            json!({"action": "set_sidechain", "track": "Bass", "device": comp, "source": "Bass"}),
+        )
+        .is_err());
+        // null clears it, and undo puts the source back.
+        let e: SongEdit = serde_json::from_value(
+            json!({"action": "set_sidechain", "track": bass, "device": comp, "source": null}),
+        )
+        .unwrap();
+        let (mut edit, _) = edit_for(&mut p, e).unwrap();
+        edit.apply(&mut p).unwrap();
+        assert_eq!(slot(&p), None);
+        edit.revert(&mut p).unwrap();
+        assert_eq!(slot(&p), Some(TrackId(kick)));
+        apply(
+            &mut p,
+            json!({"action": "set_sidechain", "track": bass, "device": comp, "source": "off"}),
+        );
+        assert_eq!(slot(&p), None);
     }
 }

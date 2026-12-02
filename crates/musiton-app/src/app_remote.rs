@@ -169,7 +169,18 @@ impl App {
                                 })
                             })
                             .collect();
-                        json!({"id": t.id.0, "name": t.name, "clips": clips})
+                        let devices: Vec<_> = t
+                            .devices
+                            .iter()
+                            .enumerate()
+                            .map(|(i, d)| {
+                                json!({"index": i, "type": d.type_id(),
+                                    "sidechain": ai::sidechain_json(p, d)})
+                            })
+                            .collect();
+                        json!({"id": t.id.0, "name": t.name, "kind": format!("{:?}", t.kind),
+                            "output": ai::output_json(p, t), "sends": ai::sends_json(p, t),
+                            "devices": devices, "clips": clips})
                     })
                     .collect();
                 Some(json!({"ok": true, "text": print_song::describe(p), "tracks": tracks}))
@@ -251,7 +262,8 @@ impl App {
                             }
                         };
                         let problem = self.plugin_set.view(d.id).and_then(|v| v.error);
-                        json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem})
+                        json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
+                            "sidechain": ai::sidechain_json(&self.doc.project, d)})
                     })
                     .collect();
                 json!({
@@ -262,6 +274,8 @@ impl App {
                     "gain_db": t.strip.gain_db,
                     "mute": t.strip.mute,
                     "solo": t.strip.solo,
+                    "output": ai::output_json(&self.doc.project, t),
+                    "sends": ai::sends_json(&self.doc.project, t),
                     "devices": devices,
                     "level_db": level(Some(t.id)),
                 })
