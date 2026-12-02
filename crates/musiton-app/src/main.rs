@@ -1976,7 +1976,6 @@ impl App {
                 self.allow_close = true;
             }
         }
-        self.serve_remote(&ctx);
         if self.pending.is_none() {
             if let Some(action) = self.command_search.show(&ctx) {
                 self.run_command(&ctx, action);
@@ -2349,36 +2348,51 @@ impl App {
     }
 }
 
+impl App {
+    /// Runs `f`; a panic turns the session "broken": the song is saved to the data folder
+    /// and an error asks the person to restart.
+    fn guarded(&mut self, f: impl FnOnce(&mut Self)) {
+        if self.broken {
+            return;
+        }
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        if let Err(payload) = run {
+            let what = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown error".into());
+            tracing::error!("UI panic: {what}");
+            self.broken = true;
+            self.allow_close = true;
+            let saved = self.doc.save_emergency(Settings::data_dir().as_deref());
+            self.error = Some(match saved {
+                Some(p) => format!(
+                    "Musiton hit an internal error ({what}).\n\nYour song was saved to\n{}\nPlease restart Musiton.",
+                    p.display()
+                ),
+                None => format!(
+                    "Musiton hit an internal error ({what}) and could not save a backup.\nPlease restart Musiton."
+                ),
+            });
+        }
+    }
+}
+
 impl eframe::App for App {
+    /// Runs every pass, also while the window is minimized or hidden (then `ui` is not
+    /// called), so the AI / remote control port keeps answering.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.guarded(|app| app.serve_remote(ctx));
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if !self.broken {
-            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.frame_ui(ui);
-                self.update_lock();
-                self.recovery_dialog(&ctx);
-            }));
-            if let Err(payload) = run {
-                let what = payload
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_owned())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "unknown error".into());
-                tracing::error!("UI panic: {what}");
-                self.broken = true;
-                self.allow_close = true;
-                let saved = self.doc.save_emergency(Settings::data_dir().as_deref());
-                self.error = Some(match saved {
-                    Some(p) => format!(
-                        "Musiton hit an internal error ({what}).\n\nYour song was saved to\n{}\nPlease restart Musiton.",
-                        p.display()
-                    ),
-                    None => format!(
-                        "Musiton hit an internal error ({what}) and could not save a backup.\nPlease restart Musiton."
-                    ),
-                });
-            }
-        }
+        self.guarded(|app| {
+            app.frame_ui(ui);
+            app.update_lock();
+            app.recovery_dialog(&ctx);
+        });
         self.error_dialog(&ctx);
     }
 

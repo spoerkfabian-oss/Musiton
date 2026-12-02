@@ -14,6 +14,9 @@ pub const ARG: &str = "--mcp";
 /// Protocol version answered when the client does not name one.
 const PROTOCOL: &str = "2025-06-18";
 
+/// JSON-RPC error code when Musiton cannot be reached (server-defined range).
+const UNREACHABLE: i64 = -32000;
+
 /// The JSON schema of a track reference.
 fn track() -> Value {
     json!({"description": "Track id (number) or track name", "type": ["integer", "string"]})
@@ -143,7 +146,12 @@ fn handle(msg: &Value, send: &dyn Fn(Value) -> anyhow::Result<Value>) -> Option<
                         };
                         (text, !ok)
                     }
-                    Err(e) => (e.to_string(), true),
+                    // Musiton itself could not be reached: a protocol error, so the
+                    // assistant does not mistake it for a failed edit.
+                    Err(e) => {
+                        return Some(json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": UNREACHABLE, "message": e.to_string()}}));
+                    }
                 },
             };
             json!({"content": [{"type": "text", "text": text}], "isError": error})
@@ -173,7 +181,9 @@ pub fn run() -> ! {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => handle(&msg, &crate::control::send),
+            Ok(msg) => handle(&msg, &|cmd| {
+                crate::control::send_within(cmd, crate::control::MCP_TIMEOUT)
+            }),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),
         };
@@ -228,5 +238,17 @@ mod tests {
         assert_eq!(sent.borrow()[1]["cmd"], "play");
         let unknown = handle(&json!({"id": 5, "method": "nope"}), &send).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
+        let gone = |_: Value| anyhow::bail!("Musiton not reachable on port 1: refused");
+        let err = handle(
+            &json!({"id": 6, "method": "tools/call", "params": {"name": "get_state"}}),
+            &gone,
+        )
+        .unwrap();
+        assert_eq!(err["id"], 6);
+        assert_eq!(err["error"]["code"], UNREACHABLE);
+        assert!(err["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Musiton not reachable"));
     }
 }

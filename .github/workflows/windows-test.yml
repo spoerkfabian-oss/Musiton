@@ -81,6 +81,10 @@ jobs:
           Remote '{"cmd":"state"}'
           Remote "{`"cmd`":`"screenshot`",`"path`":`"$($PWD -replace '\\','/')/out/2-demo-playing.png`"}"
           Remote '{"cmd":"stop"}'
+          # The MCP server must answer a tool call (and not hang).
+          & "$PWD\app\test-mcp.ps1" -Exe "$PWD\app\musiton-mcp.exe" *>&1 | Tee-Object -Append out\remote.txt
+          if ($LASTEXITCODE -ne 0) { throw 'the MCP server did not answer get_state' }
+          if (-not (Test-Path app\plugin\musiton-claude-plugin.zip)) { throw 'the Claude plugin is missing' }
           Remote '{"cmd":"log","lines":80}'
           Remote '{"cmd":"quit"}'
           Start-Sleep 3

@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "musiton": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/musiton-mcp.exe"
+    }
+  }
+}

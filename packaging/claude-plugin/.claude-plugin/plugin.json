@@ -1,0 +1,8 @@
+{
+  "name": "musiton",
+  "version": "0.1.0",
+  "description": "Lets Claude read and edit the song open in a running Musiton (tracks, instruments, effects, notes, mix, tempo, transport).",
+  "author": { "name": "Musiton" },
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["music", "daw", "audio", "mcp"]
+}

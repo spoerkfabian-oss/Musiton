@@ -180,15 +180,7 @@ impl Server {
             file.display()
         );
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("remote-control".into())
-            .spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    if let Err(e) = serve(stream, &endpoint.token, &tx, &ctx) {
-                        tracing::warn!("remote control: {e}");
-                    }
-                }
-            })?;
+        listen(listener, endpoint.token, tx, ctx)?;
         Ok(Self { rx })
     }
 
@@ -210,6 +202,34 @@ fn new_token() -> String {
         h.finish()
     };
     format!("{:016x}{:016x}", part(), part())
+}
+
+/// Answers connections on `listener`, each on its own thread: a command that waits for
+/// the app (or a client that never sends its line) must not hold up the next one.
+fn listen(
+    listener: TcpListener,
+    token: String,
+    tx: mpsc::Sender<Request>,
+    ctx: egui::Context,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("remote-control".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (token, tx, ctx) = (token.clone(), tx.clone(), ctx.clone());
+                let spawned = std::thread::Builder::new()
+                    .name("remote-connection".into())
+                    .spawn(move || {
+                        if let Err(e) = serve(stream, &token, &tx, &ctx) {
+                            tracing::warn!("remote control: {e}");
+                        }
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("remote control: no thread for a connection: {e}");
+                }
+            }
+        })?;
+    Ok(())
 }
 
 fn serve(
@@ -445,6 +465,35 @@ pub fn log_tail(lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_waiting_command_does_not_block_the_next_connection() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        listen(listener, "secret".into(), tx, egui::Context::default()).unwrap();
+        // A valid command the app does not answer yet…
+        let mut first = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        writeln!(first, r#"{{"token":"secret","cmd":"state"}}"#).unwrap();
+        let waiting = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // …and a plain HTTP request still gets its answer at once.
+        let mut second = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        second
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(second, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(&second).read_line(&mut line).unwrap();
+        assert!(line.contains("not JSON"), "{line}");
+        // The first one is answered once the app gets to it.
+        waiting.reply.send(json!({"ok": true})).unwrap();
+        first
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(&first).read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), r#"{"ok":true}"#);
+    }
 
     #[test]
     fn commands_parse_and_clicks_become_input_steps() {
