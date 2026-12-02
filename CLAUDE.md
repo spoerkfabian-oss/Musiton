@@ -35,7 +35,7 @@ Use instead: `rtrb` SPSC rings for messages, atomics for scalars, pre-allocated 
 
 ## Platform
 - Primary target: Windows 10/11 x64 (MSVC toolchain), WASAPI via cpal. Must also compile on Linux (CI).
-- Test hardware is modest (4-core i7-3770, GTX 1070 Ti). Keep UI at 60 fps and audio at 256-sample blocks / 48 kHz without dropouts on that machine.
+- Test hardware is modest (4-core i7-3770 with GTX 1070 Ti; i5-1135G7 laptop with Iris Xe). Keep UI at 60 fps and audio at 256-sample blocks / 48 kHz without dropouts on both machines.
 
 ## Documentation
 - Keep `README.md` (features, install, build), `ARCHITECTURE.md` (how the code is built, as it is), `ROADMAP.md` (status) and `NOTES.md` (decisions, open issues, phase log) current whenever behaviour, structure or decisions change.

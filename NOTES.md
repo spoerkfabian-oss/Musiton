@@ -16,7 +16,7 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - MusiRaw: a second program (`musiraw`) with its own simple screen; engine, synths and export are shared.
 - `unsafe` only in `musiton-plugin-host` and `musiton-engine/src/parallel.rs` (multi-core, 2026-12-01).
 - Agents (2026-12-01): `planner` for non-trivial tasks; always one `code-reviewer` after every change, all three reviewers only when asked; `coder-a` + `coder-b` only for very big tasks. Code agents live in `spoerkfabian-oss/ClaudeCode_Agents_Coding`, music agents in `spoerkfabian-oss/ClaudeCode_Agents_Music`; Musiton keeps copies in `.claude/agents/code/` and `music/`.
-- Engine target: songs at least 2.5× bigger in every respect (tracks, clips, notes, devices, automation) on the owner's 4-core i7-3770.
+- Engine target: songs at least 2.5× bigger in every respect (tracks, clips, notes, devices, automation) on the owner's 4-core i7-3770 desktop and i5-1135G7 laptop (4 cores / 8 threads).
 
 ## Open issues
 **Needs the owner's PC:**
@@ -25,6 +25,7 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - MIDI keyboard live play and recording; MIDI controller profiles (MPK mini, Launchkey, MiniLab 3) on real hardware.
 - Installer on a fresh Windows PC (demo song plays, MusiRaw Start-menu entry), plugin editors, sandboxed plugins.
 - Multi-core gain and count-in timing on the i7-3770.
+- Laptop (i5-1135G7), 2026-12-02: playing the "Energy" song uses about 20 % of the whole CPU (≈ 1.6 threads), no complaints. Part of it is the workers' 2 ms busy-wait after each block; worth trimming for battery life.
 
 **Known limitations:**
 - WASAPI dropout detection is only the "callback too slow" heuristic; input and output on different devices drift.
