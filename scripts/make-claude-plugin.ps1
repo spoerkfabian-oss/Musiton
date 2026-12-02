@@ -23,14 +23,16 @@ Remove-Item $zip -ErrorAction SilentlyContinue
 # and Claude would not find .claude-plugin/plugin.json); names starting with a dot kept.
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$root = (Resolve-Path $stage).Path.TrimEnd('\', '/')
 $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+Push-Location $stage
 try {
-    Get-ChildItem -LiteralPath $root -Recurse -Force -File | ForEach-Object {
-        $name = $_.FullName.Substring($root.Length + 1) -replace '\\', '/'
+    Get-ChildItem -Recurse -Force -File | ForEach-Object {
+        # Relative to the staging folder however its path is spelled (short or long form).
+        $name = (Resolve-Path -Relative -LiteralPath $_.FullName) -replace '^\.[\\/]', '' -replace '\\', '/'
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $name)
     }
 } finally {
+    Pop-Location
     $archive.Dispose()
 }
 Remove-Item -Recurse -Force $stage

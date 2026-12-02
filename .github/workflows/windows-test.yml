@@ -68,7 +68,7 @@ jobs:
             Write-Host "> $json`n< $a"
             "> $json`n< $a" | Out-File -Append out\remote.txt
           }
-          $app = Start-Process $exe -ArgumentList '--remote-control' -PassThru
+          Start-Process $exe -ArgumentList '--remote-control'
           for ($i = 0; $i -lt 90 -and -not (Test-Path $endpoint); $i++) { Start-Sleep 1 }
           Start-Sleep 5
           Remote '{"cmd":"state"}'
@@ -83,14 +83,20 @@ jobs:
           Remote '{"cmd":"stop"}'
           # The MCP server must answer a tool call, also while the window is minimized
           # (it used to hang then).
-          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int cmd);'
-          $app.Refresh()
-          [void][W.U]::ShowWindow($app.MainWindowHandle, 6)
-          Start-Sleep 2
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int cmd); [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);'
+          # Musiton may restart itself (OpenGL fallback): take the window of the running one.
+          $win = Get-Process musiton -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
           $failed = @()
-          & "$PWD\app\test-mcp.ps1" -Exe "$PWD\app\musiton-mcp.exe" *>&1 | Tee-Object -Append out\remote.txt
-          if ($LASTEXITCODE -ne 0) { $failed += 'the MCP server did not answer get_state while minimized' }
-          [void][W.U]::ShowWindow($app.MainWindowHandle, 9)
+          if (-not $win) {
+            $failed += 'no Musiton window to minimize'
+          } else {
+            [void][W.U]::ShowWindow($win.MainWindowHandle, 6)
+            Start-Sleep 2
+            if (-not [W.U]::IsIconic($win.MainWindowHandle)) { $failed += 'the window did not minimize' }
+            & "$PWD\app\test-mcp.ps1" -Exe "$PWD\app\musiton-mcp.exe" *>&1 | Tee-Object -Append out\remote.txt
+            if ($LASTEXITCODE -ne 0) { $failed += 'the MCP server did not answer get_state while minimized' }
+            [void][W.U]::ShowWindow($win.MainWindowHandle, 9)
+          }
           if (-not (Test-Path app\plugin\musiton-claude-plugin.zip)) { $failed += 'the Claude plugin is missing' }
           Remote '{"cmd":"log","lines":80}'
           Remote '{"cmd":"quit"}'

@@ -90,8 +90,9 @@ pub fn send_to(
         .map_err(|e| match e.kind() {
             // Connected, so Musiton runs; it drops the command once we stopped waiting.
             std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => anyhow::anyhow!(
-                "Musiton (port {port}) is busy and did not answer within {} s; the command \
-                 was not carried out, try again",
+                "Musiton (port {port}) is busy and did not answer within {} s; a command it \
+                 had not started is dropped, one already running may still finish: check \
+                 get_state / get_song before repeating it",
                 timeout.as_secs_f32()
             ),
             _ => unreachable(e),
@@ -133,7 +134,7 @@ mod tests {
             begin.elapsed()
         );
         assert!(err.contains(&format!("port {}", endpoint.port)), "{err}");
-        assert!(err.contains("not carried out"), "{err}");
+        assert!(err.contains("before repeating"), "{err}");
         drop(keep);
     }
 
