@@ -15,7 +15,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use serde::Deserialize;
@@ -27,6 +27,8 @@ pub const SERVER_ARG: &str = "--remote-control";
 pub const CLIENT_ARG: &str = "--remote";
 /// How long the client and the port wait for Musiton to answer.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+/// Taken off a client's waiting time for the answer's way back.
+const DEADLINE_MARGIN: Duration = Duration::from_millis(500);
 /// Largest request line accepted.
 const MAX_REQUEST: u64 = 1 << 20;
 
@@ -157,6 +159,9 @@ pub struct Request {
     pub command: Command,
     /// Where the answer goes.
     pub reply: mpsc::Sender<Value>,
+    /// After this the client has stopped waiting: the command is dropped, not carried out,
+    /// so a client that retries does not get it done twice.
+    pub deadline: Instant,
 }
 
 /// The control port of a running app.
@@ -243,13 +248,27 @@ fn serve(
     BufReader::new((&stream).take(MAX_REQUEST)).read_line(&mut line)?;
     let answer = match serde_json::from_str::<Value>(&line) {
         Ok(v) if v.get("token").and_then(Value::as_str) == Some(token) => {
+            // How long the client waits (`within`, seconds), less a margin for the way back.
+            let wait = v
+                .get("within")
+                .and_then(Value::as_f64)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map_or(ANSWER_TIMEOUT, |s| {
+                    Duration::from_secs_f64(s.min(ANSWER_TIMEOUT.as_secs_f64()))
+                        .saturating_sub(DEADLINE_MARGIN)
+                });
             match serde_json::from_value::<Command>(v) {
                 Ok(command) => {
                     let (reply, answer) = mpsc::channel();
-                    tx.send(Request { command, reply })?;
+                    let deadline = Instant::now() + wait;
+                    tx.send(Request {
+                        command,
+                        reply,
+                        deadline,
+                    })?;
                     ctx.request_repaint();
                     answer
-                        .recv_timeout(ANSWER_TIMEOUT)
+                        .recv_timeout(wait + DEADLINE_MARGIN)
                         .unwrap_or_else(|_| json!({"ok": false, "error": "no answer from the app"}))
                 }
                 Err(e) => json!({"ok": false, "error": format!("bad command: {e}")}),
@@ -493,6 +512,15 @@ mod tests {
         let mut line = String::new();
         BufReader::new(&first).read_line(&mut line).unwrap();
         assert_eq!(line.trim(), r#"{"ok":true}"#);
+        // A client that waits 2 s gives the app 1.5 s.
+        let mut third = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        writeln!(third, r#"{{"token":"secret","cmd":"state","within":2}}"#).unwrap();
+        let req = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let left = req.deadline.saturating_duration_since(Instant::now());
+        assert!(
+            left <= Duration::from_millis(1500) && left > Duration::from_millis(1000),
+            "{left:?}"
+        );
     }
 
     #[test]

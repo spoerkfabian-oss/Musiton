@@ -15,12 +15,23 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $source '.claude-plugin') $stage -Recurse
 Copy-Item (Join-Path $source '.mcp.json') $stage
 Copy-Item $Exe (Join-Path $stage 'musiton-mcp.exe')
-New-Item -ItemType Directory -Force $Out | Out-Null
+# Full paths: .NET resolves relative ones from its own current folder, not PowerShell's.
+$Out = (New-Item -ItemType Directory -Force $Out).FullName
 $zip = Join-Path $Out 'musiton-claude-plugin.zip'
 Remove-Item $zip -ErrorAction SilentlyContinue
-# Compress-Archive skips names starting with a dot on some PowerShell versions; ZipFile
-# keeps .claude-plugin and .mcp.json.
+# Entries written one by one with '/' separators (Windows PowerShell 5.1 would write '\'
+# and Claude would not find .claude-plugin/plugin.json); names starting with a dot kept.
+Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+$root = (Resolve-Path $stage).Path.TrimEnd('\', '/')
+$archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+try {
+    Get-ChildItem -LiteralPath $root -Recurse -Force -File | ForEach-Object {
+        $name = $_.FullName.Substring($root.Length + 1) -replace '\\', '/'
+        [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $name)
+    }
+} finally {
+    $archive.Dispose()
+}
 Remove-Item -Recurse -Force $stage
 Write-Host "wrote $zip"

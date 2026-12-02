@@ -72,6 +72,9 @@ pub fn send_to(
         .as_object_mut()
         .ok_or_else(|| anyhow::anyhow!("the command must be a JSON object"))?
         .insert("token".into(), Value::String(endpoint.token.clone()));
+    if let Some(fields) = request.as_object_mut() {
+        fields.insert("within".into(), timeout.as_secs_f64().into());
+    }
     let addr = (Ipv4Addr::LOCALHOST, port).into();
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(unreachable)?;
     stream
@@ -84,7 +87,15 @@ pub fn send_to(
     let mut answer = String::new();
     BufReader::new(stream)
         .read_line(&mut answer)
-        .map_err(unreachable)?;
+        .map_err(|e| match e.kind() {
+            // Connected, so Musiton runs; it drops the command once we stopped waiting.
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => anyhow::anyhow!(
+                "Musiton (port {port}) is busy and did not answer within {} s; the command \
+                 was not carried out, try again",
+                timeout.as_secs_f32()
+            ),
+            _ => unreachable(e),
+        })?;
     if answer.trim().is_empty() {
         anyhow::bail!(
             "Musiton not reachable on port {port}: the connection closed without an answer"
@@ -121,10 +132,8 @@ mod tests {
             "{:?}",
             begin.elapsed()
         );
-        assert!(
-            err.starts_with(&format!("Musiton not reachable on port {}", endpoint.port)),
-            "{err}"
-        );
+        assert!(err.contains(&format!("port {}", endpoint.port)), "{err}");
+        assert!(err.contains("not carried out"), "{err}");
         drop(keep);
     }
 

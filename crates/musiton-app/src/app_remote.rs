@@ -20,7 +20,13 @@ impl App {
             None => return,
         };
         let ppp = ctx.pixels_per_point();
+        let handled = !requests.is_empty();
         for req in requests {
+            if std::time::Instant::now() > req.deadline {
+                let _ = req.reply.send(serde_json::json!({"ok": false,
+                    "error": "Musiton was busy; the command was not carried out"}));
+                continue;
+            }
             if self.injector.queue(&req.command, ppp, &req.reply) {
                 continue;
             }
@@ -29,6 +35,12 @@ impl App {
             }
         }
         if self.injector.busy() {
+            ctx.request_repaint();
+        }
+        // Commands take effect in `ui` (playback, sound graph, fed input), which eframe
+        // skips while the window is minimized or hidden: ask for that pass anyway.
+        if handled || self.injector.busy() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
     }
