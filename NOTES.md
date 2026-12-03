@@ -58,3 +58,4 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - Phase 12: VST3 and CLAP hosting, plugin editors, sandbox, scanner.
 - Phases 15–21: remote control, quick wins, more instruments and effects, SFZ instrument, sound library downloads, self-update, quality of life, modulators, live device pictures, looper pads, GM sound set, MusiRaw, MCP server.
 - 2026-12-01: time-signature changes, chord lane, MIDI controllers and MIDI learn, DAWproject import/export, Ableton Link (optional), song versions, count-in / pause / retry, FLAC via FFmpeg, clip tools (consolidate, reverse, insert / duplicate time, clip envelope), engine scaling (command queue rework, multi-core), whole-codebase review.
+- 2026-12-03: 24 new factory presets (22 polysynth, 1 wavetable "PWM pad", 1 fm "Digital bell lead"): EDM / big room, hardstyle, trance and general synth sounds; added to the EDM, Hardstyle, House and Techno genre environments. No existing preset changed.

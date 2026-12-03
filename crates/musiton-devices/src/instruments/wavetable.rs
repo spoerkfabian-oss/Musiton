@@ -617,4 +617,22 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
             (id::DETUNE, 10.0),
         ],
     ),
+    (
+        // Pulse-width-modulation pad: a slow sweep through the pulse table.
+        "PWM pad",
+        &[
+            (id::TABLE, 1.0),
+            (id::POSITION, 0.3),
+            (id::POS_LFO, 0.6),
+            (id::LFO_RATE, 0.3),
+            (id::UNISON, 4.0),
+            (id::DETUNE, 14.0),
+            (id::WIDTH, 0.9),
+            (id::AMP_A, 0.9),
+            (id::AMP_S, 1.0),
+            (id::AMP_R, 1.6),
+            (id::CUTOFF, 6_000.0),
+            (id::VOLUME, 0.9),
+        ],
+    ),
 ];

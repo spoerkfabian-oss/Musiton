@@ -539,4 +539,22 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
             (id::op(2, id::SUSTAIN), 0.3),
         ],
     ),
+    (
+        // FM 1:3.5 bell struck hard, then a singing tail: a lead with a glassy attack.
+        "Digital bell lead",
+        &[
+            (id::ALGORITHM, 0.0),
+            (id::op(0, id::DECAY), 1.5),
+            (id::op(0, id::SUSTAIN), 0.35),
+            (id::op(0, id::RELEASE), 0.5),
+            (id::op(1, id::RATIO), 3.5),
+            (id::op(1, id::LEVEL), 0.4),
+            (id::op(1, id::DECAY), 0.5),
+            (id::op(1, id::SUSTAIN), 0.1),
+            (id::op(2, id::RATIO), 7.0),
+            (id::op(2, id::LEVEL), 0.12),
+            (id::op(2, id::DECAY), 0.15),
+            (id::op(2, id::SUSTAIN), 0.0),
+        ],
+    ),
 ];
