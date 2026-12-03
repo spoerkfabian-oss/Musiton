@@ -354,6 +354,8 @@ pub const GENRES: &[Genre] = &[
             "PWM pad",
             "Glide saw lead",
             "Analog brass",
+            "Festival saw lead",
+            "Festival saw lead dark",
         ],
     },
     Genre {
@@ -446,6 +448,8 @@ pub const GENRES: &[Genre] = &[
             "Dark reese saw",
             "PWM pad",
             "Digital bell lead",
+            "Festival saw lead",
+            "Festival saw lead dark",
         ],
     },
     Genre {
