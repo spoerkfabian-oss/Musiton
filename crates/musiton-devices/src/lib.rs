@@ -1,5 +1,6 @@
 //! Built-in instruments and effects for Musiton (they implement `musiton_engine::node::AudioNode`).
 
+pub mod chains;
 pub mod controllers;
 pub mod effects;
 pub mod genres;
@@ -168,6 +169,9 @@ pub struct EffectType {
     pub params: &'static [ParamInfo],
     /// The switch that makes the effect listen to its sidechain input (inputs 2 and 3).
     pub sidechain_param: Option<u64>,
+    /// Factory presets: (name, parameter values). Parameters a preset does not list are at
+    /// their defaults.
+    pub presets: effects::presets::Presets,
     /// Makes a new instance, with the analyzer its output feeds when it has a display.
     pub create: CreateEffect,
 }
@@ -183,6 +187,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "EQ",
         params: &effects::eq::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::EQ,
     },
     EffectType {
         type_id: "compressor",
@@ -190,6 +195,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Compressor",
         params: &effects::compressor::PARAMS,
         sidechain_param: Some(effects::compressor::id::SIDECHAIN),
+        presets: effects::presets::COMPRESSOR,
     },
     EffectType {
         type_id: "delay",
@@ -197,6 +203,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Delay",
         params: &effects::delay::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::DELAY,
     },
     EffectType {
         type_id: "reverb",
@@ -204,6 +211,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Reverb",
         params: &effects::reverb::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::REVERB,
     },
     EffectType {
         type_id: "saturation",
@@ -211,6 +219,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Saturation",
         params: &effects::saturation::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::SATURATION,
     },
     EffectType {
         type_id: "limiter",
@@ -218,6 +227,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Limiter",
         params: &effects::limiter::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::LIMITER,
     },
     EffectType {
         type_id: "utility",
@@ -225,6 +235,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Utility",
         params: &effects::utility::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::UTILITY,
     },
     EffectType {
         type_id: "chorus",
@@ -232,6 +243,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Chorus",
         params: &effects::modulation::chorus::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::CHORUS,
     },
     EffectType {
         type_id: "flanger",
@@ -239,6 +251,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Flanger",
         params: &effects::modulation::flanger::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::FLANGER,
     },
     EffectType {
         type_id: "phaser",
@@ -246,6 +259,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Phaser",
         params: &effects::phaser::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::PHASER,
     },
     EffectType {
         type_id: "autofilter",
@@ -253,6 +267,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Auto filter / wah",
         params: &effects::autofilter::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::AUTOFILTER,
     },
     EffectType {
         type_id: "gate",
@@ -260,6 +275,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Gate",
         params: &effects::gate::PARAMS,
         sidechain_param: Some(effects::gate::id::SIDECHAIN),
+        presets: effects::presets::GATE,
     },
     EffectType {
         type_id: "transient",
@@ -267,6 +283,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Transient shaper",
         params: &effects::transient::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::TRANSIENT,
     },
     EffectType {
         type_id: "ducker",
@@ -274,6 +291,7 @@ pub const EFFECTS: [EffectType; 14] = [
         name: "Ducker (pumping)",
         params: &effects::ducker::PARAMS,
         sidechain_param: None,
+        presets: effects::presets::DUCKER,
     },
 ];
 

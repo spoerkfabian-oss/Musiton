@@ -78,6 +78,17 @@ pub struct EqView {
     pub spectrum: Vec<f32>,
 }
 
+/// An effect-chain preset offered in the "+ Add effect" menu.
+#[derive(Debug, Clone)]
+pub struct ChainChoice {
+    /// Display name.
+    pub name: String,
+    /// What it does.
+    pub about: String,
+    /// Its effects in order: (effect type id, parameter values).
+    pub devices: Vec<(&'static str, Vec<(u64, f32)>)>,
+}
+
 /// Inputs for [`DevicePanel::ui`].
 pub struct PanelInput<'a> {
     /// The selected track.
@@ -86,6 +97,8 @@ pub struct PanelInput<'a> {
     pub instruments: &'a [DeviceType],
     /// Effect types.
     pub effects: &'a [DeviceType],
+    /// Effect-chain presets that fit the song's genre.
+    pub chains: &'a [ChainChoice],
     /// Names of audio files.
     pub asset_name: &'a dyn Fn(AssetId) -> String,
     /// EQ displays per device.
@@ -233,6 +246,8 @@ pub struct DevicePanel {
     sizes: HashMap<DeviceId, PicSize>,
     /// The preset last chosen per instrument (for ‹ › stepping).
     preset_at: HashMap<DeviceId, usize>,
+    /// The preset last chosen per effect (for ‹ › stepping).
+    fx_preset_at: HashMap<DeviceId, usize>,
 }
 
 /// "S / L / XL" buttons for the picture size of device `id`.
@@ -348,7 +363,14 @@ impl DevicePanel {
         } else {
             ui.strong(&t.name);
         }
-        effects(ui, project, t, input, &mut self.sizes, &mut actions);
+        effects(
+            ui,
+            project,
+            t,
+            input,
+            (&mut self.sizes, &mut self.fx_preset_at),
+            &mut actions,
+        );
         ui.separator();
         modulators(ui, t, input, &mut actions);
         actions
@@ -648,7 +670,10 @@ fn effects(
     project: &Project,
     t: &Track,
     input: &PanelInput,
-    sizes: &mut HashMap<DeviceId, PicSize>,
+    (sizes, preset_at): (
+        &mut HashMap<DeviceId, PicSize>,
+        &mut HashMap<DeviceId, usize>,
+    ),
     actions: &mut Vec<UiAction>,
 ) {
     let instrument = t.kind == TrackKind::Instrument;
@@ -678,6 +703,29 @@ fn effects(
                     actions.push(set_chain(c));
                     ui.close();
                 }
+            }
+            if !input.chains.is_empty() {
+                ui.separator();
+                ui.menu_button("Effect chains", |ui| {
+                    for preset in input.chains {
+                        if ui
+                            .button(&preset.name)
+                            .on_hover_text(&preset.about)
+                            .clicked()
+                        {
+                            let mut c = chain.clone();
+                            c.extend(preset.devices.iter().map(|(type_id, values)| {
+                                let mut d = DeviceSlot::builtin(DeviceId(project.next_id), type_id);
+                                for &(p, v) in values {
+                                    d.set_param(p, Some(v));
+                                }
+                                d
+                            }));
+                            actions.push(set_chain(c));
+                            ui.close();
+                        }
+                    }
+                });
             }
             let fx: Vec<&PluginChoice> = input.plugins.iter().filter(|p| !p.instrument).collect();
             if !fx.is_empty() {
@@ -762,6 +810,18 @@ fn effects(
                     actions.push(set_chain(c));
                 }
                 ui.separator();
+                if let Some(ty) = ty.filter(|ty| !ty.presets.is_empty()) {
+                    if let Some(values) = effect_preset_picker(ui, ty, d.id, preset_at) {
+                        let mut c = chain.clone();
+                        if let Some(x) = c.get_mut(i) {
+                            if let DeviceKind::Builtin { params, .. } = &mut x.kind {
+                                *params = values;
+                            }
+                        }
+                        actions.push(set_chain(c));
+                    }
+                    ui.separator();
+                }
                 size_picker(ui, sizes, d.id);
                 ui.separator();
                 if ui.small_button("x").on_hover_text("Remove").clicked() {
@@ -800,6 +860,44 @@ fn effects(
             }
         });
     }
+}
+
+/// The preset picker of an effect (‹ menu ›, like the instrument's). Returns the values of the
+/// preset the user chose; every parameter it does not list goes back to its default.
+fn effect_preset_picker(
+    ui: &mut Ui,
+    ty: &DeviceType,
+    device: DeviceId,
+    preset_at: &mut HashMap<DeviceId, usize>,
+) -> Option<Vec<(u64, f32)>> {
+    let count = ty.presets.len();
+    let at = preset_at.get(&device).copied();
+    let mut pick = None;
+    if ui
+        .small_button("‹")
+        .on_hover_text("Previous preset")
+        .clicked()
+    {
+        pick = Some(at.map_or(count - 1, |i| (i + count - 1) % count));
+    }
+    let label = at
+        .and_then(|i| ty.presets.get(i))
+        .map_or("Presets", |(n, _)| n.as_str());
+    ui.menu_button(label, |ui| {
+        for (i, (name, _)) in ty.presets.iter().enumerate() {
+            if ui.selectable_label(at == Some(i), name).clicked() {
+                pick = Some(i);
+                ui.close();
+            }
+        }
+    });
+    if ui.small_button("›").on_hover_text("Next preset").clicked() {
+        pick = Some(at.map_or(0, |i| (i + 1) % count));
+    }
+    let i = pick?;
+    let (_, values) = ty.presets.get(i)?;
+    preset_at.insert(device, i);
+    Some(values.clone())
 }
 
 /// "Sidechain from" choice of an effect; returns whether the user changed it.

@@ -604,9 +604,9 @@ mod tests {
             "value": 1, "clip": 1, "path": "x.png", "template": "House", "output": "master",
             "source": null, "bus": "Drums", "level_db": -6, "to_bar": 3, "points": [],
             "sfz": "C:/x.sfz", "solo": true, "overwrite": true, "discard_unsaved": true,
-            "tracks": ["Bass"], "from_bar": 1});
+            "tracks": ["Bass"], "from_bar": 1, "chain": "Vocal"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 33);
+        assert_eq!(names.len(), 34);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

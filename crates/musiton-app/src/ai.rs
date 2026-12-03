@@ -116,9 +116,19 @@ pub enum SongEdit {
         track: TrackRef,
         /// Effect type id ("eq", "reverb", …).
         effect: String,
+        /// Factory preset of the effect (see `get_catalog`); `params` then change single values.
+        #[serde(default)]
+        preset: Option<String>,
         /// Parameter values by name.
         #[serde(default)]
         params: BTreeMap<String, Value>,
+    },
+    /// Append all devices of an effect-chain preset to a track.
+    AddChain {
+        /// The track.
+        track: TrackRef,
+        /// Chain preset name (see `get_catalog`).
+        chain: String,
     },
     /// Remove a device (index in the chain; 0 is the instrument on instrument tracks).
     RemoveDevice {
@@ -667,9 +677,37 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             }
             (Edit::SetDevices { track: id, devices }, json!({}))
         }
+        SongEdit::AddChain { track, chain } => {
+            let id = find_track(p, &track)?;
+            let c = musiton_devices::chains::chain(&chain).ok_or_else(|| {
+                format!(
+                    "unknown chain {chain}; choose from {}",
+                    musiton_devices::chains::CHAINS
+                        .iter()
+                        .map(|c| c.name)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+            let mut devices = p.track(id).ok_or("no track")?.devices.clone();
+            let first = devices.len();
+            for (type_id, values) in c.devices()? {
+                let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), type_id);
+                for (param, v) in values {
+                    slot.set_param(param, Some(v));
+                }
+                devices.push(slot);
+            }
+            let count = devices.len() - first;
+            (
+                Edit::SetDevices { track: id, devices },
+                json!({"first_device": first, "devices": count}),
+            )
+        }
         SongEdit::AddEffect {
             track,
             effect,
+            preset,
             params,
         } => {
             let id = find_track(p, &track)?;
@@ -680,6 +718,16 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 )
             })?;
             let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), ty.type_id);
+            if let Some(name) = &preset {
+                let (_, values) = ty
+                    .presets
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                    .ok_or_else(|| format!("{effect} has no preset {name}"))?;
+                for &(id, v) in *values {
+                    slot.set_param(id, Some(v));
+                }
+            }
             for (name, value) in &params {
                 let info = ty
                     .params
@@ -1130,6 +1178,14 @@ pub fn catalog() -> Value {
         })).collect::<Vec<_>>(),
         "effects": musiton_devices::EFFECTS.iter().map(|t| json!({
             "type": t.type_id, "name": t.name, "params": params(t.params),
+            "presets": t.presets.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "chains": musiton_devices::chains::CHAINS.iter().map(|c| json!({
+            "name": c.name, "about": c.about, "genres": c.genres,
+            "effects": c.steps.iter().map(|s| match s {
+                musiton_devices::chains::Step::Preset(e, p) => json!({"effect": e, "preset": p}),
+                musiton_devices::chains::Step::Params(e, _) => json!({"effect": e}),
+            }).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1143,6 +1199,52 @@ mod tests {
         let (mut edit, out) = edit_for(p, e).unwrap();
         edit.apply(p).unwrap();
         out
+    }
+
+    #[test]
+    fn effect_presets_and_chains_can_be_added() {
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Lead", "instrument": "polysynth"}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        // A preset, with one value changed by name.
+        apply(
+            &mut p,
+            json!({"action": "add_effect", "track": t, "effect": "reverb",
+                "preset": "plate", "params": {"mix": 0.5}}),
+        );
+        let d = &p.track(TrackId(t)).unwrap().devices[1];
+        let musiton_project::DeviceKind::Builtin { params, .. } = &d.kind else {
+            panic!("builtin")
+        };
+        assert!(params.contains(&(0, 1.8)) && params.contains(&(4, 0.5)));
+        let out = apply(
+            &mut p,
+            json!({"action": "add_chain", "track": t, "chain": "Festival saw lead chain"}),
+        );
+        assert_eq!(
+            (out["first_device"].as_u64(), out["devices"].as_u64()),
+            (Some(2), Some(5))
+        );
+        assert_eq!(p.track(TrackId(t)).unwrap().devices.len(), 7);
+        let bad = |e: Value| {
+            let e: SongEdit = serde_json::from_value(e).unwrap();
+            edit_for(&mut p.clone(), e).map(|_| ()).unwrap_err()
+        };
+        assert!(bad(
+            json!({"action": "add_effect", "track": t, "effect": "reverb", "preset": "nope"})
+        )
+        .contains("no preset"));
+        assert!(
+            bad(json!({"action": "add_chain", "track": t, "chain": "nope"}))
+                .contains("unknown chain")
+        );
+        let cat = catalog();
+        assert!(cat["effects"][0]["presets"].as_array().unwrap().len() >= 4);
+        assert!(cat["chains"].as_array().unwrap().len() >= 13);
     }
 
     #[test]
