@@ -57,11 +57,46 @@ pub const PARAMS: [ParamInfo; 12] = [
     ParamInfo::toggle(id::DRUM, "Drum mode", false),
 ];
 
+/// Key / velocity mapping of a zone. `None` fields mean "as before": the root key is the
+/// "Root key" parameter and the zone answers every key and velocity.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ZoneMap {
+    /// Key played at original pitch.
+    pub root: Option<u8>,
+    /// Lowest key.
+    pub lo_key: Option<u8>,
+    /// Highest key.
+    pub hi_key: Option<u8>,
+    /// Lowest velocity (1-127).
+    pub lo_vel: Option<u8>,
+    /// Highest velocity (1-127).
+    pub hi_vel: Option<u8>,
+    /// Fine tune in cents.
+    pub tune_cents: f32,
+}
+
+impl ZoneMap {
+    fn is_mapped(&self) -> bool {
+        self.root.is_some()
+            || self.lo_key.is_some()
+            || self.hi_key.is_some()
+            || self.lo_vel.is_some()
+            || self.hi_vel.is_some()
+    }
+
+    fn accepts(&self, key: u8, vel: f32) -> bool {
+        let v = (vel.clamp(0.0, 1.0) * 127.0).round().max(1.0) as u8;
+        (self.lo_key.unwrap_or(0)..=self.hi_key.unwrap_or(127)).contains(&key)
+            && (self.lo_vel.unwrap_or(1)..=self.hi_vel.unwrap_or(127)).contains(&v)
+    }
+}
+
 /// A sample prepared for playback (built off the audio thread).
 #[derive(Debug, Clone)]
 pub struct Zone {
     /// Root key (melodic mode) or pad key (drum mode).
     pub key: u8,
+    map: ZoneMap,
     channels: Vec<Mipmap>,
     rate: f64,
     len: usize,
@@ -70,8 +105,14 @@ pub struct Zone {
 impl Zone {
     /// Prepares `audio` for the key `key`.
     pub fn new(key: u8, audio: &Arc<AudioData>) -> Self {
+        Self::mapped(key, ZoneMap::default(), audio)
+    }
+
+    /// Prepares `audio` with a key / velocity mapping.
+    pub fn mapped(key: u8, map: ZoneMap, audio: &Arc<AudioData>) -> Self {
         Self {
             key,
+            map,
             channels: audio
                 .channels
                 .iter()
@@ -155,7 +196,18 @@ impl Sampler {
     fn note_on(&mut self, key: u8, vel: f32) {
         let drum = self.drum();
         let zone = if drum {
-            self.zones.iter().position(|z| z.key == key)
+            self.zones.iter().position(|z| {
+                if z.map.is_mapped() {
+                    z.map.accepts(key, vel)
+                } else {
+                    z.key == key
+                }
+            })
+        } else if self.zones.iter().any(|z| z.map.is_mapped()) {
+            // Zones with a mapping: the first one that answers this key and velocity.
+            self.zones
+                .iter()
+                .position(|z| z.map.is_mapped() && z.map.accepts(key, vel))
         } else {
             (!self.zones.is_empty()).then_some(0)
         };
@@ -165,11 +217,16 @@ impl Sampler {
         let Some(z) = self.zones.get(zone_idx) else {
             return;
         };
-        let semis = if drum {
-            f64::from(self.v(id::TUNE))
-        } else {
-            f64::from(key) - f64::from(self.v(id::ROOT).round()) + f64::from(self.v(id::TUNE))
-        };
+        let root = z
+            .map
+            .root
+            .map_or(f64::from(self.v(id::ROOT).round()), f64::from);
+        let semis = f64::from(z.map.tune_cents) / 100.0
+            + if drum {
+                f64::from(self.v(id::TUNE))
+            } else {
+                f64::from(key) - root + f64::from(self.v(id::TUNE))
+            };
         let ratio = (semis / 12.0).exp2() * z.rate / f64::from(self.sample_rate);
         self.clock += 1;
         let idx = self.voices.iter().position(|v| !v.playing).or_else(|| {
@@ -452,6 +509,61 @@ mod tests {
             "octave up: {}",
             crossings(&up)
         );
+    }
+
+    #[test]
+    fn mapped_zones_use_root_key_range_velocity_and_tune() {
+        let lo = ZoneMap {
+            root: Some(48),
+            lo_key: Some(0),
+            hi_key: Some(59),
+            ..ZoneMap::default()
+        };
+        let hi = ZoneMap {
+            root: Some(72),
+            lo_key: Some(60),
+            hi_key: Some(127),
+            tune_cents: 1200.0,
+            ..ZoneMap::default()
+        };
+        let a = sine(440.0, 2.0);
+        let zones = vec![Zone::mapped(48, lo, &a), Zone::mapped(72, hi, &a)];
+        let settings = [(id::VELOCITY, 0.0)];
+        let hz = |key: u8| {
+            let mut s = sampler(zones.clone(), &settings);
+            crossings(&render(&mut s, &[ev(0, key, true, 1.0)], 48_000))
+        };
+        // Low zone, root 48: key 48 plays 440 Hz, key 60 would be an octave up but that is
+        // the high zone (root 72, +1 octave tune): key 72 = 880 Hz.
+        assert!((439..=441).contains(&hz(48)), "root 48: {}", hz(48));
+        assert!((219..=221).contains(&hz(36)), "octave down: {}", hz(36));
+        assert!(
+            (879..=881).contains(&hz(72)),
+            "tune +1200 cents: {}",
+            hz(72)
+        );
+        // Velocity ranges: only the soft zone answers vel 0.2.
+        let soft = ZoneMap {
+            root: Some(60),
+            hi_vel: Some(64),
+            ..ZoneMap::default()
+        };
+        let mut s = sampler(vec![Zone::mapped(60, soft, &a)], &settings);
+        let loud = render(&mut s, &[ev(0, 60, true, 1.0)], 4_800);
+        assert!(loud.iter().all(|x| *x == 0.0), "velocity out of range");
+        let mut s = sampler(vec![Zone::mapped(60, soft, &a)], &settings);
+        let quiet = render(&mut s, &[ev(0, 60, true, 0.3)], 4_800);
+        assert!(quiet.iter().any(|x| x.abs() > 0.01));
+        // Key outside every range is silent.
+        let narrow = ZoneMap {
+            root: Some(60),
+            lo_key: Some(60),
+            hi_key: Some(62),
+            ..ZoneMap::default()
+        };
+        let mut s = sampler(vec![Zone::mapped(60, narrow, &a)], &settings);
+        let out = render(&mut s, &[ev(0, 70, true, 1.0)], 4_800);
+        assert!(out.iter().all(|x| *x == 0.0));
     }
 
     #[test]

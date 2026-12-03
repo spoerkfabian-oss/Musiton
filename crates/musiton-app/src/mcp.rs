@@ -61,6 +61,7 @@ fn tools() -> Vec<Tool> {
         ("add_track", "Add a track at the end: an instrument track with a built-in instrument (and optional preset), or an audio track without one. Returns the track id.", json!({"name": {"type": "string"}, "instrument": {"type": "string", "description": "Instrument type id from get_catalog"}, "preset": {"type": "string"}}), vec!["name"], Edit),
         ("remove_track", "Delete a track.", json!({"track": track()}), vec!["track"], Edit),
         ("set_instrument", "Replace the instrument of an instrument track. With sfz it loads a sample instrument (type \"sfz\", \"Sample instrument\") from an .sfz file or an .sf2 SoundFont, like the file picker; the samples load in the background, so check get_state (device \"sfz\": state, regions, problem).", json!({"track": track(), "instrument": {"type": "string", "description": "Instrument type id from get_catalog (not needed with sfz)"}, "preset": {"type": "string"}, "sfz": {"type": "string", "description": "Absolute path of an .sfz or .sf2 file"}, "bank": {"type": "integer", "description": ".sf2 only: SoundFont bank (default 0, 128 = drums)"}, "program": {"type": "integer", "description": ".sf2 only: SoundFont program (default 0)"}}), vec!["track"], Edit),
+        ("set_samples", "Load audio files into the plain Sampler of an instrument track as zones: each with a root key (where it plays at its original pitch), an optional key range (lo_key..hi_key) and velocity range (lo_vel..hi_vel, 1-127) and a fine tune in cents. The zone that covers the played key and velocity sounds, pitched from its root key. The files are copied into the song folder, so the song must be saved first. The track's first device becomes a Sampler if it is another instrument. Keys are numbers or names (\"C4\" = 60). Returns the zones as stored.", json!({"track": track(), "device": {"type": "integer", "description": "Index of the Sampler in the chain (default 0)"}, "zones": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string", "description": "Absolute path of the audio file"}, "root_key": {"type": ["integer", "string"]}, "lo_key": {"type": ["integer", "string"], "description": "Default 0"}, "hi_key": {"type": ["integer", "string"], "description": "Default 127"}, "lo_vel": {"type": "integer", "description": "1-127, default 1"}, "hi_vel": {"type": "integer", "description": "1-127, default 127"}, "tune": {"type": "number", "description": "Cents, default 0"}}, "required": ["path", "root_key"]}}, "replace": {"type": "boolean", "description": "Replace the existing zones (default true); false adds to them"}}), vec!["track", "zones"], Command("set_samples")),
         ("get_params", "All parameters of a built-in device with name, current value (own units), text, default, range, unit and options. Device is the index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Command("params")),
         ("rename_track", "Rename a track.", json!({"track": track(), "name": {"type": "string"}}), vec!["track", "name"], Edit),
         ("move_clip", "Move a clip to another bar, and optionally to another track (MIDI clips to instrument tracks, audio clips to audio tracks). Name the clip by id or by a bar it starts at or covers.", json!({"track": track(), "clip": {"type": "integer", "description": "Clip id"}, "bar": {"type": "number", "description": "Instead of clip: the clip that starts at or covers this bar"}, "to_bar": {"type": "number", "description": "New start bar, 1 = song start"}, "to_track": track()}), vec!["track", "to_bar"], Edit),
@@ -194,13 +195,7 @@ pub fn run() -> ! {
         }
         let answer = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => handle(&msg, &|cmd| {
-                // A render takes as long as it takes; everything else answers at once.
-                let wait = if cmd.get("cmd").and_then(Value::as_str) == Some("render") {
-                    crate::control::RENDER_TIMEOUT
-                } else {
-                    crate::control::MCP_TIMEOUT
-                };
-                crate::control::send_within(cmd, wait)
+                crate::control::send_within(cmd.clone(), crate::control::timeout_for(&cmd))
             }),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),

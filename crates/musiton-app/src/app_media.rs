@@ -70,10 +70,7 @@ impl App {
                 Some(k) => samples.retain(|z| z.key != k),
                 None => samples.clear(),
             }
-            samples.push(musiton_project::SampleZone {
-                key: zone_key,
-                asset,
-            });
+            samples.push(musiton_project::SampleZone::new(zone_key, asset));
         }
         let edits = vec![
             musiton_project::Edit::AddAsset(Some(musiton_project::Asset {

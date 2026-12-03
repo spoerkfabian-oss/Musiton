@@ -728,13 +728,63 @@ impl DeviceSlot {
     }
 }
 
-/// A sample assigned to a key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A sample assigned to a key. Every field after `asset` is optional and missing in old
+/// song files: a zone without them behaves exactly as before (one root sample whose root
+/// key is the sampler's "Root key" parameter, or one pad per `key` in drum mode).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SampleZone {
     /// Root key (melodic) or pad key (drum mode).
     pub key: u8,
     /// The audio file.
     pub asset: AssetId,
+    /// Key at which the sample plays at its original pitch (default: the sampler's
+    /// "Root key" parameter).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_key: Option<u8>,
+    /// Lowest key the zone answers (default: 0).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lo_key: Option<u8>,
+    /// Highest key the zone answers (default: 127).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hi_key: Option<u8>,
+    /// Lowest velocity (1-127) the zone answers (default: 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lo_vel: Option<u8>,
+    /// Highest velocity (1-127) the zone answers (default: 127).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hi_vel: Option<u8>,
+    /// Fine tuning of the zone in cents (default: 0).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tune: f32,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+impl SampleZone {
+    /// A plain zone: only key and asset (all mapping fields at their defaults).
+    pub fn new(key: u8, asset: AssetId) -> Self {
+        Self {
+            key,
+            asset,
+            root_key: None,
+            lo_key: None,
+            hi_key: None,
+            lo_vel: None,
+            hi_vel: None,
+            tune: 0.0,
+        }
+    }
+
+    /// Whether the zone has a key / velocity mapping of its own.
+    pub fn is_mapped(&self) -> bool {
+        self.root_key.is_some()
+            || self.lo_key.is_some()
+            || self.hi_key.is_some()
+            || self.lo_vel.is_some()
+            || self.hi_vel.is_some()
+    }
 }
 
 impl Default for Track {

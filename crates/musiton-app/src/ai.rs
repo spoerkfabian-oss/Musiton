@@ -595,7 +595,240 @@ pub fn params_json(p: &Project, track: &TrackRef, index: usize) -> Result<Value,
             o
         })
         .collect();
-    Ok(json!({"track": id.0, "device": index, "type": d.type_id(), "params": params}))
+    let mut answer = json!({"track": id.0, "device": index, "type": d.type_id(), "params": params});
+    let samples = samples_json(p, d);
+    if !samples.is_null() {
+        answer["samples"] = samples;
+    }
+    Ok(answer)
+}
+
+/// One zone of the MCP `set_samples` tool.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ZoneSpec {
+    /// Absolute path of the audio file (copied into the song folder).
+    pub path: String,
+    /// Key at which the sample sounds at its original pitch.
+    pub root_key: Pitch,
+    /// Lowest key (default 0).
+    #[serde(default)]
+    pub lo_key: Option<Pitch>,
+    /// Highest key (default 127).
+    #[serde(default)]
+    pub hi_key: Option<Pitch>,
+    /// Lowest velocity 1..127 (default 1).
+    #[serde(default)]
+    pub lo_vel: Option<u8>,
+    /// Highest velocity 1..127 (default 127).
+    #[serde(default)]
+    pub hi_vel: Option<u8>,
+    /// Fine tuning in cents, -1200..1200 (default 0).
+    #[serde(default)]
+    pub tune: Option<f32>,
+}
+
+/// Checks the zones of `set_samples` and turns them into project zones (asset ids are
+/// filled in later).
+fn checked_zones(zones: &[ZoneSpec]) -> Result<Vec<musiton_project::SampleZone>, String> {
+    if zones.is_empty() {
+        return Err("give at least one zone".into());
+    }
+    let mut out = Vec::new();
+    for (i, z) in zones.iter().enumerate() {
+        let n = i + 1;
+        let key = |p: &Pitch| parse_pitch(p).map_err(|e| format!("zone {n}: {e}"));
+        let root = key(&z.root_key)?;
+        let lo = z.lo_key.as_ref().map(key).transpose()?;
+        let hi = z.hi_key.as_ref().map(key).transpose()?;
+        if lo.unwrap_or(0) > hi.unwrap_or(127) {
+            return Err(format!("zone {n}: lo_key is above hi_key"));
+        }
+        for (name, v) in [("lo_vel", z.lo_vel), ("hi_vel", z.hi_vel)] {
+            if v.is_some_and(|v| !(1..=127).contains(&v)) {
+                return Err(format!("zone {n}: {name} must be 1..127"));
+            }
+        }
+        if z.lo_vel.unwrap_or(1) > z.hi_vel.unwrap_or(127) {
+            return Err(format!("zone {n}: lo_vel is above hi_vel"));
+        }
+        let tune = z.tune.unwrap_or(0.0);
+        if !tune.is_finite() || tune.abs() > 1200.0 {
+            return Err(format!("zone {n}: tune must be -1200..1200 cents"));
+        }
+        let mut zone = musiton_project::SampleZone::new(root, musiton_core::ids::AssetId(0));
+        zone.root_key = Some(root);
+        zone.lo_key = lo;
+        zone.hi_key = hi;
+        zone.lo_vel = z.lo_vel;
+        zone.hi_vel = z.hi_vel;
+        zone.tune = tune;
+        out.push(zone);
+    }
+    Ok(out)
+}
+
+/// What `set_samples` did: the undo step, the decoded audio to load into the asset store
+/// and the answer.
+pub struct SamplesEdit {
+    /// The undo step (assets and the track's devices).
+    pub edit: Edit,
+    /// Imported audio by asset id.
+    pub audio: Vec<(musiton_core::ids::AssetId, musiton_core::audio::AudioData)>,
+    /// The answer for the caller.
+    pub answer: Value,
+}
+
+/// Imports the files of `zones` into the song folder `dir` (the same code path as the
+/// GUI's "Load sample") and makes them the zones of the track's Sampler (device `device`,
+/// default 0, which becomes a Sampler if it is another instrument). With `replace` the
+/// old zones go, otherwise the new ones are added.
+pub fn set_samples(
+    p: &mut Project,
+    dir: Option<&std::path::Path>,
+    track: &TrackRef,
+    device: Option<usize>,
+    zones: &[ZoneSpec],
+    replace: bool,
+) -> Result<SamplesEdit, String> {
+    let id = find_track(p, track)?;
+    let t = p.track(id).ok_or("no track")?;
+    if t.kind != TrackKind::Instrument {
+        return Err(format!("{} is not an instrument track", t.name));
+    }
+    let index = device.unwrap_or(0);
+    let zones_in = checked_zones(zones)?;
+    let mut devices = t.devices.clone();
+    let replaced = match devices.get(index) {
+        Some(d) if d.type_id() == musiton_devices::SAMPLER => None,
+        Some(d) if index == 0 => Some(d.type_id().to_owned()),
+        None if index == devices.len() && index == 0 => Some(String::new()),
+        _ => {
+            return Err(format!(
+            "device {index} of {} is not a Sampler (only the instrument at index 0 is replaced)",
+            t.name
+        ))
+        }
+    };
+    let Some(dir) = dir else {
+        return Err(
+            "the song is not saved yet: samples are copied into the song folder, so \
+                    save the song first (save tool with a path)"
+                .into(),
+        );
+    };
+    for z in zones {
+        let f = std::path::Path::new(&z.path);
+        if !f.is_absolute() {
+            return Err(format!("{}: the path must be absolute", z.path));
+        }
+        if !f.is_file() {
+            return Err(format!("{}: no such file", z.path));
+        }
+    }
+    // Every file is imported before anything changes; the same file twice is one asset.
+    let mut imported: Vec<(String, musiton_core::ids::AssetId, String)> = Vec::new();
+    let mut audio = Vec::new();
+    let mut edits = Vec::new();
+    let mut out_zones = Vec::new();
+    let mut new_zones = Vec::new();
+    for (z, mut zone) in zones.iter().zip(zones_in) {
+        let (asset, file) = match imported.iter().find(|(path, ..)| *path == z.path) {
+            Some((_, a, f)) => (*a, f.clone()),
+            None => {
+                let im = musiton_io::file::import_audio(
+                    std::path::Path::new(&z.path),
+                    dir,
+                    p.sample_rate,
+                )
+                .map_err(|e| format!("{}: {e}", z.path))?;
+                let a = musiton_core::ids::AssetId(p.alloc_id());
+                edits.push(Edit::AddAsset(Some(musiton_project::Asset {
+                    id: a,
+                    file: im.rel_path.clone(),
+                })));
+                audio.push((a, im.audio));
+                imported.push((z.path.clone(), a, im.rel_path.clone()));
+                (a, im.rel_path)
+            }
+        };
+        zone.asset = asset;
+        out_zones.push(
+            json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
+            "hi_key": zone.hi_key.unwrap_or(127), "lo_vel": zone.lo_vel.unwrap_or(1),
+            "hi_vel": zone.hi_vel.unwrap_or(127), "tune": zone.tune}),
+        );
+        new_zones.push(zone);
+    }
+    if replaced.is_some() {
+        let slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), musiton_devices::SAMPLER);
+        match devices.first_mut() {
+            Some(x) => *x = slot,
+            None => devices.push(slot),
+        }
+    }
+    if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
+        devices.get_mut(index).map(|d| &mut d.kind)
+    {
+        if replace {
+            samples.clear();
+        } else {
+            // A zone with the same root key and range is replaced, not doubled.
+            samples.retain(|old| {
+                !new_zones.iter().any(|n| {
+                    n.root_key == old.root_key
+                        && n.lo_key == old.lo_key
+                        && n.hi_key == old.hi_key
+                        && n.lo_vel == old.lo_vel
+                        && n.hi_vel == old.hi_vel
+                })
+            });
+        }
+        samples.extend(new_zones);
+    }
+    edits.push(Edit::SetDevices { track: id, devices });
+    let mut answer = json!({"track": id.0, "device": index, "zones": out_zones});
+    if let Some(old) = replaced {
+        answer["replaced_instrument"] = json!(if old.is_empty() { "none" } else { &old });
+    }
+    Ok(SamplesEdit {
+        edit: Edit::Batch(edits),
+        audio,
+        answer,
+    })
+}
+
+/// The sample zones of a Sampler as JSON, with the defaults filled in (what the sampler
+/// will play); `Null` for devices without zones.
+pub fn samples_json(p: &Project, d: &DeviceSlot) -> Value {
+    let zones = d.samples();
+    if zones.is_empty() {
+        return Value::Null;
+    }
+    let drum = d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
+    let root_param = d
+        .param(musiton_devices::sampler::id::ROOT)
+        .unwrap_or(60.0)
+        .round();
+    zones
+        .iter()
+        .map(|z| {
+            let file = p
+                .assets
+                .iter()
+                .find(|a| a.id == z.asset)
+                .map(|a| a.file.clone());
+            let (lo, hi) = if drum && !z.is_mapped() {
+                (z.key, z.key)
+            } else {
+                (z.lo_key.unwrap_or(0), z.hi_key.unwrap_or(127))
+            };
+            json!({"file": file, "key": z.key,
+                "root_key": z.root_key.map_or(root_param, f32::from),
+                "lo_key": lo, "hi_key": hi,
+                "lo_vel": z.lo_vel.unwrap_or(1), "hi_vel": z.hi_vel.unwrap_or(127),
+                "tune": z.tune, "mapped": z.is_mapped()})
+        })
+        .collect()
 }
 
 /// The undo step for `edit` and what to tell the caller (new ids).
@@ -1688,5 +1921,103 @@ mod tests {
             j["action"] = json!("set_automation");
             assert!(try_apply(&mut p, j.clone()).is_err(), "{j}");
         }
+    }
+
+    fn wav(dir: &std::path::Path, name: &str) -> String {
+        let audio = musiton_core::audio::AudioData {
+            sample_rate: 48_000,
+            channels: vec![vec![0.25; 4_800]],
+        };
+        let path = dir.join(name);
+        musiton_io::file::write_wav(&audio, &path).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// `set_samples`: refused for an unsaved song, validates zones, imports the files like
+    /// the GUI, stores root key / ranges / tune, replaces or adds, shows them in get_params.
+    #[test]
+    fn set_samples_imports_zones_and_reports_them() {
+        let base = std::env::temp_dir().join(format!("musiton-ai-zones-{}", std::process::id()));
+        let (src, song) = (base.join("src"), base.join("song"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&song).unwrap();
+        let (a, b) = (wav(&src, "low.wav"), wav(&src, "high.wav"));
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Keys", "instrument": "polysynth"}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        let zones = |v: Value| -> Vec<ZoneSpec> { serde_json::from_value(v).unwrap() };
+        let two = zones(json!([
+            {"path": a, "root_key": "C3", "lo_key": 0, "hi_key": 59, "tune": 10.0},
+            {"path": b, "root_key": 72, "lo_key": "C4", "hi_vel": 100}
+        ]));
+        let track = TrackRef::Id(t);
+
+        // Not saved yet: a clear error and nothing changed.
+        let e = set_samples(&mut p, None, &track, None, &two, true)
+            .err()
+            .unwrap();
+        assert!(e.contains("not saved") && e.contains("song folder"), "{e}");
+        assert!(p.assets.is_empty());
+
+        // Bad zones.
+        for bad in [
+            json!([]),
+            json!([{"path": a, "root_key": 60, "lo_key": 70, "hi_key": 60}]),
+            json!([{"path": a, "root_key": 60, "lo_vel": 0}]),
+            json!([{"path": a, "root_key": 60, "tune": 5000}]),
+            json!([{"path": "relative.wav", "root_key": 60}]),
+            json!([{"path": src.join("none.wav").to_string_lossy(), "root_key": 60}]),
+            json!([{"path": a, "root_key": 200}]),
+        ] {
+            assert!(
+                set_samples(&mut p, Some(&song), &track, None, &zones(bad), true).is_err(),
+                "should refuse"
+            );
+        }
+        assert!(p.assets.is_empty());
+
+        // Good zones: the polysynth becomes a Sampler, files are copied into audio/.
+        let done = set_samples(&mut p, Some(&song), &track, None, &two, true).unwrap();
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(done.audio.len(), 2);
+        assert!(song.join("audio/low.wav").is_file() && song.join("audio/high.wav").is_file());
+        assert_eq!(done.answer["replaced_instrument"], "polysynth");
+        let d = &p.track(TrackId(t)).unwrap().devices[0];
+        assert_eq!(d.type_id(), musiton_devices::SAMPLER);
+        let z = d.samples();
+        assert_eq!(z.len(), 2);
+        assert_eq!(
+            (z[0].root_key, z[0].lo_key, z[0].hi_key, z[0].tune),
+            (Some(48), Some(0), Some(59), 10.0)
+        );
+        assert_eq!(
+            (z[1].root_key, z[1].lo_key, z[1].hi_key, z[1].hi_vel),
+            (Some(72), Some(60), None, Some(100))
+        );
+        assert_ne!(z[0].asset, z[1].asset);
+
+        // The zones show in get_params with their defaults filled in.
+        let j = params_json(&p, &track, 0).unwrap();
+        assert_eq!(j["samples"][1]["hi_key"], 127);
+        assert_eq!(j["samples"][1]["lo_key"], 60);
+        assert_eq!(j["samples"][0]["root_key"], 48.0);
+        assert_eq!(j["samples"][1]["file"], "audio/high.wav");
+
+        // Without replace the new zone is added; with replace the old ones go.
+        let one = zones(json!([{"path": a, "root_key": 36, "hi_key": 35}]));
+        let done = set_samples(&mut p, Some(&song), &track, None, &one, false).unwrap();
+        assert!(done.answer.get("replaced_instrument").is_none());
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 3);
+        let done = set_samples(&mut p, Some(&song), &track, Some(0), &one, true).unwrap();
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 1);
+        // Another device index that is no Sampler is refused.
+        assert!(set_samples(&mut p, Some(&song), &track, Some(3), &one, true).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

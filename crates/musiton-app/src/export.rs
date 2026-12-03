@@ -617,4 +617,111 @@ mod tests {
         assert!((diff - 6.02).abs() < 0.2, "{diff}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// An offline render of a song with 14 polysynth tracks (with automation) runs far
+    /// faster than real time. Timing is only meaningful in release builds.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "timing: run with --release")]
+    fn a_render_is_much_faster_than_real_time() {
+        let mut project = sweep_project();
+        for i in 2..=14_u64 {
+            let mut t = project.tracks[0].clone();
+            t.id = musiton_core::ids::TrackId(i);
+            t.name = format!("Synth {i}");
+            for d in &mut t.devices {
+                d.id = musiton_core::ids::DeviceId(100 + i);
+            }
+            for l in &mut t.automation {
+                if let musiton_project::ParamTarget::Device { device, .. } = &mut l.target {
+                    *device = musiton_core::ids::DeviceId(100 + i);
+                }
+            }
+            for c in &mut t.clips {
+                if let Clip::Midi(m) = c {
+                    m.id = musiton_core::ids::ClipId(1000 + i);
+                }
+            }
+            project.tracks.push(t);
+        }
+        // Start in the middle, like a bar range: the render seeks, it does not play up to it.
+        let sr = f64::from(project.sample_rate);
+        let start = project
+            .tempo
+            .tick_to_sample((4 * musiton_core::PPQ) as f64, sr) as u64;
+        let frames = (4.0 * sr) as usize; // 4 s of audio = 8 beats at 120 BPM
+        let began = std::time::Instant::now();
+        let out = render_project(
+            &project,
+            &AssetStore::default(),
+            &engine_graph::PluginNodes::default(),
+            start,
+            frames,
+            &|_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let took = began.elapsed().as_secs_f64();
+        assert_eq!(out[0].len(), frames);
+        assert!(
+            out[0].iter().any(|v| v.abs() > 0.001),
+            "the render is silent"
+        );
+        let speed = 4.0 / took;
+        println!("14 tracks: {speed:.1}x real time");
+        assert!(
+            speed >= 5.0,
+            "render ran at only {speed:.1}x real time ({took:.2} s)"
+        );
+    }
+
+    /// Profiling aid: `MUSITON_BENCH_SONG=<file.musiton> cargo test --release -p musiton-app
+    /// bench_song -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_song() {
+        let path = std::env::var("MUSITON_BENCH_SONG").expect("MUSITON_BENCH_SONG");
+        let (from, to) = (25.0, 33.0);
+        let path = std::path::PathBuf::from(path);
+        let project = musiton_project::load(&path).unwrap();
+        let mut assets = AssetStore::default();
+        let dir = path.parent().map(Path::to_path_buf);
+        let failed = assets.load_project(&project, dir.as_deref());
+        println!("failed assets: {}", failed.len());
+        for p in assets.missing_sfz(&project) {
+            let t = std::time::Instant::now();
+            match crate::assets::load_sfz_file(Path::new(&p)) {
+                Ok(l) => assets.insert_sfz(p.clone(), l),
+                Err(e) => println!("sfz {p}: {e}"),
+            }
+            println!("sfz load {p}: {:?}", t.elapsed());
+        }
+        let meter = project.meter();
+        let sr = f64::from(project.sample_rate);
+        let at = |b: f64| {
+            project
+                .tempo
+                .tick_to_sample(meter.at_bars(b - 1.0).0 as f64, sr)
+                .round() as u64
+        };
+        let (a, b) = (at(from), at(to));
+        let frames = (b - a) as usize;
+        let t = std::time::Instant::now();
+        let out = render_project(
+            &project,
+            &assets,
+            &engine_graph::PluginNodes::default(),
+            a,
+            frames,
+            &|_| {},
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let took = t.elapsed().as_secs_f64();
+        let secs = frames as f64 / sr;
+        println!(
+            "rendered {secs:.1} s in {took:.2} s = {:.1}x real time ({} frames)",
+            secs / took,
+            out[0].len()
+        );
+    }
 }

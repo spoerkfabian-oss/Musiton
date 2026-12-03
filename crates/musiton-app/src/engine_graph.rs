@@ -625,6 +625,24 @@ pub fn build(
                                 loaded.setup,
                             )
                         }
+                        _ if type_id == musiton_devices::SAMPLER => {
+                            let mapped: Vec<_> = zones
+                                .iter()
+                                .filter_map(|z| {
+                                    let audio = assets.audio_at(z.asset, sample_rate as u32)?;
+                                    let map = musiton_devices::sampler::ZoneMap {
+                                        root: z.root_key,
+                                        lo_key: z.lo_key,
+                                        hi_key: z.hi_key,
+                                        lo_vel: z.lo_vel,
+                                        hi_vel: z.hi_vel,
+                                        tune_cents: z.tune,
+                                    };
+                                    Some((z.key, map, audio.clone()))
+                                })
+                                .collect();
+                            musiton_devices::create_sampler(&instrument_params(t), &mapped)
+                        }
                         _ => musiton_devices::create_instrument(
                             &type_id,
                             &instrument_params(t),

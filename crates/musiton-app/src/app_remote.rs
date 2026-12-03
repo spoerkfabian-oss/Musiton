@@ -106,6 +106,39 @@ impl App {
                     Err(e) => fail(e),
                 }
             }
+            C::SetSamples {
+                track,
+                device,
+                zones,
+                replace,
+            } => {
+                let mut project = self.doc.project.clone();
+                let done = ai::set_samples(
+                    &mut project,
+                    self.doc.dir(),
+                    &track,
+                    device,
+                    &zones,
+                    replace.unwrap_or(true),
+                );
+                match done {
+                    Ok(done) => {
+                        self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
+                        for (id, audio) in done.audio {
+                            self.assets.insert(id, audio);
+                        }
+                        match self.doc.perform(done.edit, false) {
+                            Ok(()) => {
+                                let mut answer = done.answer;
+                                answer["ok"] = json!(true);
+                                Some(answer)
+                            }
+                            Err(e) => fail(e.to_string()),
+                        }
+                    }
+                    Err(e) => fail(e),
+                }
+            }
             C::Render {
                 path,
                 from_bar,
@@ -122,6 +155,14 @@ impl App {
                     tail_secs,
                     overwrite,
                 };
+                if self.export_task.is_some() {
+                    // An export is running: wait for it instead of refusing.
+                    if self.render_queue.len() >= MAX_QUEUED_RENDERS {
+                        return fail("too many renders are waiting for the running export".into());
+                    }
+                    self.render_queue.push_back((job, reply.clone()));
+                    return None;
+                }
                 match self.start_remote_render(job, reply) {
                     Ok(()) => None,
                     Err(e) => fail(e),
@@ -239,7 +280,8 @@ impl App {
                             .map(|(i, d)| {
                                 json!({"index": i, "type": d.type_id(),
                                     "sidechain": ai::sidechain_json(p, d),
-                                    "sfz": self.sfz_status(d)})
+                                    "sfz": self.sfz_status(d),
+                                    "samples": ai::samples_json(p, d)})
                             })
                             .collect();
                         json!({"id": t.id.0, "name": t.name, "kind": format!("{:?}", t.kind),
@@ -326,6 +368,18 @@ impl App {
             ("loading", None, None)
         };
         Some(json!({"file": file, "state": state, "regions": regions, "problem": problem}))
+    }
+
+    /// Starts the next MCP `render` that waited for an export to finish.
+    pub(crate) fn start_queued_render(&mut self) {
+        while self.export_task.is_none() {
+            let Some((job, reply)) = self.render_queue.pop_front() else {
+                return;
+            };
+            if let Err(e) = self.start_remote_render(job, &reply) {
+                let _ = reply.send(serde_json::json!({"ok": false, "error": e}));
+            }
+        }
     }
 
     /// Starts an offline render for the MCP `render` tool; the answer is sent when it ends.
@@ -453,7 +507,8 @@ impl App {
                         let problem = self.plugin_set.view(d.id).and_then(|v| v.error);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
                             "sidechain": ai::sidechain_json(&self.doc.project, d),
-                            "sfz": self.sfz_status(d)})
+                            "sfz": self.sfz_status(d),
+                            "samples": ai::samples_json(&self.doc.project, d)})
                     })
                     .collect();
                 json!({
@@ -529,8 +584,11 @@ fn open_guard(song: &str, dirty: bool, discard: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Renders that may wait for the running export.
+const MAX_QUEUED_RENDERS: usize = 8;
+
 /// The arguments of the MCP `render` tool.
-struct RenderRequest {
+pub(crate) struct RenderRequest {
     path: std::path::PathBuf,
     from_bar: Option<f64>,
     to_bar: Option<f64>,

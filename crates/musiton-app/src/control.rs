@@ -14,8 +14,36 @@ use serde_json::Value;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the MCP server waits: an assistant must not hang when Musiton is busy or gone.
 pub const MCP_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the MCP server waits for a `render` (an offline render of a whole song).
-pub const RENDER_TIMEOUT: Duration = Duration::from_secs(110);
+/// Longest wait a client may ask for (the `within` of a command).
+pub const MAX_WITHIN: Duration = Duration::from_secs(1800);
+
+/// How long the MCP server waits for `cmd`: renders and sample imports take as long as they
+/// take, everything else answers at once.
+pub fn timeout_for(cmd: &Value) -> Duration {
+    match cmd.get("cmd").and_then(Value::as_str) {
+        Some("render") => render_timeout(cmd),
+        Some("set_samples") => {
+            let n = cmd
+                .get("zones")
+                .and_then(Value::as_array)
+                .map_or(1, Vec::len);
+            Duration::from_secs((30 + 10 * n as u64).min(600))
+        }
+        _ => MCP_TIMEOUT,
+    }
+}
+
+/// How long the MCP server waits for a `render`: a minute plus 15 s per bar when the range
+/// is given (an offline render is much faster than that), 10 minutes for a whole song of
+/// unknown length. Renders queued behind another export wait inside this time too.
+pub fn render_timeout(cmd: &Value) -> Duration {
+    let bar = |k: &str| cmd.get(k).and_then(Value::as_f64).filter(|b| b.is_finite());
+    let secs = match (bar("from_bar").or(Some(1.0)), bar("to_bar")) {
+        (Some(from), Some(to)) if to > from => 60.0 + 15.0 * (to - from),
+        _ => 600.0,
+    };
+    Duration::from_secs_f64(secs.min(MAX_WITHIN.as_secs_f64()))
+}
 
 /// Where the running app can be reached.
 #[derive(Debug, Serialize, Deserialize)]
@@ -112,6 +140,22 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::time::Instant;
+
+    #[test]
+    fn long_commands_get_a_longer_mcp_timeout() {
+        let t = |v: Value| timeout_for(&v).as_secs();
+        assert_eq!(t(serde_json::json!({"cmd": "state"})), 5);
+        // A range of 8 bars: three minutes; a whole song: ten minutes.
+        let range = serde_json::json!({"cmd": "render", "from_bar": 25, "to_bar": 33});
+        assert_eq!(t(range), 180);
+        assert_eq!(t(serde_json::json!({"cmd": "render"})), 600);
+        let huge = serde_json::json!({"cmd": "render", "from_bar": 1, "to_bar": 100_000});
+        assert!(t(huge) <= 1800);
+        assert_eq!(
+            t(serde_json::json!({"cmd": "set_samples", "zones": [1, 2, 3]})),
+            60
+        );
+    }
 
     #[test]
     fn a_silent_app_gives_an_error_instead_of_hanging() {

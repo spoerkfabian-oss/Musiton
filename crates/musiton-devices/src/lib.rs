@@ -344,6 +344,23 @@ pub fn create_sfz(
     node
 }
 
+/// Creates the plain Sampler from mapped zones (off the audio thread).
+pub fn create_sampler(
+    params: &[(u64, f32)],
+    zones: &[(u8, sampler::ZoneMap, Arc<AudioData>)],
+) -> Box<dyn AudioNode> {
+    let mut node: Box<dyn AudioNode> = Box::new(sampler::Sampler::new(
+        zones
+            .iter()
+            .map(|(k, m, a)| sampler::Zone::mapped(*k, *m, a))
+            .collect(),
+    ));
+    for &(id, value) in params {
+        node.set_param(ParamId(id), value);
+    }
+    node
+}
+
 /// Creates an instrument (off the audio thread). Unknown types give a polysynth.
 /// `samples` are (key, audio) pairs: the root sample, or one per pad in drum mode.
 pub fn create_instrument(

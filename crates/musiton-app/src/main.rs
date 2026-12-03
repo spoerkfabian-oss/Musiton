@@ -362,6 +362,11 @@ struct App {
     export_task: Option<export::ExportTask>,
     /// The MCP `render` that `export_task` is running for: who gets the answer.
     remote_render: Option<app_remote::RemoteRender>,
+    /// MCP `render`s waiting for the running export to end.
+    render_queue: std::collections::VecDeque<(
+        app_remote::RenderRequest,
+        std::sync::mpsc::Sender<serde_json::Value>,
+    )>,
     /// Why a sample instrument (SFZ / SoundFont path) could not be loaded.
     sfz_problems: std::collections::HashMap<String, String>,
     /// Transport state of the previous frame.
@@ -590,6 +595,7 @@ impl App {
             session: None,
             export_task: None,
             remote_render: None,
+            render_queue: std::collections::VecDeque::new(),
             sfz_problems: std::collections::HashMap::new(),
             was_playing: false,
         };
@@ -975,6 +981,60 @@ impl App {
         }
     }
 
+    /// Collects the result of a finished export (also while the window is minimized, so an
+    /// MCP `render` is answered at once) and starts the next queued MCP `render`.
+    pub(crate) fn finish_export(&mut self, ctx: &egui::Context) {
+        if let Some(task) = &self.export_task {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            if self.remote_render.is_some() {
+                // `ui` is skipped while hidden; keep the passes coming until it is done.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            }
+            if let Some(result) = task.result() {
+                self.export_task = None;
+                if let Some(render) = self.remote_render.take() {
+                    let _ = render.reply.send(render.answer(&result));
+                }
+                let done = std::mem::take(&mut self.export_plugins);
+                self.plugin_set.retire(done);
+                match result {
+                    Ok(export::ExportDone {
+                        files, loudness, ..
+                    }) => {
+                        let first = files.first().cloned();
+                        let name = first
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let more = if files.len() > 1 { " and more" } else { "" };
+                        let level = loudness.map_or(String::new(), |l| {
+                            let lufs = l
+                                .integrated
+                                .map_or("silent".to_owned(), |v| format!("{v:.1} LUFS"));
+                            let warn = if l.true_peak > -1.0 {
+                                " (peaks above −1 dBTP can distort on streaming sites)"
+                            } else {
+                                ""
+                            };
+                            format!("\nLoudness {lufs}, true peak {:.1} dBTP{warn}", l.true_peak)
+                        });
+                        self.notices.info(
+                            format!("Exported {name}{more}{level}"),
+                            first.map(|f| {
+                                ("Show in folder", notices::NoticeAction::ShowInFolder(f))
+                            }),
+                        );
+                        if self.settings.ui.export_sound {
+                            self.play_chime();
+                        }
+                    }
+                    Err(e) => self.notices.error(e),
+                }
+            }
+        }
+        self.start_queued_render();
+    }
+
     /// Export window, start of an export, and its progress.
     fn export_ui(&mut self, ctx: &egui::Context) {
         let p = &self.doc.project;
@@ -1044,46 +1104,6 @@ impl App {
             return;
         };
         ctx.request_repaint_after(Duration::from_millis(50));
-        if let Some(result) = task.result() {
-            self.export_task = None;
-            if let Some(render) = self.remote_render.take() {
-                let _ = render.reply.send(render.answer(&result));
-            }
-            let done = std::mem::take(&mut self.export_plugins);
-            self.plugin_set.retire(done);
-            match result {
-                Ok(export::ExportDone {
-                    files, loudness, ..
-                }) => {
-                    let first = files.first().cloned();
-                    let name = first
-                        .as_deref()
-                        .and_then(Path::file_name)
-                        .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                    let more = if files.len() > 1 { " and more" } else { "" };
-                    let level = loudness.map_or(String::new(), |l| {
-                        let lufs = l
-                            .integrated
-                            .map_or("silent".to_owned(), |v| format!("{v:.1} LUFS"));
-                        let warn = if l.true_peak > -1.0 {
-                            " (peaks above −1 dBTP can distort on streaming sites)"
-                        } else {
-                            ""
-                        };
-                        format!("\nLoudness {lufs}, true peak {:.1} dBTP{warn}", l.true_peak)
-                    });
-                    self.notices.info(
-                        format!("Exported {name}{more}{level}"),
-                        first.map(|f| ("Show in folder", notices::NoticeAction::ShowInFolder(f))),
-                    );
-                    if self.settings.ui.export_sound {
-                        self.play_chime();
-                    }
-                }
-                Err(e) => self.notices.error(e),
-            }
-            return;
-        }
         let progress = task.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0;
         let mut cancel = false;
         egui::Modal::new(egui::Id::unique("export_progress")).show(ctx, |ui| {
@@ -2420,7 +2440,10 @@ impl eframe::App for App {
     /// Runs every pass, also while the window is minimized or hidden (then `ui` is not
     /// called), so the AI / remote control port keeps answering.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.guarded(|app| app.serve_remote(ctx));
+        self.guarded(|app| {
+            app.finish_export(ctx);
+            app.serve_remote(ctx);
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

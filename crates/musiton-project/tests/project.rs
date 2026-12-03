@@ -942,3 +942,60 @@ fn songs_saved_by_older_builds_still_load() {
     let p = load(&path).expect("the frozen song must load");
     assert_eq!(p, full_song());
 }
+
+/// A song from before sample zones had a root key and ranges (`(key, asset)` only) loads
+/// with every new field at its default, and saves back without them.
+#[test]
+fn old_sample_zones_load_with_defaults_and_save_unchanged() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format-1-2026-12-01.musiton");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let old = text.replacen(
+        "type_id: \"polysynth\",\n                        params: [],\n                        samples: [],",
+        "type_id: \"sampler\",\n                        params: [],\n                        samples: [(key: 60, asset: 10), (key: 36, asset: 11)],",
+        1,
+    );
+    assert_ne!(old, text, "the fixture changed shape; adjust this test");
+    let dir = temp_dir("old-zones");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("old.musiton");
+    std::fs::write(&file, &old).unwrap();
+    let p = load(&file).expect("an old-format zone must load");
+    let zones = p
+        .tracks
+        .iter()
+        .flat_map(|t| t.devices.iter())
+        .find(|d| d.type_id() == "sampler")
+        .unwrap()
+        .samples()
+        .to_vec();
+    assert_eq!(zones.len(), 2);
+    assert_eq!(zones[0], musiton_project::SampleZone::new(60, AssetId(10)));
+    assert_eq!(zones[1].key, 36);
+    assert!(zones.iter().all(|z| !z.is_mapped() && z.tune == 0.0));
+    // Written back, the new fields do not appear: older builds still read the file.
+    let out = dir.join("new.musiton");
+    musiton_project::write_file(&p, &out).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(!written.contains("root_key") && !written.contains("lo_key"));
+    assert!(written.contains("key: 60"));
+    // A mapped zone survives a round trip.
+    let mut q = p.clone();
+    for t in &mut q.tracks {
+        for d in &mut t.devices {
+            if let musiton_project::DeviceKind::Builtin { samples, .. } = &mut d.kind {
+                if let Some(z) = samples.first_mut() {
+                    z.root_key = Some(48);
+                    z.lo_key = Some(40);
+                    z.hi_vel = Some(100);
+                    z.tune = -12.5;
+                }
+            }
+        }
+    }
+    musiton_project::write_file(&q, &out).unwrap();
+    assert_eq!(load(&out).unwrap(), q);
+    let _ = std::fs::remove_dir_all(&dir);
+}

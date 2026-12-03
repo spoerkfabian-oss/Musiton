@@ -71,6 +71,19 @@ pub enum Command {
         /// Index in the chain.
         device: usize,
     },
+    /// Load audio files into the plain Sampler as zones with root key and ranges.
+    SetSamples {
+        /// The instrument track.
+        track: crate::ai::TrackRef,
+        /// Index of the Sampler in the chain (default 0).
+        #[serde(default)]
+        device: Option<usize>,
+        /// The zones.
+        zones: Vec<crate::ai::ZoneSpec>,
+        /// Replace the existing zones (default true) instead of adding.
+        #[serde(default)]
+        replace: Option<bool>,
+    },
     /// Render the song (or a bar range, or only some tracks) to a WAV file, faster than
     /// real time, with its own engine: playback and the open song are not touched.
     Render {
@@ -294,7 +307,7 @@ fn serve(
                 .and_then(Value::as_f64)
                 .filter(|s| s.is_finite() && *s > 0.0)
                 .map_or(ANSWER_TIMEOUT, |s| {
-                    Duration::from_secs_f64(s.min(ANSWER_TIMEOUT.as_secs_f64()))
+                    Duration::from_secs_f64(s.min(musiton_app::control::MAX_WITHIN.as_secs_f64()))
                         .saturating_sub(DEADLINE_MARGIN)
                 });
             match serde_json::from_value::<Command>(v) {
@@ -604,9 +617,10 @@ mod tests {
             "value": 1, "clip": 1, "path": "x.png", "template": "House", "output": "master",
             "source": null, "bus": "Drums", "level_db": -6, "to_bar": 3, "points": [],
             "sfz": "C:/x.sfz", "solo": true, "overwrite": true, "discard_unsaved": true,
-            "tracks": ["Bass"], "from_bar": 1, "chain": "Vocal"});
+            "tracks": ["Bass"], "from_bar": 1, "chain": "Vocal",
+            "zones": [{"path": "C:/x.wav", "root_key": "C4"}]});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 34);
+        assert_eq!(names.len(), 35);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);
