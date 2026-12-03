@@ -55,13 +55,14 @@ fn tools() -> Vec<Tool> {
     use Kind::{Command, Edit};
     vec![
         ("get_song", "The open song as text (tempo, tracks, devices, notes by bar.beat.sixteenth with chord names) and the ids of tracks and clips. Read this first.", json!({}), vec![], Command("song")),
-        ("get_catalog", "All built-in instruments and effects with their parameters (name, range, unit, options) and presets.", json!({}), vec![], Command("catalog")),
+        ("get_catalog", "All built-in instruments and effects with their parameters (name, range, unit, options), factory presets and the effect-chain presets.", json!({}), vec![], Command("catalog")),
         ("get_state", "Transport, levels, audio status and problems of the running app.", json!({}), vec![], Command("state")),
         ("new_song", "Start a new song, empty or from a template (e.g. \"Raw\", \"House\"). Musiton asks the person about unsaved changes first.", json!({"template": {"type": "string"}}), vec![], Command("new")),
         ("add_track", "Add a track at the end: an instrument track with a built-in instrument (and optional preset), or an audio track without one. Returns the track id.", json!({"name": {"type": "string"}, "instrument": {"type": "string", "description": "Instrument type id from get_catalog"}, "preset": {"type": "string"}}), vec!["name"], Edit),
         ("remove_track", "Delete a track.", json!({"track": track()}), vec!["track"], Edit),
         ("set_instrument", "Replace the instrument of an instrument track.", json!({"track": track(), "instrument": {"type": "string"}, "preset": {"type": "string"}}), vec!["track", "instrument"], Edit),
-        ("add_effect", "Add a built-in effect at the end of a track's chain, optionally with parameter values by name. Returns its index in the chain.", json!({"track": track(), "effect": {"type": "string"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
+        ("add_effect", "Add a built-in effect at the end of a track's chain, optionally with parameter values by name. Returns its index in the chain.", json!({"track": track(), "effect": {"type": "string"}, "preset": {"type": "string", "description": "Factory preset from get_catalog; params then override single values"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
+        ("add_chain", "Append all effects of an effect-chain preset (see chains in get_catalog) to a track, e.g. \"Festival saw lead chain\". Returns the index of the first new device.", json!({"track": track(), "chain": {"type": "string"}}), vec!["track", "chain"], Edit),
         ("remove_device", "Remove a device by its index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Edit),
         ("set_param", "Set a device parameter by name, in its own units (Hz, dB, ms, %), an option name, or true/false.", json!({"track": track(), "device": {"type": "integer"}, "param": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}), vec!["track", "device", "param", "value"], Edit),
         ("set_mix", "Track volume (dB, −60..6), pan (−1..1) and mute.", json!({"track": track(), "volume_db": {"type": "number"}, "pan": {"type": "number"}, "mute": {"type": "boolean"}}), vec!["track"], Edit),
@@ -270,5 +271,20 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Musiton not reachable"));
+    }
+
+    #[test]
+    fn add_chain_and_the_preset_argument_are_tools() {
+        let cmd = command("add_chain", &json!({"track": "Lead", "chain": "Vocal"})).unwrap();
+        assert_eq!(cmd["edit"]["action"], "add_chain");
+        let cmd = command(
+            "add_effect",
+            &json!({"track": 1, "effect": "reverb", "preset": "Plate"}),
+        )
+        .unwrap();
+        assert_eq!(cmd["edit"]["preset"], "Plate");
+        let all = tools();
+        let add = all.iter().find(|t| t.0 == "add_effect").unwrap();
+        assert!(add.2.get("preset").is_some());
     }
 }

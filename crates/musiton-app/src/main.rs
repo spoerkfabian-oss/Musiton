@@ -386,8 +386,8 @@ fn plugin_choices(
         .collect()
 }
 
-/// Effect types for the device panel and the browser.
-fn effect_types() -> Vec<musiton_ui::device_panel::DeviceType> {
+/// Effect types for the device panel and the browser: factory presets, then the user's.
+fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::DeviceType> {
     musiton_devices::EFFECTS
         .iter()
         .map(|t| musiton_ui::device_panel::DeviceType {
@@ -397,7 +397,12 @@ fn effect_types() -> Vec<musiton_ui::device_panel::DeviceType> {
             uses_samples: false,
             listed: true,
             sfz: false,
-            presets: Vec::new(),
+            presets: t
+                .presets
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), v.to_vec()))
+                .chain(user.get(t.type_id).cloned().unwrap_or_default())
+                .collect(),
             drum_param: None,
             root_param: None,
             sidechain_param: t.sidechain_param,
@@ -1083,6 +1088,25 @@ impl App {
             task.cancel
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// Effect-chain presets for the "+ Add effect" menu: those that fit the song's genre
+    /// (all with "Show all" on or no genre set).
+    fn chain_choices(&self) -> Vec<musiton_ui::device_panel::ChainChoice> {
+        let genre = (!self.transport.show_all)
+            .then_some(self.doc.project.genre.as_deref())
+            .flatten();
+        musiton_devices::chains::CHAINS
+            .iter()
+            .filter(|c| genre.is_none_or(|g| c.has_genre(g)))
+            .filter_map(|c| {
+                Some(musiton_ui::device_panel::ChainChoice {
+                    name: c.name.to_owned(),
+                    about: c.about.to_owned(),
+                    devices: c.devices().ok()?,
+                })
+            })
+            .collect()
     }
 
     /// Device types for the device panel (built-ins with factory + user presets).
@@ -1908,16 +1932,18 @@ impl App {
                         .map_or("?".to_owned(), |s| s.to_string_lossy().into_owned())
                 };
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
-                let effects = effect_types();
+                let effects = effect_types(&self.user_presets);
                 let eq_views = self.eq_views();
                 let spectra = self.spectra();
                 let plugin_choices = plugin_choices(&self.plugins.cache.plugins);
                 let plugin_set = &self.plugin_set;
                 let plugin_view = |id| plugin_set.view(id);
+                let chains = self.chain_choices();
                 let input = musiton_ui::device_panel::PanelInput {
                     track: self.arrange.selected,
                     instruments: &types,
                     effects: &effects,
+                    chains: &chains,
                     asset_name: &name,
                     eq_views: &eq_views,
                     spectra: &spectra,
@@ -2026,7 +2052,7 @@ impl App {
             .min_size(120.0)
             .show(ui, |ui| {
                 let instruments = self.device_types();
-                let effects = effect_types();
+                let effects = effect_types(&self.user_presets);
                 let plugins = plugin_choices(&self.plugins.cache.plugins);
                 let data = Settings::data_dir();
                 let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {

@@ -12,6 +12,7 @@ pub mod gate;
 pub mod limiter;
 pub mod modulation;
 pub mod phaser;
+pub mod presets;
 pub mod reverb;
 pub mod saturation;
 pub mod transient;
