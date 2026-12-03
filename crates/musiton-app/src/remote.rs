@@ -51,6 +51,46 @@ pub enum Command {
     Save {
         /// New file name, if any.
         path: Option<PathBuf>,
+        /// Allow writing over an existing file other than this song's own.
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Open a song file; refused while the open song has unsaved changes, unless
+    /// `discard_unsaved`.
+    OpenSong {
+        /// The `.musiton` file.
+        path: PathBuf,
+        /// Throw away unsaved changes of the open song.
+        #[serde(default)]
+        discard_unsaved: bool,
+    },
+    /// Every parameter of a device with its current value.
+    Params {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// Index in the chain.
+        device: usize,
+    },
+    /// Render the song (or a bar range, or only some tracks) to a WAV file, faster than
+    /// real time, with its own engine: playback and the open song are not touched.
+    Render {
+        /// The WAV file to write.
+        path: PathBuf,
+        /// First bar (default 1).
+        #[serde(default)]
+        from_bar: Option<f64>,
+        /// Bar the render ends at, exclusive (default: the end of the last clip).
+        #[serde(default)]
+        to_bar: Option<f64>,
+        /// Only these tracks (id or name) are heard, as if soloed; buses they feed stay.
+        #[serde(default)]
+        tracks: Vec<crate::ai::TrackRef>,
+        /// Seconds of reverb / delay tail after the end (default 2).
+        #[serde(default)]
+        tail_secs: Option<f32>,
+        /// Allow writing over an existing file.
+        #[serde(default)]
+        overwrite: bool,
     },
     /// Start playback.
     Play,
@@ -562,9 +602,11 @@ mod tests {
         let args = json!({"track": "Bass", "bar": 1, "bars": 2, "notes": [], "bpm": 120,
             "name": "x", "instrument": "polysynth", "effect": "eq", "device": 0, "param": "Gain",
             "value": 1, "clip": 1, "path": "x.png", "template": "House", "output": "master",
-            "source": null, "bus": "Drums", "level_db": -6});
+            "source": null, "bus": "Drums", "level_db": -6, "to_bar": 3, "points": [],
+            "sfz": "C:/x.sfz", "solo": true, "overwrite": true, "discard_unsaved": true,
+            "tracks": ["Bass"], "from_bar": 1});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 26);
+        assert_eq!(names.len(), 33);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

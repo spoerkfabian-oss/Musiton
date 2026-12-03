@@ -381,6 +381,8 @@ pub struct LoadedSfz {
     pub regions: Vec<SfzRegion>,
     /// Key switches and controller start values.
     pub setup: SfzSetup,
+    /// Regions left out because their sample file could not be read.
+    pub skipped: usize,
 }
 
 /// The instrument path of preset `bank`:`program` of the SoundFont `file`
@@ -464,6 +466,7 @@ fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
     Ok(LoadedSfz {
         regions: out,
         setup: SfzSetup::default(),
+        skipped: 0,
     })
 }
 
@@ -482,6 +485,7 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
     };
     let mut audio: HashMap<PathBuf, Option<Arc<AudioData>>> = HashMap::new();
     let mut out = Vec::with_capacity(inst.regions.len());
+    let total = inst.regions.len();
     for r in inst.regions {
         let sample = audio
             .entry(r.sample.clone())
@@ -562,6 +566,7 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
         return Err("no playable regions (are the sample files next to it?)".into());
     }
     Ok(LoadedSfz {
+        skipped: total - out.len(),
         regions: out,
         setup,
     })

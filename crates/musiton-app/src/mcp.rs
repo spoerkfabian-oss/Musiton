@@ -60,11 +60,16 @@ fn tools() -> Vec<Tool> {
         ("new_song", "Start a new song, empty or from a template (e.g. \"Raw\", \"House\"). Musiton asks the person about unsaved changes first.", json!({"template": {"type": "string"}}), vec![], Command("new")),
         ("add_track", "Add a track at the end: an instrument track with a built-in instrument (and optional preset), or an audio track without one. Returns the track id.", json!({"name": {"type": "string"}, "instrument": {"type": "string", "description": "Instrument type id from get_catalog"}, "preset": {"type": "string"}}), vec!["name"], Edit),
         ("remove_track", "Delete a track.", json!({"track": track()}), vec!["track"], Edit),
-        ("set_instrument", "Replace the instrument of an instrument track.", json!({"track": track(), "instrument": {"type": "string"}, "preset": {"type": "string"}}), vec!["track", "instrument"], Edit),
+        ("set_instrument", "Replace the instrument of an instrument track. With sfz it loads a sample instrument (type \"sfz\", \"Sample instrument\") from an .sfz file or an .sf2 SoundFont, like the file picker; the samples load in the background, so check get_state (device \"sfz\": state, regions, problem).", json!({"track": track(), "instrument": {"type": "string", "description": "Instrument type id from get_catalog (not needed with sfz)"}, "preset": {"type": "string"}, "sfz": {"type": "string", "description": "Absolute path of an .sfz or .sf2 file"}, "bank": {"type": "integer", "description": ".sf2 only: SoundFont bank (default 0, 128 = drums)"}, "program": {"type": "integer", "description": ".sf2 only: SoundFont program (default 0)"}}), vec!["track"], Edit),
+        ("get_params", "All parameters of a built-in device with name, current value (own units), text, default, range, unit and options. Device is the index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Command("params")),
+        ("rename_track", "Rename a track.", json!({"track": track(), "name": {"type": "string"}}), vec!["track", "name"], Edit),
+        ("move_clip", "Move a clip to another bar, and optionally to another track (MIDI clips to instrument tracks, audio clips to audio tracks). Name the clip by id or by a bar it starts at or covers.", json!({"track": track(), "clip": {"type": "integer", "description": "Clip id"}, "bar": {"type": "number", "description": "Instead of clip: the clip that starts at or covers this bar"}, "to_bar": {"type": "number", "description": "New start bar, 1 = song start"}, "to_track": track()}), vec!["track", "to_bar"], Edit),
+        ("duplicate_clip", "Copy a clip to another bar (and optionally another track). Returns the new clip id.", json!({"track": track(), "clip": {"type": "integer", "description": "Clip id"}, "bar": {"type": "number", "description": "Instead of clip: the clip that starts at or covers this bar"}, "to_bar": {"type": "number", "description": "Start bar of the copy"}, "to_track": track()}), vec!["track", "to_bar"], Edit),
+        ("set_automation", "Replace the automation lane of one parameter with points (straight lines between them); no points removes the lane. Values are in the parameter's units (Hz, dB, %) or an option name. Leave out device and use param \"volume\" (dB) or \"pan\" for the track's fader or pan.", json!({"track": track(), "device": {"type": "integer", "description": "Index in the chain"}, "param": {"type": "string"}, "points": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number", "description": "1 = song start"}, "beat": {"type": "number", "description": "Beats after the start of the bar (default 0)"}, "value": {"type": ["number", "string", "boolean"]}}, "required": ["bar", "value"]}}}), vec!["track", "param", "points"], Edit),
         ("add_effect", "Add a built-in effect at the end of a track's chain, optionally with parameter values by name. Returns its index in the chain.", json!({"track": track(), "effect": {"type": "string"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
         ("remove_device", "Remove a device by its index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Edit),
         ("set_param", "Set a device parameter by name, in its own units (Hz, dB, ms, %), an option name, or true/false.", json!({"track": track(), "device": {"type": "integer"}, "param": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}), vec!["track", "device", "param", "value"], Edit),
-        ("set_mix", "Track volume (dB, −60..6), pan (−1..1) and mute.", json!({"track": track(), "volume_db": {"type": "number"}, "pan": {"type": "number"}, "mute": {"type": "boolean"}}), vec!["track"], Edit),
+        ("set_mix", "Track volume (dB, −60..6), pan (−1..1), mute and solo.", json!({"track": track(), "volume_db": {"type": "number"}, "pan": {"type": "number"}, "mute": {"type": "boolean"}, "solo": {"type": "boolean"}}), vec!["track"], Edit),
         ("add_clip", "Add a MIDI clip with notes to an instrument track. Returns the clip id.", json!({"track": track(), "bar": {"type": "number", "description": "Start bar, 1 = song start"}, "bars": {"type": "number"}, "notes": notes()}), vec!["track", "bar", "bars"], Edit),
         ("set_notes", "Replace all notes of a MIDI clip.", json!({"track": track(), "clip": {"type": "integer"}, "notes": notes()}), vec!["track", "clip", "notes"], Edit),
         ("remove_clip", "Delete a clip.", json!({"track": track(), "clip": {"type": "integer"}}), vec!["track", "clip"], Edit),
@@ -78,7 +83,9 @@ fn tools() -> Vec<Tool> {
         ("play", "Start playback.", json!({}), vec![], Command("play")),
         ("stop", "Stop playback.", json!({}), vec![], Command("stop")),
         ("locate", "Move the playhead to a bar (1 = song start).", json!({"bar": {"type": "number"}}), vec!["bar"], Command("locate")),
-        ("save", "Save the song (to a new path, or to its file).", json!({"path": {"type": "string"}}), vec![], Command("save")),
+        ("save", "Save the song (to a new path, or to its file). A path that already holds another file is refused unless overwrite is true.", json!({"path": {"type": "string"}, "overwrite": {"type": "boolean", "description": "Allow writing over an existing file (default false)"}}), vec![], Command("save")),
+        ("open_song", "Open a .musiton file. Refused while the open song has unsaved changes, unless discard_unsaved is true (the changes are lost).", json!({"path": {"type": "string", "description": "Absolute path of the .musiton file"}, "discard_unsaved": {"type": "boolean"}}), vec!["path"], Command("open_song")),
+        ("render", "Render the song, a bar range or only some tracks to a WAV file (32-bit float, faster than real time; playback and the open song are not touched). Returns the file, seconds, peak_db (sample peak, dBFS), rms_db, lufs, true_peak_db and clipped (peak above 0 dBFS) with a warning.", json!({"path": {"type": "string", "description": "Absolute path of the .wav file"}, "from_bar": {"type": "number", "description": "First bar (default 1)"}, "to_bar": {"type": "number", "description": "Bar the render ends at, exclusive (default: end of the last clip)"}, "tracks": {"type": "array", "items": track(), "description": "Only these tracks are heard (like solo); default all"}, "tail_secs": {"type": "number", "description": "Seconds of reverb/delay tail after the end (default 2)"}, "overwrite": {"type": "boolean", "description": "Allow writing over an existing file (default false)"}}), vec!["path"], Command("render")),
         ("screenshot", "Save a picture of the window to a PNG file.", json!({"path": {"type": "string"}}), vec!["path"], Command("screenshot")),
     ]
 }
@@ -186,7 +193,13 @@ pub fn run() -> ! {
         }
         let answer = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => handle(&msg, &|cmd| {
-                crate::control::send_within(cmd, crate::control::MCP_TIMEOUT)
+                // A render takes as long as it takes; everything else answers at once.
+                let wait = if cmd.get("cmd").and_then(Value::as_str) == Some("render") {
+                    crate::control::RENDER_TIMEOUT
+                } else {
+                    crate::control::MCP_TIMEOUT
+                };
+                crate::control::send_within(cmd, wait)
             }),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),

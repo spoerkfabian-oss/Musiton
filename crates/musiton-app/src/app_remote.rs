@@ -65,6 +65,68 @@ impl App {
                     None => Some(json!({"ok": true, "song": self.doc.name()})),
                 }
             }
+            C::OpenSong {
+                path,
+                discard_unsaved,
+            } => {
+                let song = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION));
+                if !path.is_file() || !song {
+                    return fail(format!("{} is not a .{EXTENSION} file", path.display()));
+                }
+                if let Err(e) = open_guard(&self.doc.name(), self.doc.is_dirty(), discard_unsaved) {
+                    return fail(e);
+                }
+                let recording = self
+                    .output
+                    .as_ref()
+                    .is_some_and(|(_, e)| e.shared().recording());
+                if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+                    return fail("stop recording first: takes are still being written".into());
+                }
+                self.error = None;
+                self.open_path(&path);
+                match &self.error {
+                    Some(e) => fail(e.clone()),
+                    None => Some(json!({"ok": true, "song": self.doc.name(),
+                        "file": self.doc.path})),
+                }
+            }
+            C::Params { track, device } => {
+                match ai::params_json(&self.doc.project, &track, device) {
+                    Ok(mut answer) => {
+                        answer["ok"] = json!(true);
+                        let d = ai::find_device(&self.doc.project, &track, device);
+                        if let Some(sfz) = d.and_then(|d| self.sfz_status(d)) {
+                            answer["sfz"] = sfz;
+                        }
+                        Some(answer)
+                    }
+                    Err(e) => fail(e),
+                }
+            }
+            C::Render {
+                path,
+                from_bar,
+                to_bar,
+                tracks,
+                tail_secs,
+                overwrite,
+            } => {
+                let job = RenderRequest {
+                    path,
+                    from_bar,
+                    to_bar,
+                    tracks,
+                    tail_secs,
+                    overwrite,
+                };
+                match self.start_remote_render(job, reply) {
+                    Ok(()) => None,
+                    Err(e) => fail(e),
+                }
+            }
             C::Demo => {
                 self.error = None;
                 self.open_demo();
@@ -73,7 +135,7 @@ impl App {
                     None => Some(json!({"ok": true})),
                 }
             }
-            C::Save { path } => {
+            C::Save { path, overwrite } => {
                 let Some(target) = path
                     .map(|p| musiton_project::project_dir_for(&p))
                     .or_else(|| self.doc.path.clone())
@@ -89,8 +151,9 @@ impl App {
                     (Ok(a), Ok(b)) => a == b,
                     _ => false,
                 };
-                if target.exists() && !self.doc.path.as_deref().is_some_and(|p| same(p, &target)) {
-                    return fail(format!("{} already exists", target.display()));
+                let own = self.doc.path.as_deref().is_some_and(|p| same(p, &target));
+                if let Err(e) = save_guard(&target, target.exists(), own, overwrite) {
+                    return fail(e);
                 }
                 let recording = self
                     .output
@@ -175,11 +238,14 @@ impl App {
                             .enumerate()
                             .map(|(i, d)| {
                                 json!({"index": i, "type": d.type_id(),
-                                    "sidechain": ai::sidechain_json(p, d)})
+                                    "sidechain": ai::sidechain_json(p, d),
+                                    "sfz": self.sfz_status(d)})
                             })
                             .collect();
                         json!({"id": t.id.0, "name": t.name, "kind": format!("{:?}", t.kind),
+                            "mute": t.strip.mute, "solo": t.strip.solo,
                             "output": ai::output_json(p, t), "sends": ai::sends_json(p, t),
+                            "automation": ai::automation_json(p, t),
                             "devices": devices, "clips": clips})
                     })
                     .collect();
@@ -194,6 +260,11 @@ impl App {
                         self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
                         match self.doc.perform(edit, false) {
                             Ok(()) => {
+                                // A new sample instrument loads in the background.
+                                for path in self.assets.missing_sfz(&self.doc.project) {
+                                    self.sfz_problems.remove(&path);
+                                    self.sfz_loader.start(path);
+                                }
                                 let mut answer = json!({"ok": true});
                                 if let (Some(a), Some(o)) =
                                     (answer.as_object_mut(), out.as_object())
@@ -235,6 +306,124 @@ impl App {
         }
     }
 
+    /// The state of a sample instrument's file: `{"file", "state": "loading" | "loaded" |
+    /// "failed", "regions", "problem"}`, or `None` for any other device.
+    pub(crate) fn sfz_status(&self, d: &musiton_project::DeviceSlot) -> Option<serde_json::Value> {
+        use serde_json::json;
+        let file = d.sfz()?;
+        let (state, problem, regions) = if let Some(l) = self.assets.sfz(file) {
+            let problem = (l.skipped > 0).then(|| {
+                format!(
+                    "{} region{} left out: sample file not found or unreadable",
+                    l.skipped,
+                    if l.skipped == 1 { "" } else { "s" }
+                )
+            });
+            ("loaded", problem, Some(l.regions.len()))
+        } else if let Some(e) = self.sfz_problems.get(file) {
+            ("failed", Some(e.clone()), None)
+        } else {
+            ("loading", None, None)
+        };
+        Some(json!({"file": file, "state": state, "regions": regions, "problem": problem}))
+    }
+
+    /// Starts an offline render for the MCP `render` tool; the answer is sent when it ends.
+    fn start_remote_render(
+        &mut self,
+        req: RenderRequest,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+    ) -> Result<(), String> {
+        use musiton_project::TrackKind;
+        let wav = req
+            .path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"));
+        if !wav || !req.path.is_absolute() {
+            return Err("the render path must be an absolute path ending in .wav".into());
+        }
+        if req.path.exists() && !req.overwrite {
+            return Err(format!(
+                "{} already exists; pass overwrite: true to replace it",
+                req.path.display()
+            ));
+        }
+        if !req.path.parent().is_some_and(std::path::Path::is_dir) {
+            return Err("the folder of the render path does not exist".into());
+        }
+        if self.export_task.is_some() {
+            return Err("an export is already running".into());
+        }
+        let p = &self.doc.project;
+        let meter = p.meter();
+        let from = req.from_bar.unwrap_or(1.0);
+        if !from.is_finite() || from < 1.0 {
+            return Err("from_bar starts at 1".into());
+        }
+        let start = meter.at_bars(from - 1.0);
+        let end = match req.to_bar {
+            Some(b) if b.is_finite() && b > from => meter.at_bars(b - 1.0),
+            Some(_) => return Err("to_bar must be after from_bar".into()),
+            None => export::song_end(p),
+        };
+        if end <= start {
+            return Err("from_bar is after the end of the song".into());
+        }
+        let mut project = p.clone();
+        let mut names = Vec::new();
+        if !req.tracks.is_empty() {
+            let mut ids = Vec::new();
+            for r in &req.tracks {
+                let id = ai::find_track(p, r)?;
+                if p.track(id).is_some_and(|t| t.kind == TrackKind::Folder) {
+                    return Err("a folder cannot be rendered alone: name its tracks".into());
+                }
+                ids.push(id);
+            }
+            for x in &mut project.tracks {
+                x.strip.solo = ids.contains(&x.id);
+                // As in stems: solo-safe buses (reverb returns) stay, other tracks do not.
+                x.strip.solo_safe &= x.kind == TrackKind::Bus;
+            }
+            names = ids
+                .iter()
+                .filter_map(|i| p.track(*i).map(|t| t.name.clone()))
+                .collect();
+        }
+        let job = export::ExportJob {
+            range: (start, end),
+            tail_secs: req.tail_secs.unwrap_or(2.0).clamp(0.0, 60.0),
+            options: musiton_io::export::ExportOptions {
+                format: musiton_io::export::ExportFormat::Wav32Float,
+                normalize: false,
+                dither: false,
+            },
+            stems: false,
+            realtime: false,
+            path: req.path.clone(),
+        };
+        let (keep, plugins) =
+            self.plugin_set
+                .for_export(&project, f64::from(project.sample_rate), export::BLOCK);
+        let old = std::mem::replace(&mut self.export_plugins, keep);
+        self.plugin_set.retire(old);
+        self.export_task = Some(export::start(
+            job,
+            project,
+            self.assets.clone(),
+            plugins,
+            self.doc.name(),
+        ));
+        self.remote_render = Some(RemoteRender {
+            reply: reply.clone(),
+            path: req.path,
+            from_bar: from,
+            to_bar: req.to_bar,
+            tracks: names,
+        });
+        Ok(())
+    }
+
     /// Everything a remote test wants to know about the app right now.
     pub(crate) fn remote_state(&self, ctx: &egui::Context) -> serde_json::Value {
         use serde_json::json;
@@ -263,7 +452,8 @@ impl App {
                         };
                         let problem = self.plugin_set.view(d.id).and_then(|v| v.error);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
-                            "sidechain": ai::sidechain_json(&self.doc.project, d)})
+                            "sidechain": ai::sidechain_json(&self.doc.project, d),
+                            "sfz": self.sfz_status(d)})
                     })
                     .collect();
                 json!({
@@ -310,5 +500,159 @@ impl App {
             "window_px": [screen.width() * ppp, screen.height() * ppp],
             "pixels_per_point": ppp,
         })
+    }
+}
+
+/// Saving to `target`: refused over another existing file unless `overwrite`.
+fn save_guard(
+    target: &std::path::Path,
+    exists: bool,
+    own_file: bool,
+    overwrite: bool,
+) -> Result<(), String> {
+    if exists && !own_file && !overwrite {
+        return Err(format!(
+            "{} already exists; pass overwrite: true to replace it",
+            target.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Opening another song: refused while `song` has unsaved changes unless `discard`.
+fn open_guard(song: &str, dirty: bool, discard: bool) -> Result<(), String> {
+    if dirty && !discard {
+        return Err(format!(
+            "the open song \"{song}\" has unsaved changes: save it first, or pass              discard_unsaved: true to throw them away"
+        ));
+    }
+    Ok(())
+}
+
+/// The arguments of the MCP `render` tool.
+struct RenderRequest {
+    path: std::path::PathBuf,
+    from_bar: Option<f64>,
+    to_bar: Option<f64>,
+    tracks: Vec<ai::TrackRef>,
+    tail_secs: Option<f32>,
+    overwrite: bool,
+}
+
+/// An MCP `render` that is running: where its answer goes.
+pub(crate) struct RemoteRender {
+    /// Where the answer goes.
+    pub reply: std::sync::mpsc::Sender<serde_json::Value>,
+    path: std::path::PathBuf,
+    from_bar: f64,
+    to_bar: Option<f64>,
+    tracks: Vec<String>,
+}
+
+impl RemoteRender {
+    /// The answer for the finished export: file, length and levels, with a warning when
+    /// the mix is silent or louder than 0 dBFS (a 16 / 24-bit copy would clip).
+    pub(crate) fn answer(&self, result: &Result<export::ExportDone, String>) -> serde_json::Value {
+        use serde_json::json;
+        let done = match result {
+            Ok(d) => d,
+            Err(e) => return json!({"ok": false, "error": e}),
+        };
+        let l = done.loudness;
+        let peak = done.peak_db.filter(|p| p.is_finite());
+        let clipped = peak.is_some_and(|p| p > 0.0);
+        let mut warnings = Vec::new();
+        if peak.is_none() {
+            warnings.push("the render is silent".to_owned());
+        }
+        if clipped {
+            warnings.push(format!(
+                "the peak is {:+.1} dBFS: above 0 dB; the 32-bit float file keeps it, but \
+                 16 / 24-bit exports and most players would clip. Lower the track volumes",
+                peak.unwrap_or(0.0)
+            ));
+        }
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        json!({
+            "ok": true,
+            "file": self.path,
+            "format": "WAV 32-bit float",
+            "seconds": (done.seconds * 100.0).round() / 100.0,
+            "from_bar": self.from_bar,
+            "to_bar": self.to_bar,
+            "tracks": if self.tracks.is_empty() { json!("all") } else { json!(self.tracks) },
+            "peak_db": peak.map(round),
+            "rms_db": done.rms_db.filter(|v| v.is_finite()).map(round),
+            "lufs": l.and_then(|l| l.integrated).map(round),
+            "true_peak_db": l.map(|l| l.true_peak).filter(|v| v.is_finite()).map(round),
+            "clipped": clipped,
+            "warning": if warnings.is_empty() { json!(null) } else { json!(warnings.join("; ")) },
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn open_song_and_save_refuse_by_default() {
+        assert!(open_guard("Demo", false, false).is_ok());
+        let e = open_guard("Demo", true, false).unwrap_err();
+        assert!(
+            e.contains("unsaved") && e.contains("discard_unsaved"),
+            "{e}"
+        );
+        assert!(open_guard("Demo", true, true).is_ok());
+
+        let t = Path::new("a/b.musiton");
+        let e = save_guard(t, true, false, false).unwrap_err();
+        assert!(e.contains("overwrite: true"), "{e}");
+        assert!(save_guard(t, true, false, true).is_ok());
+        assert!(save_guard(t, true, true, false).is_ok(), "own file");
+        assert!(save_guard(t, false, false, false).is_ok(), "new file");
+    }
+
+    #[test]
+    fn a_render_answer_reports_levels_and_clipping() {
+        let render = |tracks: Vec<String>| RemoteRender {
+            reply: std::sync::mpsc::channel().0,
+            path: "x.wav".into(),
+            from_bar: 1.0,
+            to_bar: None,
+            tracks,
+        };
+        let done = |peak: f64| export::ExportDone {
+            files: vec!["x.wav".into()],
+            loudness: Some(musiton_dsp::loudness::Loudness {
+                integrated: Some(-14.04),
+                true_peak: peak + 0.2,
+            }),
+            peak_db: Some(peak),
+            rms_db: Some(-18.26),
+            seconds: 8.0,
+        };
+        let a = render(vec!["Kick".into()]).answer(&Ok(done(-3.0)));
+        assert_eq!(a["ok"], true);
+        assert_eq!(a["peak_db"], -3.0);
+        assert_eq!(a["rms_db"], -18.3);
+        assert_eq!(a["lufs"], -14.0);
+        assert_eq!(a["clipped"], false);
+        assert!(a["warning"].is_null());
+        assert_eq!(a["tracks"][0], "Kick");
+        let a = render(Vec::new()).answer(&Ok(done(2.5)));
+        assert_eq!(a["clipped"], true);
+        assert!(a["warning"].as_str().unwrap().contains("+2.5 dBFS"));
+        assert_eq!(a["tracks"], "all");
+        let silent = export::ExportDone {
+            peak_db: Some(f64::NEG_INFINITY),
+            ..done(0.0)
+        };
+        let a = render(Vec::new()).answer(&Ok(silent));
+        assert!(a["peak_db"].is_null());
+        assert!(a["warning"].as_str().unwrap().contains("silent"));
+        let a = render(Vec::new()).answer(&Err("Export cancelled.".into()));
+        assert_eq!(a["ok"], false);
     }
 }

@@ -14,6 +14,8 @@ use serde_json::Value;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long the MCP server waits: an assistant must not hang when Musiton is busy or gone.
 pub const MCP_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the MCP server waits for a `render` (an offline render of a whole song).
+pub const RENDER_TIMEOUT: Duration = Duration::from_secs(110);
 
 /// Where the running app can be reached.
 #[derive(Debug, Serialize, Deserialize)]

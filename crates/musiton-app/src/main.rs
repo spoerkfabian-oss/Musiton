@@ -360,6 +360,10 @@ struct App {
     /// This session's crash-detection lock.
     session: Option<session::SessionLock>,
     export_task: Option<export::ExportTask>,
+    /// The MCP `render` that `export_task` is running for: who gets the answer.
+    remote_render: Option<app_remote::RemoteRender>,
+    /// Why a sample instrument (SFZ / SoundFont path) could not be loaded.
+    sfz_problems: std::collections::HashMap<String, String>,
     /// Transport state of the previous frame.
     was_playing: bool,
 }
@@ -580,6 +584,8 @@ impl App {
             injector: remote::Injector::default(),
             session: None,
             export_task: None,
+            remote_render: None,
+            sfz_problems: std::collections::HashMap::new(),
             was_playing: false,
         };
         if let Some(dir) = app.settings.browser_dir.take() {
@@ -1035,10 +1041,15 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(50));
         if let Some(result) = task.result() {
             self.export_task = None;
+            if let Some(render) = self.remote_render.take() {
+                let _ = render.reply.send(render.answer(&result));
+            }
             let done = std::mem::take(&mut self.export_plugins);
             self.plugin_set.retire(done);
             match result {
-                Ok(export::ExportDone { files, loudness }) => {
+                Ok(export::ExportDone {
+                    files, loudness, ..
+                }) => {
                     let first = files.first().cloned();
                     let name = first
                         .as_deref()

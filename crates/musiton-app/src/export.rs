@@ -161,6 +161,12 @@ pub struct ExportDone {
     pub files: Vec<PathBuf>,
     /// Loudness of the mix as written (not measured for stems).
     pub loudness: Option<musiton_dsp::loudness::Loudness>,
+    /// Sample peak of the mix as written, in dBFS (`-inf` = silent; not for stems).
+    pub peak_db: Option<f64>,
+    /// RMS level of the mix as written over both channels, in dBFS (not for stems).
+    pub rms_db: Option<f64>,
+    /// Length of the render in seconds.
+    pub seconds: f64,
 }
 
 impl ExportTask {
@@ -279,6 +285,7 @@ fn run(
     let total = renders.len().max(1) as f32;
     let mut written = Vec::new();
     let mut loudness = None;
+    let (mut peak_db, mut rms_db) = (None, None);
     for (k, (path, p)) in renders.iter().enumerate() {
         let report =
             |x: f32| progress.store(((k as f32 + x) / total * 1000.0) as u32, Ordering::Relaxed);
@@ -306,12 +313,21 @@ fn run(
             l.integrated = l.integrated.map(|x| x + db);
             l.true_peak += db;
             loudness = Some(l);
+            let peak = audio.iter().flatten().fold(0.0_f32, |m, v| m.max(v.abs()));
+            let n = audio.iter().map(Vec::len).sum::<usize>().max(1);
+            let sum: f64 = audio.iter().flatten().map(|v| f64::from(*v).powi(2)).sum();
+            let to_db = |x: f64| 20.0 * x.log10() + db;
+            peak_db = Some(to_db(f64::from(peak)));
+            rms_db = Some(to_db((sum / n as f64).sqrt()));
         }
     }
     progress.store(1000, Ordering::Relaxed);
     Ok(ExportDone {
         files: written,
         loudness,
+        peak_db,
+        rms_db,
+        seconds: frames as f64 / sr,
     })
 }
 
@@ -536,6 +552,69 @@ mod tests {
         )
         .is_err());
         assert_eq!(song_end(&project), Tick(8 * musiton_core::PPQ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The MCP `render`: the reported peak and RMS are those of the written WAV, a bar
+    /// range has the right length, and soloed tracks are the only ones heard.
+    #[test]
+    fn a_render_reports_the_levels_of_the_written_file_and_solos_tracks() {
+        let mut project = sweep_project();
+        let mut quiet = project.tracks[0].clone();
+        quiet.id = musiton_core::ids::TrackId(2);
+        quiet.name = "Other".into();
+        project.tracks.push(quiet);
+        let dir = std::env::temp_dir().join(format!("musiton-render-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let render = |name: &str, solo: Option<u64>| {
+            let mut p = project.clone();
+            if let Some(id) = solo {
+                for t in &mut p.tracks {
+                    t.strip.solo = t.id.0 == id;
+                }
+            }
+            let job = ExportJob {
+                range: (Tick(0), Tick(2 * musiton_core::PPQ)),
+                tail_secs: 0.0,
+                options: ExportOptions {
+                    format: ExportFormat::Wav32Float,
+                    normalize: false,
+                    dither: false,
+                },
+                stems: false,
+                realtime: false,
+                path: dir.join(name),
+            };
+            let done = run(
+                &job,
+                &p,
+                &AssetStore::default(),
+                &engine_graph::PluginNodes::default(),
+                "Song",
+                &AtomicU32::new(0),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            (done, job.path)
+        };
+        let (both, file) = render("both.wav", None);
+        let (one, _) = render("one.wav", Some(1));
+        assert!((both.seconds - 1.0).abs() < 1e-9, "2 beats at 120 BPM");
+        let d = musiton_io::file::decode_file(&file).unwrap();
+        let peak = d
+            .channels
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        let peak_db = both.peak_db.unwrap();
+        assert!(
+            (peak_db - 20.0 * f64::from(peak).log10()).abs() < 1e-3,
+            "{peak_db}"
+        );
+        assert!(both.rms_db.unwrap() < peak_db);
+        // Two identical tracks are 6 dB louder than one soloed.
+        let diff = peak_db - one.peak_db.unwrap();
+        assert!((diff - 6.02).abs() < 0.2, "{diff}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -161,6 +161,7 @@ impl App {
         let path_str = path.to_string_lossy().into_owned();
         // The track gets the instrument now; it plays once the samples are read.
         if self.assets.sfz(&path_str).is_none() {
+            self.sfz_problems.remove(&path_str);
             self.sfz_loader.start(path_str.clone());
         }
         let p = &mut self.doc.project;
@@ -265,11 +266,13 @@ impl App {
             match result {
                 Ok(loaded) => {
                     self.set_status(format!("Loaded {name} ({} samples)", loaded.regions.len()));
+                    self.sfz_problems.remove(&path);
                     self.assets.insert_sfz(path, loaded);
                 }
                 Err(e) => {
                     tracing::error!("cannot load {path}: {e}");
                     self.set_status(format!("Loading {name} failed: {e}"));
+                    self.sfz_problems.insert(path, e);
                 }
             }
         }

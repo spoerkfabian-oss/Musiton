@@ -58,8 +58,12 @@ fn devices(p: &Project, t: &Track) -> String {
         .map(|d| {
             let text = match &d.kind {
                 DeviceKind::Plugin { name, .. } => format!("{name} (plugin)"),
-                DeviceKind::Builtin { params, .. } => {
-                    format!("{} ({} settings changed)", d.type_id(), params.len())
+                DeviceKind::Builtin { params, sfz, .. } => {
+                    let file = sfz.as_deref().map_or(String::new(), |f| {
+                        let f = f.rsplit(['/', '\\']).next().unwrap_or(f);
+                        format!(", file {f}")
+                    });
+                    format!("{} ({} settings changed{file})", d.type_id(), params.len())
                 }
             };
             match d.sidechain {
@@ -142,8 +146,16 @@ pub fn describe(p: &Project) -> String {
             t.kind,
             t.strip.gain_db,
             t.strip.pan,
-            if t.strip.mute { ", muted" } else { "" }
+            format!(
+                "{}{}",
+                if t.strip.mute { ", muted" } else { "" },
+                if t.strip.solo { ", soloed" } else { "" }
+            )
         );
+        if !t.automation.is_empty() {
+            let lanes: Vec<String> = crate::ai::automation_lines(t);
+            let _ = writeln!(out, "Automation: {}", lanes.join(", "));
+        }
         if let Some(r) = routing(p, t) {
             let _ = writeln!(out, "Routing: {r}");
         }
