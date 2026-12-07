@@ -31,7 +31,6 @@ impl App {
         let stem = path
             .file_stem()
             .map_or("MIDI".to_owned(), |s| s.to_string_lossy().into_owned());
-        let colors = musiton_ui::arrange::TRACK_COLORS;
         for (i, t) in tracks.iter().enumerate() {
             // The clip covers the notes and the controller changes (whole bars).
             let end = t
@@ -41,7 +40,14 @@ impl App {
                 .chain(t.cc.iter().map(|c| c.tick + 1))
                 .max()
                 .unwrap_or(bar);
-            let id = musiton_core::ids::TrackId(p.alloc_id());
+            let name = if t.name.is_empty() {
+                format!("{stem} {}", i + 1)
+            } else {
+                t.name.clone()
+            };
+            let n = p.tracks.len() + i;
+            let track =
+                musiton_ui::arrange::new_track(p, name, musiton_project::TrackKind::Instrument, n);
             let clip = musiton_project::MidiClip {
                 id: musiton_core::ids::ClipId(p.alloc_id()),
                 start: musiton_core::Tick(0),
@@ -69,18 +75,10 @@ impl App {
                     .collect(),
             };
             edits.push(musiton_project::Edit::AddTrack {
-                index: p.tracks.len() + i,
+                index: n,
                 track: Some(musiton_project::Track {
-                    id,
-                    name: if t.name.is_empty() {
-                        format!("{stem} {}", i + 1)
-                    } else {
-                        t.name.clone()
-                    },
-                    kind: musiton_project::TrackKind::Instrument,
-                    color: colors[(p.tracks.len() + i) % colors.len()],
                     clips: vec![musiton_project::Clip::Midi(clip)],
-                    ..musiton_project::Track::default()
+                    ..track
                 }),
             });
         }

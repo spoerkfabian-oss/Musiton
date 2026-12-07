@@ -471,3 +471,162 @@ fn a_stop_does_not_cancel_a_held_live_input_switch() {
     // 1000 values for the first graph plus the switch for the second.
     assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 1_001);
 }
+
+/// Stereo node that outputs its parameter 0 as a constant and counts its passes and the
+/// values it receives.
+struct ParamOut {
+    value: f32,
+    passes: Arc<std::sync::atomic::AtomicUsize>,
+    sets: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl AudioNode for ParamOut {
+    fn num_inputs(&self) -> usize {
+        0
+    }
+    fn num_outputs(&self) -> usize {
+        2
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn process(&mut self, _: &ProcessContext, io: &mut AudioIo, _: &[Event]) {
+        self.passes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        for ch in 0..2 {
+            io.output(ch).fill(self.value);
+        }
+    }
+    fn reset(&mut self) {}
+    fn set_param(&mut self, _: musiton_core::ids::ParamId, v: f32) {
+        self.sets.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.value = v;
+    }
+}
+
+/// Plays `blocks` device blocks of the given sizes (cycled) with one automation lane of
+/// `points` (tick, normalized value, curve) on a [`ParamOut`] node; returns the left channel and
+/// how many graph passes and parameter values there were.
+fn automated(
+    points: Vec<(f64, f32, f32)>,
+    sizes: &[usize],
+    frames: usize,
+) -> (Vec<f32>, usize, usize) {
+    use musiton_engine::automation::{AutoLane, Automation};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let passes = Arc::new(AtomicUsize::new(0));
+    let sets = Arc::new(AtomicUsize::new(0));
+    let (mut h, mut e) = create(SR, 1024);
+    let mut b = GraphBuilder::new();
+    let n = b.add(Box::new(ParamOut {
+        value: 0.0,
+        passes: passes.clone(),
+        sets: sets.clone(),
+    }));
+    b.set_output(n);
+    h.send(EngineCommand::SwapGraph(Box::new(
+        b.build(SR, 1024).unwrap(),
+    )));
+    h.send(EngineCommand::SetAutomation(Some(Box::new(Automation {
+        lanes: vec![AutoLane {
+            node: n,
+            param: musiton_core::ids::ParamId(0),
+            info: musiton_core::params::ParamInfo::new(0, "Value", 0.0, 1.0, 0.0),
+            db_to_gain: false,
+            points,
+        }],
+        ..Automation::default()
+    }))));
+    h.send(EngineCommand::Play);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while out.len() < frames {
+        let size = sizes[i % sizes.len()].min(frames - out.len());
+        let mut buf = vec![0.0_f32; size * 2];
+        e.process(&mut buf, 2);
+        out.extend(buf.iter().step_by(2));
+        i += 1;
+    }
+    (
+        out,
+        passes.load(Ordering::Relaxed),
+        sets.load(Ordering::Relaxed),
+    )
+}
+
+#[test]
+fn flat_automation_runs_the_graph_once_per_block() {
+    // One point: the value never changes.
+    let (out, passes, sets) = automated(vec![(0.0, 0.25, 0.0)], &[BLOCK], 40 * BLOCK);
+    assert!(passes <= 41, "{passes} graph passes for 40 blocks");
+    assert_eq!(sets, 1, "the unchanged value was sent again");
+    assert!((out[out.len() - 1] - 0.25).abs() < 1e-6);
+}
+
+#[test]
+fn ramping_automation_is_the_same_at_any_buffer_size() {
+    // 0 → 1 over one beat at 120 BPM (24 000 samples), then flat.
+    let ramp = vec![(0.0, 0.0, 0.0), (PPQ as f64, 1.0, 0.0)];
+    let frames = 30_000;
+    let (a, passes, _) = automated(ramp.clone(), &[BLOCK], frames);
+    let (b, _, _) = automated(ramp.clone(), &[37, 512, 100, 1024], frames);
+    let (c, _, _) = automated(ramp, &[1024], frames);
+    assert_eq!(a, b);
+    assert_eq!(a, c);
+    // Steps of 32 samples while it ramps, one pass per block after it.
+    let ramp_steps = 24_000 / 32;
+    let flat_blocks = (frames - 24_000) / BLOCK + 1;
+    assert!(passes <= ramp_steps + flat_blocks + 2, "{passes} passes");
+    // The value moves in steps of 32 samples aligned to the song position.
+    assert_eq!(a[31], a[0]);
+    assert!(a[32] > a[31]);
+}
+
+#[test]
+fn a_free_running_lfo_while_stopped_does_not_depend_on_the_buffer_size() {
+    use musiton_core::modulation::{LfoRate, LfoShape};
+    use musiton_engine::automation::{Automation, ModRoute, ModSource};
+    use std::sync::atomic::AtomicUsize;
+    let render = |size: usize| {
+        let (mut h, mut e) = create(SR, 1024);
+        let mut b = GraphBuilder::new();
+        let n = b.add(Box::new(ParamOut {
+            value: 0.0,
+            passes: Arc::new(AtomicUsize::new(0)),
+            sets: Arc::new(AtomicUsize::new(0)),
+        }));
+        b.set_output(n);
+        h.send(EngineCommand::SwapGraph(Box::new(
+            b.build(SR, 1024).unwrap(),
+        )));
+        h.send(EngineCommand::SetAutomation(Some(Box::new(Automation {
+            sources: vec![ModSource::Lfo {
+                shape: LfoShape::SawUp,
+                rate: LfoRate::Hz(1.0),
+                phase: 0.0,
+            }],
+            routes: vec![ModRoute {
+                node: n,
+                param: musiton_core::ids::ParamId(0),
+                info: musiton_core::params::ParamInfo::new(0, "Value", 0.0, 1.0, 0.0),
+                db_to_gain: false,
+                base: 0.0,
+                lane: None,
+                sources: vec![(0, 1.0)],
+            }],
+            ..Automation::default()
+        }))));
+        // Stopped: the LFO follows free time.
+        let mut out = Vec::new();
+        while out.len() < 8_192 {
+            let mut buf = vec![0.0_f32; size * 2];
+            e.process(&mut buf, 2);
+            out.extend(buf.iter().step_by(2));
+        }
+        out
+    };
+    let (a, b) = (render(32), render(1024));
+    let worst = a
+        .iter()
+        .zip(&b)
+        .fold(0.0_f32, |m, (x, y): (&f32, &f32)| m.max((x - y).abs()));
+    assert!(worst < 1e-6, "32- and 1024-frame buffers differ by {worst}");
+}

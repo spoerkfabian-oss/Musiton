@@ -875,7 +875,6 @@ impl App {
                 }
             }
             None => {
-                let id = musiton_core::ids::TrackId(p.alloc_id());
                 let kind = if drop.instrument {
                     TrackKind::Instrument
                 } else {
@@ -884,16 +883,12 @@ impl App {
                 let index = track
                     .and_then(|t| p.track_index(t))
                     .map_or(p.tracks.len(), |i| i + 1);
-                let colors = &musiton_ui::arrange::TRACK_COLORS;
+                let n = p.tracks.len();
                 Edit::AddTrack {
                     index,
                     track: Some(Track {
-                        id,
-                        name: drop.name.clone(),
-                        kind,
-                        color: colors[p.tracks.len() % colors.len()],
                         devices: vec![slot],
-                        ..Track::default()
+                        ..musiton_ui::arrange::new_track(p, drop.name.clone(), kind, n)
                     }),
                 }
             }

@@ -237,6 +237,17 @@ impl Drums {
         }
     }
 
+    /// The filters whose frequency never changes, set once (the hat's tone filter follows
+    /// its knob every 8 samples instead).
+    fn set_fixed_filters(&mut self) {
+        let sr = self.sample_rate;
+        self.snare_hp.set(1_800.0, 0.1, sr);
+        self.clap_bp.set(1_200.0, 0.4, sr);
+        self.hat_hp.set(6_000.0, 0.0, sr);
+        self.crash_hp.set(4_500.0, 0.1, sr);
+        self.bell_bp.set(800.0, 0.5, sr);
+    }
+
     fn coef(&self, secs: f32) -> f32 {
         (-6.9 / (secs.max(0.001) * self.sample_rate)).exp()
     }
@@ -246,7 +257,7 @@ impl Drums {
         let gain = self.controllers.gain();
         for i in from..to {
             self.p.tick();
-            // Filter coefficients every 8 samples of the song, not of the block, so the
+            // Filter coefficients every 8 samples of the device's own count, not of the block, so the
             // sound does not depend on the device's buffer size.
             let filter_update = self.counter.is_multiple_of(8);
             self.counter = self.counter.wrapping_add(1);
@@ -282,9 +293,6 @@ impl Drums {
                 }
                 let body = (sin_turns(self.snare_phase[0]) + 0.6 * sin_turns(self.snare_phase[1]))
                     * (-age / (decay * 0.35)).exp();
-                if filter_update {
-                    self.snare_hp.set(1_800.0, 0.1, sr);
-                }
                 let rattle = self.snare_hp.process(noise, FilterMode::HighPass);
                 let tone = p.get(id::SNARE_TONE);
                 add(
@@ -303,9 +311,6 @@ impl Drums {
                 } else {
                     1.0
                 };
-                if filter_update {
-                    self.clap_bp.set(1_200.0, 0.4, sr);
-                }
                 let x = self.clap_bp.process(noise, FilterMode::BandPass);
                 add(x * burst * env * p.get(id::CLAP_LEVEL) * 2.0, 0.15);
             }
@@ -343,7 +348,6 @@ impl Drums {
                 let env = self.hat.next((-6.9 / (decay * sr)).exp());
                 if filter_update {
                     self.hat_bp.set(p.get(id::HAT_TONE), 0.3, sr);
-                    self.hat_hp.set(6_000.0, 0.0, sr);
                 }
                 let x = self
                     .hat_bp
@@ -355,9 +359,6 @@ impl Drums {
                 let env = self
                     .crash
                     .next((-6.9 / (p.get(id::CYMBAL_DECAY) * sr)).exp());
-                if filter_update {
-                    self.crash_hp.set(4_500.0, 0.1, sr);
-                }
                 let x = self
                     .crash_hp
                     .process(metal * 0.6 + noise * 0.6, FilterMode::HighPass);
@@ -378,9 +379,6 @@ impl Drums {
                     .zip([540.0, 800.0])
                     .map(|(o, hz)| o.next_sample(Wave::Square, hz / sr))
                     .sum();
-                if filter_update {
-                    self.bell_bp.set(800.0, 0.5, sr);
-                }
                 let y = self.bell_bp.process(x, FilterMode::BandPass);
                 add(y * env * p.get(id::PERC_LEVEL), -0.2);
             }
@@ -407,6 +405,7 @@ impl AudioNode for Drums {
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
         self.sample_rate = sample_rate;
         self.p.prepare(sample_rate);
+        self.set_fixed_filters();
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
@@ -436,6 +435,7 @@ impl AudioNode for Drums {
             sample_rate: sr,
             ..Self::default()
         };
+        self.set_fixed_filters();
     }
 
     fn params(&self) -> &[ParamInfo] {

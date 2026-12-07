@@ -145,7 +145,17 @@ fn every_instrument_is_independent_of_the_block_size() {
     let mut failed = Vec::new();
     for t in synths() {
         let preset = t.presets.first().map_or(&[][..], |p| p.1);
-        let events = phrase(&t);
+        let mut events = phrase(&t);
+        // Tone and cutoff knobs turned mid-render, off the 8-sample grid of filter updates.
+        for info in t.params.iter().filter(|p| {
+            let name = p.name.to_ascii_lowercase();
+            name.contains("tone") || name.contains("cutoff")
+        }) {
+            let val = info.min + 0.37 * (info.max - info.min);
+            let kind = EventKind::Param { id: info.id, val };
+            events.push((10_003, Event { offset: 0, kind }));
+        }
+        events.sort_by_key(|e| e.0);
         let silence = [vec![0.0; 48_000], vec![0.0; 48_000]];
         let render = |block| {
             let mut n = create_instrument(t.type_id, preset, &[]);
@@ -157,7 +167,8 @@ fn every_instrument_is_independent_of_the_block_size() {
                 .iter()
                 .zip(&b[ch])
                 .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
-            if diff >= 1e-3 {
+            // (Practically) exact: every instrument counts its own samples, never the block index.
+            if diff > 1e-6 {
                 failed.push(format!("{} ({diff})", t.type_id));
             }
         }

@@ -8,11 +8,16 @@ use musiton_dsp::osc::SineOsc;
 use musiton_dsp::smooth::LinearRamp;
 
 use crate::automation::AUTOMATION_BLOCK;
+
 use crate::command::{EngineCommand, Garbage, InputSource};
 use crate::graph::CompiledGraph;
 use crate::node::{Event, EventKind, ProcessContext};
 use crate::queue::{CommandQueue, Fenced};
 use crate::EngineShared;
+
+/// FNV-1a constants for the fingerprint of automation values.
+const FINGERPRINT_SEED: u64 = 0xcbf2_9ce4_8422_2325;
+const FINGERPRINT_PRIME: u64 = 0x0100_0000_01b3;
 
 /// Test tone frequency in Hz.
 pub const TEST_TONE_HZ: f64 = 440.0;
@@ -93,6 +98,8 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         probe: None,
         midi_in: None,
         automation: None,
+        auto_sent: None,
+        segment_free: 0,
         free_frames: 0,
         live: Vec::with_capacity(MAX_LIVE_EVENTS),
         count_in: None,
@@ -203,6 +210,12 @@ pub struct Engine {
     probe: Option<u64>,
     midi_in: Option<Box<rtrb::Consumer<[u8; 3]>>>,
     automation: Option<Box<crate::automation::Automation>>,
+    /// Fingerprint of the automation values last given to the graph (`None`: give them
+    /// again at the next step, e.g. after a new graph or a parameter set by hand).
+    auto_sent: Option<u64>,
+    /// `free_frames` at the start of the segment being rendered (free-running LFOs while
+    /// stopped are evaluated from it; `render_part` advances `free_frames` piece by piece).
+    segment_free: u64,
     /// Frames rendered since start, for free-running LFOs while the transport stands.
     free_frames: u64,
     /// Live MIDI for the next segment (cleared after it was handed to the graph).
@@ -495,6 +508,7 @@ impl Engine {
             }
             EngineCommand::SetRecording(on) => self.recording = on,
             EngineCommand::SetAutomation(new) => {
+                self.auto_sent = None;
                 if let Some(old) = std::mem::replace(&mut self.automation, new) {
                     self.retire(old);
                 }
@@ -525,6 +539,7 @@ impl Engine {
                 }
                 self.old_graph = self.graph.replace(new);
                 self.fade_pos = 0;
+                self.auto_sent = None;
             }
             EngineCommand::NodeData { node, data } => {
                 let rest = match self.graph.as_mut() {
@@ -541,6 +556,8 @@ impl Engine {
                 if let Some(g) = self.graph.as_mut() {
                     g.set_param(node, id, val);
                 }
+                // An automated parameter gets its lane's value back at the next step.
+                self.auto_sent = None;
             }
         }
     }
@@ -553,54 +570,82 @@ impl Engine {
         }
     }
 
-    /// Renders a segment, split at multiples of [`AUTOMATION_BLOCK`] song samples when there
-    /// is automation (parameters are updated at the start of each piece).
+    /// Renders a segment. With automation the values are taken at every step of
+    /// [`AUTOMATION_BLOCK`] song samples (aligned to the song position, so renders don't
+    /// depend on the device buffer size), but the graph is only split where a value
+    /// changes: steps with the same values run as one piece.
     fn render_segment(&mut self, out: &mut [f32], channels: usize, frames: usize) {
         let has_automation = self.automation.as_ref().is_some_and(|a| !a.is_empty());
         if !has_automation {
             self.render_part(out, channels, frames, self.pos);
             return;
         }
+        self.segment_free = self.free_frames;
         let mut done = 0;
         while done < frames {
-            let pos = if self.playing {
-                self.pos + done as u64
-            } else {
-                self.pos
-            };
-            let to_boundary = (AUTOMATION_BLOCK - pos % AUTOMATION_BLOCK) as usize;
-            let n = (frames - done).min(to_boundary);
-            // Always evaluate at the aligned block start, even when a device buffer
-            // boundary splits the block, so the result doesn't depend on buffer sizes.
-            self.apply_automation(pos - pos % AUTOMATION_BLOCK);
-            let Some(part) = out.get_mut(done * channels..(done + n) * channels) else {
+            let pos = self.pos_at(done);
+            if let Some(fp) = self.automation_step(done, true) {
+                self.auto_sent = Some(fp);
+            }
+            // Extend the piece over the following steps whose values did not change.
+            let mut end = done + (AUTOMATION_BLOCK - pos % AUTOMATION_BLOCK) as usize;
+            while end < frames && self.automation_step(end, false).is_none() {
+                end += AUTOMATION_BLOCK as usize;
+            }
+            let end = end.min(frames);
+            let Some(part) = out.get_mut(done * channels..end * channels) else {
                 break;
             };
-            self.render_part(part, channels, n, pos);
-            done += n;
+            self.render_part(part, channels, end - done, pos);
+            done = end;
         }
     }
 
-    /// Sets every automated parameter to its value at song position `pos`.
-    fn apply_automation(&mut self, pos: u64) {
+    /// Song position `offset` frames into the segment (it stands still while stopped).
+    fn pos_at(&self, offset: usize) -> u64 {
+        if self.playing {
+            self.pos + offset as u64
+        } else {
+            self.pos
+        }
+    }
+
+    /// The automation values of the step that holds the frame `offset` frames into the
+    /// segment, evaluated at the step's start. Returns their fingerprint when they differ
+    /// from the values last given to the graph (`None` when they are the same); with
+    /// `send` the new values are given to the graph.
+    fn automation_step(&mut self, offset: usize, send: bool) -> Option<u64> {
+        let pos = self.pos_at(offset);
+        let pos = pos - pos % AUTOMATION_BLOCK;
         let (Some(auto), Some(graph)) = (self.automation.as_ref(), self.graph.as_mut()) else {
-            return;
+            return None;
         };
         let sr = f64::from(self.sample_rate);
-        let tick = self.tempo.sample_to_tick(pos as f64, sr);
         let t = crate::automation::ModTime {
-            tick,
+            tick: self.tempo.sample_to_tick(pos as f64, sr),
             pos,
             seconds: if self.playing {
                 pos as f64 / sr
             } else {
-                self.free_frames as f64 / sr
+                self.segment_free.wrapping_add(offset as u64) as f64 / sr
             },
             playing: self.playing,
             tempo: &self.tempo,
             sample_rate: sr,
         };
-        auto.apply(&t, |node, param, v| graph.set_param(node, param, v));
+        let mut fp = FINGERPRINT_SEED;
+        auto.apply(&t, |node, param, v| {
+            for word in [u64::from(node.0), param.0, u64::from(v.to_bits())] {
+                fp = (fp ^ word).wrapping_mul(FINGERPRINT_PRIME);
+            }
+        });
+        if self.auto_sent == Some(fp) {
+            return None;
+        }
+        if send {
+            auto.apply(&t, |node, param, v| graph.set_param(node, param, v));
+        }
+        Some(fp)
     }
 
     fn render_part(&mut self, out: &mut [f32], channels: usize, frames: usize, pos: u64) {

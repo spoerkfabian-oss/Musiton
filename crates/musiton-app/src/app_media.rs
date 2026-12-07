@@ -549,19 +549,20 @@ impl App {
             let track = match target.track.filter(|t| p.track(*t).is_some()) {
                 Some(t) => t,
                 None => {
-                    let id = musiton_core::ids::TrackId(p.alloc_id());
                     let name = source
                         .file_stem()
                         .map_or("Audio".to_owned(), |s| s.to_string_lossy().into_owned());
-                    let colors = musiton_ui::arrange::TRACK_COLORS;
+                    let n = p.tracks.len();
+                    let track = musiton_ui::arrange::new_track(
+                        p,
+                        name,
+                        musiton_project::TrackKind::Audio,
+                        n,
+                    );
+                    let id = track.id;
                     edits.push(musiton_project::Edit::AddTrack {
-                        index: p.tracks.len(),
-                        track: Some(musiton_project::Track {
-                            id,
-                            name,
-                            color: colors[p.tracks.len() % colors.len()],
-                            ..musiton_project::Track::default()
-                        }),
+                        index: n,
+                        track: Some(track),
                     });
                     id
                 }

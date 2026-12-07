@@ -288,7 +288,7 @@ fn every_effect_is_independent_of_the_block_size() {
                 .zip(&b[ch])
                 .fold(0.0_f32, |m, (x, y)| m.max((x - y).abs()));
             assert!(
-                diff < 1e-3,
+                diff <= 1e-6,
                 "{}: blocks of 256 and 61 differ by {diff}",
                 t.type_id
             );

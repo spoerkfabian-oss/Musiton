@@ -141,16 +141,13 @@ pub fn describe(p: &Project) -> String {
     for t in &p.tracks {
         let _ = writeln!(
             out,
-            "\n== Track \"{}\" ({:?}, {:+.1} dB, pan {:+.2}{})",
+            "\n== Track \"{}\" ({:?}, {:+.1} dB, pan {:+.2}{}{})",
             t.name,
             t.kind,
             t.strip.gain_db,
             t.strip.pan,
-            format!(
-                "{}{}",
-                if t.strip.mute { ", muted" } else { "" },
-                if t.strip.solo { ", soloed" } else { "" }
-            )
+            if t.strip.mute { ", muted" } else { "" },
+            if t.strip.solo { ", soloed" } else { "" }
         );
         if !t.automation.is_empty() {
             let lanes: Vec<String> = crate::ai::automation_lines(t);

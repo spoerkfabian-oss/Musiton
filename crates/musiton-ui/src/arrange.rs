@@ -40,6 +40,18 @@ pub const TRACK_COLORS: [[u8; 3]; 8] = [
     [236, 112, 160],
 ];
 
+/// A new empty track of `kind` named `name`, with a fresh id from `project` and the colour
+/// for track number `n` (usually `project.tracks.len()`, where it is added).
+pub fn new_track(project: &mut Project, name: String, kind: TrackKind, n: usize) -> Track {
+    Track {
+        id: TrackId(project.alloc_id()),
+        name,
+        kind,
+        color: TRACK_COLORS[n % TRACK_COLORS.len()],
+        ..Track::default()
+    }
+}
+
 /// One vertical grid line in the timeline.
 #[derive(Clone, Copy)]
 struct GridLine {
@@ -574,7 +586,6 @@ impl Arrange {
 
     /// Builds the edit that adds a track of `kind` after the selected one (or at the end).
     fn add_track(&mut self, project: &mut Project, kind: TrackKind) -> UiAction {
-        let id = TrackId(project.alloc_id());
         let n = project.tracks.iter().filter(|t| t.kind == kind).count() + 1;
         let base = match kind {
             TrackKind::Audio => "Audio",
@@ -595,18 +606,16 @@ impl Arrange {
                 t.parent
             }
         });
-        self.selected = Some(id);
+        let count = project.tracks.len();
+        let track = Track {
+            parent,
+            ..new_track(project, format!("{base} {n}"), kind, count)
+        };
+        self.selected = Some(track.id);
         UiAction::Edit {
             edit: Edit::AddTrack {
                 index,
-                track: Some(Track {
-                    id,
-                    name: format!("{base} {n}"),
-                    kind,
-                    color: TRACK_COLORS[project.tracks.len() % TRACK_COLORS.len()],
-                    parent,
-                    ..Track::default()
-                }),
+                track: Some(track),
             },
             merge: false,
         }

@@ -194,7 +194,7 @@ impl Strings {
             let d = p.get(id::DETUNE) / 200.0;
             let drift = p.get(id::DRIFT);
             let retarget = self.counter.is_multiple_of(Drift::<4>::STEP);
-            // Filter coefficients every 8 samples of the song, not of the block, so the
+            // Filter coefficients every 8 samples of the device's own count, not of the block, so the
             // sound does not depend on the device's buffer size.
             let filter_update = self.counter.is_multiple_of(8);
             self.counter = self.counter.wrapping_add(1);

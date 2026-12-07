@@ -840,7 +840,6 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             instrument,
             preset,
         } => {
-            let id = TrackId(p.alloc_id());
             let (kind, devices) = match instrument {
                 Some(ty) => (
                     TrackKind::Instrument,
@@ -848,15 +847,12 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 ),
                 None => (TrackKind::Audio, Vec::new()),
             };
-            let colors = &musiton_ui::arrange::TRACK_COLORS;
+            let n = p.tracks.len();
             let track = Track {
-                id,
-                name,
-                kind,
-                color: colors[p.tracks.len() % colors.len()],
                 devices,
-                ..Track::default()
+                ..musiton_ui::arrange::new_track(p, name, kind, n)
             };
+            let id = track.id;
             (
                 Edit::AddTrack {
                     index: p.tracks.len(),
@@ -1255,15 +1251,9 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             )
         }
         SongEdit::AddBus { name } => {
-            let id = TrackId(p.alloc_id());
-            let colors = &musiton_ui::arrange::TRACK_COLORS;
-            let track = Track {
-                id,
-                name,
-                kind: TrackKind::Bus,
-                color: colors[p.tracks.len() % colors.len()],
-                ..Track::default()
-            };
+            let n = p.tracks.len();
+            let track = musiton_ui::arrange::new_track(p, name, TrackKind::Bus, n);
+            let id = track.id;
             (
                 Edit::AddTrack {
                     index: p.tracks.len(),
