@@ -32,6 +32,10 @@ impl DelayLine {
     #[inline]
     pub fn read(&self, delay: f32) -> f32 {
         let len = self.buf.len();
+        // A default (never allocated) line is silent.
+        if len < 3 {
+            return 0.0;
+        }
         let d = delay.clamp(1.0, (len - 2) as f32);
         let pos = self.write as f32 - d;
         let pos = if pos < 0.0 { pos + len as f32 } else { pos };
@@ -54,6 +58,13 @@ impl DelayLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_default_line_is_silent_and_does_not_panic() {
+        let mut d = DelayLine::default();
+        d.push(1.0);
+        assert_eq!(d.read(10.0), 0.0);
+    }
 
     #[test]
     fn delays_by_whole_and_fractional_samples() {

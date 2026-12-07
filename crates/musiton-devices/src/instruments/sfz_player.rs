@@ -282,6 +282,9 @@ pub struct SfzPlayer {
     regions: Vec<SfzRegion>,
     /// Round-robin hit counter per region.
     counters: Vec<u32>,
+    /// The regions that answer each key, in file order (a note looks only at these, not at
+    /// every region of a big library).
+    by_key: Vec<Vec<u32>>,
     voices: Vec<Voice>,
     /// Velocity of the last note-on per key (for release samples).
     last_vel: [u8; 128],
@@ -303,6 +306,16 @@ impl SfzPlayer {
     /// Player for `regions` with the file's key switch and controller settings.
     pub fn new(regions: Vec<SfzRegion>, setup: SfzSetup) -> Self {
         let counters = vec![0; regions.len()];
+        let mut by_key = vec![Vec::new(); 128];
+        for (i, r) in regions.iter().enumerate() {
+            for list in by_key
+                .iter_mut()
+                .take(usize::from(r.keys.1) + 1)
+                .skip(usize::from(r.keys.0))
+            {
+                list.push(i as u32);
+            }
+        }
         let mut cc = [0.0; 128];
         for &(n, v) in &setup.cc_defaults {
             if let Some(c) = cc.get_mut(n as usize) {
@@ -313,6 +326,7 @@ impl SfzPlayer {
             values: PARAMS.map(|p| p.default),
             regions,
             counters,
+            by_key,
             voices: Vec::new(),
             last_vel: [64; 128],
             switch: setup.keyswitch_default,
@@ -353,7 +367,16 @@ impl SfzPlayer {
             return;
         }
         let rand = self.random();
-        for r in 0..self.regions.len() {
+        let candidates = self.by_key.get(usize::from(key)).map_or(0, Vec::len);
+        for c in 0..candidates {
+            let Some(r) = self
+                .by_key
+                .get(usize::from(key))
+                .and_then(|l| l.get(c))
+                .map(|&r| r as usize)
+            else {
+                continue;
+            };
             let Some(reg) = self.regions.get(r) else {
                 continue;
             };

@@ -12,17 +12,6 @@ use musiton_project::{Clip, DeviceKind, OutputRoute, Project, Track};
 /// Command-line switch.
 pub const ARG: &str = "--print-song";
 
-const NAMES: [&str; 12] = musiton_project::NOTE_NAMES;
-
-/// "C4"-style name of a MIDI key.
-pub fn note_name(key: u8) -> String {
-    format!(
-        "{}{}",
-        NAMES[usize::from(key % 12)],
-        i32::from(key / 12) - 1
-    )
-}
-
 /// The chord name of `keys` (e.g. "Am7", "C/E"), or `None` when no shape fits.
 pub fn chord_name(keys: &[u8]) -> Option<String> {
     musiton_project::ChordMark::detect(Tick(0), keys).map(|c| c.name())
@@ -207,7 +196,8 @@ pub fn describe(p: &Project) -> String {
                         }
                     }
                     for (at, keys, len, vel, times) in rows {
-                        let names: Vec<String> = keys.iter().map(|&k| note_name(k)).collect();
+                        let names: Vec<String> =
+                            keys.iter().map(|&k| musiton_project::key_name(k)).collect();
                         let _ = writeln!(
                             out,
                             "  {:<9} {:<28} {:<10} vel {}{}{}",
@@ -271,7 +261,7 @@ mod tests {
         assert_eq!(length_name(PPQ, 4 * PPQ), "1/4");
         assert_eq!(length_name(3 * PPQ / 4, 4 * PPQ), "3/16");
         assert_eq!(length_name(8 * PPQ, 4 * PPQ), "2 bars");
-        assert_eq!(note_name(60), "C4");
+        assert_eq!(musiton_project::key_name(60), "C4");
     }
 
     #[test]

@@ -55,9 +55,7 @@ pub const SCALES: [ScaleKind; 10] = [
 ];
 
 /// Note names for the root choice.
-pub const KEY_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+pub const KEY_NAMES: [&str; 12] = musiton_project::NOTE_NAMES;
 
 /// A scale on a root key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

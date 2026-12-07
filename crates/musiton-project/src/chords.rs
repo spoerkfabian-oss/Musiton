@@ -8,6 +8,15 @@ pub const NOTE_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 
+/// "C4"-style name of a MIDI key (C4 = 60).
+pub fn key_name(key: u8) -> String {
+    format!(
+        "{}{}",
+        NOTE_NAMES[usize::from(key % 12)],
+        i32::from(key / 12) - 1
+    )
+}
+
 /// Chord shapes recognised and offered: (intervals above the root, suffix).
 pub const SHAPES: [(&[u8], &str); 28] = [
     (&[0, 4, 7], ""),

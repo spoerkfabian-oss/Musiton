@@ -140,10 +140,12 @@ struct Fade {
 
 /// Fade-out time of a stolen voice in seconds.
 const STEAL_FADE: f32 = 0.004;
+/// Stolen sounds that can fade out at once (a voice stolen again while its old sound
+/// still fades starts a second fade instead of cutting the first).
+const FADES: usize = 2 * VOICES;
 
 #[derive(Debug, Clone, Default)]
 struct Voice {
-    fade: Option<Fade>,
     key: Option<u8>,
     zone: usize,
     pos: f64,
@@ -163,6 +165,8 @@ pub struct Sampler {
     values: [f32; PARAMS.len()],
     zones: Vec<Zone>,
     voices: Vec<Voice>,
+    /// Sounds of stolen voices, fading out.
+    fades: [Option<Fade>; FADES],
     sample_rate: f32,
     clock: u64,
     volume: LinearRamp,
@@ -177,6 +181,7 @@ impl Sampler {
             values: PARAMS.map(|p| p.default),
             zones,
             voices: Vec::new(),
+            fades: [None; FADES],
             sample_rate: 48_000.0,
             clock: 0,
             volume: LinearRamp::new(0.8, 1),
@@ -243,15 +248,25 @@ impl Sampler {
         };
         if v.playing {
             // A stolen voice keeps its envelope level (no jump) and restarts the sample;
-            // the old sound fades out next to it.
+            // the old sound fades out next to it, in a free fade slot (or in place of the
+            // quietest fade when all are busy).
             let gain = v.gain * v.env.level();
-            v.fade = Some(Fade {
+            let fade = Fade {
                 zone: v.zone,
                 pos: v.pos,
                 ratio: v.ratio,
                 gain,
                 step: gain / (STEAL_FADE * self.sample_rate).max(1.0),
+            };
+            let slot = self.fades.iter().position(Option::is_none).or_else(|| {
+                (0..FADES).min_by(|&a, &b| {
+                    let g = |i: usize| self.fades[i].map_or(0.0, |f| f.gain);
+                    g(a).total_cmp(&g(b))
+                })
             });
+            if let Some(f) = slot.and_then(|i| self.fades.get_mut(i)) {
+                *f = Some(fade);
+            }
         }
         v.key = Some(key);
         v.zone = zone_idx;
@@ -321,8 +336,8 @@ impl Sampler {
         for i in from..to {
             let vol = self.volume.next_value();
             let mut out = [0.0_f32; 2];
-            for v in &mut self.voices {
-                if let Some(f) = &mut v.fade {
+            for slot in &mut self.fades {
+                if let Some(f) = slot {
                     if let Some(z) = self.zones.get(f.zone).filter(|z| f.pos < z.len as f64) {
                         let left = z.channels.first();
                         let right = z.channels.get(1).or(left);
@@ -335,9 +350,11 @@ impl Sampler {
                     f.pos += f.ratio;
                     f.gain -= f.step;
                     if f.gain <= 0.0 {
-                        v.fade = None;
+                        *slot = None;
                     }
                 }
+            }
+            for v in &mut self.voices {
                 if !v.playing {
                     continue;
                 }
@@ -388,6 +405,7 @@ impl AudioNode for Sampler {
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
         self.sample_rate = sample_rate;
         self.voices = vec![Voice::default(); VOICES];
+        self.fades = [None; FADES];
         self.volume = LinearRamp::with_time(self.v(id::VOLUME), 20.0, sample_rate);
         self.dirty = true;
     }
@@ -421,6 +439,7 @@ impl AudioNode for Sampler {
         for v in &mut self.voices {
             *v = Voice::default();
         }
+        self.fades = [None; FADES];
         self.dirty = true;
     }
 
@@ -587,6 +606,25 @@ mod tests {
         let normal = step(2_000, 2_990);
         let at_steal = step(2_990, 3_020);
         assert!(at_steal < 2.0 * normal, "{at_steal} vs {normal}");
+    }
+
+    #[test]
+    fn a_voice_stolen_twice_in_a_row_keeps_both_fades() {
+        let z = Zone::new(60, &sine(50.0, 2.0));
+        let mut s = sampler(
+            vec![z],
+            &[(id::VELOCITY, 0.0), (id::ATTACK, 0.0), (id::SUSTAIN, 1.0)],
+        );
+        // 16 voices busy, then 17 notes within 3 ms: the first stolen voice is stolen
+        // again while its first sound still fades. Both sounds fade out (17 fades),
+        // neither is cut off.
+        let mut events: Vec<Event> = (0..VOICES as u32)
+            .map(|i| ev(i * 100, 60, true, 1.0))
+            .collect();
+        events.extend((0..=VOICES as u32).map(|i| ev(3_000 + i * 8, 60, true, 1.0)));
+        render(&mut s, &events, 3_140);
+        let fading = s.fades.iter().filter(|f| f.is_some()).count();
+        assert_eq!(fading, VOICES + 1);
     }
 
     #[test]

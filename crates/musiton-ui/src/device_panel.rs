@@ -1502,17 +1502,7 @@ fn eq_display(ui: &mut Ui, view: &EqView) {
     }
 }
 
-/// "C4"-style name of a MIDI key.
-pub fn key_name(key: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!(
-        "{}{}",
-        NAMES[usize::from(key % 12)],
-        i32::from(key / 12) - 1
-    )
-}
+pub use musiton_project::key_name;
 
 #[cfg(test)]
 mod tests {

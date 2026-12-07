@@ -97,12 +97,13 @@ unsafe impl Send for Shm {}
 
 impl Shm {
     fn create(path: &Path, max_block: usize) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(path)?;
+        // A new file only (never one someone placed there, nor a link to another file:
+        // the temp folder is shared on Linux), readable by this user only.
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(path)?;
         file.set_len(shm_size(max_block) as u64)?;
         // SAFETY: the file is ours and stays the right size while mapped.
         let map = unsafe { memmap2::MmapOptions::new().map_mut(&file)? };
@@ -297,12 +298,20 @@ pub(crate) fn load(
 ) -> Result<Plugin, PluginError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let failed = |e: String| PluginError::Failed(format!("sandbox: {e}"));
-    let shm_path = std::env::temp_dir().join(format!(
-        "musiton-sandbox-{}-{}.shm",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let shm = Shm::create(&shm_path, max_block).map_err(|e| failed(e.to_string()))?;
+    // A file left behind by a crashed run with the same process id is skipped, not reused.
+    let mut tries = 0;
+    let (shm_path, shm) = loop {
+        let path = std::env::temp_dir().join(format!(
+            "musiton-sandbox-{}-{}.shm",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        match Shm::create(&path, max_block) {
+            Ok(shm) => break (path, shm),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => return Err(failed(e.to_string())),
+        }
+    };
     let mut cmd = Command::new(exe);
     cmd.arg(HOST_ARG)
         .arg(&shm_path)
