@@ -1805,7 +1805,7 @@ impl App {
         }
     }
 
-    /// Collects finished background work and keeps the engine in step with the song.
+    /// Collects finished background work and rebuilds the sound graph and automation when needed.
     fn poll_background(&mut self, ctx: &egui::Context) {
         self.finish_imports();
         self.poll_preview();

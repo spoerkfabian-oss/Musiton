@@ -436,56 +436,6 @@ fn genre_ui(
     }
 }
 
-#[cfg(test)]
-mod tap_tests {
-    use super::TapTempo;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn taps_give_the_tempo_and_a_pause_starts_over() {
-        let mut t = TapTempo::default();
-        let start = Instant::now();
-        let at = |ms: u64| start + Duration::from_millis(ms);
-        assert_eq!(t.tap(at(0)), None);
-        assert_eq!(t.tap(at(500)), Some((120.0, false)));
-        assert_eq!(t.tap(at(1000)), Some((120.0, true)));
-        // 600 ms after the last tap: the average of all intervals.
-        assert_eq!(t.tap(at(1600)), Some((112.5, true)));
-        // A long pause starts a new count.
-        assert_eq!(t.tap(at(5000)), None);
-        assert_eq!(t.tap(at(5400)), Some((150.0, false)));
-    }
-}
-
-#[cfg(test)]
-mod record_tests {
-    use super::*;
-
-    #[test]
-    fn recording_from_a_standing_song_counts_in() {
-        let p = Project {
-            tempo: TempoMap::constant(120.0),
-            ..Project::default()
-        };
-        let cmds = record_commands(&p, 0, 48_000.0, false, 2);
-        assert!(matches!(cmds[0], EngineCommand::SetRecording(true)));
-        assert!(matches!(
-            cmds[1],
-            EngineCommand::CountIn {
-                beats: 8,
-                beat_samples: 24_000,
-                beats_per_bar: 4
-            }
-        ));
-        assert!(matches!(
-            record_commands(&p, 0, 48_000.0, false, 0)[1],
-            EngineCommand::Play
-        ));
-        // While playing, recording just starts.
-        assert_eq!(record_commands(&p, 0, 48_000.0, true, 2).len(), 1);
-    }
-}
-
 /// The time signature at the playhead, with adding or removing a change there.
 fn time_sig_ui(
     ui: &mut egui::Ui,
@@ -607,5 +557,55 @@ fn loop_punch_ui(
         if project.punch_range.is_none() {
             out.edits.push((Edit::SetPunch(project.loop_range), false));
         }
+    }
+}
+
+#[cfg(test)]
+mod tap_tests {
+    use super::TapTempo;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn taps_give_the_tempo_and_a_pause_starts_over() {
+        let mut t = TapTempo::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert_eq!(t.tap(at(0)), None);
+        assert_eq!(t.tap(at(500)), Some((120.0, false)));
+        assert_eq!(t.tap(at(1000)), Some((120.0, true)));
+        // 600 ms after the last tap: the average of all intervals.
+        assert_eq!(t.tap(at(1600)), Some((112.5, true)));
+        // A long pause starts a new count.
+        assert_eq!(t.tap(at(5000)), None);
+        assert_eq!(t.tap(at(5400)), Some((150.0, false)));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+
+    #[test]
+    fn recording_from_a_standing_song_counts_in() {
+        let p = Project {
+            tempo: TempoMap::constant(120.0),
+            ..Project::default()
+        };
+        let cmds = record_commands(&p, 0, 48_000.0, false, 2);
+        assert!(matches!(cmds[0], EngineCommand::SetRecording(true)));
+        assert!(matches!(
+            cmds[1],
+            EngineCommand::CountIn {
+                beats: 8,
+                beat_samples: 24_000,
+                beats_per_bar: 4
+            }
+        ));
+        assert!(matches!(
+            record_commands(&p, 0, 48_000.0, false, 0)[1],
+            EngineCommand::Play
+        ));
+        // While playing, recording just starts.
+        assert_eq!(record_commands(&p, 0, 48_000.0, true, 2).len(), 1);
     }
 }

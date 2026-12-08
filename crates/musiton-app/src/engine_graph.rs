@@ -890,9 +890,8 @@ fn track_latencies(
     chain_latency: &HashMap<TrackId, u32>,
     dests: &dyn Fn(&musiton_project::Track) -> Vec<Option<TrackId>>,
 ) -> (HashMap<TrackId, u32>, HashMap<Option<TrackId>, u32>) {
-    // A bus is as
-    // late as its latest source plus its own chain. Routing has no loops, so as many
-    // passes as there are tracks settle every value.
+    // A bus is as late as its latest source plus its own chain. Routing has no loops, so
+    // as many passes as there are tracks settle every value.
     let mut arrive: HashMap<TrackId, u32> = tracks
         .iter()
         .map(|t| (t.id, chain_latency.get(&t.id).copied().unwrap_or(0)))
