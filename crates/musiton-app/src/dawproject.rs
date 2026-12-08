@@ -491,6 +491,17 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
         ..Project::default()
     };
 
+    read_timeline(&root, &mut p);
+
+    let by_xml_id = read_tracks(&root, &mut p);
+
+    read_clips(&root, &by_xml_id, &mut zip, &unpack, song_dir, rate, &mut p)?;
+    let _ = std::fs::remove_dir_all(&unpack);
+    Ok(p)
+}
+
+/// DAWproject import: transport, tempo and time signature changes, markers.
+fn read_timeline(root: &Node, p: &mut Project) {
     // Transport, tempo and time signature changes.
     let transport = root.child("Transport");
     let bpm = transport
@@ -548,7 +559,11 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
             });
         }
     }
+}
 
+/// DAWproject import: the tracks (folders hold their tracks) and the master channel; the
+/// song's track for each DAWproject track id.
+fn read_tracks(root: &Node, p: &mut Project) -> HashMap<String, TrackId> {
     // Tracks (folders hold their tracks), the master channel.
     let mut by_xml_id: HashMap<String, TrackId> = HashMap::new();
     let mut by_channel: HashMap<String, TrackId> = HashMap::new();
@@ -619,14 +634,7 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
         }
     }
     if let Some(s) = root.child("Structure") {
-        tracks(
-            &mut p,
-            s,
-            None,
-            &mut by_xml_id,
-            &mut by_channel,
-            &mut routes,
-        );
+        tracks(p, s, None, &mut by_xml_id, &mut by_channel, &mut routes);
     }
     for (track, dest) in routes {
         if let Some(&bus) = by_channel.get(&dest) {
@@ -635,7 +643,20 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
             }
         }
     }
+    by_xml_id
+}
 
+/// DAWproject import: the clips of every lane, with their audio unpacked next to the song.
+fn read_clips(
+    root: &Node,
+    by_xml_id: &HashMap<String, TrackId>,
+    zip: &mut zip::ZipArchive<std::fs::File>,
+    unpack: &Path,
+    song_dir: &Path,
+    rate: u32,
+    p: &mut Project,
+) -> Result<(), String> {
+    let arrangement = root.child("Arrangement");
     // Clips.
     let mut imported: HashMap<String, (AssetId, u32)> = HashMap::new();
     let lanes: Vec<&Node> = arrangement
@@ -700,7 +721,7 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
                     let name = Path::new(file)
                         .file_name()
                         .map_or("audio.wav".into(), |n| n.to_string_lossy().into_owned());
-                    std::fs::create_dir_all(&unpack).map_err(|e| e.to_string())?;
+                    std::fs::create_dir_all(unpack).map_err(|e| e.to_string())?;
                     let tmp = unpack.join(&name);
                     let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
                     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
@@ -768,8 +789,7 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&unpack);
-    Ok(p)
+    Ok(())
 }
 
 #[cfg(test)]
