@@ -129,7 +129,10 @@ pub fn command(name: &str, args: &Value) -> Option<Value> {
 }
 
 /// The answer to one JSON-RPC message (`None` for notifications).
-fn handle(msg: &Value, send: &dyn Fn(Value) -> anyhow::Result<Value>) -> Option<Value> {
+fn handle(
+    msg: &Value,
+    send: &dyn Fn(Value) -> Result<Value, crate::control::ControlError>,
+) -> Option<Value> {
     let id = msg.get("id")?.clone();
     let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -267,7 +270,12 @@ mod tests {
         }
         let unknown = handle(&json!({"id": 5, "method": "nope"}), &send).unwrap();
         assert_eq!(unknown["error"]["code"], -32601);
-        let gone = |_: Value| anyhow::bail!("Musiton not reachable on port 1: refused");
+        let gone = |_: Value| {
+            Err(crate::control::ControlError::Unreachable {
+                port: 1,
+                why: "refused".into(),
+            })
+        };
         let err = handle(
             &json!({"id": 6, "method": "tools/call", "params": {"name": "get_state"}}),
             &gone,

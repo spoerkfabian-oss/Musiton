@@ -344,7 +344,7 @@ pub fn client(command: &str) -> ! {
             Some(file) => std::fs::read_to_string(file)?,
             None => command.to_owned(),
         };
-        send(serde_json::from_str(&text)?)
+        Ok(send(serde_json::from_str(&text)?)?)
     })();
     let answer = result.unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}));
     println!("{answer}");

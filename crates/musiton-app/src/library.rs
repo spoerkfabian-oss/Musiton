@@ -253,6 +253,29 @@ pub fn start(lib: &Library, data_dir: &Path, agent: ureq::Agent) -> Job {
     job
 }
 
+/// Why a download or unpack failed.
+#[derive(Debug, thiserror::Error)]
+pub enum DownloadError {
+    /// Reading or writing a local file failed.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    /// The network request failed.
+    #[error(transparent)]
+    Http(#[from] ureq::Error),
+    /// The archive is not a valid zip (or a file in it is damaged).
+    #[error(transparent)]
+    Zip(#[from] zip::result::ZipError),
+    /// The server answered with an unexpected HTTP status.
+    #[error("the server answered {0}")]
+    Status(u16),
+    /// The user cancelled.
+    #[error("cancelled")]
+    Cancelled,
+    /// The connection closed before all bytes arrived (this many arrived).
+    #[error("the download ended early ({0} bytes); try again to continue")]
+    EndedEarly(u64),
+}
+
 /// An HTTP client for downloads (system proxy settings from the environment).
 pub fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -262,7 +285,13 @@ pub fn agent() -> ureq::Agent {
         .into()
 }
 
-fn install(agent: &ureq::Agent, url: &str, dir: &Path, id: &str, job: &Job) -> anyhow::Result<()> {
+fn install(
+    agent: &ureq::Agent,
+    url: &str,
+    dir: &Path,
+    id: &str,
+    job: &Job,
+) -> Result<(), DownloadError> {
     std::fs::create_dir_all(dir)?;
     let part = dir.join(format!("{id}.zip.part"));
     download(agent, url, &part, job)?;
@@ -285,7 +314,7 @@ fn install_file(
     id: &str,
     name: &str,
     job: &Job,
-) -> anyhow::Result<()> {
+) -> Result<(), DownloadError> {
     let target = dir.join(id);
     std::fs::create_dir_all(&target)?;
     let part = target.join(format!("{name}.part"));
@@ -296,7 +325,12 @@ fn install_file(
 }
 
 /// Downloads `url` to `part`, continuing a partial file when the server allows it.
-pub fn download(agent: &ureq::Agent, url: &str, part: &Path, job: &Job) -> anyhow::Result<()> {
+pub fn download(
+    agent: &ureq::Agent,
+    url: &str,
+    part: &Path,
+    job: &Job,
+) -> Result<(), DownloadError> {
     let have = std::fs::metadata(part).map_or(0, |m| m.len());
     let mut req = agent.get(url);
     if have > 0 {
@@ -322,7 +356,7 @@ pub fn download(agent: &ureq::Agent, url: &str, part: &Path, job: &Job) -> anyho
             job.total.store(have, Ordering::Relaxed);
             return Ok(());
         }
-        s => anyhow::bail!("the server answered {s}"),
+        s => return Err(DownloadError::Status(s)),
     };
     job.done.store(start, Ordering::Relaxed);
     job.total
@@ -331,7 +365,7 @@ pub fn download(agent: &ureq::Agent, url: &str, part: &Path, job: &Job) -> anyho
     let mut buf = vec![0_u8; 1 << 16];
     loop {
         if job.cancel.load(Ordering::Relaxed) {
-            anyhow::bail!("cancelled");
+            return Err(DownloadError::Cancelled);
         }
         let n = body.read(&mut buf)?;
         if n == 0 {
@@ -343,18 +377,18 @@ pub fn download(agent: &ureq::Agent, url: &str, part: &Path, job: &Job) -> anyho
     file.flush()?;
     let got = job.done.load(Ordering::Relaxed);
     if length.is_some_and(|l| got != l + start) {
-        anyhow::bail!("the download ended early ({got} bytes); try again to continue");
+        return Err(DownloadError::EndedEarly(got));
     }
     Ok(())
 }
 
 /// Unpacks the zip `archive` into `target` (CRC-checked per file).
-pub fn unpack(archive: &Path, target: &Path, job: &Job) -> anyhow::Result<()> {
+pub fn unpack(archive: &Path, target: &Path, job: &Job) -> Result<(), DownloadError> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
     let n = zip.len();
     for i in 0..n {
         if job.cancel.load(Ordering::Relaxed) {
-            anyhow::bail!("cancelled");
+            return Err(DownloadError::Cancelled);
         }
         job.set(Status::Unpacking(i, n));
         let mut entry = zip.by_index(i)?;

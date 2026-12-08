@@ -59,22 +59,75 @@ pub fn endpoint_file() -> Option<PathBuf> {
     crate::settings::Settings::data_dir().map(|d| d.join("remote.json"))
 }
 
+/// Why a command did not reach Musiton or got no usable answer.
+#[derive(Debug, thiserror::Error)]
+pub enum ControlError {
+    /// The system has no data folder, so the port file cannot be found.
+    #[error("no data folder")]
+    NoDataFolder,
+    /// The port file is missing: Musiton is closed or AI control is off.
+    #[error(
+        "Musiton is not running with AI control: start Musiton and turn on Options → \
+         Settings → \"Allow an AI assistant to edit the song\" ({file}: {source})"
+    )]
+    NotRunning {
+        /// The port file that could not be read.
+        file: PathBuf,
+        /// Why reading it failed.
+        source: std::io::Error,
+    },
+    /// The port file is not valid JSON.
+    #[error("{file} is damaged ({source}); restart Musiton")]
+    Damaged {
+        /// The port file.
+        file: PathBuf,
+        /// The parse error.
+        source: serde_json::Error,
+    },
+    /// The command was not a JSON object.
+    #[error("the command must be a JSON object")]
+    NotAnObject,
+    /// Connecting or sending failed.
+    #[error("Musiton not reachable on port {port}: {why}")]
+    Unreachable {
+        /// The control port.
+        port: u16,
+        /// What went wrong, in plain words.
+        why: String,
+    },
+    /// Connected, but no answer in time; Musiton drops the command once we stopped waiting.
+    #[error(
+        "Musiton (port {port}) is busy and did not answer within {secs} s; a command it \
+         had not started is dropped, one already running may still finish: check \
+         get_state / get_song before repeating it"
+    )]
+    Busy {
+        /// The control port.
+        port: u16,
+        /// How long we waited, in seconds.
+        secs: f32,
+    },
+    /// The answer was not valid JSON.
+    #[error("Musiton answered something that is not JSON ({0})")]
+    BadAnswer(#[from] serde_json::Error),
+}
+
 /// Sends one command (a JSON object) to the running Musiton and returns its answer.
-pub fn send(request: Value) -> anyhow::Result<Value> {
+pub fn send(request: Value) -> Result<Value, ControlError> {
     send_within(request, ANSWER_TIMEOUT)
 }
 
 /// [`send`], giving up after `timeout` (for connecting, and again for the answer).
-pub fn send_within(request: Value, timeout: Duration) -> anyhow::Result<Value> {
-    let file = endpoint_file().ok_or_else(|| anyhow::anyhow!("no data folder"))?;
-    let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(&file).map_err(|e| {
-        anyhow::anyhow!(
-            "Musiton is not running with AI control: start Musiton and turn on Options → \
-             Settings → \"Allow an AI assistant to edit the song\" ({}: {e})",
-            file.display()
-        )
-    })?)
-    .map_err(|e| anyhow::anyhow!("{} is damaged ({e}); restart Musiton", file.display()))?;
+pub fn send_within(request: Value, timeout: Duration) -> Result<Value, ControlError> {
+    let file = endpoint_file().ok_or(ControlError::NoDataFolder)?;
+    let bytes = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(source) => return Err(ControlError::NotRunning { file, source }),
+    };
+    let endpoint: Endpoint = match serde_json::from_slice(&bytes) {
+        Ok(endpoint) => endpoint,
+        Err(source) => return Err(ControlError::Damaged { file, source }),
+    };
     send_to(&endpoint, request, timeout)
 }
 
@@ -83,7 +136,7 @@ pub fn send_to(
     endpoint: &Endpoint,
     mut request: Value,
     timeout: Duration,
-) -> anyhow::Result<Value> {
+) -> Result<Value, ControlError> {
     let port = endpoint.port;
     let unreachable = |e: std::io::Error| {
         let why = match e.kind() {
@@ -96,15 +149,11 @@ pub fn send_to(
             }
             _ => e.to_string(),
         };
-        anyhow::anyhow!("Musiton not reachable on port {port}: {why}")
+        ControlError::Unreachable { port, why }
     };
-    request
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("the command must be a JSON object"))?
-        .insert("token".into(), Value::String(endpoint.token.clone()));
-    if let Some(fields) = request.as_object_mut() {
-        fields.insert("within".into(), timeout.as_secs_f64().into());
-    }
+    let fields = request.as_object_mut().ok_or(ControlError::NotAnObject)?;
+    fields.insert("token".into(), Value::String(endpoint.token.clone()));
+    fields.insert("within".into(), timeout.as_secs_f64().into());
     let addr = (Ipv4Addr::LOCALHOST, port).into();
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(unreachable)?;
     stream
@@ -118,19 +167,17 @@ pub fn send_to(
     BufReader::new(stream)
         .read_line(&mut answer)
         .map_err(|e| match e.kind() {
-            // Connected, so Musiton runs; it drops the command once we stopped waiting.
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => anyhow::anyhow!(
-                "Musiton (port {port}) is busy and did not answer within {} s; a command it \
-                 had not started is dropped, one already running may still finish: check \
-                 get_state / get_song before repeating it",
-                timeout.as_secs_f32()
-            ),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => ControlError::Busy {
+                port,
+                secs: timeout.as_secs_f32(),
+            },
             _ => unreachable(e),
         })?;
     if answer.trim().is_empty() {
-        anyhow::bail!(
-            "Musiton not reachable on port {port}: the connection closed without an answer"
-        );
+        return Err(ControlError::Unreachable {
+            port,
+            why: "the connection closed without an answer".into(),
+        });
     }
     Ok(serde_json::from_str(&answer)?)
 }

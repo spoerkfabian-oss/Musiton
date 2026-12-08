@@ -158,7 +158,7 @@ impl Settings {
     }
 
     /// Saves settings atomically (write temp file, then rename).
-    pub fn save_to(&self, path: &Path) -> anyhow::Result<()> {
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
