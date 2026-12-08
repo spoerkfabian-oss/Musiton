@@ -3,6 +3,15 @@
 use super::*;
 
 impl App {
+    /// Recording runs or takes are still being written or retried: no song switch now.
+    pub(crate) fn takes_busy(&self) -> bool {
+        let recording = self
+            .output
+            .as_ref()
+            .is_some_and(|(_, e)| e.shared().recording());
+        recording || self.rec.retry.is_some() || !self.rec.writers.iter().all(|w| w.settled())
+    }
+
     /// Rebuilds the engine graph when the project structure or the loaded audio changed,
     /// and sends changed mixer values as parameter commands.
     pub(crate) fn update_graph(&mut self) {
@@ -17,13 +26,13 @@ impl App {
         // Commands that did not fit into the engine's queue last frame go now.
         engine.flush();
         // Plugin instances follow the engine's rate and the song's plugin devices.
-        let reloaded = self.plugin_set.configure(
+        let reloaded = self.plugins.set.configure(
             &self.doc.project,
             f64::from(engine.sample_rate()),
             engine.max_block(),
         );
-        let added = self.plugin_set.sync(&self.doc.project);
-        if reloaded | added | self.plugin_set.latency_changed() {
+        let added = self.plugins.set.sync(&self.doc.project);
+        if reloaded | added | self.plugins.set.latency_changed() {
             self.graph.structure = None;
             self.graph.revision = None;
         }
@@ -31,7 +40,11 @@ impl App {
             || self.graph.asset_gen != self.assets.generation
         {
             self.graph.revision = Some(self.doc.revision);
-            let input_channels = self.input.as_ref().map_or(0, |i| usize::from(i.channels));
+            let input_channels = self
+                .audio_io
+                .input
+                .as_ref()
+                .map_or(0, |i| usize::from(i.channels));
             let structure = engine_graph::structure(&self.doc.project, input_channels);
             if self.graph.structure.as_ref() != Some(&structure)
                 || self.graph.asset_gen != self.assets.generation
@@ -41,7 +54,7 @@ impl App {
                 match engine_graph::build(
                     &self.doc.project,
                     &self.assets,
-                    &self.plugin_set.nodes(),
+                    &self.plugins.set.nodes(),
                     engine.sample_rate(),
                     engine.max_block(),
                     input_channels,
@@ -70,7 +83,8 @@ impl App {
                                             }
                                         })
                                         .collect();
-                                    self.writers
+                                    self.rec
+                                        .writers
                                         .push(musiton_io::recording::DiskWriter::spawn(jobs));
                                 }
                                 None => {
@@ -176,7 +190,7 @@ impl App {
         target: musiton_project::ParamTarget,
     ) -> f32 {
         self.doc.project.track(track).map_or(0.0, |t| {
-            engine_graph::static_value(t, target, &self.plugin_set.params())
+            engine_graph::static_value(t, target, &self.plugins.set.params())
         })
     }
 
@@ -311,4 +325,16 @@ impl App {
         }
         self.sync_automation();
     }
+}
+
+/// Audio and MIDI takes being recorded or finished.
+#[derive(Default)]
+pub(crate) struct Recording {
+    pub(crate) writers: Vec<musiton_io::recording::DiskWriter>,
+    /// "Retry": the takes being finished are thrown away, then recording starts again
+    /// at this song position (samples).
+    pub(crate) retry: Option<u64>,
+    /// Live MIDI recorded per track, waiting for recording to end.
+    pub(crate) midi:
+        std::collections::HashMap<musiton_core::ids::TrackId, Vec<musiton_engine::nodes::RecMidi>>,
 }

@@ -68,14 +68,15 @@ impl App {
                 {
                     if let Some(dir) = dir {
                         if let Err(e) = notices::show_in_folder(&dir) {
-                            self.notices
+                            self.win
+                                .notices
                                 .error(format!("Could not open the folder: {e}"));
                         }
                     }
                     ui.close();
                 }
                 if ui.button("Start window…").clicked() {
-                    self.start.open = true;
+                    self.win.start.open = true;
                     ui.close();
                 }
                 ui.separator();
@@ -90,12 +91,12 @@ impl App {
                     .on_hover_text("Save named versions of the song and go back to them")
                     .clicked()
                 {
-                    self.versions.open = true;
+                    self.win.versions.open = true;
                     ui.close();
                 }
                 ui.separator();
                 if ui.button("Export audio…").clicked() {
-                    self.export_dialog.open = true;
+                    self.win.export_dialog.open = true;
                     ui.close();
                 }
                 ui.separator();
@@ -166,7 +167,7 @@ impl App {
                     .on_hover_text("Every step of this session; click one to go back to it")
                     .clicked()
                 {
-                    self.show_history = true;
+                    self.win.history = true;
                     ui.close();
                 }
                 ui.separator();
@@ -220,19 +221,19 @@ impl App {
             });
             ui.menu_button("Options", |ui| {
                 if ui.button("Settings…").clicked() {
-                    self.settings_dialog.open = true;
+                    self.win.settings_dialog.open = true;
                     ui.close();
                 }
                 if ui.button("Plugins…").clicked() {
-                    self.plugins.open = true;
+                    self.plugins.installed.open = true;
                     ui.close();
                 }
                 if ui.button("Audio settings…").clicked() {
-                    self.audio_dialog.open(&self.settings.audio);
+                    self.win.audio_dialog.open(&self.settings.audio);
                     ui.close();
                 }
                 if ui.button("MIDI controller…").clicked() {
-                    self.show_controller = true;
+                    self.win.controller = true;
                     ui.close();
                 }
                 #[cfg(feature = "link")]
@@ -251,7 +252,7 @@ impl App {
                     }
                 }
                 if ui.button("Sound library…").clicked() {
-                    self.library.open = true;
+                    self.win.library.open = true;
                     ui.close();
                 }
                 if ui
@@ -259,23 +260,23 @@ impl App {
                     .on_hover_text("Free open-source plugins, one click to install")
                     .clicked()
                 {
-                    self.plugin_downloads.open = true;
+                    self.win.plugin_downloads.open = true;
                     ui.close();
                 }
             });
             ui.menu_button("Help", |ui| {
                 if ui.button("Command search…   Ctrl+K").clicked() {
-                    self.command_search.open();
+                    self.win.command_search.open();
                     ui.close();
                 }
                 if ui.button("Open demo song").clicked() {
                     self.open_demo();
                 }
                 if ui.button("Keyboard shortcuts").clicked() {
-                    self.show_shortcuts = true;
+                    self.win.shortcuts = true;
                 }
                 if ui.button("Check for updates…").clicked() {
-                    self.updater.check(true);
+                    self.win.updater.check(true);
                     ui.close();
                 }
             });
@@ -285,7 +286,7 @@ impl App {
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let mut restart = false;
         ui.horizontal(|ui| {
-            if let Some(err) = &self.audio_error {
+            if let Some(err) = &self.audio_io.error {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Audio: {err}"));
             } else if let Some((out, engine)) = &self.output {
                 if out.has_failed() {
@@ -334,17 +335,17 @@ impl App {
             } else {
                 ui.label("Audio: off");
             }
-            if let Some(err) = &self.input_error {
+            if let Some(err) = &self.audio_io.input_error {
                 ui.separator();
                 ui.colored_label(ui.visuals().warn_fg_color, format!("Input: {err}"));
-            } else if let Some(input) = &self.input {
+            } else if let Some(input) = &self.audio_io.input {
                 ui.separator();
                 ui.label(format!("In: {} ({} ch)", input.device_name, input.channels));
             }
-            if let Some(err) = &self.midi_error {
+            if let Some(err) = &self.midi.error {
                 ui.separator();
                 ui.weak(format!("MIDI: {err}"));
-            } else if let Some(m) = &self.midi {
+            } else if let Some(m) = &self.midi.port {
                 ui.separator();
                 let cc = self.output.as_ref().and_then(|(_, e)| e.shared().last_cc());
                 match cc {
@@ -376,4 +377,27 @@ impl App {
             self.restart_audio();
         }
     }
+}
+
+/// Dialogs and tool windows and whether they are open.
+#[derive(Default)]
+pub(crate) struct Windows {
+    pub(crate) shortcuts: bool,
+    /// Show the undo history window.
+    pub(crate) history: bool,
+    /// The MIDI controller window is open.
+    pub(crate) controller: bool,
+    pub(crate) start: crate::start::StartWindow,
+    pub(crate) notices: crate::notices::Notices,
+    pub(crate) updater: crate::update::Updater,
+    pub(crate) library: crate::library::Dialog,
+    /// Options → Plugin downloads.
+    pub(crate) plugin_downloads: crate::plugin_downloads::Dialog,
+    /// The Ctrl+K command search.
+    pub(crate) command_search: crate::command_search::CommandSearch,
+    pub(crate) relink: crate::relink::RelinkDialog,
+    pub(crate) versions: crate::versions::VersionsDialog,
+    pub(crate) audio_dialog: crate::AudioDialog,
+    pub(crate) export_dialog: crate::export_dialog::ExportDialog,
+    pub(crate) settings_dialog: crate::settings_dialog::SettingsDialog,
 }

@@ -11,9 +11,9 @@ impl App {
         param: u32,
         value: f64,
     ) {
-        self.plugin_set.set_param(device, param, value);
+        self.plugins.set.set_param(device, param, value);
         self.doc.settings_changed();
-        self.plugins_dirty = true;
+        self.plugins.dirty = true;
         self.record_plugin_move(device, param, value);
         let project = &self.doc.project;
         let Some(track) = project
@@ -126,8 +126,32 @@ impl App {
                 }
             })
             .unwrap_or_else(|| "Plugin".to_owned());
-        if let Err(e) = self.plugin_set.open_editor(device, &title) {
+        if let Err(e) = self.plugins.set.open_editor(device, &title) {
             self.set_status(format!("The plugin editor could not be opened: {e}"));
+        }
+    }
+}
+
+/// Installed plugins and the open song's plugin instances.
+pub(crate) struct PluginState {
+    /// Installed plugins and their scanner.
+    pub(crate) installed: crate::plugins::Plugins,
+    /// Plugin instances of the open song.
+    pub(crate) set: crate::plugin_set::PluginSet,
+    /// A plugin's settings changed since the last autosave (they are not in the song).
+    pub(crate) dirty: bool,
+    /// When plugin settings were last autosaved on their own.
+    pub(crate) autosaved: std::time::Instant,
+}
+
+impl PluginState {
+    /// No instances yet; the installed list is cached in `cache`.
+    pub(crate) fn new(cache: Option<std::path::PathBuf>) -> Self {
+        Self {
+            installed: crate::plugins::Plugins::new(cache),
+            set: crate::plugin_set::PluginSet::default(),
+            dirty: false,
+            autosaved: std::time::Instant::now(),
         }
     }
 }

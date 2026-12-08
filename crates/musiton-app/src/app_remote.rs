@@ -5,17 +5,18 @@ use super::*;
 impl App {
     /// Answers the commands that came in over the control port.
     pub(crate) fn serve_remote(&mut self, ctx: &egui::Context) {
-        if self.remote.is_none() && self.settings.ui.ai_control && !self.remote_failed {
+        if self.remote.server.is_none() && self.settings.ui.ai_control && !self.remote.failed {
             match remote::Server::start(ctx.clone()) {
-                Ok(server) => self.remote = Some(server),
+                Ok(server) => self.remote.server = Some(server),
                 Err(e) => {
-                    self.remote_failed = true;
-                    self.notices
+                    self.remote.failed = true;
+                    self.win
+                        .notices
                         .error(format!("AI control could not open its port: {e}"));
                 }
             }
         }
-        let requests = match &self.remote {
+        let requests = match &self.remote.server {
             Some(server) => server.take(),
             None => return,
         };
@@ -27,19 +28,19 @@ impl App {
                     "error": "Musiton was busy; the command was not carried out"}));
                 continue;
             }
-            if self.injector.queue(&req.command, ppp, &req.reply) {
+            if self.remote.injector.queue(&req.command, ppp, &req.reply) {
                 continue;
             }
             if let Some(answer) = self.remote_command(ctx, req.command, &req.reply) {
                 let _ = req.reply.send(answer);
             }
         }
-        if self.injector.busy() {
+        if self.remote.injector.busy() {
             ctx.request_repaint();
         }
         // Commands take effect in `ui` (playback, sound graph, fed input), which eframe
         // skips while the window is minimized or hidden: ask for that pass anyway.
-        if handled || self.injector.busy() {
+        if handled || self.remote.injector.busy() {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
@@ -78,11 +79,7 @@ impl App {
                 if let Err(e) = open_guard(&self.doc.name(), self.doc.is_dirty(), discard_unsaved) {
                     return fail(e);
                 }
-                let recording = self
-                    .output
-                    .as_ref()
-                    .is_some_and(|(_, e)| e.shared().recording());
-                if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+                if self.takes_busy() {
                     return fail("stop recording first: takes are still being written".into());
                 }
                 self.error = None;
@@ -155,12 +152,12 @@ impl App {
                     tail_secs,
                     overwrite,
                 };
-                if self.export_task.is_some() {
+                if self.export.task.is_some() {
                     // An export is running: wait for it instead of refusing.
-                    if self.render_queue.len() >= MAX_QUEUED_RENDERS {
+                    if self.export.queue.len() >= MAX_QUEUED_RENDERS {
                         return fail("too many renders are waiting for the running export".into());
                     }
-                    self.render_queue.push_back((job, reply.clone()));
+                    self.export.queue.push_back((job, reply.clone()));
                     return None;
                 }
                 match self.start_remote_render(job, reply) {
@@ -196,11 +193,7 @@ impl App {
                 if let Err(e) = save_guard(&target, target.exists(), own, overwrite) {
                     return fail(e);
                 }
-                let recording = self
-                    .output
-                    .as_ref()
-                    .is_some_and(|(_, e)| e.shared().recording());
-                if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+                if self.takes_busy() {
                     return fail("stop recording first: takes are still being written".into());
                 }
                 let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
@@ -304,8 +297,8 @@ impl App {
                             Ok(()) => {
                                 // A new sample instrument loads in the background.
                                 for path in self.assets.missing_sfz(&self.doc.project) {
-                                    self.sfz_problems.remove(&path);
-                                    self.sfz_loader.start(path);
+                                    self.jobs.sfz_problems.remove(&path);
+                                    self.jobs.sfz_loader.start(path);
                                 }
                                 let mut answer = json!({"ok": true});
                                 if let (Some(a), Some(o)) =
@@ -362,7 +355,7 @@ impl App {
                 )
             });
             ("loaded", problem, Some(l.regions.len()))
-        } else if let Some(e) = self.sfz_problems.get(file) {
+        } else if let Some(e) = self.jobs.sfz_problems.get(file) {
             ("failed", Some(e.clone()), None)
         } else {
             ("loading", None, None)
@@ -372,8 +365,8 @@ impl App {
 
     /// Starts the next MCP `render` that waited for an export to finish.
     pub(crate) fn start_queued_render(&mut self) {
-        while self.export_task.is_none() {
-            let Some((job, reply)) = self.render_queue.pop_front() else {
+        while self.export.task.is_none() {
+            let Some((job, reply)) = self.export.queue.pop_front() else {
                 return;
             };
             if let Err(e) = self.start_remote_render(job, &reply) {
@@ -405,7 +398,7 @@ impl App {
         if !req.path.parent().is_some_and(std::path::Path::is_dir) {
             return Err("the folder of the render path does not exist".into());
         }
-        if self.export_task.is_some() {
+        if self.export.task.is_some() {
             return Err("an export is already running".into());
         }
         let p = &self.doc.project;
@@ -457,18 +450,19 @@ impl App {
             path: req.path.clone(),
         };
         let (keep, plugins) =
-            self.plugin_set
+            self.plugins
+                .set
                 .for_export(&project, f64::from(project.sample_rate), export::BLOCK);
-        let old = std::mem::replace(&mut self.export_plugins, keep);
-        self.plugin_set.retire(old);
-        self.export_task = Some(export::start(
+        let old = std::mem::replace(&mut self.export.plugins, keep);
+        self.plugins.set.retire(old);
+        self.export.task = Some(export::start(
             job,
             project,
             self.assets.clone(),
             plugins,
             self.doc.name(),
         ));
-        self.remote_render = Some(RemoteRender {
+        self.export.remote_render = Some(RemoteRender {
             reply: reply.clone(),
             path: req.path,
             from_bar: from,
@@ -504,7 +498,7 @@ impl App {
                                 format!("{name} ({format})")
                             }
                         };
-                        let problem = self.plugin_set.view(d.id).and_then(|v| v.error);
+                        let problem = self.plugins.set.view(d.id).and_then(|v| v.error);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
                             "sidechain": ai::sidechain_json(&self.doc.project, d),
                             "sfz": self.sfz_status(d),
@@ -548,7 +542,7 @@ impl App {
             "tracks": tracks,
             "master_level_db": level(None),
             "audio": audio,
-            "audio_error": self.audio_error,
+            "audio_error": self.audio_io.error,
             "status": self.status.as_ref().map(|(s, _)| s.clone()),
             "error": self.error,
             "dialog_open": self.pending.is_some(),
@@ -647,6 +641,17 @@ impl RemoteRender {
             "warning": if warnings.is_empty() { json!(null) } else { json!(warnings.join("; ")) },
         })
     }
+}
+
+/// The control port for automated tests and AI control, and the input it feeds in.
+#[derive(Default)]
+pub(crate) struct RemoteState {
+    /// Control port for automated tests (`--remote-control`).
+    pub(crate) server: Option<crate::remote::Server>,
+    /// The control port for AI control could not open (not retried).
+    pub(crate) failed: bool,
+    /// Input from remote commands, fed into the window frame by frame.
+    pub(crate) injector: crate::remote::Injector,
 }
 
 #[cfg(test)]

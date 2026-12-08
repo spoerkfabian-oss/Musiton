@@ -146,7 +146,7 @@ impl App {
             self.set_status(
                 "Download the GM sound set first (Options → Sound library → GeneralUser GS).",
             );
-            self.library.open = true;
+            self.win.library.open = true;
             return;
         };
         let preset = assets::sf2_path(&file, bank, program);
@@ -158,8 +158,8 @@ impl App {
         let path_str = path.to_string_lossy().into_owned();
         // The track gets the instrument now; it plays once the samples are read.
         if self.assets.sfz(&path_str).is_none() {
-            self.sfz_problems.remove(&path_str);
-            self.sfz_loader.start(path_str.clone());
+            self.jobs.sfz_problems.remove(&path_str);
+            self.jobs.sfz_loader.start(path_str.clone());
         }
         let p = &mut self.doc.project;
         let Some(t) = p.track(track) else {
@@ -187,7 +187,7 @@ impl App {
             .doc
             .perform(musiton_project::Edit::SetDevices { track, devices }, false)
         {
-            Ok(()) if self.sfz_loader.busy() => {
+            Ok(()) if self.jobs.sfz_loader.busy() => {
                 self.set_status(format!("Loading {}…", path.display()));
             }
             Ok(()) => self.set_status(format!("Loaded {}", path.display())),
@@ -198,13 +198,14 @@ impl App {
     /// Loads the audio files of the current project and resets clip selection.
     pub(crate) fn load_assets(&mut self) {
         // A new song: its plugins load from the states saved next to it.
-        self.plugin_set
+        self.plugins
+            .set
             .reset(self.doc.path.as_deref().and_then(plugin_set::states_dir));
         self.arrange.selected_clips.clear();
         self.arrange.selected = None;
-        self.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
+        self.win.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
         for path in self.assets.missing_sfz(&self.doc.project) {
-            self.sfz_loader.start(path);
+            self.jobs.sfz_loader.start(path);
         }
     }
 
@@ -213,19 +214,19 @@ impl App {
     pub(crate) fn load_missing_assets(&mut self) {
         let failed = self.assets.load_missing(&self.doc.project, self.doc.dir());
         for f in failed {
-            if !self.relink.missing.contains(&f) {
-                self.relink.missing.push(f);
+            if !self.win.relink.missing.contains(&f) {
+                self.win.relink.missing.push(f);
             }
         }
         for path in self.assets.missing_sfz(&self.doc.project) {
-            self.sfz_loader.start(path);
+            self.jobs.sfz_loader.start(path);
         }
     }
 
     /// File → Versions…: save the song as a named version, or restore one (undoable).
     pub(crate) fn versions_ui(&mut self, ctx: &egui::Context) {
         let song = self.doc.path.clone();
-        match self.versions.show(ctx, song.as_deref()) {
+        match self.win.versions.show(ctx, song.as_deref()) {
             Some(versions::VersionAction::Save(name)) => {
                 if let Some(song) = &song {
                     match versions::save(&self.doc.project, song, &name) {
@@ -255,7 +256,7 @@ impl App {
 
     /// Adds SFZ instruments that finished loading (their tracks start to play).
     pub(crate) fn finish_sfz_loads(&mut self) {
-        for (path, result) in self.sfz_loader.finished() {
+        for (path, result) in self.jobs.sfz_loader.finished() {
             let name = Path::new(&path)
                 .file_stem()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -263,13 +264,13 @@ impl App {
             match result {
                 Ok(loaded) => {
                     self.set_status(format!("Loaded {name} ({} samples)", loaded.regions.len()));
-                    self.sfz_problems.remove(&path);
+                    self.jobs.sfz_problems.remove(&path);
                     self.assets.insert_sfz(path, loaded);
                 }
                 Err(e) => {
                     tracing::error!("cannot load {path}: {e}");
                     self.set_status(format!("Loading {name} failed: {e}"));
-                    self.sfz_problems.insert(path, e);
+                    self.jobs.sfz_problems.insert(path, e);
                 }
             }
         }
@@ -278,6 +279,7 @@ impl App {
     /// The "missing audio files" dialog. Located files are converted in the background.
     pub(crate) fn relink_ui(&mut self, ctx: &egui::Context) {
         let located: Vec<_> = self
+            .win
             .relink
             .show(ctx)
             .into_iter()
@@ -288,9 +290,9 @@ impl App {
             .collect();
         if let Some(dir) = self.doc.dir().map(Path::to_path_buf) {
             let rate = self.doc.project.sample_rate;
-            self.relink.convert(located, dir, rate);
+            self.win.relink.convert(located, dir, rate);
         }
-        for (id, src, result) in self.relink.finished() {
+        for (id, src, result) in self.win.relink.finished() {
             match result {
                 Ok(imported) => {
                     let edit = musiton_project::Edit::RelinkAsset {
@@ -300,7 +302,7 @@ impl App {
                     match self.doc.perform(edit, false) {
                         Ok(()) => {
                             self.assets.insert(id, imported.audio);
-                            self.relink.missing.retain(|(m, _)| *m != id);
+                            self.win.relink.missing.retain(|(m, _)| *m != id);
                         }
                         Err(e) => self.error = Some(format!("Relinking failed: {e}")),
                     }
@@ -310,7 +312,7 @@ impl App {
                 }
             }
         }
-        if self.relink.busy() {
+        if self.win.relink.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
@@ -319,7 +321,7 @@ impl App {
     /// the project rate (otherwise clips would play with simple interpolation).
     pub(crate) fn update_conversion(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        if let Some(rx) = &self.converting {
+        if let Some(rx) = &self.jobs.converting {
             match rx.try_recv() {
                 Ok(done) => {
                     let rate = self
@@ -330,14 +332,14 @@ impl App {
                         match audio {
                             Some(a) => self.assets.insert_playback(id, a),
                             None => {
-                                self.conversion_failed.insert((id, rate));
+                                self.jobs.conversion_failed.insert((id, rate));
                             }
                         }
                     }
-                    self.converting = None;
+                    self.jobs.converting = None;
                 }
                 Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => self.converting = None,
+                Err(TryRecvError::Disconnected) => self.jobs.converting = None,
             }
         }
         let Some((_, engine)) = &self.output else {
@@ -348,7 +350,7 @@ impl App {
             .assets
             .needs_conversion(rate)
             .into_iter()
-            .filter(|(id, _)| !self.conversion_failed.contains(&(*id, rate)))
+            .filter(|(id, _)| !self.jobs.conversion_failed.contains(&(*id, rate)))
             .collect();
         if todo.is_empty() {
             return;
@@ -370,7 +372,7 @@ impl App {
                 let _ = tx.send(done);
             });
         if spawned.is_ok() {
-            self.converting = Some(rx);
+            self.jobs.converting = Some(rx);
             self.set_status(format!("Converting audio to the device rate ({rate} Hz)…"));
         }
     }
@@ -421,16 +423,16 @@ impl App {
     /// at a time, so dragging the tempo does not pile up work).
     pub(crate) fn update_warps(&mut self) {
         use std::sync::mpsc::TryRecvError;
-        if let Some(rx) = &self.warping {
+        if let Some(rx) = &self.jobs.warping {
             match rx.try_recv() {
                 Ok(done) => {
                     for (k, audio) in done {
                         self.assets.insert_warped(k, audio);
                     }
-                    self.warping = None;
+                    self.jobs.warping = None;
                 }
                 Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => self.warping = None,
+                Err(TryRecvError::Disconnected) => self.jobs.warping = None,
             }
         }
         let Some((_, engine)) = &self.output else {
@@ -454,7 +456,7 @@ impl App {
                 let _ = tx.send(done);
             });
         if spawned.is_ok() {
-            self.warping = Some(rx);
+            self.jobs.warping = Some(rx);
         }
     }
 
@@ -507,7 +509,8 @@ impl App {
                 track: if i == 0 { track } else { None },
                 at,
             };
-            self.importer
+            self.jobs
+                .importer
                 .start(file, dir.clone(), self.doc.project.sample_rate, target);
         }
     }
@@ -518,7 +521,7 @@ impl App {
             source,
             target,
             result,
-        } in self.importer.finished()
+        } in self.jobs.importer.finished()
         {
             if video_view::is_extracted(&source) {
                 let _ = std::fs::remove_file(&source);
@@ -584,4 +587,26 @@ impl App {
             }
         }
     }
+}
+
+/// Media work running in the background: imports, sample instruments, conversion, warping, previews.
+#[derive(Default)]
+pub(crate) struct MediaJobs {
+    pub(crate) importer: crate::Importer,
+    /// SFZ instruments being read in the background.
+    pub(crate) sfz_loader: crate::assets::SfzLoader,
+    /// Why a sample instrument (SFZ / SoundFont path) could not be loaded.
+    pub(crate) sfz_problems: std::collections::HashMap<String, String>,
+    /// Background conversion of the project's audio to the device rate.
+    pub(crate) converting: Option<std::sync::mpsc::Receiver<crate::assets::Converted>>,
+    /// Assets whose conversion failed (not retried; they play interpolated).
+    pub(crate) conversion_failed: std::collections::HashSet<(musiton_core::ids::AssetId, u32)>,
+    /// Background time-stretching of warped clips.
+    pub(crate) warping:
+        Option<std::sync::mpsc::Receiver<Vec<(u64, musiton_core::audio::AudioData)>>>,
+    /// A file being read for the browser's preview.
+    pub(crate) audition: Option<std::sync::mpsc::Receiver<Box<musiton_engine::Audition>>>,
+    /// A DAWproject import running in the background: the new song file, or why it failed.
+    pub(crate) dawproject_import:
+        Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }

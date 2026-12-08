@@ -3,7 +3,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod app_audio;
 mod app_engine;
+mod app_export;
 mod app_media;
 mod app_menu;
 mod app_midi;
@@ -149,11 +151,11 @@ fn main() -> anyhow::Result<()> {
             let mut app = App::new(open_arg);
             if remote_on {
                 // Automated tests click by position; no window in the way.
-                app.start.open = false;
+                app.win.start.open = false;
             }
             if remote_on || app.settings.ui.ai_control {
                 match remote::Server::start(cc.egui_ctx.clone()) {
-                    Ok(server) => app.remote = Some(server),
+                    Ok(server) => app.remote.server = Some(server),
                     Err(e) => tracing::error!("remote control could not start: {e}"),
                 }
             }
@@ -253,8 +255,10 @@ struct App {
     output: Option<(AudioOutput, EngineHandle)>,
     sync: EngineSync,
     transport: Transport,
-    audio_error: Option<String>,
-    audio_dialog: AudioDialog,
+    /// Audio input and output device state.
+    audio_io: app_audio::AudioIo,
+    /// Dialogs and tool windows.
+    win: app_menu::Windows,
     status: Option<(String, Instant)>,
     pending: Option<Pending>,
     allow_close: bool,
@@ -269,106 +273,42 @@ struct App {
     bottom_tab: BottomTab,
     /// Looper pads while the song plays.
     pads: pads::Launcher,
-    show_shortcuts: bool,
-    /// Show the undo history window.
-    show_history: bool,
-    start: start::StartWindow,
-    notices: notices::Notices,
-    updater: update::Updater,
-    library: library::Dialog,
-    /// Options → Plugin downloads.
-    plugin_downloads: plugin_downloads::Dialog,
-    /// The Ctrl+K command search.
-    command_search: command_search::CommandSearch,
     assets: AssetStore,
-    importer: Importer,
-    /// SFZ instruments being read in the background.
-    sfz_loader: assets::SfzLoader,
-    relink: relink::RelinkDialog,
-    versions: versions::VersionsDialog,
-    /// The knob waiting for a MIDI controller ("Link to MIDI controller").
-    midi_learn: Option<(musiton_core::ids::TrackId, musiton_core::ids::DeviceId, u64)>,
-    /// Learning the controller's knobs 1 … 8 (Options → MIDI controller): next index.
-    knob_learn: Option<usize>,
-    /// The MIDI controller window is open.
-    show_controller: bool,
-    /// A DAWproject import running in the background: the new song file, or why it failed.
-    dawproject_import: Option<std::sync::mpsc::Receiver<Result<PathBuf, String>>>,
-    /// "Retry": the takes being finished are thrown away, then recording starts again
-    /// at this song position (samples).
-    retry: Option<u64>,
+    /// Media work running in the background.
+    jobs: app_media::MediaJobs,
+    /// MIDI input and controller learning.
+    midi: app_midi::MidiState,
+    /// Takes being recorded or finished.
+    rec: app_engine::Recording,
     /// Automation targets per track, built for (document revision, plugin count).
     auto_targets: Option<AutoTargetCache>,
     /// Ableton Link session (builds with `--features link`).
     #[cfg(feature = "link")]
     link: Option<link::LinkSync>,
-    /// Background conversion of the project's audio to the device rate.
-    converting: Option<std::sync::mpsc::Receiver<assets::Converted>>,
-    /// Assets whose conversion failed (not retried; they play interpolated).
-    conversion_failed: std::collections::HashSet<(musiton_core::ids::AssetId, u32)>,
     /// The video window.
     video: video_view::VideoView,
-    /// Installed plugins and their scanner.
-    plugins: plugins::Plugins,
-    /// Plugin instances of the open song.
-    plugin_set: plugin_set::PluginSet,
-    /// Plugin instances used by a running export.
-    export_plugins: Vec<musiton_plugin_host::Plugin>,
-    /// A plugin's settings changed since the last autosave (they are not in the song).
-    plugins_dirty: bool,
-    /// When plugin settings were last autosaved on their own.
-    plugins_autosaved: Instant,
-    /// Background time-stretching of warped clips.
-    warping: Option<std::sync::mpsc::Receiver<Vec<(u64, musiton_core::audio::AudioData)>>>,
+    /// Installed plugins and the open song's plugin instances.
+    plugins: app_plugins::PluginState,
+    /// The running export and MCP renders waiting for it.
+    export: app_export::Exports,
     graph: GraphState,
     browser: Browser,
     /// Whether the sound packs are made and current (checked once, `None` = not yet).
     sound_packs_ok: Option<bool>,
-    /// A file being read for the browser's preview.
-    audition: Option<std::sync::mpsc::Receiver<Box<musiton_engine::Audition>>>,
-    input: Option<musiton_io::audio::AudioInputStream>,
-    input_error: Option<String>,
-    /// When the output was last started (for noticing one that never plays).
-    audio_started: Instant,
-    /// The chosen output failed and the system default is used instead.
-    audio_fallback: bool,
-    writers: Vec<musiton_io::recording::DiskWriter>,
-    measuring: bool,
-    midi: Option<musiton_io::midi::MidiInputStream>,
-    midi_error: Option<String>,
-    /// Live MIDI recorded per track, waiting for recording to end.
-    midi_rec:
-        std::collections::HashMap<musiton_core::ids::TrackId, Vec<musiton_engine::nodes::RecMidi>>,
     /// Control moves being recorded into automation lanes.
     auto_rec: auto_record::AutoRecorder,
     /// Control moves made while playing without recording.
     capture: auto_record::Capture,
-    export_dialog: export_dialog::ExportDialog,
-    settings_dialog: settings_dialog::SettingsDialog,
     /// Offered after a crash (one at a time).
     recovery: Vec<session::Recovery>,
     /// An error to show in a dialog.
     error: Option<String>,
     /// Set after an internal error: the UI only shows the error dialog.
     broken: bool,
-    /// Control port for automated tests (`--remote-control`).
-    remote: Option<remote::Server>,
-    /// The control port for AI control could not open (not retried).
-    remote_failed: bool,
-    /// Input from remote commands, fed into the window frame by frame.
-    injector: remote::Injector,
+    /// The control port for automated tests and AI control.
+    remote: app_remote::RemoteState,
     /// This session's crash-detection lock.
     session: Option<session::SessionLock>,
-    export_task: Option<export::ExportTask>,
-    /// The MCP `render` that `export_task` is running for: who gets the answer.
-    remote_render: Option<app_remote::RemoteRender>,
-    /// MCP `render`s waiting for the running export to end.
-    render_queue: std::collections::VecDeque<(
-        app_remote::RenderRequest,
-        std::sync::mpsc::Sender<serde_json::Value>,
-    )>,
-    /// Why a sample instrument (SFZ / SoundFont path) could not be loaded.
-    sfz_problems: std::collections::HashMap<String, String>,
     /// Transport state of the previous frame.
     was_playing: bool,
 }
@@ -525,8 +465,8 @@ impl App {
             output: None,
             sync: EngineSync::default(),
             transport: Transport::with_count_in(count_in_bars),
-            audio_error: None,
-            audio_dialog: AudioDialog::default(),
+            audio_io: app_audio::AudioIo::default(),
+            win: app_menu::Windows::default(),
             status: None,
             pending: None,
             allow_close: false,
@@ -539,64 +479,28 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             pads: pads::Launcher::new(),
-            show_shortcuts: false,
-            show_history: false,
-            start: start::StartWindow::default(),
-            notices: notices::Notices::default(),
-            updater: update::Updater::default(),
-            library: library::Dialog::default(),
-            plugin_downloads: plugin_downloads::Dialog::default(),
-            command_search: command_search::CommandSearch::default(),
             assets: AssetStore::default(),
-            importer: Importer::default(),
-            sfz_loader: assets::SfzLoader::default(),
-            relink: relink::RelinkDialog::default(),
-            versions: versions::VersionsDialog::default(),
-            midi_learn: None,
-            knob_learn: None,
-            show_controller: false,
-            dawproject_import: None,
-            retry: None,
+            jobs: app_media::MediaJobs::default(),
+            midi: app_midi::MidiState::default(),
+            rec: app_engine::Recording::default(),
             auto_targets: None,
             #[cfg(feature = "link")]
             link: None,
-            converting: None,
-            conversion_failed: std::collections::HashSet::new(),
-            warping: None,
             video: video_view::VideoView::default(),
-            plugins: plugins::Plugins::new(Settings::data_dir().map(|d| d.join("plugins.json"))),
-            plugin_set: plugin_set::PluginSet::default(),
-            export_plugins: Vec::new(),
-            plugins_dirty: false,
-            plugins_autosaved: Instant::now(),
+            plugins: app_plugins::PluginState::new(
+                Settings::data_dir().map(|d| d.join("plugins.json")),
+            ),
+            export: app_export::Exports::default(),
             graph: GraphState::default(),
             browser: Browser::new(),
-            audition: None,
             sound_packs_ok: None,
-            input: None,
-            input_error: None,
-            audio_started: Instant::now(),
-            audio_fallback: false,
-            writers: Vec::new(),
-            measuring: false,
-            midi: None,
-            midi_error: None,
-            midi_rec: std::collections::HashMap::new(),
             auto_rec: auto_record::AutoRecorder::default(),
             capture: auto_record::Capture::default(),
-            export_dialog: export_dialog::ExportDialog::default(),
-            settings_dialog: settings_dialog::SettingsDialog::default(),
             recovery: Vec::new(),
             error: None,
             broken: false,
-            remote: None,
-            remote_failed: false,
-            injector: remote::Injector::default(),
+            remote: app_remote::RemoteState::default(),
             session: None,
-            export_task: None,
-            remote_render: None,
-            render_queue: std::collections::VecDeque::new(),
-            sfz_problems: std::collections::HashMap::new(),
             was_playing: false,
         };
         if let Some(dir) = app.settings.browser_dir.take() {
@@ -616,12 +520,12 @@ impl App {
         app.restart_audio();
         // New or updated plugins are found in the background at every start.
         // Plugins installed through Options → Plugin downloads.
-        app.plugins.extra_dirs = Settings::data_dir()
+        app.plugins.installed.extra_dirs = Settings::data_dir()
             .map(|d| vec![plugin_downloads::root(&d)])
             .unwrap_or_default();
-        app.plugins.scan(false);
-        app.updater.check(false);
-        app.start.open = open.is_none() && !app.settings.ui.hide_start;
+        app.plugins.installed.scan(false);
+        app.win.updater.check(false);
+        app.win.start.open = open.is_none() && !app.settings.ui.hide_start;
         if let Some(path) = open {
             app.open_path(&path);
         }
@@ -641,80 +545,6 @@ impl App {
     }
 
     // ---- audio -------------------------------------------------------------------------
-
-    fn restart_audio(&mut self) {
-        self.audio_fallback = false;
-        let device = self.settings.audio.output_device.clone();
-        self.start_audio(device);
-    }
-
-    /// Opens `device` (`None`: the system default) with the saved audio settings.
-    fn start_audio(&mut self, device: Option<String>) {
-        // Close the input first: it may hold the headset that the new output needs.
-        self.input = None;
-        self.input_error = None;
-        self.output = None;
-        self.audio_started = Instant::now();
-        let a = &self.settings.audio;
-        let request = OutputRequest {
-            device_id: device,
-            sample_rate: a.sample_rate,
-            buffer_size: a.buffer_size,
-        };
-        match audio::start_output(&request) {
-            Ok((out, mut engine)) => {
-                self.sync.reset();
-                self.graph = GraphState::default();
-                // The default input of a PC with Bluetooth headphones is often their
-                // microphone; opening it puts them into phone mode and silences the music.
-                let hands_free = a.input_enabled
-                    && a.input_device.is_none()
-                    && audio::default_input_name()
-                        .is_some_and(|n| audio::is_hands_free(&n, Some(&out.info().device_name)));
-                if hands_free {
-                    self.input_error = Some(
-                        "not opened: the default input is a Bluetooth headset microphone, \
-                         which would switch the headphones to phone sound. Choose an input in \
-                         Options > Audio settings to record."
-                            .to_owned(),
-                    );
-                } else if a.input_enabled {
-                    let rate = out.info().sample_rate;
-                    match audio::start_input(a.input_device.as_deref(), rate, a.buffer_size) {
-                        Ok((stream, source)) => {
-                            engine.send(musiton_engine::EngineCommand::SetInput(Some(Box::new(
-                                source,
-                            ))));
-                            self.input = Some(stream);
-                        }
-                        Err(e) => {
-                            tracing::warn!("audio input failed: {e}");
-                            self.input_error = Some(e.to_string());
-                        }
-                    }
-                }
-                self.midi = None;
-                self.midi_error = None;
-                if a.midi_enabled {
-                    match musiton_io::midi::start_midi_input(a.midi_input.as_deref()) {
-                        Ok((stream, rx)) => {
-                            engine.send(musiton_engine::EngineCommand::SetMidiInput(Some(
-                                Box::new(rx),
-                            )));
-                            self.midi = Some(stream);
-                        }
-                        Err(e) => self.midi_error = Some(e),
-                    }
-                }
-                self.output = Some((out, engine));
-                self.audio_error = None;
-            }
-            Err(e) => {
-                tracing::error!("audio output failed: {e}");
-                self.audio_error = Some(e.to_string());
-            }
-        }
-    }
 
     /// Curves and live spectra of the selected track's EQs.
     fn eq_views(
@@ -790,7 +620,7 @@ impl App {
         let rate = engine.sample_rate() as u32;
         let file = file.to_path_buf();
         let (tx, rx) = std::sync::mpsc::channel();
-        self.audition = Some(rx);
+        self.jobs.audition = Some(rx);
         std::thread::spawn(move || {
             let audio = musiton_io::file::decode_file(&file)
                 .and_then(|a| musiton_io::file::resample(a, rate));
@@ -816,7 +646,7 @@ impl App {
 
     /// Stops the browser preview.
     fn stop_preview(&mut self) {
-        self.audition = None;
+        self.jobs.audition = None;
         if let Some((_, e)) = &mut self.output {
             e.send(musiton_engine::EngineCommand::Audition(None));
         }
@@ -824,17 +654,17 @@ impl App {
 
     /// Hands a preview that finished reading to the engine.
     fn poll_preview(&mut self) {
-        let Some(rx) = &self.audition else {
+        let Some(rx) = &self.jobs.audition else {
             return;
         };
         match rx.try_recv() {
             Ok(a) => {
-                self.audition = None;
+                self.jobs.audition = None;
                 if let Some((_, e)) = &mut self.output {
                     e.send(musiton_engine::EngineCommand::Audition(Some(a)));
                 }
             }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.audition = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.jobs.audition = None,
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
@@ -916,7 +746,7 @@ impl App {
             return;
         };
         for (from, to) in devices {
-            self.plugin_set.copy_state(from, to);
+            self.plugins.set.copy_state(from, to);
         }
         let id = copy.id;
         let edit = musiton_project::Edit::AddTrack {
@@ -973,146 +803,6 @@ impl App {
         match self.doc.perform(edit, false) {
             Ok(()) => self.set_status("Effect moved"),
             Err(e) => self.set_status(format!("Moving the effect failed: {e}")),
-        }
-    }
-
-    /// Collects the result of a finished export (also while the window is minimized, so an
-    /// MCP `render` is answered at once) and starts the next queued MCP `render`.
-    pub(crate) fn finish_export(&mut self, ctx: &egui::Context) {
-        if let Some(task) = &self.export_task {
-            ctx.request_repaint_after(Duration::from_millis(50));
-            if self.remote_render.is_some() {
-                // `ui` is skipped while hidden; keep the passes coming until it is done.
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-            }
-            if let Some(result) = task.result() {
-                self.export_task = None;
-                if let Some(render) = self.remote_render.take() {
-                    let _ = render.reply.send(render.answer(&result));
-                }
-                let done = std::mem::take(&mut self.export_plugins);
-                self.plugin_set.retire(done);
-                match result {
-                    Ok(export::ExportDone {
-                        files, loudness, ..
-                    }) => {
-                        let first = files.first().cloned();
-                        let name = first
-                            .as_deref()
-                            .and_then(Path::file_name)
-                            .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                        let more = if files.len() > 1 { " and more" } else { "" };
-                        let level = loudness.map_or(String::new(), |l| {
-                            let lufs = l
-                                .integrated
-                                .map_or("silent".to_owned(), |v| format!("{v:.1} LUFS"));
-                            let warn = if l.true_peak > -1.0 {
-                                " (peaks above −1 dBTP can distort on streaming sites)"
-                            } else {
-                                ""
-                            };
-                            format!("\nLoudness {lufs}, true peak {:.1} dBTP{warn}", l.true_peak)
-                        });
-                        self.notices.info(
-                            format!("Exported {name}{more}{level}"),
-                            first.map(|f| {
-                                ("Show in folder", notices::NoticeAction::ShowInFolder(f))
-                            }),
-                        );
-                        if self.settings.ui.export_sound {
-                            self.play_chime();
-                        }
-                    }
-                    Err(e) => self.notices.error(e),
-                }
-            }
-        }
-        self.start_queued_render();
-    }
-
-    /// Export window, start of an export, and its progress.
-    fn export_ui(&mut self, ctx: &egui::Context) {
-        let p = &self.doc.project;
-        let selection: Vec<(musiton_core::Tick, musiton_core::Tick)> = p
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter())
-            .filter(|c| self.arrange.selected_clips.contains(&c.id()))
-            .map(|c| (c.start(), c.end()))
-            .collect();
-        let has_loop = p.loop_range.is_some();
-        if self
-            .export_dialog
-            .show(ctx, !selection.is_empty(), has_loop)
-        {
-            let range = match self.export_dialog.range {
-                export::ExportRange::Song => (musiton_core::Tick(0), export::song_end(p)),
-                export::ExportRange::Loop => p
-                    .loop_range
-                    .unwrap_or((musiton_core::Tick(0), export::song_end(p))),
-                export::ExportRange::Selection => (
-                    selection.iter().map(|s| s.0).min().unwrap_or_default(),
-                    selection.iter().map(|s| s.1).max().unwrap_or_default(),
-                ),
-            };
-            let options = self.export_dialog.options();
-            let name = self.doc.name();
-            let path = if self.export_dialog.stems {
-                rfd::FileDialog::new()
-                    .set_title("Folder for the stems")
-                    .pick_folder()
-            } else {
-                rfd::FileDialog::new()
-                    .set_title("Export audio")
-                    .add_filter(options.format.extension(), &[options.format.extension()])
-                    .set_file_name(format!("{name}.{}", options.format.extension()))
-                    .save_file()
-            };
-            if let Some(path) = path {
-                let job = export::ExportJob {
-                    range,
-                    tail_secs: self.export_dialog.tail,
-                    options,
-                    stems: self.export_dialog.stems,
-                    realtime: self.export_dialog.realtime,
-                    path,
-                };
-                let assets = self.assets.clone();
-                // The export gets its own plugin instances at the song's rate.
-                let (keep, plugins) = self.plugin_set.for_export(
-                    &self.doc.project,
-                    f64::from(self.doc.project.sample_rate),
-                    export::BLOCK,
-                );
-                let old = std::mem::replace(&mut self.export_plugins, keep);
-                self.plugin_set.retire(old);
-                self.export_task = Some(export::start(
-                    job,
-                    self.doc.project.clone(),
-                    assets,
-                    plugins,
-                    name,
-                ));
-            }
-        }
-        let Some(task) = &self.export_task else {
-            return;
-        };
-        ctx.request_repaint_after(Duration::from_millis(50));
-        let progress = task.progress.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1000.0;
-        let mut cancel = false;
-        egui::Modal::new(egui::Id::unique("export_progress")).show(ctx, |ui| {
-            ui.heading("Exporting…");
-            ui.add(
-                egui::ProgressBar::new(progress)
-                    .show_percentage()
-                    .desired_width(300.0),
-            );
-            cancel = ui.button("Cancel").clicked();
-        });
-        if cancel {
-            task.cancel
-                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
@@ -1180,54 +870,14 @@ impl App {
             .collect()
     }
 
-    /// Picks up the result of a running latency measurement.
-    fn update_measurement(&mut self) {
-        if !self.measuring {
-            return;
-        }
-        let Some((_, e)) = &self.output else {
-            self.measuring = false;
-            return;
-        };
-        match e.shared().probe_result() {
-            musiton_engine::PROBE_NONE => {}
-            musiton_engine::PROBE_TIMEOUT => {
-                self.measuring = false;
-                self.audio_dialog.measure_status =
-                    "No click heard on input 1 — check the cable/microphone and input level."
-                        .into();
-            }
-            frames => {
-                self.measuring = false;
-                let frames = frames as u32;
-                self.settings.audio.measured_latency = Some(frames);
-                self.audio_dialog.set_measured(Some(frames));
-                self.save_settings();
-                self.audio_dialog.measure_status = format!("Round trip: {frames} samples");
-            }
-        }
-    }
-
-    /// Frames recorded audio is moved earlier to line up with what was heard.
-    fn record_latency(&self) -> i64 {
-        let Some((out, _)) = &self.output else {
-            return 0;
-        };
-        let info = out.info();
-        let estimate = info.buffer_size.unwrap_or(256) * 2;
-        self.settings
-            .audio
-            .record_latency(estimate, info.sample_rate)
-    }
-
     /// Turns finished recording takes into clips. A new take mutes the clips it covers.
     fn finish_recordings(&mut self) {
         let mut takes = Vec::new();
-        for w in &self.writers {
+        for w in &self.rec.writers {
             takes.extend(w.poll());
         }
-        self.writers.retain(|w| !w.finished());
-        if self.retry.is_some() {
+        self.rec.writers.retain(|w| !w.finished());
+        if self.rec.retry.is_some() {
             self.discard_takes(takes);
             return;
         }
@@ -1306,26 +956,26 @@ impl App {
     }
 
     fn restart_retry(&mut self) {
-        let Some(start) = self.retry else {
+        let Some(start) = self.rec.retry else {
             return;
         };
         let Some((_, engine)) = &mut self.output else {
-            self.retry = None;
+            self.rec.retry = None;
             return;
         };
         let shared = engine.shared();
         // Wait until the stopped take has been written and handed over (the disk threads
         // keep running while tracks stay armed, so do not wait for them to end).
-        if shared.recording() || shared.playing() || !self.writers.iter().all(|w| w.settled()) {
+        if shared.recording() || shared.playing() || !self.rec.writers.iter().all(|w| w.settled()) {
             return;
         }
-        let late: Vec<_> = self.writers.iter().flat_map(|w| w.poll()).collect();
+        let late: Vec<_> = self.rec.writers.iter().flat_map(|w| w.poll()).collect();
         self.discard_takes(late);
         let Some((_, engine)) = &mut self.output else {
             return;
         };
-        self.retry = None;
-        self.midi_rec.clear();
+        self.rec.retry = None;
+        self.rec.midi.clear();
         let sr = f64::from(engine.sample_rate());
         engine.send(musiton_engine::EngineCommand::Locate(
             musiton_core::SamplePos(start),
@@ -1340,40 +990,6 @@ impl App {
             engine.send(cmd);
         }
         self.set_status("Recording again".to_owned());
-    }
-
-    /// Notices an output that stopped (or never started) playing and switches to the
-    /// system default output once, so there is sound again without a restart.
-    fn check_audio(&mut self) {
-        let Some((out, _)) = &self.output else {
-            return;
-        };
-        let silent = out.callbacks() == 0 && self.audio_started.elapsed() > AUDIO_START_TIME;
-        if !(out.has_failed() || silent) {
-            return;
-        }
-        let name = out.info().device_name.clone();
-        if self.settings.audio.output_device.is_some() && !self.audio_fallback {
-            tracing::warn!("{name} does not play; switching to the system default output");
-            self.audio_fallback = true;
-            self.start_audio(None);
-            self.audio_error = None;
-            self.set_status(format!(
-                "{name} did not play, so Musiton switched to the system default output. \
-                 Check Options > Audio settings."
-            ));
-        } else if silent && self.audio_error.is_none() {
-            self.audio_error = Some(format!(
-                "{name} does not play (in use by another program, or Bluetooth headphones \
-                 in phone mode?)"
-            ));
-        }
-    }
-
-    fn apply_audio_settings(&mut self, audio: AudioSettings) {
-        self.settings.audio = audio;
-        self.save_settings();
-        self.restart_audio();
     }
 
     fn stop_and_rewind(&mut self) {
@@ -1427,7 +1043,7 @@ impl App {
                 self.allow_close = true;
             }
             Pending::Update => {
-                if let Some(ready) = self.updater.ready.take() {
+                if let Some(ready) = self.win.updater.ready.take() {
                     match update::launch(&ready) {
                         Ok(()) => self.allow_close = true,
                         Err(e) => self.set_status(format!("Update failed: {e}")),
@@ -1499,11 +1115,7 @@ impl App {
 
     fn save_as(&mut self) -> bool {
         // Takes being written go into the current song folder: finish them first.
-        let recording = self
-            .output
-            .as_ref()
-            .is_some_and(|(_, e)| e.shared().recording());
-        if recording || self.retry.is_some() || !self.writers.iter().all(|w| w.settled()) {
+        if self.takes_busy() {
             self.set_status("Stop recording first: the takes are still being written");
             return false;
         }
@@ -1535,7 +1147,7 @@ impl App {
         match self.doc.save_to(path) {
             Ok(()) => {
                 if let Some(dir) = plugin_set::states_dir(path) {
-                    if let Err(e) = self.plugin_set.save_states(&self.doc.project, &dir) {
+                    if let Err(e) = self.plugins.set.save_states(&self.doc.project, &dir) {
                         self.error = Some(format!("A plugin's settings could not be saved: {e}"));
                     }
                 }
@@ -1565,7 +1177,7 @@ impl App {
 
     /// The undo history: every step, the current one highlighted; a click goes there.
     fn history_window(&mut self, ctx: &egui::Context) {
-        if !self.show_history {
+        if !self.win.history {
             return;
         }
         let (done, undone) = self.doc.history();
@@ -1600,10 +1212,10 @@ impl App {
                         }
                     });
             });
-        self.show_history = open;
+        self.win.history = open;
         if let Some(steps) = jump {
             if let Err(e) = self.doc.jump_to(steps) {
-                self.notices.error(format!("Going back failed: {e}"));
+                self.win.notices.error(format!("Going back failed: {e}"));
             }
             self.load_missing_assets();
         }
@@ -1666,7 +1278,7 @@ impl App {
         use command_search::{Action, AppCommand as C};
         let command = match action {
             Action::Key(key, modifiers) => {
-                self.injector.press(key, modifiers);
+                self.remote.injector.press(key, modifiers);
                 return;
             }
             Action::App(c) => c,
@@ -1680,7 +1292,7 @@ impl App {
             C::SaveAs => {
                 self.save_as();
             }
-            C::ExportAudio => self.export_dialog.open = true,
+            C::ExportAudio => self.win.export_dialog.open = true,
             C::ImportMidi => self.import_midi(),
             C::ExportMidi => self.export_midi(),
             C::ImportVideo => self.import_video(),
@@ -1688,16 +1300,16 @@ impl App {
             C::Undo => self.undo(),
             C::CaptureAutomation => self.capture_automation(),
             C::Redo => self.redo(),
-            C::Settings => self.settings_dialog.open = true,
-            C::AudioSettings => self.audio_dialog.open(&self.settings.audio),
-            C::Plugins => self.plugins.open = true,
+            C::Settings => self.win.settings_dialog.open = true,
+            C::AudioSettings => self.win.audio_dialog.open(&self.settings.audio),
+            C::Plugins => self.plugins.installed.open = true,
             C::Theme(theme) => {
                 self.settings.ui.theme = theme;
                 self.save_settings();
             }
             C::Demo => self.open_demo(),
             C::Template(i) => self.request(Pending::Template(i)),
-            C::Shortcuts => self.show_shortcuts = true,
+            C::Shortcuts => self.win.shortcuts = true,
             C::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -1760,7 +1372,7 @@ impl App {
                     value,
                 } => self.set_plugin_param(device, param, value),
                 UiAction::OpenPluginEditor(device) => self.open_plugin_editor(device),
-                UiAction::RestartPlugin(device) => self.plugin_set.restart(device),
+                UiAction::RestartPlugin(device) => self.plugins.set.restart(device),
                 UiAction::SetPluginSandbox { device, on } => self.set_plugin_sandbox(device, on),
                 UiAction::PreviewNote { on, key } => {
                     if let Some((_, e)) = &mut self.output {
@@ -1804,8 +1416,8 @@ impl App {
                     device,
                     param,
                 } => {
-                    self.midi_learn = Some((track, device, param));
-                    self.set_status(if self.midi.is_some() {
+                    self.midi.learn = Some((track, device, param));
+                    self.set_status(if self.midi.port.is_some() {
                         "Turn a knob on your MIDI controller to link it".to_owned()
                     } else {
                         "No MIDI input: choose one in Options → Audio settings".to_owned()
@@ -1961,8 +1573,8 @@ impl App {
                 let effects = effect_types(&self.user_presets);
                 let eq_views = self.eq_views();
                 let spectra = self.spectra();
-                let plugin_choices = plugin_choices(&self.plugins.cache.plugins);
-                let plugin_set = &self.plugin_set;
+                let plugin_choices = plugin_choices(&self.plugins.installed.cache.plugins);
+                let plugin_set = &self.plugins.set;
                 let plugin_view = |id| plugin_set.view(id);
                 let chains = self.chain_choices();
                 let input = musiton_ui::device_panel::PanelInput {
@@ -1997,8 +1609,11 @@ impl App {
                     .map(|(k, m)| (*k, (m.take_peak(), m.rms())))
                     .collect();
                 self.mixer.playhead = self.playhead().0;
-                self.mixer.input_channels =
-                    self.input.as_ref().map_or(0, |i| usize::from(i.channels));
+                self.mixer.input_channels = self
+                    .audio_io
+                    .input
+                    .as_ref()
+                    .map_or(0, |i| usize::from(i.channels));
                 self.mixer.ui(ui, &self.doc.project, &levels)
             }
         }
@@ -2029,7 +1644,7 @@ impl App {
             }
         }
         if self.pending.is_none() {
-            if let Some(action) = self.command_search.show(&ctx) {
+            if let Some(action) = self.win.command_search.show(&ctx) {
                 self.run_command(&ctx, action);
             }
             self.shortcuts(&ctx);
@@ -2054,7 +1669,7 @@ impl App {
             self.save_settings();
         }
         if let Some(start) = out.retry {
-            self.retry = Some(start);
+            self.rec.retry = Some(start);
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         let mut bottom_actions = Vec::new();
@@ -2079,7 +1694,7 @@ impl App {
             .show(ui, |ui| {
                 let instruments = self.device_types();
                 let effects = effect_types(&self.user_presets);
-                let plugins = plugin_choices(&self.plugins.cache.plugins);
+                let plugins = plugin_choices(&self.plugins.installed.cache.plugins);
                 let data = Settings::data_dir();
                 let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
                     Settings::data_dir().is_some_and(|d| sound_packs::is_current(&d))
@@ -2125,10 +1740,10 @@ impl App {
         // The asset generation changes with every opened song (revisions restart at 0).
         let key = (
             self.doc.revision,
-            self.plugin_set.count() as u64 ^ (self.assets.generation << 16),
+            self.plugins.set.count() as u64 ^ (self.assets.generation << 16),
         );
         if self.auto_targets.as_ref().map(|c| c.0) != Some(key) {
-            let plugin_params = self.plugin_set.params();
+            let plugin_params = self.plugins.set.params();
             let map = self
                 .doc
                 .project
@@ -2167,26 +1782,28 @@ impl App {
         self.update_dawproject_import();
         #[cfg(feature = "link")]
         self.update_link(&ctx);
-        if self.dawproject_import.is_some() {
+        if self.jobs.dawproject_import.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.update_warps();
         self.update_video(&ctx);
-        let moves = self.plugin_set.poll();
+        let moves = self.plugins.set.poll();
         if !moves.is_empty() {
             self.doc.settings_changed();
-            self.plugins_dirty = true;
+            self.plugins.dirty = true;
         }
         for (device, param, value) in moves {
             self.record_plugin_move(device, param, value);
         }
-        if self.plugins.update() {
+        if self.plugins.installed.update() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        if self.plugins.take_changed() {
-            self.plugin_set.set_installed(&self.plugins.cache.plugins);
+        if self.plugins.installed.take_changed() {
+            self.plugins
+                .set
+                .set_installed(&self.plugins.installed.cache.plugins);
         }
-        self.plugins.window(&ctx);
+        self.plugins.installed.window(&ctx);
         self.check_audio();
         self.finish_recordings();
         self.finish_midi_recordings();
@@ -2203,13 +1820,14 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(10));
             }
         }
-        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.notices.show(&ctx) {
+        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.win.notices.show(&ctx) {
             if let Err(e) = notices::show_in_folder(&path) {
-                self.notices
+                self.win
+                    .notices
                     .error(format!("Could not open the folder: {e}"));
             }
         }
-        let (picked, hide_changed) = self.start.show(
+        let (picked, hide_changed) = self.win.start.show(
             &ctx,
             &self.settings.recent_projects,
             &mut self.settings.ui.hide_start,
@@ -2225,38 +1843,42 @@ impl App {
             Some(start::StartAction::Demo) => self.open_demo(),
             None => {}
         }
-        if self.updater.show(&ctx) {
+        if self.win.updater.show(&ctx) {
             self.request(Pending::Update);
             if self.allow_close {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
-        if self.importer.running() > 0 || self.sfz_loader.busy() || self.updater.busy() {
+        if self.jobs.importer.running() > 0
+            || self.jobs.sfz_loader.busy()
+            || self.win.updater.busy()
+        {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        self.library.show(&ctx, Settings::data_dir().as_deref());
-        self.plugin_downloads
+        self.win.library.show(&ctx, Settings::data_dir().as_deref());
+        self.win
+            .plugin_downloads
             .show(&ctx, Settings::data_dir().as_deref());
-        if self.plugin_downloads.take_rescan() {
-            self.plugins.scan(false);
+        if self.win.plugin_downloads.take_rescan() {
+            self.plugins.installed.scan(false);
         }
         egui::Window::new("Keyboard shortcuts")
-            .open(&mut self.show_shortcuts)
+            .open(&mut self.win.shortcuts)
             .collapsible(false)
             .show(&ctx, musiton_ui::shortcuts::shortcuts_table);
 
         self.history_window(&ctx);
         self.update_measurement();
-        match self.audio_dialog.show(&ctx) {
+        match self.win.audio_dialog.show(&ctx) {
             Some(audio_dialog::DialogAction::Apply(new)) => self.apply_audio_settings(new),
             Some(audio_dialog::DialogAction::Measure) => {
                 if let Some((_, e)) = &self.output {
-                    if self.input.is_some() {
+                    if self.audio_io.input.is_some() {
                         e.shared().request_latency_probe();
-                        self.measuring = true;
-                        self.audio_dialog.measure_status = "Measuring…".into();
+                        self.audio_io.measuring = true;
+                        self.win.audio_dialog.measure_status = "Measuring…".into();
                     } else {
-                        self.audio_dialog.measure_status = "No input device is running.".into();
+                        self.win.audio_dialog.measure_status = "No input device is running.".into();
                     }
                 }
             }
@@ -2268,13 +1890,13 @@ impl App {
         }
         self.export_ui(&ctx);
         settings_dialog::apply(&ctx, &self.settings.ui);
-        match self.settings_dialog.show(&ctx, &self.settings.ui) {
+        match self.win.settings_dialog.show(&ctx, &self.settings.ui) {
             Some(settings_dialog::SettingsAction::Changed(ui_settings)) => {
                 self.settings.ui = ui_settings;
                 self.save_settings();
             }
             Some(settings_dialog::SettingsAction::OpenAudio) => {
-                self.audio_dialog.open(&self.settings.audio)
+                self.win.audio_dialog.open(&self.settings.audio)
             }
             None => {}
         }
@@ -2298,8 +1920,8 @@ impl App {
             Some(Err(e)) => self.set_status(format!("Autosave failed: {e}")),
             // The song is unchanged, but a plugin's settings may have changed.
             None => {
-                let due = !interval.is_zero() && self.plugins_autosaved.elapsed() >= interval;
-                if self.plugins_dirty && due {
+                let due = !interval.is_zero() && self.plugins.autosaved.elapsed() >= interval;
+                if self.plugins.dirty && due {
                     if let Some(path) = self.doc.autosave_path(Settings::data_dir().as_deref()) {
                         if path.is_file() {
                             self.autosave_plugin_states(&path);
@@ -2314,12 +1936,12 @@ impl App {
     /// Writes the plugin states next to the autosave copy `song`.
     fn autosave_plugin_states(&mut self, song: &Path) {
         if let Some(dir) = plugin_set::states_dir(song) {
-            match self.plugin_set.save_states(&self.doc.project, &dir) {
-                Ok(()) => self.plugins_dirty = false,
+            match self.plugins.set.save_states(&self.doc.project, &dir) {
+                Ok(()) => self.plugins.dirty = false,
                 Err(e) => tracing::warn!("autosaving plugin states failed: {e}"),
             }
         }
-        self.plugins_autosaved = Instant::now();
+        self.plugins.autosaved = Instant::now();
     }
 
     /// Keeps the crash-detection lock file pointing at the open project.
@@ -2364,7 +1986,7 @@ impl App {
                     self.stop_and_rewind();
                     self.doc = doc;
                     self.load_assets();
-                    self.plugin_set.reset(plugin_set::states_dir(&r.autosave));
+                    self.plugins.set.reset(plugin_set::states_dir(&r.autosave));
                     self.set_status("Backup restored – save to keep it.");
                 }
                 Err(e) => self.error = Some(format!("The backup could not be restored: {e}")),
@@ -2452,7 +2074,7 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        self.injector.feed(raw_input);
+        self.remote.injector.feed(raw_input);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

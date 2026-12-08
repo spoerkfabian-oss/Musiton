@@ -126,26 +126,26 @@ impl App {
             });
             let _ = tx.send(result);
         });
-        self.dawproject_import = Some(rx);
+        self.jobs.dawproject_import = Some(rx);
         self.set_status("Importing the DAWproject…".to_owned());
     }
 
     /// Opens an imported DAWproject song once it is ready.
     pub(crate) fn update_dawproject_import(&mut self) {
-        let Some(rx) = &self.dawproject_import else {
+        let Some(rx) = &self.jobs.dawproject_import else {
             return;
         };
         match rx.try_recv() {
             Ok(Ok(song)) => {
-                self.dawproject_import = None;
+                self.jobs.dawproject_import = None;
                 self.request(Pending::Open(Some(song)));
             }
             Ok(Err(e)) => {
-                self.dawproject_import = None;
+                self.jobs.dawproject_import = None;
                 self.error = Some(format!("The DAWproject could not be imported:\n{e}"));
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.dawproject_import = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.jobs.dawproject_import = None,
         }
     }
 
@@ -238,7 +238,7 @@ impl App {
     /// The connected controller's knob numbers: learned ones, else its profile.
     pub(crate) fn controller_knobs(&self) -> Option<[u8; 8]> {
         self.settings.ui.controller_knobs.or_else(|| {
-            let name = &self.midi.as_ref()?.name;
+            let name = &self.midi.port.as_ref()?.name;
             controller::profile_for(name).map(|(_, k)| k)
         })
     }
@@ -246,7 +246,7 @@ impl App {
     /// Control changes from the MIDI input: link a knob that waits for one, learn the
     /// controller's knobs, or move the linked knobs.
     pub(crate) fn midi_controls(&mut self) {
-        let Some(midi) = &mut self.midi else {
+        let Some(midi) = &mut self.midi.port else {
             return;
         };
         let controls = midi.controls();
@@ -256,7 +256,7 @@ impl App {
         let knobs = self.controller_knobs();
         let mut actions = Vec::new();
         for (_, cc, val) in controls {
-            if let Some((track, device, param)) = self.midi_learn.take() {
+            if let Some((track, device, param)) = self.midi.learn.take() {
                 let maps = controller::link(
                     &self.doc.project.midi_maps,
                     musiton_project::MidiMap {
@@ -273,7 +273,7 @@ impl App {
                 self.set_status(format!("Linked to MIDI controller CC {cc}"));
                 continue;
             }
-            if let Some(i) = self.knob_learn {
+            if let Some(i) = self.midi.knob_learn {
                 let mut learned = self.settings.ui.controller_knobs.unwrap_or([0; 8]);
                 // A knob sends many values while it turns: only a new number counts.
                 if i == 0 || learned.get(i - 1) != Some(&cc) {
@@ -281,7 +281,7 @@ impl App {
                         *k = cc;
                     }
                     self.settings.ui.controller_knobs = Some(learned);
-                    self.knob_learn = (i + 1 < 8).then_some(i + 1);
+                    self.midi.knob_learn = (i + 1 < 8).then_some(i + 1);
                     self.save_settings();
                 }
                 continue;
@@ -296,11 +296,11 @@ impl App {
 
     /// Options → MIDI controller…: the controller's knobs and learning them.
     pub(crate) fn controller_window(&mut self, ctx: &egui::Context) {
-        if !self.show_controller {
+        if !self.win.controller {
             return;
         }
         let mut open = true;
-        let port = self.midi.as_ref().map(|m| m.name.clone());
+        let port = self.midi.port.as_ref().map(|m| m.name.clone());
         let knobs = self.controller_knobs();
         egui::Window::new("MIDI controller")
             .open(&mut open)
@@ -329,11 +329,11 @@ impl App {
                      Link to MIDI controller.",
                 );
                 ui.horizontal(|ui| {
-                    match self.knob_learn {
+                    match self.midi.knob_learn {
                         Some(i) => {
                             ui.label(format!("Turn knob {} …", i + 1));
                             if ui.button("Stop").clicked() {
-                                self.knob_learn = None;
+                                self.midi.knob_learn = None;
                             }
                         }
                         None => {
@@ -342,7 +342,7 @@ impl App {
                                 .on_hover_text("Turn knobs 1 to 8 one after the other")
                                 .clicked()
                             {
-                                self.knob_learn = Some(0);
+                                self.midi.knob_learn = Some(0);
                             }
                         }
                     }
@@ -350,14 +350,14 @@ impl App {
                         && ui.button("Forget learned knobs").clicked()
                     {
                         self.settings.ui.controller_knobs = None;
-                        self.knob_learn = None;
+                        self.midi.knob_learn = None;
                         self.save_settings();
                     }
                 });
             });
-        self.show_controller = open;
+        self.win.controller = open;
         if !open {
-            self.knob_learn = None;
+            self.midi.knob_learn = None;
         }
     }
 
@@ -389,7 +389,7 @@ impl App {
             while let Ok(ev) = rx.pop() {
                 // A looper pad recording takes it; otherwise only armed tracks record.
                 if !self.pads.take_event(*track, ev) && armed {
-                    self.midi_rec.entry(*track).or_default().push(ev);
+                    self.rec.midi.entry(*track).or_default().push(ev);
                 }
             }
         }
@@ -397,19 +397,19 @@ impl App {
             return;
         };
         let shared = engine.shared();
-        if (shared.recording() && shared.playing()) || self.midi_rec.is_empty() {
+        if (shared.recording() && shared.playing()) || self.rec.midi.is_empty() {
             return;
         }
-        if self.retry.is_some() {
+        if self.rec.retry.is_some() {
             // "Retry": this take is thrown away.
-            self.midi_rec.clear();
+            self.rec.midi.clear();
             return;
         }
         let latency = i64::from(out.info().buffer_size.unwrap_or(256));
         let sr = f64::from(engine.sample_rate());
         let stop = shared.playhead();
         let overdub = self.transport.overdub;
-        for (track, events) in std::mem::take(&mut self.midi_rec) {
+        for (track, events) in std::mem::take(&mut self.rec.midi) {
             let p = &mut self.doc.project;
             let Some(edit) = midi_record::to_edit(p, track, &events, latency, stop, sr, overdub)
             else {
@@ -420,4 +420,15 @@ impl App {
             }
         }
     }
+}
+
+/// MIDI input and controller learning.
+#[derive(Default)]
+pub(crate) struct MidiState {
+    pub(crate) port: Option<musiton_io::midi::MidiInputStream>,
+    pub(crate) error: Option<String>,
+    /// The knob waiting for a MIDI controller ("Link to MIDI controller").
+    pub(crate) learn: Option<(musiton_core::ids::TrackId, musiton_core::ids::DeviceId, u64)>,
+    /// Learning the controller's knobs 1 … 8 (Options → MIDI controller): next index.
+    pub(crate) knob_learn: Option<usize>,
 }
