@@ -3,6 +3,7 @@
 use super::*;
 
 impl App {
+    /// Restarts the audio output (and input) on the chosen device.
     pub(crate) fn restart_audio(&mut self) {
         self.audio_io.fallback = false;
         let device = self.settings.audio.output_device.clone();
@@ -145,6 +146,7 @@ impl App {
         }
     }
 
+    /// Takes the audio dialog's new settings, saves them and restarts audio.
     pub(crate) fn apply_audio_settings(&mut self, audio: AudioSettings) {
         self.settings.audio = audio;
         self.save_settings();

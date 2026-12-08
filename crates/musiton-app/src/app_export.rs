@@ -151,7 +151,7 @@ pub(crate) struct Exports {
     pub(crate) task: Option<crate::export::ExportTask>,
     /// Plugin instances used by a running export.
     pub(crate) plugins: Vec<musiton_plugin_host::Plugin>,
-    /// The MCP `render` that `export_task` is running for: who gets the answer.
+    /// The MCP `render` that `task` is running for: who gets the answer.
     pub(crate) remote_render: Option<crate::app_remote::RemoteRender>,
     /// MCP `render`s waiting for the running export to end.
     pub(crate) queue: std::collections::VecDeque<(

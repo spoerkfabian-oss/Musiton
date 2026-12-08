@@ -66,8 +66,11 @@ musiton/
 │                           # settings, warp, midi_record, dawproject, control and mcp with MusiRaw
 │                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
-│                           # `app_engine.rs`, `app_media.rs`, `app_menu.rs`, `app_midi.rs`,
-│                           # `app_pads.rs`, `app_plugins.rs`, `app_remote.rs`; clip tools in
+│                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`,
+│                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugins.rs`,
+│                           # `app_remote.rs`, each also holding its part of `App`'s state as a
+│                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
+│                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
 │                           # `clip_tools.rs`, song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
