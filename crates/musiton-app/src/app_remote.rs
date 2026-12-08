@@ -1,6 +1,12 @@
 //! The remote-control port: commands and the state report.
 
 use super::*;
+use serde_json::json;
+
+/// The answer for a command that failed with `e`.
+fn fail(e: String) -> Option<serde_json::Value> {
+    Some(json!({"ok": false, "error": e}))
+}
 
 impl App {
     /// Answers the commands that came in over the control port.
@@ -54,8 +60,6 @@ impl App {
         reply: &std::sync::mpsc::Sender<serde_json::Value>,
     ) -> Option<serde_json::Value> {
         use remote::Command as C;
-        use serde_json::json;
-        let fail = |e: String| Some(json!({"ok": false, "error": e}));
         match command {
             C::State => Some(self.remote_state(ctx)),
             C::Open { path } => {
@@ -69,27 +73,7 @@ impl App {
             C::OpenSong {
                 path,
                 discard_unsaved,
-            } => {
-                let song = path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION));
-                if !path.is_file() || !song {
-                    return fail(format!("{} is not a .{EXTENSION} file", path.display()));
-                }
-                if let Err(e) = open_guard(&self.doc.name(), self.doc.is_dirty(), discard_unsaved) {
-                    return fail(e);
-                }
-                if self.takes_busy() {
-                    return fail("stop recording first: takes are still being written".into());
-                }
-                self.error = None;
-                self.open_path(&path);
-                match &self.error {
-                    Some(e) => fail(e.clone()),
-                    None => Some(json!({"ok": true, "song": self.doc.name(),
-                        "file": self.doc.path})),
-                }
-            }
+            } => self.remote_open_song(path, discard_unsaved),
             C::Params { track, device } => {
                 match ai::params_json(&self.doc.project, &track, device) {
                     Ok(mut answer) => {
@@ -108,34 +92,7 @@ impl App {
                 device,
                 zones,
                 replace,
-            } => {
-                let mut project = self.doc.project.clone();
-                let done = ai::set_samples(
-                    &mut project,
-                    self.doc.dir(),
-                    &track,
-                    device,
-                    &zones,
-                    replace.unwrap_or(true),
-                );
-                match done {
-                    Ok(done) => {
-                        self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
-                        for (id, audio) in done.audio {
-                            self.assets.insert(id, audio);
-                        }
-                        match self.doc.perform(done.edit, false) {
-                            Ok(()) => {
-                                let mut answer = done.answer;
-                                answer["ok"] = json!(true);
-                                Some(answer)
-                            }
-                            Err(e) => fail(e.to_string()),
-                        }
-                    }
-                    Err(e) => fail(e),
-                }
-            }
+            } => self.remote_set_samples(track, device, zones, replace),
             C::Render {
                 path,
                 from_bar,
@@ -152,18 +109,7 @@ impl App {
                     tail_secs,
                     overwrite,
                 };
-                if self.export.task.is_some() {
-                    // An export is running: wait for it instead of refusing.
-                    if self.export.queue.len() >= MAX_QUEUED_RENDERS {
-                        return fail("too many renders are waiting for the running export".into());
-                    }
-                    self.export.queue.push_back((job, reply.clone()));
-                    return None;
-                }
-                match self.start_remote_render(job, reply) {
-                    Ok(()) => None,
-                    Err(e) => fail(e),
-                }
+                self.remote_render(reply, job)
             }
             C::Demo => {
                 self.error = None;
@@ -173,38 +119,7 @@ impl App {
                     None => Some(json!({"ok": true})),
                 }
             }
-            C::Save { path, overwrite } => {
-                let Some(target) = path
-                    .map(|p| musiton_project::project_dir_for(&p))
-                    .or_else(|| self.doc.path.clone())
-                else {
-                    return fail("the song has no file yet: give a path".into());
-                };
-                // Never over another file than this song's own (`project_dir_for` always
-                // gives a `.musiton` file in its own song folder).
-                let same = |a: &std::path::Path, b: &std::path::Path| match (
-                    std::fs::canonicalize(a),
-                    std::fs::canonicalize(b),
-                ) {
-                    (Ok(a), Ok(b)) => a == b,
-                    _ => false,
-                };
-                let own = self.doc.path.as_deref().is_some_and(|p| same(p, &target));
-                if let Err(e) = save_guard(&target, target.exists(), own, overwrite) {
-                    return fail(e);
-                }
-                if self.takes_busy() {
-                    return fail("stop recording first: takes are still being written".into());
-                }
-                let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
-                let saved = self.save_to(&target);
-                if let (true, Some(old), Some(new)) = (saved, old_dir, target.parent()) {
-                    if let Err(e) = crate::document::copy_song_files(&self.doc.project, &old, new) {
-                        return fail(format!("saved, but audio files could not be copied: {e}"));
-                    }
-                }
-                Some(json!({"ok": saved}))
-            }
+            C::Save { path, overwrite } => self.remote_save(path, overwrite),
             C::Play | C::Stop => {
                 let want = matches!(command, C::Play);
                 if self.playhead().1 != want {
@@ -217,27 +132,7 @@ impl App {
                 self.apply_actions(vec![UiAction::Locate(tick)]);
                 Some(json!({"ok": true}))
             }
-            C::Screenshot { path } => {
-                let png = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("png"));
-                if !png {
-                    return fail("the screenshot path must end in .png".into());
-                }
-                let reply = reply.clone();
-                ctx.request_screenshot(move |image| {
-                    let answer = match remote::save_png(&image, &path) {
-                        Ok(()) => {
-                            json!({"ok": true, "width": image.size[0], "height": image.size[1]})
-                        }
-                        Err(e) => json!({"ok": false, "error": e.to_string()}),
-                    };
-                    let _ = reply.send(answer);
-                });
-                ctx.request_repaint();
-                None
-            }
+            C::Screenshot { path } => self.remote_screenshot(ctx, reply, path),
             C::Log { lines } => {
                 Some(json!({"ok": true, "log": remote::log_tail(lines.unwrap_or(50))}))
             }
@@ -287,33 +182,7 @@ impl App {
                 Some(json!({"ok": true, "text": print_song::describe(p), "tracks": tracks}))
             }
             C::Catalog => Some(json!({"ok": true, "catalog": ai::catalog()})),
-            C::Edit { edit } => {
-                let mut project = self.doc.project.clone();
-                match ai::edit_for(&mut project, edit) {
-                    Ok((edit, out)) => {
-                        // Ids were taken from the copy; keep the counter in step.
-                        self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
-                        match self.doc.perform(edit, false) {
-                            Ok(()) => {
-                                // A new sample instrument loads in the background.
-                                for path in self.assets.missing_sfz(&self.doc.project) {
-                                    self.jobs.sfz_problems.remove(&path);
-                                    self.jobs.sfz_loader.start(path);
-                                }
-                                let mut answer = json!({"ok": true});
-                                if let (Some(a), Some(o)) =
-                                    (answer.as_object_mut(), out.as_object())
-                                {
-                                    a.extend(o.clone());
-                                }
-                                Some(answer)
-                            }
-                            Err(e) => fail(e.to_string()),
-                        }
-                    }
-                    Err(e) => fail(e),
-                }
-            }
+            C::Edit { edit } => self.remote_edit(edit),
             C::Undo => {
                 self.undo();
                 Some(json!({"ok": true}))
@@ -341,10 +210,185 @@ impl App {
         }
     }
 
+    /// [`remote::Command::OpenSong`].
+    fn remote_open_song(
+        &mut self,
+        path: std::path::PathBuf,
+        discard_unsaved: bool,
+    ) -> Option<serde_json::Value> {
+        let song = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION));
+        if !path.is_file() || !song {
+            return fail(format!("{} is not a .{EXTENSION} file", path.display()));
+        }
+        if let Err(e) = open_guard(&self.doc.name(), self.doc.is_dirty(), discard_unsaved) {
+            return fail(e);
+        }
+        if self.takes_busy() {
+            return fail("stop recording first: takes are still being written".into());
+        }
+        self.error = None;
+        self.open_path(&path);
+        match &self.error {
+            Some(e) => fail(e.clone()),
+            None => Some(json!({"ok": true, "song": self.doc.name(),
+                "file": self.doc.path})),
+        }
+    }
+
+    /// [`remote::Command::SetSamples`].
+    fn remote_set_samples(
+        &mut self,
+        track: crate::ai::TrackRef,
+        device: Option<usize>,
+        zones: Vec<crate::ai::ZoneSpec>,
+        replace: Option<bool>,
+    ) -> Option<serde_json::Value> {
+        let mut project = self.doc.project.clone();
+        let done = ai::set_samples(
+            &mut project,
+            self.doc.dir(),
+            &track,
+            device,
+            &zones,
+            replace.unwrap_or(true),
+        );
+        match done {
+            Ok(done) => {
+                self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
+                for (id, audio) in done.audio {
+                    self.assets.insert(id, audio);
+                }
+                match self.doc.perform(done.edit, false) {
+                    Ok(()) => {
+                        let mut answer = done.answer;
+                        answer["ok"] = json!(true);
+                        Some(answer)
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            Err(e) => fail(e),
+        }
+    }
+
+    /// [`remote::Command::Render`].
+    fn remote_render(
+        &mut self,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+        job: RenderRequest,
+    ) -> Option<serde_json::Value> {
+        if self.export.task.is_some() {
+            // An export is running: wait for it instead of refusing.
+            if self.export.queue.len() >= MAX_QUEUED_RENDERS {
+                return fail("too many renders are waiting for the running export".into());
+            }
+            self.export.queue.push_back((job, reply.clone()));
+            return None;
+        }
+        match self.start_remote_render(job, reply) {
+            Ok(()) => None,
+            Err(e) => fail(e),
+        }
+    }
+
+    /// [`remote::Command::Save`].
+    fn remote_save(
+        &mut self,
+        path: Option<std::path::PathBuf>,
+        overwrite: bool,
+    ) -> Option<serde_json::Value> {
+        let Some(target) = path
+            .map(|p| musiton_project::project_dir_for(&p))
+            .or_else(|| self.doc.path.clone())
+        else {
+            return fail("the song has no file yet: give a path".into());
+        };
+        // Never over another file than this song's own (`project_dir_for` always
+        // gives a `.musiton` file in its own song folder).
+        let same = |a: &std::path::Path, b: &std::path::Path| match (
+            std::fs::canonicalize(a),
+            std::fs::canonicalize(b),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+        let own = self.doc.path.as_deref().is_some_and(|p| same(p, &target));
+        if let Err(e) = save_guard(&target, target.exists(), own, overwrite) {
+            return fail(e);
+        }
+        if self.takes_busy() {
+            return fail("stop recording first: takes are still being written".into());
+        }
+        let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
+        let saved = self.save_to(&target);
+        if let (true, Some(old), Some(new)) = (saved, old_dir, target.parent()) {
+            if let Err(e) = crate::document::copy_song_files(&self.doc.project, &old, new) {
+                return fail(format!("saved, but audio files could not be copied: {e}"));
+            }
+        }
+        Some(json!({"ok": saved}))
+    }
+
+    /// [`remote::Command::Screenshot`].
+    fn remote_screenshot(
+        &mut self,
+        ctx: &egui::Context,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+        path: std::path::PathBuf,
+    ) -> Option<serde_json::Value> {
+        let png = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !png {
+            return fail("the screenshot path must end in .png".into());
+        }
+        let reply = reply.clone();
+        ctx.request_screenshot(move |image| {
+            let answer = match remote::save_png(&image, &path) {
+                Ok(()) => {
+                    json!({"ok": true, "width": image.size[0], "height": image.size[1]})
+                }
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = reply.send(answer);
+        });
+        ctx.request_repaint();
+        None
+    }
+
+    /// [`remote::Command::Edit`].
+    fn remote_edit(&mut self, edit: crate::ai::SongEdit) -> Option<serde_json::Value> {
+        let mut project = self.doc.project.clone();
+        match ai::edit_for(&mut project, edit) {
+            Ok((edit, out)) => {
+                // Ids were taken from the copy; keep the counter in step.
+                self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
+                match self.doc.perform(edit, false) {
+                    Ok(()) => {
+                        // A new sample instrument loads in the background.
+                        for path in self.assets.missing_sfz(&self.doc.project) {
+                            self.jobs.sfz_problems.remove(&path);
+                            self.jobs.sfz_loader.start(path);
+                        }
+                        let mut answer = json!({"ok": true});
+                        if let (Some(a), Some(o)) = (answer.as_object_mut(), out.as_object()) {
+                            a.extend(o.clone());
+                        }
+                        Some(answer)
+                    }
+                    Err(e) => fail(e.to_string()),
+                }
+            }
+            Err(e) => fail(e),
+        }
+    }
+
     /// The state of a sample instrument's file: `{"file", "state": "loading" | "loaded" |
     /// "failed", "regions", "problem"}`, or `None` for any other device.
     pub(crate) fn sfz_status(&self, d: &musiton_project::DeviceSlot) -> Option<serde_json::Value> {
-        use serde_json::json;
         let file = d.sfz()?;
         let (state, problem, regions) = if let Some(l) = self.assets.sfz(file) {
             let problem = (l.skipped > 0).then(|| {
@@ -474,7 +518,6 @@ impl App {
 
     /// Everything a remote test wants to know about the app right now.
     pub(crate) fn remote_state(&self, ctx: &egui::Context) -> serde_json::Value {
-        use serde_json::json;
         let level = |id: Option<musiton_core::ids::TrackId>| {
             self.graph.info.meters.get(&id).map(|m| {
                 let [l, r] = m.rms();
@@ -605,7 +648,6 @@ impl RemoteRender {
     /// The answer for the finished export: file, length and levels, with a warning when
     /// the mix is silent or louder than 0 dBFS (a 16 / 24-bit copy would clip).
     pub(crate) fn answer(&self, result: &Result<export::ExportDone, String>) -> serde_json::Value {
-        use serde_json::json;
         let done = match result {
             Ok(d) => d,
             Err(e) => return json!({"ok": false, "error": e}),

@@ -321,144 +321,13 @@ impl Transport {
             }
             ui.separator();
 
-            ui.label("BPM");
-            let mut bpm = project.tempo.bpm_at(playhead_tick);
-            let r = ui
-                .add(
-                    egui::DragValue::new(&mut bpm)
-                        .range(20.0..=300.0)
-                        .speed(0.2)
-                        .fixed_decimals(1),
-                )
-                .on_hover_text(
-                    "Tempo at the playhead. With tempo changes, this edits the section the \
-                     playhead is in (see the Tempo lane).",
-                );
-            if r.changed() {
-                let merge = r.dragged() && !r.drag_started();
-                let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
-                out.edits.push((Edit::SetTempo(tempo), merge));
-            }
-            let tapped = ui
-                .button("Tap")
-                .on_hover_text("Tap the beat a few times to set the tempo (T)")
-                .clicked()
-                || tap_key;
-            if tapped {
-                if let Some((bpm, merge)) = self.tap.tap(std::time::Instant::now()) {
-                    let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
-                    out.edits.push((Edit::SetTempo(tempo), merge));
-                }
-            }
+            self.tempo_ui(ui, project, playhead_tick, tap_key, &mut out);
 
-            ui.label("Time sig");
-            // The signature at the playhead: the song's first one or a later change.
             let meter = project.meter();
-            let playhead_bar = meter.bar_index(Tick(playhead_tick.round() as i64)) + 1;
-            let change = project
-                .meter_changes
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.bar > 1 && c.bar <= playhead_bar)
-                .max_by_key(|(_, c)| c.bar)
-                .map(|(i, c)| (i, *c));
-            let mut sig = change.map_or(project.time_sig, |(_, c)| c.sig);
-            let mut sig_changed = ui
-                .add(egui::DragValue::new(&mut sig.num).range(1..=32))
-                .changed();
-            ui.label("/");
-            egui::ComboBox::from_id_salt("den")
-                .width(40.0)
-                .selected_text(sig.den.to_string())
-                .show_ui(ui, |ui| {
-                    for d in [2u8, 4, 8, 16] {
-                        sig_changed |= ui
-                            .selectable_value(&mut sig.den, d, d.to_string())
-                            .changed();
-                    }
-                });
-            if sig_changed {
-                match change {
-                    Some((i, _)) => {
-                        let mut changes = project.meter_changes.clone();
-                        if let Some(c) = changes.get_mut(i) {
-                            c.sig = sig;
-                        }
-                        out.edits.push((Edit::SetMeterChanges(changes), false));
-                    }
-                    None => out.edits.push((Edit::SetTimeSig(sig), false)),
-                }
-            }
-            match change {
-                Some((i, c)) => {
-                    ui.weak(format!("from bar {}", c.bar));
-                    if ui
-                        .small_button("×")
-                        .on_hover_text("Remove this time signature change")
-                        .clicked()
-                    {
-                        let mut changes = project.meter_changes.clone();
-                        changes.remove(i);
-                        out.edits.push((Edit::SetMeterChanges(changes), false));
-                    }
-                }
-                None if playhead_bar > 1
-                    && ui
-                        .small_button("+")
-                        .on_hover_text(format!(
-                            "Start a new time signature at bar {playhead_bar} (the playhead's bar)"
-                        ))
-                        .clicked() =>
-                {
-                    let mut changes = project.meter_changes.clone();
-                    changes.push(MeterChange {
-                        bar: playhead_bar,
-                        // Something different, so the change shows; edit it next.
-                        sig: if sig == TimeSig::new(4, 4) {
-                            TimeSig::new(3, 4)
-                        } else {
-                            TimeSig::new(4, 4)
-                        },
-                    });
-                    out.edits.push((Edit::SetMeterChanges(changes), false));
-                }
-                None => {}
-            }
+            time_sig_ui(ui, project, &meter, playhead_tick, &mut out);
             ui.separator();
 
-            if ui
-                .toggle_value(&mut project.metronome, "Metronome")
-                .on_hover_text("Click track while playing and recording")
-                .changed()
-            {
-                out.settings_changed = true;
-            }
-            if ui
-                .toggle_value(&mut project.loop_enabled, "Loop")
-                .on_hover_text("Repeat the loop range (L)")
-                .changed()
-            {
-                out.settings_changed = true;
-            }
-            if let Some((r, merge)) = bar_range(ui, project.loop_range, &meter) {
-                out.edits.push((Edit::SetLoop(Some(r)), merge));
-            }
-            ui.separator();
-            if ui
-                .toggle_value(&mut project.punch_enabled, "Punch")
-                .on_hover_text("Record only inside the punch range")
-                .changed()
-            {
-                out.settings_changed = true;
-            }
-            if project.punch_enabled {
-                if let Some((r, merge)) = bar_range(ui, project.punch_range, &meter) {
-                    out.edits.push((Edit::SetPunch(Some(r)), merge));
-                }
-                if project.punch_range.is_none() {
-                    out.edits.push((Edit::SetPunch(project.loop_range), false));
-                }
-            }
+            loop_punch_ui(ui, project, &meter, &mut out);
             ui.separator();
 
             genre_ui(ui, project, &mut self.show_all, &mut out);
@@ -494,6 +363,46 @@ impl Transport {
             }
         }
         out
+    }
+
+    /// Tempo at the playhead and tap tempo.
+    fn tempo_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        playhead_tick: f64,
+        tap_key: bool,
+        out: &mut TransportOutput,
+    ) {
+        ui.label("BPM");
+        let mut bpm = project.tempo.bpm_at(playhead_tick);
+        let r = ui
+            .add(
+                egui::DragValue::new(&mut bpm)
+                    .range(20.0..=300.0)
+                    .speed(0.2)
+                    .fixed_decimals(1),
+            )
+            .on_hover_text(
+                "Tempo at the playhead. With tempo changes, this edits the section the \
+                 playhead is in (see the Tempo lane).",
+            );
+        if r.changed() {
+            let merge = r.dragged() && !r.drag_started();
+            let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
+            out.edits.push((Edit::SetTempo(tempo), merge));
+        }
+        let tapped = ui
+            .button("Tap")
+            .on_hover_text("Tap the beat a few times to set the tempo (T)")
+            .clicked()
+            || tap_key;
+        if tapped {
+            if let Some((bpm, merge)) = self.tap.tap(std::time::Instant::now()) {
+                let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
+                out.edits.push((Edit::SetTempo(tempo), merge));
+            }
+        }
     }
 }
 
@@ -574,5 +483,129 @@ mod record_tests {
         ));
         // While playing, recording just starts.
         assert_eq!(record_commands(&p, 0, 48_000.0, true, 2).len(), 1);
+    }
+}
+
+/// The time signature at the playhead, with adding or removing a change there.
+fn time_sig_ui(
+    ui: &mut egui::Ui,
+    project: &Project,
+    meter: &Meter,
+    playhead_tick: f64,
+    out: &mut TransportOutput,
+) {
+    ui.label("Time sig");
+    // The signature at the playhead: the song's first one or a later change.
+    let playhead_bar = meter.bar_index(Tick(playhead_tick.round() as i64)) + 1;
+    let change = project
+        .meter_changes
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.bar > 1 && c.bar <= playhead_bar)
+        .max_by_key(|(_, c)| c.bar)
+        .map(|(i, c)| (i, *c));
+    let mut sig = change.map_or(project.time_sig, |(_, c)| c.sig);
+    let mut sig_changed = ui
+        .add(egui::DragValue::new(&mut sig.num).range(1..=32))
+        .changed();
+    ui.label("/");
+    egui::ComboBox::from_id_salt("den")
+        .width(40.0)
+        .selected_text(sig.den.to_string())
+        .show_ui(ui, |ui| {
+            for d in [2u8, 4, 8, 16] {
+                sig_changed |= ui
+                    .selectable_value(&mut sig.den, d, d.to_string())
+                    .changed();
+            }
+        });
+    if sig_changed {
+        match change {
+            Some((i, _)) => {
+                let mut changes = project.meter_changes.clone();
+                if let Some(c) = changes.get_mut(i) {
+                    c.sig = sig;
+                }
+                out.edits.push((Edit::SetMeterChanges(changes), false));
+            }
+            None => out.edits.push((Edit::SetTimeSig(sig), false)),
+        }
+    }
+    match change {
+        Some((i, c)) => {
+            ui.weak(format!("from bar {}", c.bar));
+            if ui
+                .small_button("×")
+                .on_hover_text("Remove this time signature change")
+                .clicked()
+            {
+                let mut changes = project.meter_changes.clone();
+                changes.remove(i);
+                out.edits.push((Edit::SetMeterChanges(changes), false));
+            }
+        }
+        None if playhead_bar > 1
+            && ui
+                .small_button("+")
+                .on_hover_text(format!(
+                    "Start a new time signature at bar {playhead_bar} (the playhead's bar)"
+                ))
+                .clicked() =>
+        {
+            let mut changes = project.meter_changes.clone();
+            changes.push(MeterChange {
+                bar: playhead_bar,
+                // Something different, so the change shows; edit it next.
+                sig: if sig == TimeSig::new(4, 4) {
+                    TimeSig::new(3, 4)
+                } else {
+                    TimeSig::new(4, 4)
+                },
+            });
+            out.edits.push((Edit::SetMeterChanges(changes), false));
+        }
+        None => {}
+    }
+}
+
+/// Metronome, loop and punch switches with their bar ranges.
+fn loop_punch_ui(
+    ui: &mut egui::Ui,
+    project: &mut Project,
+    meter: &Meter,
+    out: &mut TransportOutput,
+) {
+    if ui
+        .toggle_value(&mut project.metronome, "Metronome")
+        .on_hover_text("Click track while playing and recording")
+        .changed()
+    {
+        out.settings_changed = true;
+    }
+    if ui
+        .toggle_value(&mut project.loop_enabled, "Loop")
+        .on_hover_text("Repeat the loop range (L)")
+        .changed()
+    {
+        out.settings_changed = true;
+    }
+    if let Some((r, merge)) = bar_range(ui, project.loop_range, meter) {
+        out.edits.push((Edit::SetLoop(Some(r)), merge));
+    }
+    ui.separator();
+    if ui
+        .toggle_value(&mut project.punch_enabled, "Punch")
+        .on_hover_text("Record only inside the punch range")
+        .changed()
+    {
+        out.settings_changed = true;
+    }
+    if project.punch_enabled {
+        if let Some((r, merge)) = bar_range(ui, project.punch_range, meter) {
+            out.edits.push((Edit::SetPunch(Some(r)), merge));
+        }
+        if project.punch_range.is_none() {
+            out.edits.push((Edit::SetPunch(project.loop_range), false));
+        }
     }
 }
