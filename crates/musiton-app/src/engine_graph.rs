@@ -777,40 +777,7 @@ pub fn build(
             )
             .collect()
     };
-    // Delay compensation: how late each track's signal leaves its strip. A bus is as
-    // late as its latest source plus its own chain. Routing has no loops, so as many
-    // passes as there are tracks settle every value.
-    let mut arrive: HashMap<TrackId, u32> = tracks
-        .iter()
-        .map(|t| (t.id, chain_latency.get(&t.id).copied().unwrap_or(0)))
-        .collect();
-    for _ in 0..tracks.len() {
-        let mut changed = false;
-        for bus in tracks.iter().filter(|t| t.kind == TrackKind::Bus) {
-            let input = tracks
-                .iter()
-                .filter(|src| dests(src).contains(&Some(bus.id)))
-                .filter_map(|src| arrive.get(&src.id).copied())
-                .max()
-                .unwrap_or(0);
-            let total = input + chain_latency.get(&bus.id).copied().unwrap_or(0);
-            if arrive.insert(bus.id, total) != Some(total) {
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    // How late signals arrive at each destination: the latest of its sources.
-    let mut dest_latency: HashMap<Option<TrackId>, u32> = HashMap::new();
-    for t in &tracks {
-        let late = arrive.get(&t.id).copied().unwrap_or(0);
-        for d in dests(t) {
-            let e = dest_latency.entry(d).or_insert(0);
-            *e = (*e).max(late);
-        }
-    }
+    let (arrive, dest_latency) = track_latencies(&tracks, &chain_latency, &dests);
     // Connects a stereo pair, through a compensation delay of `delay` frames if needed.
     let link = |b: &mut GraphBuilder, from: NodeIdx, port: usize, to: NodeIdx, delay: u32| {
         if delay == 0 {
@@ -862,9 +829,37 @@ pub fn build(
         stereo(&mut b, d, 0, out)?;
     }
 
-    // Sidechains: the source track's signal before its fader (strip outputs 2, 3) into
-    // the effect's inputs 2, 3. Sources that would close a loop are left out.
-    // The source is delayed to meet the effect's main input when that is later.
+    connect_sidechains(&mut b, project, sidechains, &track_strips, &arrive)?;
+
+    b.set_output(out);
+    Ok(BuiltGraph {
+        graph: b.build(sample_rate, max_block)?,
+        info: GraphInfo {
+            strips,
+            sends,
+            meters,
+            midi,
+            fx,
+            analyzers,
+            plugin_params: plugins.params.clone(),
+        },
+        record_taps,
+        midi_taps,
+        record_dropped,
+    })
+}
+
+/// Sidechains: the source track's signal before its fader (strip outputs 2, 3) into the
+/// effect's inputs 2, 3. Sources that would close a loop are left out. The source is
+/// delayed to meet the effect's main input (`before` frames late) when that is later.
+/// `sidechains` holds (effect node, its track, source track, before).
+fn connect_sidechains(
+    b: &mut GraphBuilder,
+    project: &Project,
+    sidechains: Vec<(NodeIdx, TrackId, TrackId, u32)>,
+    track_strips: &HashMap<TrackId, NodeIdx>,
+    arrive: &HashMap<TrackId, u32>,
+) -> Result<(), GraphError> {
     for (node, target, src, before) in sidechains {
         let Some(&strip) = track_strips.get(&src) else {
             continue;
@@ -884,23 +879,52 @@ pub fn build(
             b.connect(d, 1, node, 3)?;
         }
     }
+    Ok(())
+}
 
-    b.set_output(out);
-    Ok(BuiltGraph {
-        graph: b.build(sample_rate, max_block)?,
-        info: GraphInfo {
-            strips,
-            sends,
-            meters,
-            midi,
-            fx,
-            analyzers,
-            plugin_params: plugins.params.clone(),
-        },
-        record_taps,
-        midi_taps,
-        record_dropped,
-    })
+/// Delay compensation: how late each track's signal leaves its strip, and how late signals
+/// arrive at each destination (`None` = master), given each track's own chain latency and
+/// where its signal goes.
+fn track_latencies(
+    tracks: &[&musiton_project::Track],
+    chain_latency: &HashMap<TrackId, u32>,
+    dests: &dyn Fn(&musiton_project::Track) -> Vec<Option<TrackId>>,
+) -> (HashMap<TrackId, u32>, HashMap<Option<TrackId>, u32>) {
+    // A bus is as
+    // late as its latest source plus its own chain. Routing has no loops, so as many
+    // passes as there are tracks settle every value.
+    let mut arrive: HashMap<TrackId, u32> = tracks
+        .iter()
+        .map(|t| (t.id, chain_latency.get(&t.id).copied().unwrap_or(0)))
+        .collect();
+    for _ in 0..tracks.len() {
+        let mut changed = false;
+        for bus in tracks.iter().filter(|t| t.kind == TrackKind::Bus) {
+            let input = tracks
+                .iter()
+                .filter(|src| dests(src).contains(&Some(bus.id)))
+                .filter_map(|src| arrive.get(&src.id).copied())
+                .max()
+                .unwrap_or(0);
+            let total = input + chain_latency.get(&bus.id).copied().unwrap_or(0);
+            if arrive.insert(bus.id, total) != Some(total) {
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // How late signals arrive at each destination: the latest of its sources.
+    let mut dest_latency: HashMap<Option<TrackId>, u32> = HashMap::new();
+    for t in tracks {
+        let late = arrive.get(&t.id).copied().unwrap_or(0);
+        for d in dests(t) {
+            let e = dest_latency.entry(d).or_insert(0);
+            *e = (*e).max(late);
+        }
+    }
+    (arrive, dest_latency)
 }
 
 /// Controller number and value (0..1) of a clip's controller event. Pitch bend keeps its
