@@ -52,7 +52,8 @@ impl App {
         }
         let sr = f64::from(audio.sample_rate.max(1));
         let end = Tick(a.start.0 + a.length.0);
-        let used = musiton_ui::clip_edit::clip_frames(&a, &p.tempo, a.start, end, sr).max(0) as u64;
+        let used =
+            musiton_project::clip_edit::clip_frames(&a, &p.tempo, a.start, end, sr).max(0) as u64;
         let total = audio.frames() as u64;
         let asset = AssetId(self.doc.project.alloc_id());
         let mut c = a.clone();

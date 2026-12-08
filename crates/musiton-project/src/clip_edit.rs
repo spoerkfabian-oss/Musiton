@@ -1,7 +1,7 @@
 //! Pure clip transformations used by the timeline (move, trim, fades, split).
 
+use crate::{AudioClip, CcEvent, Clip, MidiClip, Warp};
 use musiton_core::{Meter, SamplePos, TempoMap, Tick};
-use musiton_project::{AudioClip, CcEvent, Clip, MidiClip, Warp};
 
 use crate::snap::Snap;
 
@@ -310,9 +310,9 @@ pub fn consolidate_midi(clips: &[&MidiClip], id: musiton_core::ids::ClipId) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AudioClip;
     use musiton_core::ids::{AssetId, ClipId};
     use musiton_core::PPQ;
-    use musiton_project::AudioClip;
 
     const SR: f64 = 48_000.0;
 
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn consolidated_midi_keeps_the_notes_that_play() {
-        let note = |start: i64, len: i64, pitch: u8| musiton_project::Note {
+        let note = |start: i64, len: i64, pitch: u8| crate::Note {
             pitch,
             velocity: 100,
             start: Tick(start),

@@ -109,8 +109,8 @@ pub fn edits(
     out
 }
 
-/// The links after linking `cc` to `(track, device, param)`: one controller per knob and
-/// one knob per controller.
+/// `maps` with `new` added, dropping older links on the same controller or knob: one
+/// controller per knob and one knob per controller.
 pub fn link(maps: &[MidiMap], new: MidiMap) -> Vec<MidiMap> {
     let mut out: Vec<MidiMap> = maps
         .iter()

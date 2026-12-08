@@ -1,10 +1,16 @@
 //! Musiton project model (the UI-side source of truth), persistence and undo/redo.
 
+pub mod cc_edit;
 mod chords;
+pub mod clip_edit;
+pub mod comp;
 mod edit;
 mod file;
 mod model;
+pub mod note_edit;
 mod pads;
+pub mod snap;
+pub mod time_edit;
 
 pub use chords::{chord_at, key_name, ChordMark, NOTE_NAMES, SHAPES};
 pub use edit::{Edit, EditError, UndoStack};

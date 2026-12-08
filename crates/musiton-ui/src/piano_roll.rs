@@ -7,12 +7,12 @@ use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
-use crate::cc_edit;
-use crate::note_edit::{self, ArpOrder};
 use crate::scale::{Scale, KEY_NAMES, SCALES};
-use crate::snap::Snap;
 use crate::view::TimelineView;
 use crate::UiAction;
+use musiton_project::cc_edit;
+use musiton_project::note_edit::{self, ArpOrder};
+use musiton_project::snap::Snap;
 
 const KEYBOARD_WIDTH: f32 = 44.0;
 const VELOCITY_HEIGHT: f32 = 60.0;

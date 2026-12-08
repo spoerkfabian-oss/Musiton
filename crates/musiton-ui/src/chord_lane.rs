@@ -6,9 +6,9 @@ use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui};
 use musiton_core::{Meter, Tick};
 use musiton_project::{ChordMark, Clip, Edit, Project, TrackKind, NOTE_NAMES, SHAPES};
 
-use crate::snap::Snap;
 use crate::view::TimelineView;
 use crate::UiAction;
+use musiton_project::snap::Snap;
 
 /// Height of the lane in px.
 pub const HEIGHT: f32 = 24.0;

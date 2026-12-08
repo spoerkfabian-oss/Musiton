@@ -180,7 +180,11 @@ impl App {
                     .clicked()
                 {
                     if let Some((a, b)) = range {
-                        let p = musiton_ui::time_edit::insert_time(&self.doc.project, a, b.0 - a.0);
+                        let p = musiton_project::time_edit::insert_time(
+                            &self.doc.project,
+                            a,
+                            b.0 - a.0,
+                        );
                         self.replace_project(p, "Inserted time");
                     }
                     ui.close();
@@ -194,7 +198,7 @@ impl App {
                     .clicked()
                 {
                     if let Some((a, b)) = range {
-                        let p = musiton_ui::time_edit::duplicate_time(&self.doc.project, a, b);
+                        let p = musiton_project::time_edit::duplicate_time(&self.doc.project, a, b);
                         self.replace_project(p, "Duplicated time");
                     }
                     ui.close();

@@ -534,7 +534,7 @@ impl App {
             let asset = musiton_core::ids::AssetId(p.alloc_id());
             let clip_id = musiton_core::ids::ClipId(p.alloc_id());
             let sr = f64::from(imported.audio.sample_rate);
-            let end = musiton_ui::clip_edit::tick_after_frames(
+            let end = musiton_project::clip_edit::tick_after_frames(
                 &p.tempo,
                 target.at,
                 imported.audio.frames() as f64,

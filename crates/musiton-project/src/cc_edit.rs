@@ -1,7 +1,7 @@
 //! Editing the controller changes of a MIDI clip (pure functions, used by the piano roll).
 
+use crate::CcEvent;
 use musiton_core::Tick;
-use musiton_project::CcEvent;
 
 /// Controllers offered by name in the piano roll: (number, name). Pitch bend is carried as
 /// controller 129 (centre 64).

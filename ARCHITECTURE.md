@@ -54,10 +54,10 @@ musiton/
 │  │                        #   genres.rs (genre environments), controllers.rs (MIDI controllers)
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
-│  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo
+│  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, cc_edit, comp, snap
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
-│  │                        # live pictures), step sequencer, chord lane, looper pads, GM names, shortcuts;
-│  │                        # pure edit helpers clip_edit, time_edit, note_edit, cc_edit, comp
+│  │                        # live pictures), step sequencer, chord lane, looper pads, GM names, shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)

@@ -504,7 +504,7 @@ fn swiping_over_a_take_row_comps_that_range() {
             if UndoStack::default()
                 .perform(&mut trial, edit, false)
                 .is_ok()
-                && musiton_ui::comp::active_take(&trial.tracks[0], bar + bar / 2)
+                && musiton_project::comp::active_take(&trial.tracks[0], bar + bar / 2)
                     == Some(AssetId(1))
             {
                 done = Some(trial);
@@ -516,7 +516,7 @@ fn swiping_over_a_take_row_comps_that_range() {
     }
     let p = done.expect("no comp edit from swiping over the take row");
     let t = &p.tracks[0];
-    let plays = |tick: i64| musiton_ui::comp::active_take(t, tick).map(|a| a.0);
+    let plays = |tick: i64| musiton_project::comp::active_take(t, tick).map(|a| a.0);
     // Snap "Bar": the swipe from bar 2.1 to 2.9 rounds to bars 1…2 (ticks 3840…7680).
     assert_eq!(plays(bar / 2), Some(2));
     assert_eq!(plays(bar + bar / 2), Some(1));

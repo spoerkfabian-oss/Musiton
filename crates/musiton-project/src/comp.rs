@@ -6,9 +6,9 @@
 //! Comping a range splits every clip it touches at the range edges and, inside the range,
 //! unmutes the chosen take and mutes the others.
 
+use crate::{Clip, Edit, Track, TrackKind};
 use musiton_core::ids::{AssetId, ClipId};
 use musiton_core::{TempoMap, Tick, PPQ};
-use musiton_project::{Clip, Edit, Track, TrackKind};
 
 use crate::clip_edit;
 
@@ -153,9 +153,9 @@ pub fn active_take(track: &Track, tick: i64) -> Option<AssetId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AudioClip, UndoStack};
     use musiton_core::ids::TrackId;
     use musiton_core::SamplePos;
-    use musiton_project::{AudioClip, UndoStack};
 
     fn take(id: u64, asset: u64, start: i64, len: i64, muted: bool) -> Clip {
         Clip::Audio(AudioClip {
@@ -177,7 +177,7 @@ mod tests {
     fn comping_a_range_switches_takes_there_only_and_undoes_in_one_step() {
         let bar = 4 * PPQ;
         // Two passes over the same 4 bars: take 2 (newer) plays, take 1 is muted.
-        let mut p = musiton_project::Project::default();
+        let mut p = crate::Project::default();
         p.tracks.push(Track {
             id: TrackId(1),
             clips: vec![

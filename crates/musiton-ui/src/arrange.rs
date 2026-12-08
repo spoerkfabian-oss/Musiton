@@ -14,12 +14,12 @@ use musiton_project::{
     ParamTarget, Project, Track, TrackKind,
 };
 
-use crate::clip_edit;
 use crate::clip_view::{paint_clip, ClipPaint, TITLE_HEIGHT};
-use crate::comp;
-use crate::snap::Snap;
 use crate::view::TimelineView;
 use crate::UiAction;
+use musiton_project::clip_edit;
+use musiton_project::comp;
+use musiton_project::snap::Snap;
 
 /// Width of the track header column.
 pub const HEADER_WIDTH: f32 = 220.0;

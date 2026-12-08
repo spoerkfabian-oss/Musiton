@@ -2,23 +2,17 @@
 //! [`UiAction`]s that the app applies (edits go through the undo stack).
 
 pub mod arrange;
-pub mod cc_edit;
 pub mod chord_lane;
-pub mod clip_edit;
 pub mod clip_view;
-pub mod comp;
 pub mod device_panel;
 pub mod device_picture;
 pub mod gm;
 pub mod mixer;
-pub mod note_edit;
 pub mod pads;
 pub mod piano_roll;
 pub mod scale;
 pub mod shortcuts;
-pub mod snap;
 pub mod step_seq;
-pub mod time_edit;
 pub mod view;
 
 use musiton_core::Tick;

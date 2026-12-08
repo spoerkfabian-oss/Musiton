@@ -1,8 +1,8 @@
 //! Insert or duplicate a stretch of time: everything from a point on moves right.
 
+use crate::{AutoPoint, Clip, Project};
 use musiton_core::ids::ClipId;
 use musiton_core::{MeterChange, TempoMap, TempoPoint, Tick};
-use musiton_project::{AutoPoint, Clip, Project};
 
 use crate::clip_edit;
 
@@ -190,7 +190,7 @@ pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
             c
         })
         .collect();
-    if let Some(c) = musiton_project::chord_at(&project.chords, from) {
+    if let Some(c) = crate::chord_at(&project.chords, from) {
         if !chords.iter().any(|x| x.tick == to) {
             let mut c = c.clone();
             c.tick = to;
@@ -237,9 +237,9 @@ fn moved(clip: &Clip, delta: i64) -> Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AudioClip, MidiClip, Note, Track, TrackKind};
     use musiton_core::ids::{AssetId, TrackId};
     use musiton_core::PPQ;
-    use musiton_project::{AudioClip, MidiClip, Note, Track, TrackKind};
 
     fn project() -> Project {
         let mut p = Project::default();

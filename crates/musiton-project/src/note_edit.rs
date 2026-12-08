@@ -1,7 +1,7 @@
 //! Pure note operations used by the piano roll.
 
+use crate::Note;
 use musiton_core::{Meter, Tick};
-use musiton_project::Note;
 
 use crate::snap::Snap;
 
