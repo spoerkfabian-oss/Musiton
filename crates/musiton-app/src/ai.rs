@@ -839,28 +839,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             name,
             instrument,
             preset,
-        } => {
-            let (kind, devices) = match instrument {
-                Some(ty) => (
-                    TrackKind::Instrument,
-                    vec![instrument_slot(p, &ty, preset.as_deref())?],
-                ),
-                None => (TrackKind::Audio, Vec::new()),
-            };
-            let n = p.tracks.len();
-            let track = Track {
-                devices,
-                ..musiton_ui::arrange::new_track(p, name, kind, n)
-            };
-            let id = track.id;
-            (
-                Edit::AddTrack {
-                    index: p.tracks.len(),
-                    track: Some(track),
-                },
-                json!({"track": id.0}),
-            )
-        }
+        } => add_track_edit(p, name, instrument, preset)?,
         SongEdit::RemoveTrack { track } => (
             Edit::RemoveTrack {
                 id: find_track(p, &track)?,
@@ -875,105 +854,14 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             sfz,
             bank,
             program,
-        } => {
-            let id = find_track(p, &track)?;
-            let ty = match (&instrument, &sfz) {
-                (Some(i), Some(_)) if i != musiton_devices::SFZ => {
-                    return Err(format!(
-                        "sfz needs the instrument \"{}\" (Sample instrument), not {i}",
-                        musiton_devices::SFZ
-                    ))
-                }
-                (_, Some(_)) => musiton_devices::SFZ.to_owned(),
-                (Some(i), None) => i.clone(),
-                (None, None) => return Err("give an instrument or an sfz path".into()),
-            };
-            let mut slot = instrument_slot(p, &ty, preset.as_deref())?;
-            if let Some(path) = &sfz {
-                let path = sample_instrument_path(path, bank, program)?;
-                if let musiton_project::DeviceKind::Builtin { sfz, .. } = &mut slot.kind {
-                    *sfz = Some(path);
-                }
-            }
-            let t = p.track(id).ok_or("no track")?;
-            if t.kind != TrackKind::Instrument {
-                return Err(format!("{} is not an instrument track", t.name));
-            }
-            let mut devices = t.devices.clone();
-            match devices.first_mut() {
-                Some(first) => *first = slot,
-                None => devices.push(slot),
-            }
-            (Edit::SetDevices { track: id, devices }, json!({}))
-        }
-        SongEdit::AddChain { track, chain } => {
-            let id = find_track(p, &track)?;
-            let c = musiton_devices::chains::chain(&chain).ok_or_else(|| {
-                format!(
-                    "unknown chain {chain}; choose from {}",
-                    musiton_devices::chains::CHAINS
-                        .iter()
-                        .map(|c| c.name)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
-            let mut devices = p.track(id).ok_or("no track")?.devices.clone();
-            let first = devices.len();
-            for (type_id, values) in c.devices()? {
-                let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), type_id);
-                for (param, v) in values {
-                    slot.set_param(param, Some(v));
-                }
-                devices.push(slot);
-            }
-            let count = devices.len() - first;
-            (
-                Edit::SetDevices { track: id, devices },
-                json!({"first_device": first, "devices": count}),
-            )
-        }
+        } => set_instrument_edit(p, track, instrument, preset, sfz, bank, program)?,
+        SongEdit::AddChain { track, chain } => add_chain_edit(p, track, chain)?,
         SongEdit::AddEffect {
             track,
             effect,
             preset,
             params,
-        } => {
-            let id = find_track(p, &track)?;
-            let ty = musiton_devices::effect_type(&effect).ok_or_else(|| {
-                format!(
-                    "unknown effect {effect}; choose from {}",
-                    musiton_devices::EFFECTS.map(|t| t.type_id).join(", ")
-                )
-            })?;
-            let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), ty.type_id);
-            if let Some(name) = &preset {
-                let (_, values) = ty
-                    .presets
-                    .iter()
-                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("{effect} has no preset {name}"))?;
-                for &(id, v) in *values {
-                    slot.set_param(id, Some(v));
-                }
-            }
-            for (name, value) in &params {
-                let info = ty
-                    .params
-                    .iter()
-                    .find(|i| i.name.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("{effect} has no parameter {name}"))?;
-                slot.set_param(info.id.0, Some(param_value(info, value)?));
-            }
-            let t = p.track(id).ok_or("no track")?;
-            let mut devices = t.devices.clone();
-            devices.push(slot);
-            let index = devices.len() - 1;
-            (
-                Edit::SetDevices { track: id, devices },
-                json!({"device": index}),
-            )
-        }
+        } => add_effect_edit(p, track, effect, preset, params)?,
         SongEdit::RemoveDevice { track, device } => {
             let id = find_track(p, &track)?;
             let t = p.track(id).ok_or("no track")?;
@@ -989,59 +877,14 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             device,
             param,
             value,
-        } => {
-            let id = find_track(p, &track)?;
-            let t = p.track(id).ok_or("no track")?;
-            let (d, params) = device_params(t, device)?;
-            let info = params
-                .iter()
-                .find(|i| i.name.eq_ignore_ascii_case(&param))
-                .ok_or_else(|| {
-                    format!(
-                        "no parameter {param}; it has {}",
-                        params.iter().map(|i| i.name).collect::<Vec<_>>().join(", ")
-                    )
-                })?;
-            let v = param_value(info, &value)?;
-            (
-                Edit::SetDeviceParam {
-                    track: id,
-                    device: d.id,
-                    param: info.id.0,
-                    value: (v != info.default).then_some(v),
-                },
-                json!({"value": v}),
-            )
-        }
+        } => set_param_edit(p, track, device, param, value)?,
         SongEdit::SetMix {
             track,
             volume_db,
             pan,
             mute,
             solo,
-        } => {
-            let id = find_track(p, &track)?;
-            let mut strip = p.track(id).ok_or("no track")?.strip.clone();
-            if let Some(v) = volume_db {
-                strip.gain_db = v.clamp(-60.0, 6.0);
-            }
-            if let Some(v) = pan {
-                strip.pan = v.clamp(-1.0, 1.0);
-            }
-            if let Some(v) = mute {
-                strip.mute = v;
-            }
-            if let Some(v) = solo {
-                strip.solo = v;
-            }
-            (
-                Edit::SetStrip {
-                    track: Some(id),
-                    strip,
-                },
-                json!({}),
-            )
-        }
+        } => set_mix_edit(p, track, volume_db, pan, mute, solo)?,
         SongEdit::AddClip {
             track,
             bar: at,
@@ -1123,133 +966,20 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             bar,
             to_bar,
             to_track,
-        } => {
-            let id = find_track(p, &track)?;
-            let c = find_clip(p, id, clip, bar)?;
-            let start = bar_tick(&meter, to_bar)?;
-            let to = to_track.map(|r| find_track(p, &r)).transpose()?;
-            let mut edits = Vec::new();
-            let mut on = id;
-            if let Some(to) = to.filter(|t| *t != id) {
-                check_clip_target(p, &c, to)?;
-                edits.push(Edit::MoveClipToTrack {
-                    clip: c.id(),
-                    from: id,
-                    to,
-                    index: None,
-                });
-                on = to;
-            }
-            edits.push(Edit::MoveClip {
-                track: on,
-                clip: c.id(),
-                start,
-            });
-            (Edit::Batch(edits), json!({"clip": c.id().0, "track": on.0}))
-        }
+        } => move_clip_edit(p, track, clip, bar, to_bar, to_track)?,
         SongEdit::DuplicateClip {
             track,
             clip,
             bar,
             to_bar,
             to_track,
-        } => {
-            let id = find_track(p, &track)?;
-            let mut copy = find_clip(p, id, clip, bar)?;
-            let start = bar_tick(&meter, to_bar)?;
-            let on = match to_track {
-                Some(r) => find_track(p, &r)?,
-                None => id,
-            };
-            check_clip_target(p, &copy, on)?;
-            let new = ClipId(p.alloc_id());
-            copy.set_id(new);
-            copy.set_start(start);
-            (
-                Edit::AddClip {
-                    track: on,
-                    clip: Some(copy),
-                },
-                json!({"clip": new.0, "track": on.0}),
-            )
-        }
+        } => duplicate_clip_edit(p, track, clip, bar, to_bar, to_track)?,
         SongEdit::SetAutomation {
             track,
             device,
             param,
             points,
-        } => {
-            let id = find_track(p, &track)?;
-            let t = p.track(id).ok_or("no track")?;
-            let (target, info): (ParamTarget, &ParamInfo) = match device {
-                Some(i) => {
-                    let (d, params) = device_params(t, i)?;
-                    let info = params
-                        .iter()
-                        .find(|x| x.name.eq_ignore_ascii_case(&param))
-                        .ok_or_else(|| {
-                            format!(
-                                "no parameter {param}; it has {}",
-                                params.iter().map(|x| x.name).collect::<Vec<_>>().join(", ")
-                            )
-                        })?;
-                    (
-                        ParamTarget::Device {
-                            device: d.id,
-                            param: info.id.0,
-                        },
-                        info,
-                    )
-                }
-                None if param.eq_ignore_ascii_case("volume") => {
-                    (ParamTarget::Volume, &musiton_project::VOLUME_PARAM)
-                }
-                None if param.eq_ignore_ascii_case("pan") => {
-                    (ParamTarget::Pan, &musiton_project::PAN_PARAM)
-                }
-                None => {
-                    return Err("without a device the parameter is \"volume\" or \"pan\"".into())
-                }
-            };
-            let mut pts = Vec::new();
-            for s in &points {
-                let at = bar_tick(&meter, s.bar)?.0 + (s.beat * PPQ as f64).round() as i64;
-                if s.beat < 0.0 {
-                    return Err("beat cannot be negative".into());
-                }
-                let v = param_value(info, &s.value)?;
-                pts.push(AutoPoint {
-                    tick: Tick(at),
-                    value: info.to_normalized(v),
-                    curve: 0.0,
-                });
-            }
-            pts.sort_by_key(|x| x.tick);
-            pts.dedup_by_key(|x| x.tick);
-            let mut lanes = t.automation.clone();
-            let n = pts.len();
-            match lanes.iter().position(|l| l.target == target) {
-                Some(i) if pts.is_empty() => {
-                    lanes.remove(i);
-                }
-                Some(i) => {
-                    lanes[i].points = pts;
-                    lanes[i].mode = AutoMode::Read;
-                }
-                None if pts.is_empty() => {
-                    return Err("there is no automation lane for that parameter".into())
-                }
-                None => lanes.push(AutomationLane {
-                    target,
-                    points: pts,
-                    mode: AutoMode::Read,
-                }),
-            }
-            (
-                Edit::SetAutomation { track: id, lanes },
-                json!({"points": n}),
-            )
-        }
+        } => set_automation_edit(p, track, device, param, points)?,
         SongEdit::AddBus { name } => {
             let n = p.tracks.len();
             let track = musiton_ui::arrange::new_track(p, name, TrackKind::Bus, n);
@@ -1275,80 +1005,450 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             track,
             device,
             source,
-        } => {
-            let id = find_track(p, &track)?;
-            let source = match source.filter(|s| !is_off(s)) {
-                Some(s) => Some(find_track(p, &s)?),
-                None => None,
-            };
-            let t = p.track(id).ok_or("no track")?;
-            let d = t
-                .devices
-                .get(device)
-                .ok_or_else(|| format!("{} has no device {device}", t.name))?;
-            let instrument = device == 0 && t.kind == TrackKind::Instrument;
-            let takes_sidechain = !instrument
-                && musiton_devices::effect_type(d.type_id())
-                    .is_some_and(|ty| ty.sidechain_param.is_some());
-            if !takes_sidechain {
-                return Err(format!(
-                    "device {device} ({}) has no sidechain input; compressor and gate do",
-                    d.type_id()
-                ));
-            }
-            if let Some(src) = source {
-                if !p.sidechain_ok(id, src) {
-                    return Err(format!(
-                        "{} cannot feed this sidechain (same track, folder, or a feedback loop)",
-                        p.track(src).map_or("?", |x| x.name.as_str())
-                    ));
-                }
-            }
-            let mut devices = t.devices.clone();
-            if let Some(x) = devices.get_mut(device) {
-                x.sidechain = source;
-            }
-            (
-                Edit::SetDevices { track: id, devices },
-                json!({"sidechain": source.map(|s| s.0)}),
-            )
-        }
+        } => set_sidechain_edit(p, track, device, source)?,
         SongEdit::AddSend {
             track,
             bus,
             level_db,
             pre_fader,
-        } => {
-            let id = find_track(p, &track)?;
-            let bus = find_bus(p, id, &bus)?;
-            let mut strip = p.track(id).ok_or("no track")?.strip.clone();
-            let i = match strip.sends.iter().position(|s| s.target == bus) {
-                Some(i) => i,
-                None => {
-                    strip.sends.push(SendRoute {
-                        target: bus,
-                        ..SendRoute::default()
-                    });
-                    strip.sends.len() - 1
-                }
-            };
-            if let Some(s) = strip.sends.get_mut(i) {
-                if let Some(v) = level_db {
-                    s.level_db = v.clamp(-60.0, 6.0);
-                }
-                if let Some(v) = pre_fader {
-                    s.pre_fader = v;
-                }
-            }
+        } => add_send_edit(p, track, bus, level_db, pre_fader)?,
+    })
+}
+
+/// [`edit_for`] for [`SongEdit::AddTrack`].
+fn add_track_edit(
+    p: &mut Project,
+    name: String,
+    instrument: Option<String>,
+    preset: Option<String>,
+) -> Result<(Edit, Value), String> {
+    let (kind, devices) = match instrument {
+        Some(ty) => (
+            TrackKind::Instrument,
+            vec![instrument_slot(p, &ty, preset.as_deref())?],
+        ),
+        None => (TrackKind::Audio, Vec::new()),
+    };
+    let n = p.tracks.len();
+    let track = Track {
+        devices,
+        ..musiton_ui::arrange::new_track(p, name, kind, n)
+    };
+    let id = track.id;
+    Ok((
+        Edit::AddTrack {
+            index: p.tracks.len(),
+            track: Some(track),
+        },
+        json!({"track": id.0}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::SetParam`].
+fn set_param_edit(
+    p: &mut Project,
+    track: TrackRef,
+    device: usize,
+    param: String,
+    value: Value,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let t = p.track(id).ok_or("no track")?;
+    let (d, params) = device_params(t, device)?;
+    let info = params
+        .iter()
+        .find(|i| i.name.eq_ignore_ascii_case(&param))
+        .ok_or_else(|| {
+            format!(
+                "no parameter {param}; it has {}",
+                params.iter().map(|i| i.name).collect::<Vec<_>>().join(", ")
+            )
+        })?;
+    let v = param_value(info, &value)?;
+    Ok((
+        Edit::SetDeviceParam {
+            track: id,
+            device: d.id,
+            param: info.id.0,
+            value: (v != info.default).then_some(v),
+        },
+        json!({"value": v}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::SetMix`].
+fn set_mix_edit(
+    p: &mut Project,
+    track: TrackRef,
+    volume_db: Option<f32>,
+    pan: Option<f32>,
+    mute: Option<bool>,
+    solo: Option<bool>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let mut strip = p.track(id).ok_or("no track")?.strip.clone();
+    if let Some(v) = volume_db {
+        strip.gain_db = v.clamp(-60.0, 6.0);
+    }
+    if let Some(v) = pan {
+        strip.pan = v.clamp(-1.0, 1.0);
+    }
+    if let Some(v) = mute {
+        strip.mute = v;
+    }
+    if let Some(v) = solo {
+        strip.solo = v;
+    }
+    Ok((
+        Edit::SetStrip {
+            track: Some(id),
+            strip,
+        },
+        json!({}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::MoveClip`].
+fn move_clip_edit(
+    p: &mut Project,
+    track: TrackRef,
+    clip: Option<u64>,
+    bar: Option<f64>,
+    to_bar: f64,
+    to_track: Option<TrackRef>,
+) -> Result<(Edit, Value), String> {
+    let meter = p.meter();
+    let id = find_track(p, &track)?;
+    let c = find_clip(p, id, clip, bar)?;
+    let start = bar_tick(&meter, to_bar)?;
+    let to = to_track.map(|r| find_track(p, &r)).transpose()?;
+    let mut edits = Vec::new();
+    let mut on = id;
+    if let Some(to) = to.filter(|t| *t != id) {
+        check_clip_target(p, &c, to)?;
+        edits.push(Edit::MoveClipToTrack {
+            clip: c.id(),
+            from: id,
+            to,
+            index: None,
+        });
+        on = to;
+    }
+    edits.push(Edit::MoveClip {
+        track: on,
+        clip: c.id(),
+        start,
+    });
+    Ok((Edit::Batch(edits), json!({"clip": c.id().0, "track": on.0})))
+}
+
+/// [`edit_for`] for [`SongEdit::DuplicateClip`].
+fn duplicate_clip_edit(
+    p: &mut Project,
+    track: TrackRef,
+    clip: Option<u64>,
+    bar: Option<f64>,
+    to_bar: f64,
+    to_track: Option<TrackRef>,
+) -> Result<(Edit, Value), String> {
+    let meter = p.meter();
+    let id = find_track(p, &track)?;
+    let mut copy = find_clip(p, id, clip, bar)?;
+    let start = bar_tick(&meter, to_bar)?;
+    let on = match to_track {
+        Some(r) => find_track(p, &r)?,
+        None => id,
+    };
+    check_clip_target(p, &copy, on)?;
+    let new = ClipId(p.alloc_id());
+    copy.set_id(new);
+    copy.set_start(start);
+    Ok((
+        Edit::AddClip {
+            track: on,
+            clip: Some(copy),
+        },
+        json!({"clip": new.0, "track": on.0}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::SetInstrument`].
+fn set_instrument_edit(
+    p: &mut Project,
+    track: TrackRef,
+    instrument: Option<String>,
+    preset: Option<String>,
+    sfz: Option<String>,
+    bank: Option<u16>,
+    program: Option<u16>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let ty = match (&instrument, &sfz) {
+        (Some(i), Some(_)) if i != musiton_devices::SFZ => {
+            return Err(format!(
+                "sfz needs the instrument \"{}\" (Sample instrument), not {i}",
+                musiton_devices::SFZ
+            ))
+        }
+        (_, Some(_)) => musiton_devices::SFZ.to_owned(),
+        (Some(i), None) => i.clone(),
+        (None, None) => return Err("give an instrument or an sfz path".into()),
+    };
+    let mut slot = instrument_slot(p, &ty, preset.as_deref())?;
+    if let Some(path) = &sfz {
+        let path = sample_instrument_path(path, bank, program)?;
+        if let musiton_project::DeviceKind::Builtin { sfz, .. } = &mut slot.kind {
+            *sfz = Some(path);
+        }
+    }
+    let t = p.track(id).ok_or("no track")?;
+    if t.kind != TrackKind::Instrument {
+        return Err(format!("{} is not an instrument track", t.name));
+    }
+    let mut devices = t.devices.clone();
+    match devices.first_mut() {
+        Some(first) => *first = slot,
+        None => devices.push(slot),
+    }
+    Ok((Edit::SetDevices { track: id, devices }, json!({})))
+}
+
+/// [`edit_for`] for [`SongEdit::AddChain`].
+fn add_chain_edit(
+    p: &mut Project,
+    track: TrackRef,
+    chain: String,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let c = musiton_devices::chains::chain(&chain).ok_or_else(|| {
+        format!(
+            "unknown chain {chain}; choose from {}",
+            musiton_devices::chains::CHAINS
+                .iter()
+                .map(|c| c.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    let mut devices = p.track(id).ok_or("no track")?.devices.clone();
+    let first = devices.len();
+    for (type_id, values) in c.devices()? {
+        let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), type_id);
+        for (param, v) in values {
+            slot.set_param(param, Some(v));
+        }
+        devices.push(slot);
+    }
+    let count = devices.len() - first;
+    Ok((
+        Edit::SetDevices { track: id, devices },
+        json!({"first_device": first, "devices": count}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::AddEffect`].
+fn add_effect_edit(
+    p: &mut Project,
+    track: TrackRef,
+    effect: String,
+    preset: Option<String>,
+    params: BTreeMap<String, Value>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let ty = musiton_devices::effect_type(&effect).ok_or_else(|| {
+        format!(
+            "unknown effect {effect}; choose from {}",
+            musiton_devices::EFFECTS.map(|t| t.type_id).join(", ")
+        )
+    })?;
+    let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), ty.type_id);
+    if let Some(name) = &preset {
+        let (_, values) = ty
+            .presets
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("{effect} has no preset {name}"))?;
+        for &(id, v) in *values {
+            slot.set_param(id, Some(v));
+        }
+    }
+    for (name, value) in &params {
+        let info = ty
+            .params
+            .iter()
+            .find(|i| i.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("{effect} has no parameter {name}"))?;
+        slot.set_param(info.id.0, Some(param_value(info, value)?));
+    }
+    let t = p.track(id).ok_or("no track")?;
+    let mut devices = t.devices.clone();
+    devices.push(slot);
+    let index = devices.len() - 1;
+    Ok((
+        Edit::SetDevices { track: id, devices },
+        json!({"device": index}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::SetAutomation`].
+fn set_automation_edit(
+    p: &mut Project,
+    track: TrackRef,
+    device: Option<usize>,
+    param: String,
+    points: Vec<AutoSpec>,
+) -> Result<(Edit, Value), String> {
+    let meter = p.meter();
+    let id = find_track(p, &track)?;
+    let t = p.track(id).ok_or("no track")?;
+    let (target, info): (ParamTarget, &ParamInfo) = match device {
+        Some(i) => {
+            let (d, params) = device_params(t, i)?;
+            let info = params
+                .iter()
+                .find(|x| x.name.eq_ignore_ascii_case(&param))
+                .ok_or_else(|| {
+                    format!(
+                        "no parameter {param}; it has {}",
+                        params.iter().map(|x| x.name).collect::<Vec<_>>().join(", ")
+                    )
+                })?;
             (
-                Edit::SetStrip {
-                    track: Some(id),
-                    strip,
+                ParamTarget::Device {
+                    device: d.id,
+                    param: info.id.0,
                 },
-                json!({}),
+                info,
             )
         }
-    })
+        None if param.eq_ignore_ascii_case("volume") => {
+            (ParamTarget::Volume, &musiton_project::VOLUME_PARAM)
+        }
+        None if param.eq_ignore_ascii_case("pan") => {
+            (ParamTarget::Pan, &musiton_project::PAN_PARAM)
+        }
+        None => return Err("without a device the parameter is \"volume\" or \"pan\"".into()),
+    };
+    let mut pts = Vec::new();
+    for s in &points {
+        let at = bar_tick(&meter, s.bar)?.0 + (s.beat * PPQ as f64).round() as i64;
+        if s.beat < 0.0 {
+            return Err("beat cannot be negative".into());
+        }
+        let v = param_value(info, &s.value)?;
+        pts.push(AutoPoint {
+            tick: Tick(at),
+            value: info.to_normalized(v),
+            curve: 0.0,
+        });
+    }
+    pts.sort_by_key(|x| x.tick);
+    pts.dedup_by_key(|x| x.tick);
+    let mut lanes = t.automation.clone();
+    let n = pts.len();
+    match lanes.iter().position(|l| l.target == target) {
+        Some(i) if pts.is_empty() => {
+            lanes.remove(i);
+        }
+        Some(i) => {
+            lanes[i].points = pts;
+            lanes[i].mode = AutoMode::Read;
+        }
+        None if pts.is_empty() => {
+            return Err("there is no automation lane for that parameter".into())
+        }
+        None => lanes.push(AutomationLane {
+            target,
+            points: pts,
+            mode: AutoMode::Read,
+        }),
+    }
+    Ok((
+        Edit::SetAutomation { track: id, lanes },
+        json!({"points": n}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::SetSidechain`].
+fn set_sidechain_edit(
+    p: &mut Project,
+    track: TrackRef,
+    device: usize,
+    source: Option<TrackRef>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let source = match source.filter(|s| !is_off(s)) {
+        Some(s) => Some(find_track(p, &s)?),
+        None => None,
+    };
+    let t = p.track(id).ok_or("no track")?;
+    let d = t
+        .devices
+        .get(device)
+        .ok_or_else(|| format!("{} has no device {device}", t.name))?;
+    let instrument = device == 0 && t.kind == TrackKind::Instrument;
+    let takes_sidechain = !instrument
+        && musiton_devices::effect_type(d.type_id()).is_some_and(|ty| ty.sidechain_param.is_some());
+    if !takes_sidechain {
+        return Err(format!(
+            "device {device} ({}) has no sidechain input; compressor and gate do",
+            d.type_id()
+        ));
+    }
+    if let Some(src) = source {
+        if !p.sidechain_ok(id, src) {
+            return Err(format!(
+                "{} cannot feed this sidechain (same track, folder, or a feedback loop)",
+                p.track(src).map_or("?", |x| x.name.as_str())
+            ));
+        }
+    }
+    let mut devices = t.devices.clone();
+    if let Some(x) = devices.get_mut(device) {
+        x.sidechain = source;
+    }
+    Ok((
+        Edit::SetDevices { track: id, devices },
+        json!({"sidechain": source.map(|s| s.0)}),
+    ))
+}
+
+/// [`edit_for`] for [`SongEdit::AddSend`].
+fn add_send_edit(
+    p: &mut Project,
+    track: TrackRef,
+    bus: TrackRef,
+    level_db: Option<f32>,
+    pre_fader: Option<bool>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let bus = find_bus(p, id, &bus)?;
+    let mut strip = p.track(id).ok_or("no track")?.strip.clone();
+    let i = match strip.sends.iter().position(|s| s.target == bus) {
+        Some(i) => i,
+        None => {
+            strip.sends.push(SendRoute {
+                target: bus,
+                ..SendRoute::default()
+            });
+            strip.sends.len() - 1
+        }
+    };
+    if let Some(s) = strip.sends.get_mut(i) {
+        if let Some(v) = level_db {
+            s.level_db = v.clamp(-60.0, 6.0);
+        }
+        if let Some(v) = pre_fader {
+            s.pre_fader = v;
+        }
+    }
+    Ok((
+        Edit::SetStrip {
+            track: Some(id),
+            strip,
+        },
+        json!({}),
+    ))
 }
 
 /// Where `t`'s output goes: "master" or the bus as `{"id", "name"}`.
