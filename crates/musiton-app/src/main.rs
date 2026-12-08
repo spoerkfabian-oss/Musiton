@@ -1635,42 +1635,10 @@ impl App {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_millis(100));
 
-        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
-            if self.doc.is_dirty() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.pending = Some(Pending::Quit);
-            } else {
-                self.allow_close = true;
-            }
-        }
-        if self.pending.is_none() {
-            if let Some(action) = self.win.command_search.show(&ctx) {
-                self.run_command(&ctx, action);
-            }
-            self.shortcuts(&ctx);
-        }
+        self.close_and_shortcuts(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
-        let mut out = transport::TransportOutput::default();
-        egui::Panel::top("transport").show(ui, |ui| {
-            let engine = self.output.as_mut().map(|(_, e)| e);
-            out = self.transport.ui(ui, &mut self.doc.project, engine);
-        });
-        for (edit, merge) in out.edits {
-            if let Err(e) = self.doc.perform(edit, merge) {
-                self.set_status(format!("Edit failed: {e}"));
-            }
-        }
-        if out.settings_changed {
-            self.doc.settings_changed();
-        }
-        if let Some(bars) = out.count_in_changed {
-            self.settings.ui.count_in_bars = bars;
-            self.save_settings();
-        }
-        if let Some(start) = out.retry {
-            self.rec.retry = Some(start);
-        }
+        self.transport_panel(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         let mut bottom_actions = Vec::new();
         egui::Panel::bottom("bottom")
@@ -1691,68 +1659,10 @@ impl App {
             .resizable(true)
             .default_size(300.0)
             .min_size(120.0)
-            .show(ui, |ui| {
-                let instruments = self.device_types();
-                let effects = effect_types(&self.user_presets);
-                let plugins = plugin_choices(&self.plugins.installed.cache.plugins);
-                let data = Settings::data_dir();
-                let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
-                    Settings::data_dir().is_some_and(|d| sound_packs::is_current(&d))
-                });
-                let input = BrowserInput {
-                    instruments: &instruments,
-                    effects: &effects,
-                    plugins: &plugins,
-                    sounds: data.as_ref().filter(|_| *sounds_ok).map(|d| {
-                        sound_packs::genre_dir(
-                            &sound_packs::root(d),
-                            self.doc.project.genre.as_deref(),
-                        )
-                    }),
-                    library: data.as_ref().map(|d| d.join("Library")),
-                    project: self.doc.dir().map(Path::to_path_buf),
-                    places: &self.settings.browser_places,
-                };
-                match self.browser.ui(ui, &input) {
-                    Some(BrowserAction::PlacesChanged(places)) => {
-                        self.settings.browser_places = places;
-                        self.save_settings();
-                    }
-                    Some(BrowserAction::MakeSounds) => self.show_sounds(),
-                    Some(BrowserAction::Import(file)) => {
-                        let at = self.playhead().0.unwrap_or(0.0);
-                        let at = self.arrange.snap.floor(at, &self.doc.project.meter());
-                        let track = self.arrange.selected.filter(|_| browser::is_sfz(&file));
-                        self.import(vec![file], track, at);
-                    }
-                    Some(BrowserAction::Preview(file)) => self.preview(&file),
-                    Some(BrowserAction::StopPreview) => self.stop_preview(),
-                    Some(BrowserAction::AddDevice(drop)) => {
-                        self.drop_device(self.arrange.selected, drop);
-                    }
-                    None => {}
-                }
-            });
+            .show(ui, |ui| self.browser_panel(ui));
         let (playhead, playing) = self.playhead();
         let mut actions = Vec::new();
-        // The automation targets of every track change only with the song or the loaded
-        // plugins: built once per change, not every frame.
-        // The asset generation changes with every opened song (revisions restart at 0).
-        let key = (
-            self.doc.revision,
-            self.plugins.set.count() as u64 ^ (self.assets.generation << 16),
-        );
-        if self.auto_targets.as_ref().map(|c| c.0) != Some(key) {
-            let plugin_params = self.plugins.set.params();
-            let map = self
-                .doc
-                .project
-                .tracks
-                .iter()
-                .map(|t| (t.id, engine_graph::automation_targets(t, &plugin_params)))
-                .collect();
-            self.auto_targets = Some((key, map));
-        }
+        self.refresh_auto_targets();
         let auto_targets = self.auto_targets.take().unwrap_or_default();
         egui::CentralPanel::default_margins().show(ui, |ui| {
             let auto_targets = &auto_targets.1;
@@ -1775,18 +1685,140 @@ impl App {
         self.auto_targets = Some(auto_targets);
         self.apply_actions(actions);
         self.apply_actions(bottom_actions);
+        self.poll_background(&ctx);
+        if let Some((_, engine)) = &self.output {
+            if engine.backlog().0 > 0 {
+                // Waiting commands go out with the next frame: keep frames coming.
+                ctx.request_repaint_after(Duration::from_millis(10));
+            }
+        }
+        self.windows_ui(&ctx);
+
+        if let Some((_, engine)) = &mut self.output {
+            self.sync.sync(&self.doc.project, engine);
+        }
+        self.autosave();
+        self.update_title(&ctx);
+    }
+
+    /// Handles a close request and, unless a question is open, the command search and shortcuts.
+    fn close_and_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close {
+            if self.doc.is_dirty() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(Pending::Quit);
+            } else {
+                self.allow_close = true;
+            }
+        }
+        if self.pending.is_none() {
+            if let Some(action) = self.win.command_search.show(ctx) {
+                self.run_command(ctx, action);
+            }
+            self.shortcuts(ctx);
+        }
+    }
+
+    /// The transport bar and what it changed.
+    fn transport_panel(&mut self, ui: &mut egui::Ui) {
+        let mut out = transport::TransportOutput::default();
+        egui::Panel::top("transport").show(ui, |ui| {
+            let engine = self.output.as_mut().map(|(_, e)| e);
+            out = self.transport.ui(ui, &mut self.doc.project, engine);
+        });
+        for (edit, merge) in out.edits {
+            if let Err(e) = self.doc.perform(edit, merge) {
+                self.set_status(format!("Edit failed: {e}"));
+            }
+        }
+        if out.settings_changed {
+            self.doc.settings_changed();
+        }
+        if let Some(bars) = out.count_in_changed {
+            self.settings.ui.count_in_bars = bars;
+            self.save_settings();
+        }
+        if let Some(start) = out.retry {
+            self.rec.retry = Some(start);
+        }
+    }
+
+    /// The file and device browser on the left.
+    fn browser_panel(&mut self, ui: &mut egui::Ui) {
+        let instruments = self.device_types();
+        let effects = effect_types(&self.user_presets);
+        let plugins = plugin_choices(&self.plugins.installed.cache.plugins);
+        let data = Settings::data_dir();
+        let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
+            Settings::data_dir().is_some_and(|d| sound_packs::is_current(&d))
+        });
+        let input = BrowserInput {
+            instruments: &instruments,
+            effects: &effects,
+            plugins: &plugins,
+            sounds: data.as_ref().filter(|_| *sounds_ok).map(|d| {
+                sound_packs::genre_dir(&sound_packs::root(d), self.doc.project.genre.as_deref())
+            }),
+            library: data.as_ref().map(|d| d.join("Library")),
+            project: self.doc.dir().map(Path::to_path_buf),
+            places: &self.settings.browser_places,
+        };
+        match self.browser.ui(ui, &input) {
+            Some(BrowserAction::PlacesChanged(places)) => {
+                self.settings.browser_places = places;
+                self.save_settings();
+            }
+            Some(BrowserAction::MakeSounds) => self.show_sounds(),
+            Some(BrowserAction::Import(file)) => {
+                let at = self.playhead().0.unwrap_or(0.0);
+                let at = self.arrange.snap.floor(at, &self.doc.project.meter());
+                let track = self.arrange.selected.filter(|_| browser::is_sfz(&file));
+                self.import(vec![file], track, at);
+            }
+            Some(BrowserAction::Preview(file)) => self.preview(&file),
+            Some(BrowserAction::StopPreview) => self.stop_preview(),
+            Some(BrowserAction::AddDevice(drop)) => {
+                self.drop_device(self.arrange.selected, drop);
+            }
+            None => {}
+        }
+    }
+
+    /// Rebuilds the automation targets of every track when the song or the loaded plugins
+    /// changed: built once per change, not every frame. The asset generation changes with
+    /// every opened song (revisions restart at 0).
+    fn refresh_auto_targets(&mut self) {
+        let key = (
+            self.doc.revision,
+            self.plugins.set.count() as u64 ^ (self.assets.generation << 16),
+        );
+        if self.auto_targets.as_ref().map(|c| c.0) != Some(key) {
+            let plugin_params = self.plugins.set.params();
+            let map = self
+                .doc
+                .project
+                .tracks
+                .iter()
+                .map(|t| (t.id, engine_graph::automation_targets(t, &plugin_params)))
+                .collect();
+            self.auto_targets = Some((key, map));
+        }
+    }
+
+    /// Collects finished background work and keeps the engine in step with the song.
+    fn poll_background(&mut self, ctx: &egui::Context) {
         self.finish_imports();
         self.poll_preview();
         self.update_conversion();
         self.midi_controls();
         self.update_dawproject_import();
         #[cfg(feature = "link")]
-        self.update_link(&ctx);
+        self.update_link(ctx);
         if self.jobs.dawproject_import.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.update_warps();
-        self.update_video(&ctx);
+        self.update_video(ctx);
         let moves = self.plugins.set.poll();
         if !moves.is_empty() {
             self.doc.settings_changed();
@@ -1803,24 +1835,22 @@ impl App {
                 .set
                 .set_installed(&self.plugins.installed.cache.plugins);
         }
-        self.plugins.installed.window(&ctx);
+        self.plugins.installed.window(ctx);
         self.check_audio();
         self.finish_recordings();
         self.finish_midi_recordings();
         self.restart_retry();
         self.update_pads();
-        self.update_automation_recording(&ctx);
+        self.update_automation_recording(ctx);
         self.finish_sfz_loads();
         self.update_graph();
         // A new graph needs automation with its own node numbers in the same frame.
         self.sync_automation();
-        if let Some((_, engine)) = &self.output {
-            if engine.backlog().0 > 0 {
-                // Waiting commands go out with the next frame: keep frames coming.
-                ctx.request_repaint_after(Duration::from_millis(10));
-            }
-        }
-        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.win.notices.show(&ctx) {
+    }
+
+    /// Notices, dialogs and tool windows.
+    fn windows_ui(&mut self, ctx: &egui::Context) {
+        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.win.notices.show(ctx) {
             if let Err(e) = notices::show_in_folder(&path) {
                 self.win
                     .notices
@@ -1828,7 +1858,7 @@ impl App {
             }
         }
         let (picked, hide_changed) = self.win.start.show(
-            &ctx,
+            ctx,
             &self.settings.recent_projects,
             &mut self.settings.ui.hide_start,
         );
@@ -1843,7 +1873,7 @@ impl App {
             Some(start::StartAction::Demo) => self.open_demo(),
             None => {}
         }
-        if self.win.updater.show(&ctx) {
+        if self.win.updater.show(ctx) {
             self.request(Pending::Update);
             if self.allow_close {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1855,21 +1885,21 @@ impl App {
         {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        self.win.library.show(&ctx, Settings::data_dir().as_deref());
+        self.win.library.show(ctx, Settings::data_dir().as_deref());
         self.win
             .plugin_downloads
-            .show(&ctx, Settings::data_dir().as_deref());
+            .show(ctx, Settings::data_dir().as_deref());
         if self.win.plugin_downloads.take_rescan() {
             self.plugins.installed.scan(false);
         }
         egui::Window::new("Keyboard shortcuts")
             .open(&mut self.win.shortcuts)
             .collapsible(false)
-            .show(&ctx, musiton_ui::shortcuts::shortcuts_table);
+            .show(ctx, musiton_ui::shortcuts::shortcuts_table);
 
-        self.history_window(&ctx);
+        self.history_window(ctx);
         self.update_measurement();
-        match self.win.audio_dialog.show(&ctx) {
+        match self.win.audio_dialog.show(ctx) {
             Some(audio_dialog::DialogAction::Apply(new)) => self.apply_audio_settings(new),
             Some(audio_dialog::DialogAction::Measure) => {
                 if let Some((_, e)) = &self.output {
@@ -1888,9 +1918,9 @@ impl App {
             }
             None => {}
         }
-        self.export_ui(&ctx);
-        settings_dialog::apply(&ctx, &self.settings.ui);
-        match self.win.settings_dialog.show(&ctx, &self.settings.ui) {
+        self.export_ui(ctx);
+        settings_dialog::apply(ctx, &self.settings.ui);
+        match self.win.settings_dialog.show(ctx, &self.settings.ui) {
             Some(settings_dialog::SettingsAction::Changed(ui_settings)) => {
                 self.settings.ui = ui_settings;
                 self.save_settings();
@@ -1900,14 +1930,14 @@ impl App {
             }
             None => {}
         }
-        self.unsaved_dialog(&ctx);
-        self.relink_ui(&ctx);
-        self.versions_ui(&ctx);
-        self.controller_window(&ctx);
+        self.unsaved_dialog(ctx);
+        self.relink_ui(ctx);
+        self.versions_ui(ctx);
+        self.controller_window(ctx);
+    }
 
-        if let Some((_, engine)) = &mut self.output {
-            self.sync.sync(&self.doc.project, engine);
-        }
+    /// Autosaves the song (and plugin settings on their own) when due.
+    fn autosave(&mut self) {
         let interval = Duration::from_secs(u64::from(self.settings.ui.autosave_minutes) * 60);
         match self
             .doc
@@ -1930,7 +1960,6 @@ impl App {
                 }
             }
         }
-        self.update_title(&ctx);
     }
 
     /// Writes the plugin states next to the autosave copy `song`.

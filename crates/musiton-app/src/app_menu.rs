@@ -5,281 +5,10 @@ use super::*;
 impl App {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New            Ctrl+N").clicked() {
-                    self.request(Pending::New);
-                }
-                if ui
-                    .button("Open MusiRaw")
-                    .on_hover_text("The simple program for Raw-style songs")
-                    .clicked()
-                {
-                    self.open_musiraw();
-                    ui.close();
-                }
-                ui.menu_button("New from template", |ui| {
-                    for group in templates::GROUPS {
-                        ui.menu_button(group, |ui| {
-                            for (i, t) in templates::TEMPLATES.iter().enumerate() {
-                                if t.group == group
-                                    && ui.button(t.name).on_hover_text(t.description).clicked()
-                                {
-                                    self.request(Pending::Template(i));
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                });
-                if ui.button("Open…          Ctrl+O").clicked() {
-                    self.request(Pending::Open(None));
-                }
-                ui.menu_button("Open recent", |ui| {
-                    if self.settings.recent_projects.is_empty() {
-                        ui.weak("(none)");
-                    }
-                    for path in self.settings.recent_projects.clone() {
-                        let name = path.file_stem().map_or_else(
-                            || path.display().to_string(),
-                            |s| s.to_string_lossy().into_owned(),
-                        );
-                        let r = ui
-                            .add_enabled(path.exists(), egui::Button::new(name))
-                            .on_hover_text(path.display().to_string())
-                            .on_disabled_hover_text(format!("Not found: {}", path.display()));
-                        if r.clicked() {
-                            self.request(Pending::Open(Some(path)));
-                        }
-                    }
-                    if !self.settings.recent_projects.is_empty() {
-                        ui.separator();
-                        if ui.button("Clear list").clicked() {
-                            self.settings.recent_projects.clear();
-                            self.save_settings();
-                            ui.close();
-                        }
-                    }
-                });
-                let dir = self.doc.dir().map(Path::to_path_buf);
-                if ui
-                    .add_enabled(dir.is_some(), egui::Button::new("Open song folder"))
-                    .on_disabled_hover_text("Save the song first")
-                    .clicked()
-                {
-                    if let Some(dir) = dir {
-                        if let Err(e) = notices::show_in_folder(&dir) {
-                            self.win
-                                .notices
-                                .error(format!("Could not open the folder: {e}"));
-                        }
-                    }
-                    ui.close();
-                }
-                if ui.button("Start window…").clicked() {
-                    self.win.start.open = true;
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Save           Ctrl+S").clicked() {
-                    self.save();
-                }
-                if ui.button("Save as…       Ctrl+Shift+S").clicked() {
-                    self.save_as();
-                }
-                if ui
-                    .button("Versions…")
-                    .on_hover_text("Save named versions of the song and go back to them")
-                    .clicked()
-                {
-                    self.win.versions.open = true;
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Export audio…").clicked() {
-                    self.win.export_dialog.open = true;
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Import video…").clicked() {
-                    self.import_video();
-                    ui.close();
-                }
-                if ui.button("Show video window").clicked() {
-                    self.video.open = true;
-                    ui.close();
-                }
-                if ui.button("Import MIDI file…").clicked() {
-                    self.import_midi();
-                    ui.close();
-                }
-                if ui.button("Export MIDI file…").clicked() {
-                    self.export_midi();
-                    ui.close();
-                }
-                if ui
-                    .button("Import DAWproject…")
-                    .on_hover_text(
-                        "Open a song from Bitwig, Studio One, Cubase and others (.dawproject)",
-                    )
-                    .clicked()
-                {
-                    self.import_dawproject();
-                    ui.close();
-                }
-                if ui
-                    .button("Export DAWproject…")
-                    .on_hover_text("Tracks, clips, notes, audio, tempo and markers for other DAWs")
-                    .clicked()
-                {
-                    self.export_dawproject();
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                let undo = self.doc.undo_label();
-                if ui
-                    .add_enabled(
-                        undo.is_some(),
-                        egui::Button::new(format!("Undo {}", undo.unwrap_or(""))),
-                    )
-                    .on_hover_text("Ctrl+Z")
-                    .clicked()
-                {
-                    self.undo();
-                }
-                let redo = self.doc.redo_label();
-                if ui
-                    .add_enabled(
-                        redo.is_some(),
-                        egui::Button::new(format!("Redo {}", redo.unwrap_or(""))),
-                    )
-                    .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
-                    .clicked()
-                {
-                    self.redo();
-                }
-                if ui
-                    .button("Undo history…")
-                    .on_hover_text("Every step of this session; click one to go back to it")
-                    .clicked()
-                {
-                    self.win.history = true;
-                    ui.close();
-                }
-                ui.separator();
-                let range = self.doc.project.loop_range.filter(|(a, b)| b > a);
-                if ui
-                    .add_enabled(range.is_some(), egui::Button::new("Insert time"))
-                    .on_hover_text(
-                        "Insert empty time as long as the loop range at its start: everything \
-                         after it moves right (clips across the start are split)",
-                    )
-                    .clicked()
-                {
-                    if let Some((a, b)) = range {
-                        let p = musiton_project::time_edit::insert_time(
-                            &self.doc.project,
-                            a,
-                            b.0 - a.0,
-                        );
-                        self.replace_project(p, "Inserted time");
-                    }
-                    ui.close();
-                }
-                if ui
-                    .add_enabled(range.is_some(), egui::Button::new("Duplicate time"))
-                    .on_hover_text(
-                        "Play the loop range twice: its clips, automation, chords and tempo \
-                         changes are copied right after it, the rest moves right",
-                    )
-                    .clicked()
-                {
-                    if let Some((a, b)) = range {
-                        let p = musiton_project::time_edit::duplicate_time(&self.doc.project, a, b);
-                        self.replace_project(p, "Duplicated time");
-                    }
-                    ui.close();
-                }
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        !self.capture.is_empty(),
-                        egui::Button::new("Capture automation"),
-                    )
-                    .on_hover_text(
-                        "Turns the knob and fader moves of the last playback into automation",
-                    )
-                    .clicked()
-                {
-                    self.capture_automation();
-                    ui.close();
-                }
-            });
-            ui.menu_button("Options", |ui| {
-                if ui.button("Settings…").clicked() {
-                    self.win.settings_dialog.open = true;
-                    ui.close();
-                }
-                if ui.button("Plugins…").clicked() {
-                    self.plugins.installed.open = true;
-                    ui.close();
-                }
-                if ui.button("Audio settings…").clicked() {
-                    self.win.audio_dialog.open(&self.settings.audio);
-                    ui.close();
-                }
-                if ui.button("MIDI controller…").clicked() {
-                    self.win.controller = true;
-                    ui.close();
-                }
-                #[cfg(feature = "link")]
-                {
-                    let mut on = self.link.as_ref().is_some_and(|l| l.enabled());
-                    let peers = self.link.as_ref().map_or(0, |l| l.peers());
-                    if ui
-                        .checkbox(&mut on, format!("Ableton Link ({peers} connected)"))
-                        .on_hover_text("Share tempo and play / stop with other apps on the network")
-                        .changed()
-                    {
-                        let bpm = self.doc.project.tempo.bpm_at(0.0);
-                        self.link
-                            .get_or_insert_with(|| link::LinkSync::new(bpm))
-                            .set_enabled(on);
-                    }
-                }
-                if ui.button("Sound library…").clicked() {
-                    self.win.library.open = true;
-                    ui.close();
-                }
-                if ui
-                    .button("Plugin downloads…")
-                    .on_hover_text("Free open-source plugins, one click to install")
-                    .clicked()
-                {
-                    self.win.plugin_downloads.open = true;
-                    ui.close();
-                }
-            });
-            ui.menu_button("Help", |ui| {
-                if ui.button("Command search…   Ctrl+K").clicked() {
-                    self.win.command_search.open();
-                    ui.close();
-                }
-                if ui.button("Open demo song").clicked() {
-                    self.open_demo();
-                }
-                if ui.button("Keyboard shortcuts").clicked() {
-                    self.win.shortcuts = true;
-                }
-                if ui.button("Check for updates…").clicked() {
-                    self.win.updater.check(true);
-                    ui.close();
-                }
-            });
+            ui.menu_button("File", |ui| self.file_menu(ui));
+            ui.menu_button("Edit", |ui| self.edit_menu(ui));
+            ui.menu_button("Options", |ui| self.options_menu(ui));
+            ui.menu_button("Help", |ui| self.help_menu(ui));
         });
     }
 
@@ -375,6 +104,286 @@ impl App {
         });
         if restart {
             self.restart_audio();
+        }
+    }
+
+    /// The "File" menu.
+    fn file_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("New            Ctrl+N").clicked() {
+            self.request(Pending::New);
+        }
+        if ui
+            .button("Open MusiRaw")
+            .on_hover_text("The simple program for Raw-style songs")
+            .clicked()
+        {
+            self.open_musiraw();
+            ui.close();
+        }
+        ui.menu_button("New from template", |ui| self.template_menu(ui));
+        if ui.button("Open…          Ctrl+O").clicked() {
+            self.request(Pending::Open(None));
+        }
+        ui.menu_button("Open recent", |ui| self.recent_menu(ui));
+        let dir = self.doc.dir().map(Path::to_path_buf);
+        if ui
+            .add_enabled(dir.is_some(), egui::Button::new("Open song folder"))
+            .on_disabled_hover_text("Save the song first")
+            .clicked()
+        {
+            if let Some(dir) = dir {
+                if let Err(e) = notices::show_in_folder(&dir) {
+                    self.win
+                        .notices
+                        .error(format!("Could not open the folder: {e}"));
+                }
+            }
+            ui.close();
+        }
+        if ui.button("Start window…").clicked() {
+            self.win.start.open = true;
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Save           Ctrl+S").clicked() {
+            self.save();
+        }
+        if ui.button("Save as…       Ctrl+Shift+S").clicked() {
+            self.save_as();
+        }
+        if ui
+            .button("Versions…")
+            .on_hover_text("Save named versions of the song and go back to them")
+            .clicked()
+        {
+            self.win.versions.open = true;
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Export audio…").clicked() {
+            self.win.export_dialog.open = true;
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Import video…").clicked() {
+            self.import_video();
+            ui.close();
+        }
+        if ui.button("Show video window").clicked() {
+            self.video.open = true;
+            ui.close();
+        }
+        if ui.button("Import MIDI file…").clicked() {
+            self.import_midi();
+            ui.close();
+        }
+        if ui.button("Export MIDI file…").clicked() {
+            self.export_midi();
+            ui.close();
+        }
+        if ui
+            .button("Import DAWproject…")
+            .on_hover_text("Open a song from Bitwig, Studio One, Cubase and others (.dawproject)")
+            .clicked()
+        {
+            self.import_dawproject();
+            ui.close();
+        }
+        if ui
+            .button("Export DAWproject…")
+            .on_hover_text("Tracks, clips, notes, audio, tempo and markers for other DAWs")
+            .clicked()
+        {
+            self.export_dawproject();
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Quit").clicked() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// The "Edit" menu.
+    fn edit_menu(&mut self, ui: &mut egui::Ui) {
+        let undo = self.doc.undo_label();
+        if ui
+            .add_enabled(
+                undo.is_some(),
+                egui::Button::new(format!("Undo {}", undo.unwrap_or(""))),
+            )
+            .on_hover_text("Ctrl+Z")
+            .clicked()
+        {
+            self.undo();
+        }
+        let redo = self.doc.redo_label();
+        if ui
+            .add_enabled(
+                redo.is_some(),
+                egui::Button::new(format!("Redo {}", redo.unwrap_or(""))),
+            )
+            .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
+            .clicked()
+        {
+            self.redo();
+        }
+        if ui
+            .button("Undo history…")
+            .on_hover_text("Every step of this session; click one to go back to it")
+            .clicked()
+        {
+            self.win.history = true;
+            ui.close();
+        }
+        ui.separator();
+        let range = self.doc.project.loop_range.filter(|(a, b)| b > a);
+        if ui
+            .add_enabled(range.is_some(), egui::Button::new("Insert time"))
+            .on_hover_text(
+                "Insert empty time as long as the loop range at its start: everything \
+                 after it moves right (clips across the start are split)",
+            )
+            .clicked()
+        {
+            if let Some((a, b)) = range {
+                let p = musiton_project::time_edit::insert_time(&self.doc.project, a, b.0 - a.0);
+                self.replace_project(p, "Inserted time");
+            }
+            ui.close();
+        }
+        if ui
+            .add_enabled(range.is_some(), egui::Button::new("Duplicate time"))
+            .on_hover_text(
+                "Play the loop range twice: its clips, automation, chords and tempo \
+                 changes are copied right after it, the rest moves right",
+            )
+            .clicked()
+        {
+            if let Some((a, b)) = range {
+                let p = musiton_project::time_edit::duplicate_time(&self.doc.project, a, b);
+                self.replace_project(p, "Duplicated time");
+            }
+            ui.close();
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                !self.capture.is_empty(),
+                egui::Button::new("Capture automation"),
+            )
+            .on_hover_text("Turns the knob and fader moves of the last playback into automation")
+            .clicked()
+        {
+            self.capture_automation();
+            ui.close();
+        }
+    }
+
+    /// The "Options" menu.
+    fn options_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Settings…").clicked() {
+            self.win.settings_dialog.open = true;
+            ui.close();
+        }
+        if ui.button("Plugins…").clicked() {
+            self.plugins.installed.open = true;
+            ui.close();
+        }
+        if ui.button("Audio settings…").clicked() {
+            self.win.audio_dialog.open(&self.settings.audio);
+            ui.close();
+        }
+        if ui.button("MIDI controller…").clicked() {
+            self.win.controller = true;
+            ui.close();
+        }
+        #[cfg(feature = "link")]
+        {
+            let mut on = self.link.as_ref().is_some_and(|l| l.enabled());
+            let peers = self.link.as_ref().map_or(0, |l| l.peers());
+            if ui
+                .checkbox(&mut on, format!("Ableton Link ({peers} connected)"))
+                .on_hover_text("Share tempo and play / stop with other apps on the network")
+                .changed()
+            {
+                let bpm = self.doc.project.tempo.bpm_at(0.0);
+                self.link
+                    .get_or_insert_with(|| link::LinkSync::new(bpm))
+                    .set_enabled(on);
+            }
+        }
+        if ui.button("Sound library…").clicked() {
+            self.win.library.open = true;
+            ui.close();
+        }
+        if ui
+            .button("Plugin downloads…")
+            .on_hover_text("Free open-source plugins, one click to install")
+            .clicked()
+        {
+            self.win.plugin_downloads.open = true;
+            ui.close();
+        }
+    }
+
+    /// The "Help" menu.
+    fn help_menu(&mut self, ui: &mut egui::Ui) {
+        if ui.button("Command search…   Ctrl+K").clicked() {
+            self.win.command_search.open();
+            ui.close();
+        }
+        if ui.button("Open demo song").clicked() {
+            self.open_demo();
+        }
+        if ui.button("Keyboard shortcuts").clicked() {
+            self.win.shortcuts = true;
+        }
+        if ui.button("Check for updates…").clicked() {
+            self.win.updater.check(true);
+            ui.close();
+        }
+    }
+
+    /// The "New from template" menu.
+    fn template_menu(&mut self, ui: &mut egui::Ui) {
+        for group in templates::GROUPS {
+            ui.menu_button(group, |ui| {
+                for (i, t) in templates::TEMPLATES.iter().enumerate() {
+                    if t.group == group && ui.button(t.name).on_hover_text(t.description).clicked()
+                    {
+                        self.request(Pending::Template(i));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    }
+
+    /// The "Open recent" menu.
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        if self.settings.recent_projects.is_empty() {
+            ui.weak("(none)");
+        }
+        for path in self.settings.recent_projects.clone() {
+            let name = path.file_stem().map_or_else(
+                || path.display().to_string(),
+                |s| s.to_string_lossy().into_owned(),
+            );
+            let r = ui
+                .add_enabled(path.exists(), egui::Button::new(name))
+                .on_hover_text(path.display().to_string())
+                .on_disabled_hover_text(format!("Not found: {}", path.display()));
+            if r.clicked() {
+                self.request(Pending::Open(Some(path)));
+            }
+        }
+        if !self.settings.recent_projects.is_empty() {
+            ui.separator();
+            if ui.button("Clear list").clicked() {
+                self.settings.recent_projects.clear();
+                self.save_settings();
+                ui.close();
+            }
         }
     }
 }
