@@ -1,5 +1,6 @@
-//! Musical scales for the piano roll: which keys are in the scale, and chords built from
-//! its steps.
+//! Musical scales: which keys are in the scale, snapping into it, and chords built from its
+//! steps. Used by the piano roll and the MIDI effects (nothing here allocates except
+//! [`Scale::chord`]).
 
 /// A scale's steps in semitones above its root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,7 +11,8 @@ pub struct ScaleKind {
     pub steps: &'static [u8],
 }
 
-/// The scales offered.
+/// The scales offered. Their index is stored in songs (MIDI effect parameters): only ever
+/// append new scales at the end.
 pub const SCALES: [ScaleKind; 10] = [
     ScaleKind {
         name: "Major",
@@ -54,8 +56,21 @@ pub const SCALES: [ScaleKind; 10] = [
     },
 ];
 
-/// Note names for the root choice.
-pub const KEY_NAMES: [&str; 12] = musiton_project::NOTE_NAMES;
+/// Note names of the 12 pitch classes (0 = C), also the root choice.
+pub const KEY_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+/// Where [`Scale::snap`] moves a note that is not in the scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snap {
+    /// The nearest scale note (the lower one on a tie).
+    Nearest,
+    /// The scale note below.
+    Down,
+    /// The scale note above.
+    Up,
+}
 
 /// A scale on a root key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,24 +105,58 @@ impl Scale {
             .unwrap_or(pitch)
     }
 
-    /// A chord of `size` notes stacked in thirds of the scale (every other step) on
-    /// `pitch` (snapped into the scale first). Notes above 127 are left out.
-    pub fn chord(&self, pitch: u8, size: usize) -> Vec<u8> {
+    /// `pitch` moved into the scale by `rule` (unchanged when it is in the scale already;
+    /// stays within 0..=127).
+    pub fn snap(&self, pitch: u8, rule: Snap) -> u8 {
+        let down = self.snap_down(pitch);
+        let up = (0..12)
+            .map(|d| pitch.saturating_add(d).min(127))
+            .find(|&p| self.contains(p))
+            .unwrap_or(pitch);
+        match rule {
+            Snap::Down => down,
+            Snap::Up => up,
+            Snap::Nearest if !self.contains(down) => up,
+            Snap::Nearest if !self.contains(up) => down,
+            Snap::Nearest if up - pitch < pitch - down => up,
+            Snap::Nearest => down,
+        }
+    }
+
+    /// Writes a chord of up to `size` notes (at most 6) stacked in thirds of the scale
+    /// (every other step) on `pitch` (snapped down into the scale first) into `out`, and
+    /// returns how many it wrote. Notes above 127 are left out.
+    pub fn chord_into(&self, pitch: u8, size: usize, out: &mut [u8; 6]) -> usize {
         let base = self.snap_down(pitch);
         let steps = self.kind.steps;
         let n = steps.len();
         let Some(start) = steps.iter().position(|&s| s == self.degree_class(base)) else {
-            return vec![base];
+            out[0] = base;
+            return 1;
         };
         let octave_of_base = i32::from(base) - i32::from(self.degree_class(base));
-        (0..size)
-            .map(|k| {
-                let idx = start + 2 * k;
-                let step = i32::from(steps[idx % n]) + 12 * (idx / n) as i32;
-                octave_of_base + step
-            })
-            .filter_map(|p| u8::try_from(p).ok().filter(|p| *p <= 127))
-            .collect()
+        let mut count = 0;
+        for k in 0..size.min(out.len()) {
+            let idx = start + 2 * k;
+            let step = steps.get(idx % n).copied().map_or(0, i32::from) + 12 * (idx / n) as i32;
+            if let Some(p) = u8::try_from(octave_of_base + step)
+                .ok()
+                .filter(|p| *p <= 127)
+            {
+                if let Some(slot) = out.get_mut(count) {
+                    *slot = p;
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    /// [`Scale::chord_into`] as a `Vec` (for the UI).
+    pub fn chord(&self, pitch: u8, size: usize) -> Vec<u8> {
+        let mut notes = [0; 6];
+        let n = self.chord_into(pitch, size, &mut notes);
+        notes.get(..n).unwrap_or_default().to_vec()
     }
 }
 
@@ -141,5 +190,28 @@ mod tests {
                                                                     // A note outside the scale starts from the scale note below it.
         assert_eq!(c_major.chord(61, 3), vec![60, 64, 67]);
         assert_eq!(c_major.chord(127, 3), vec![127]);
+    }
+
+    #[test]
+    fn snapping_rules() {
+        let c_major = scale(0, "Major");
+        assert_eq!(c_major.snap(60, Snap::Nearest), 60);
+        assert_eq!(c_major.snap(61, Snap::Nearest), 60); // tie C / D: down
+        assert_eq!(c_major.snap(61, Snap::Up), 62);
+        assert_eq!(c_major.snap(66, Snap::Down), 65);
+        assert_eq!(c_major.snap(66, Snap::Up), 67);
+        let blues = scale(0, "Minor pentatonic");
+        assert_eq!(blues.snap(61, Snap::Nearest), 60);
+        assert_eq!(blues.snap(62, Snap::Nearest), 63); // D: Eb is one away, C two
+        assert_eq!(c_major.snap(127, Snap::Up), 127);
+    }
+
+    #[test]
+    fn chord_into_writes_without_allocating() {
+        let mut out = [0; 6];
+        let c_major = scale(0, "Major");
+        assert_eq!(c_major.chord_into(60, 3, &mut out), 3);
+        assert_eq!(out[..3], [60, 64, 67]);
+        assert_eq!(c_major.chord_into(60, 9, &mut out), 6);
     }
 }

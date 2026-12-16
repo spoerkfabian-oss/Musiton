@@ -176,6 +176,41 @@ pub struct EffectType {
     pub create: CreateEffect,
 }
 
+/// A built-in MIDI effect type (runs before the instrument of an instrument track).
+pub struct MidiEffectType {
+    /// Stable id stored in song files (never renamed).
+    pub type_id: &'static str,
+    /// Display name.
+    pub name: &'static str,
+    /// Parameters (ids are their index).
+    pub params: &'static [ParamInfo],
+    /// Factory presets: (name, parameter values); "Init" first.
+    pub presets: effects::presets::Presets,
+    /// Makes a new instance with default parameters.
+    pub create: fn() -> Box<dyn musiton_engine::midi_fx::MidiEffect>,
+}
+
+/// All built-in MIDI effects.
+pub const MIDI_EFFECTS: &[MidiEffectType] = &[];
+
+/// The MIDI effect type with `type_id`.
+pub fn midi_effect_type(type_id: &str) -> Option<&'static MidiEffectType> {
+    MIDI_EFFECTS.iter().find(|t| t.type_id == type_id)
+}
+
+/// A new MIDI effect of `type_id` with `params` (id, plain value) set; `None` for an
+/// unknown type.
+pub fn create_midi_effect(
+    type_id: &str,
+    params: &[(u64, f32)],
+) -> Option<Box<dyn musiton_engine::midi_fx::MidiEffect>> {
+    let mut fx = (midi_effect_type(type_id)?.create)();
+    for &(id, v) in params {
+        fx.set_param(musiton_core::ids::ParamId(id), v);
+    }
+    Some(fx)
+}
+
 /// All built-in effects.
 pub const EFFECTS: [EffectType; 14] = [
     EffectType {

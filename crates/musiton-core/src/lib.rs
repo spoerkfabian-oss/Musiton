@@ -4,6 +4,7 @@ pub mod audio;
 pub mod ids;
 pub mod modulation;
 pub mod params;
+pub mod scale;
 pub mod time;
 pub mod units;
 

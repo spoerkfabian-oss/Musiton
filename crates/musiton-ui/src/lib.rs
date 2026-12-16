@@ -10,7 +10,6 @@ pub mod gm;
 pub mod mixer;
 pub mod pads;
 pub mod piano_roll;
-pub mod scale;
 pub mod shortcuts;
 pub mod step_seq;
 pub mod view;

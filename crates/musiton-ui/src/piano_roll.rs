@@ -7,9 +7,9 @@ use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
-use crate::scale::{Scale, KEY_NAMES, SCALES};
 use crate::view::TimelineView;
 use crate::UiAction;
+use musiton_core::scale::{Scale, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
 use musiton_project::note_edit::{self, ArpOrder};
 use musiton_project::snap::Snap;

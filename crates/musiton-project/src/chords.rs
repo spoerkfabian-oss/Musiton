@@ -4,9 +4,7 @@ use musiton_core::Tick;
 use serde::{Deserialize, Serialize};
 
 /// Pitch-class names (sharps).
-pub const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+pub const NOTE_NAMES: [&str; 12] = musiton_core::scale::KEY_NAMES;
 
 /// "C4"-style name of a MIDI key (C4 = 60).
 pub fn key_name(key: u8) -> String {

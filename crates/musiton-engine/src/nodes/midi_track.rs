@@ -91,6 +91,8 @@ pub struct MidiTrack {
     sounding: [u16; 128],
     /// New notes arrived: release what clips are still holding.
     release_clip_notes: bool,
+    /// MIDI effects between the notes and the instrument, in order, with their bypass.
+    midi_fx: Vec<(Box<dyn crate::midi_fx::MidiEffect>, bool)>,
 }
 
 /// New notes and controller changes for a [`MidiTrack`] (sent with
@@ -161,7 +163,19 @@ impl MidiTrack {
             expected: None,
             sounding: [0; 128],
             release_clip_notes: false,
+            midi_fx: Vec::new(),
         }
+    }
+
+    /// Runs the notes through `midi_fx` (in order; `true` = bypassed) before the
+    /// instrument plays them. Their parameters are set with
+    /// [`crate::midi_fx::midi_fx_param`].
+    pub fn with_midi_fx(
+        mut self,
+        midi_fx: Vec<(Box<dyn crate::midi_fx::MidiEffect>, bool)>,
+    ) -> Self {
+        self.midi_fx = midi_fx;
+        self
     }
 
     /// Whether live MIDI goes to the tap while recording (default true); a track that is
