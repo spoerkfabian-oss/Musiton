@@ -20,8 +20,9 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 19 — Bigger features | modulators done; the rest planned |
 | 20 — Ideas from LYNX, Nota, OpenDaw | in progress (owner decisions 2026-11-30) |
 | 21 — MusiRaw | first version built (2026-11-30) |
+| 22 — Features from other DAWs (2026) | planned (owner decisions 2026-12-16) |
 
-Work order from here (owner, 2026-11-30): phase 20 in the order of its list, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
+Work order from here (owner, 2026-11-30, 2026-12-16): phase 20 in the order of its list, then phase 22, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 
 ## Phase 0 — Foundation
 - [x] Cargo workspace with all crates from ARCHITECTURE.md (empty stubs), `rust-toolchain.toml`, `.gitignore`, README; licence: ask owner (suggest MIT OR Apache-2.0)
@@ -216,6 +217,22 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
 - [ ] Preset ‹ › stepping and A/B compare for effects; smart samples (tempo / key detection, similar sounds)
+
+## Phase 22 — Features from other DAWs (owner decisions 2026-12-16)
+Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026, Bitwig 6, Logic 12, Cubase 16 and the open DAWs Nota and LYNX SHARE (ideas only, no code). In this order:
+- [ ] Project key: one key for the song, key changes as markers; piano roll scale, chord tools and devices follow it (Bitwig 6, LYNX key markers)
+- [ ] Piano roll tools: paint, line, chord stamp, chopper (split notes into a rhythm), stretch a selection to a new length (Nota, LYNX, Cubase 16)
+- [ ] Linked clips: copies of a clip stay linked, editing one changes all; "Unlink" makes a copy its own (Bitwig clip aliases, Nota)
+- [ ] Lyrics under the notes and a notes window in the song (Cubase 16, LYNX)
+- [ ] Shortcut sets: Musiton, FL Studio, Ableton Live or Reaper style key map (LYNX)
+- [ ] Import: M4A / AAC samples; LMMS projects (.mmp, .mmpz) like the DAWproject import (LYNX)
+- [ ] Freeze / bounce: render a track with its instrument and effects to audio (CPU saving), unfreeze returns it (Ableton, Nota)
+- [ ] Sampler slicing: cut a loop at its hits into pads / keys, warp markers (Nota, Bitwig 6.1)
+- [ ] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
+- [ ] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
+- [ ] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
+- [ ] Stem separation: split a song into vocals, drums, bass and other (Ableton, FL, Bitwig, Cubase). Needs an owner decision before building: which free model, downloaded on demand like the sound library
+**Done when:** each item works from the UI and over MCP where it edits the song, with tests; the owner has tried them.
 
 ## Phase 21 — MusiRaw (owner decision 2026-11-30)
 A second program (`musiraw`) in the same workspace with its own simple screen for the Raw style; engine, synths and export shared.

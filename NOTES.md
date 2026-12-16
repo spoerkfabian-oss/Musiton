@@ -6,10 +6,11 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - Name **Musiton**, crates `musiton-*`, songs `.musiton`. Licence MIT OR Apache-2.0. Commits go straight to `main`.
 - Song folder: `<name>/<name>.musiton` plus `audio/`, `peaks/`, `plugins/`, `autosave/`, `versions/`. Asset paths stay inside it (relative, no `..`).
 - Documentation in English, answers to the owner in German. Every non-code folder has a README.
-- Not built: ASIO (proprietary SDK), LV2 (Linux only), vocoder, freeze, sections lane.
+- Not built: ASIO (proprietary SDK), LV2 (Linux only), vocoder, sections lane. Freeze was dropped earlier and is wanted again since 2026-12-16 (phase 22).
 - Video uses a shipped LGPL `ffmpeg.exe` run as a separate program (also used for MP3/OGG/FLAC export).
 - Plugins (VST3, CLAP) run inside Musiton; per plugin "Run in sandbox" (separate process); plugins that failed once go to the sandbox automatically. Surge XT, Surge XT Effects and Dexed ship with Musiton.
 - Ideas from LYNX SHARE (AGPL), Nota (AGPL) and OpenDaw (GPL): ideas only, never code.
+- 2026-12-16: phase 22 picks features from other DAWs' 2026 releases (see ROADMAP); after phase 20, before MusiRaw. Not taken: VST2 (licence), Link Audio (GPL), cloud storage, scripted devices, instrument stacks, event modulators, audio logger, transient splitter, stereo chorus.
 - Self-update: checks at every start, every push to `main` is an update, portable and installed copies.
 - Ableton Link only as the optional cargo feature `link` (GPL); default builds stay MIT OR Apache-2.0.
 - GM sound set: GeneralUser GS and MuseScore General offered in the sound library (downloaded on demand); drum kits as synth kits plus CC0 sample kits.
