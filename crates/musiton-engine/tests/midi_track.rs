@@ -7,7 +7,9 @@ use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext}
 use musiton_engine::nodes::{MidiNote, MidiTrack, RecMidi, MIDI_TRACK_LIVE};
 
 /// Records every event it receives as (absolute sample, kind).
-struct Spy(Arc<Mutex<Vec<(u64, EventKind)>>>);
+/// Logs the events it gets, except the all-notes-off every new track starts with (checked
+/// in `a_new_track_first_switches_every_note_off`).
+struct Spy(Arc<Mutex<Vec<(u64, EventKind)>>>, bool);
 
 impl AudioNode for Spy {
     fn num_inputs(&self) -> usize {
@@ -20,6 +22,9 @@ impl AudioNode for Spy {
     fn process(&mut self, ctx: &ProcessContext, _io: &mut AudioIo, events: &[Event]) {
         let mut log = self.0.lock().unwrap();
         for e in events {
+            if !std::mem::replace(&mut self.1, true) && e.kind == EventKind::AllNotesOff {
+                continue;
+            }
             log.push((ctx.sample_pos + u64::from(e.offset), e.kind));
         }
     }
@@ -77,7 +82,7 @@ fn clip_notes_hit_exact_samples() {
     let log = Arc::new(Mutex::new(Vec::new()));
     // Beat 2 = sample 24 000, half a beat long; then beat 3.
     let notes = vec![note(PPQ, PPQ / 2, 60), note(2 * PPQ, PPQ, 64)];
-    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone())), None);
+    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone(), false)), None);
     run(
         &mut t,
         &[Run {
@@ -118,7 +123,11 @@ fn clip_notes_hit_exact_samples() {
 #[test]
 fn stop_and_jumps_release_notes_and_live_input_reaches_the_instrument() {
     let log = Arc::new(Mutex::new(Vec::new()));
-    let mut t = MidiTrack::new(vec![note(0, 8 * PPQ, 60)], Box::new(Spy(log.clone())), None);
+    let mut t = MidiTrack::new(
+        vec![note(0, 8 * PPQ, 60)],
+        Box::new(Spy(log.clone(), false)),
+        None,
+    );
     t.set_param(MIDI_TRACK_LIVE, 1.0);
     let live = vec![Event {
         offset: 0,
@@ -186,7 +195,7 @@ fn stop_and_jumps_release_notes_and_live_input_reaches_the_instrument() {
 fn live_notes_are_recorded_with_their_position() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let (tx, mut rx) = rtrb::RingBuffer::<RecMidi>::new(64);
-    let mut t = MidiTrack::new(vec![], Box::new(Spy(log)), Some(tx));
+    let mut t = MidiTrack::new(vec![], Box::new(Spy(log, false)), Some(tx));
     t.set_param(MIDI_TRACK_LIVE, 1.0);
     let on = Event {
         offset: 0,
@@ -237,7 +246,11 @@ fn live_notes_are_recorded_with_their_position() {
 fn new_notes_replace_old_ones_without_resetting_and_release_held_notes() {
     use musiton_engine::nodes::MidiNotes;
     let log = Arc::new(Mutex::new(Vec::new()));
-    let mut t = MidiTrack::new(vec![note(0, 4 * PPQ, 60)], Box::new(Spy(log.clone())), None);
+    let mut t = MidiTrack::new(
+        vec![note(0, 4 * PPQ, 60)],
+        Box::new(Spy(log.clone(), false)),
+        None,
+    );
     run(
         &mut t,
         &[Run {
@@ -300,7 +313,7 @@ fn controller_changes_play_sample_accurately_and_are_chased_after_a_jump() {
     };
     let log = Arc::new(Mutex::new(Vec::new()));
     // 120 BPM: one beat = 24 000 samples. Mod wheel at beat 1 and 2, sustain at beat 3.
-    let mut t = MidiTrack::new(vec![], Box::new(Spy(log.clone())), None).with_ccs(vec![
+    let mut t = MidiTrack::new(vec![], Box::new(Spy(log.clone(), false)), None).with_ccs(vec![
         cc(2 * PPQ, 1, 0.9),
         cc(PPQ, 1, 0.4),
         cc(3 * PPQ, 64, 1.0),
@@ -346,7 +359,7 @@ fn late_in_a_long_song_only_the_notes_around_the_block_play() {
     let mut notes: Vec<MidiNote> = (0..4000).map(|b| note(b * PPQ, PPQ / 4, 60)).collect();
     notes.push(note(10 * PPQ, 2990 * PPQ, 48));
     let log = Arc::new(Mutex::new(Vec::new()));
-    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone())), None);
+    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone(), false)), None);
     // Start at beat 2000 (sample 24 000 000 at 120 BPM) and play one beat.
     let start = 2000 * 24_000;
     run(
@@ -373,4 +386,23 @@ fn late_in_a_long_song_only_the_notes_around_the_block_play() {
     assert!(ons.contains(&(start, 48)), "{ons:?}");
     assert!(ons.contains(&(start, 60)), "{ons:?}");
     assert_eq!(ons.len(), 2, "{ons:?}");
+}
+
+#[test]
+fn a_new_track_first_switches_every_note_off() {
+    // A rebuild hands a plugin instrument to the new track with notes still sounding.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut t = MidiTrack::new(Vec::new(), Box::new(Spy(log.clone(), true)), None);
+    run(
+        &mut t,
+        &[Run {
+            playing: false,
+            pos: 0,
+            frames: 512,
+            live: vec![],
+            recording: false,
+        }],
+        256,
+    );
+    assert_eq!(*log.lock().unwrap(), vec![(0, EventKind::AllNotesOff)]);
 }
