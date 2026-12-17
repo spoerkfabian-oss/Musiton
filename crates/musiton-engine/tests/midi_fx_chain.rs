@@ -370,8 +370,9 @@ fn bypass_stop_and_jumps_leave_no_note_sounding() {
     );
     {
         let log = log.lock().unwrap();
+        // A new track first switches every note off (index 0).
         assert_eq!(
-            log.get(1),
+            log.get(2),
             Some(&(10_000, EventKind::NoteOff { ch: 0, key: 72 })),
             "{log:?}"
         );

@@ -91,6 +91,9 @@ pub struct MidiTrack {
     capture: bool,
     /// Position the next block must start at to count as continuous playback.
     expected: Option<u64>,
+    /// First block not processed yet: switch every note off first. A rebuild hands a
+    /// plugin instrument over with notes the old track (and its MIDI effects) started.
+    fresh: bool,
     /// Notes started by clips that are still sounding: bit `ch` of `sounding[key]`.
     sounding: [u16; 128],
     /// New notes arrived: release what clips are still holding.
@@ -187,8 +190,9 @@ impl MidiFxChain {
             let on = value > 0.5;
             if on && !slot.bypass {
                 slot.stop = true;
-            } else if !on && slot.bypass {
-                slot.stop = false;
+            } else if !on && slot.bypass && !slot.stop {
+                // A pending stop (bypass switched on and off before a block ran) still
+                // ends the effect's notes in the next block.
                 slot.fx.forget();
             }
             slot.bypass = on;
@@ -272,6 +276,7 @@ impl MidiTrack {
             armed: true,
             capture: false,
             expected: None,
+            fresh: true,
             sounding: [0; 128],
             release_clip_notes: false,
             midi_fx: None,
@@ -411,7 +416,7 @@ impl AudioNode for MidiTrack {
         let pos = ctx.sample_pos;
         let n = ctx.frames as u64;
         let continuous = ctx.playing && self.expected == Some(pos);
-        if self.expected.is_some() && !continuous {
+        if std::mem::take(&mut self.fresh) || (self.expected.is_some() && !continuous) {
             self.push(0, EventKind::AllNotesOff);
             self.sounding = [0; 128];
         }
