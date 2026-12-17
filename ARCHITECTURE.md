@@ -178,6 +178,7 @@ pub struct Track {
     pub output: OutputRoute,                // Master | Bus(TrackId)
     pub record: RecordSetup,                // armed, monitor (Off/Auto/On), input (Mono/Stereo)
     pub devices: Vec<DeviceSlot>,           // instrument first (instrument tracks), then effects
+    pub midi_effects: Vec<DeviceSlot>,      // MIDI effects before the instrument (saved only when not empty)
     pub automation: Vec<AutomationLane>,
     pub parent: Option<TrackId>,            // folder this track sits in
 }
@@ -240,7 +241,7 @@ pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..)
 1. Take queued commands, at most 256 per lane: urgent, bulk, urgent again; fenced commands wait for their graph (§5).
 2. Advance the transport. Split the block at loop boundaries and, with automation, at the 32-sample steps aligned to the song position where an automated value changes (`Engine::automation_step` compares a fingerprint of all values; steps with unchanged values run as one piece and nothing is sent). Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size. Modulators (`Track::modulators`: LFO, envelope, macro; shapes in `musiton_core::modulation`) are part of the same `Automation` value: each `ModRoute` takes the knob's setting (or its lane's value) and adds every source times its depth, in normalized units. LFOs follow the song position while playing (free time while stopped); envelopes follow the track's clip notes and rest while stopped.
 3. Run the graph in topological order:
-   1. **Per track:** clip audio, or MIDI events into the instrument.
+   1. **Per track:** clip audio, or MIDI events into the instrument. On instrument tracks the events first pass the MIDI-effect chain inside `MidiTrack` (`musiton_engine::midi_fx::MidiEffect`, effects in `musiton-devices/src/midi_fx/`): no allocation (fixed `EventBuf`s, `PendingQueue`), steps from absolute song positions (block-size independent), a free-running clock while stopped, and a `NoteLedger` at the chain's end so no note hangs. The recording tap sits before the chain. Knobs use `midi_fx_param(slot, id)` = `(1 << 40) + slot·1024 + id`, bypass at id 1000.
    2. **Effects:** each in an `FxSlot`, which gives click-free bypass. Effects that allow it (`AudioNode::sleeps_in_silence`: EQ, compressor, saturation, limiter, utility, gate, transient shaper, delay, reverb) sleep after 0.5 s of silence in and out (−120 dB) and wake with the next sound; effects with LFOs never sleep.
    3. **Strip:** fader, pan and mute/solo.
    4. **Sends.**

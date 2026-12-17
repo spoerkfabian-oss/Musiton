@@ -3,6 +3,10 @@
 use musiton_core::ids::ParamId;
 use musiton_core::Tick;
 
+use crate::midi_fx::{
+    Clock, EventBuf, MidiEffect, NoteLedger, MIDI_FX_BYPASS, MIDI_FX_PARAM_BASE,
+    MIDI_FX_PARAM_STRIDE,
+};
 use crate::node::{AudioIo, AudioNode, Event, EventKind, ParamInfo, ProcessContext, PITCH_BEND};
 
 /// Parameter: 1 = this track receives live MIDI (keyboard, preview), 0 = not.
@@ -91,8 +95,115 @@ pub struct MidiTrack {
     sounding: [u16; 128],
     /// New notes arrived: release what clips are still holding.
     release_clip_notes: bool,
-    /// MIDI effects between the notes and the instrument, in order, with their bypass.
-    midi_fx: Vec<(Box<dyn crate::midi_fx::MidiEffect>, bool)>,
+    /// MIDI effects between the notes and the instrument (`None`: no effects, the events
+    /// go straight to the instrument).
+    midi_fx: Option<Box<MidiFxChain>>,
+}
+
+/// One MIDI effect of a [`MidiTrack`]'s chain.
+struct MidiFxSlot {
+    fx: Box<dyn MidiEffect>,
+    bypass: bool,
+    /// Bypass was switched on: end the effect's notes in the next block.
+    stop: bool,
+}
+
+/// The MIDI effects of a [`MidiTrack`] and their buffers (allocated when the chain is set).
+struct MidiFxChain {
+    slots: Vec<MidiFxSlot>,
+    /// Input of the current slot, then its output (swapped with `b`).
+    a: EventBuf,
+    b: EventBuf,
+    /// Notes sounding at the instrument: holds back note-offs of overlapping notes.
+    ledger: NoteLedger,
+    /// Clock while the transport is stopped (counts samples).
+    free_pos: u64,
+    /// Whether the transport ran in the previous block.
+    playing: bool,
+}
+
+impl MidiFxChain {
+    /// Runs `input` (sorted) through the effects; returns what the instrument gets.
+    fn run(&mut self, ctx: &ProcessContext, input: &[Event]) -> &[Event] {
+        let clock = if ctx.playing {
+            Clock {
+                pos: ctx.sample_pos,
+                synced: true,
+            }
+        } else {
+            let pos = self.free_pos;
+            self.free_pos += ctx.frames as u64;
+            Clock { pos, synced: false }
+        };
+        // Start or stop: every effect ends its notes (the clock changes).
+        let restart = ctx.playing != self.playing;
+        self.playing = ctx.playing;
+        let all_off = input
+            .first()
+            .is_some_and(|e| matches!(e.kind, EventKind::AllNotesOff));
+        self.a.clear();
+        for e in input {
+            self.a.push(*e);
+        }
+        for slot in &mut self.slots {
+            self.b.clear();
+            if std::mem::take(&mut slot.stop) || (restart && !slot.bypass) {
+                slot.fx.stop_output(&mut self.b, 0);
+            }
+            if slot.bypass {
+                for e in self.a.as_slice() {
+                    self.b.push(*e);
+                }
+            } else {
+                if all_off {
+                    slot.fx.forget();
+                }
+                slot.fx.process(ctx, clock, self.a.as_slice(), &mut self.b);
+                self.b.sort();
+            }
+            std::mem::swap(&mut self.a, &mut self.b);
+        }
+        self.b.clear();
+        for e in self.a.as_slice() {
+            if matches!(e.kind, EventKind::NoteOn { .. }) {
+                if self.b.push(*e) {
+                    self.ledger.track(&e.kind);
+                }
+            } else if self.ledger.track(&e.kind) {
+                self.b.push(*e);
+            }
+        }
+        self.b.as_slice()
+    }
+
+    fn set_param(&mut self, id: u64, value: f32) {
+        let rel = id - MIDI_FX_PARAM_BASE;
+        let index = (rel / MIDI_FX_PARAM_STRIDE) as usize;
+        let param = rel % MIDI_FX_PARAM_STRIDE;
+        let Some(slot) = self.slots.get_mut(index) else {
+            return;
+        };
+        if param == MIDI_FX_BYPASS {
+            let on = value > 0.5;
+            if on && !slot.bypass {
+                slot.stop = true;
+            } else if !on && slot.bypass {
+                slot.stop = false;
+                slot.fx.forget();
+            }
+            slot.bypass = on;
+        } else {
+            slot.fx.set_param(ParamId(param), value);
+        }
+    }
+
+    fn forget(&mut self) {
+        for slot in &mut self.slots {
+            slot.fx.forget();
+            slot.stop = false;
+        }
+        self.ledger.clear();
+    }
 }
 
 /// New notes and controller changes for a [`MidiTrack`] (sent with
@@ -163,18 +274,34 @@ impl MidiTrack {
             expected: None,
             sounding: [0; 128],
             release_clip_notes: false,
-            midi_fx: Vec::new(),
+            midi_fx: None,
         }
     }
 
     /// Runs the notes through `midi_fx` (in order; `true` = bypassed) before the
     /// instrument plays them. Their parameters are set with
     /// [`crate::midi_fx::midi_fx_param`].
-    pub fn with_midi_fx(
-        mut self,
-        midi_fx: Vec<(Box<dyn crate::midi_fx::MidiEffect>, bool)>,
-    ) -> Self {
-        self.midi_fx = midi_fx;
+    /// The chain's events are counted at its end, so a note-off is held back while an
+    /// overlapping note on the same key still sounds. An empty list plays as without
+    /// effects.
+    pub fn with_midi_fx(mut self, midi_fx: Vec<(Box<dyn MidiEffect>, bool)>) -> Self {
+        self.midi_fx = (!midi_fx.is_empty()).then(|| {
+            Box::new(MidiFxChain {
+                slots: midi_fx
+                    .into_iter()
+                    .map(|(fx, bypass)| MidiFxSlot {
+                        fx,
+                        bypass,
+                        stop: false,
+                    })
+                    .collect(),
+                a: EventBuf::default(),
+                b: EventBuf::default(),
+                ledger: NoteLedger::default(),
+                free_pos: 0,
+                playing: false,
+            })
+        });
         self
     }
 
@@ -271,6 +398,11 @@ impl AudioNode for MidiTrack {
 
     fn prepare(&mut self, sample_rate: f32, max_block: usize) {
         self.events = Vec::with_capacity(MAX_EVENTS);
+        if let Some(chain) = self.midi_fx.as_deref_mut() {
+            for slot in &mut chain.slots {
+                slot.fx.prepare(sample_rate);
+            }
+        }
         self.instrument.prepare(sample_rate, max_block);
     }
 
@@ -390,11 +522,20 @@ impl AudioNode for MidiTrack {
         // At the same sample: all-notes-off first, then controllers, offs, ons (a repeated
         // note retriggers, a chased pedal survives a jump); otherwise the order of arrival.
         sort_events(&mut self.events);
-        self.instrument.process(ctx, io, &self.events);
+        match self.midi_fx.as_deref_mut() {
+            None => self.instrument.process(ctx, io, &self.events),
+            Some(chain) => {
+                let events = chain.run(ctx, &self.events);
+                self.instrument.process(ctx, io, events);
+            }
+        }
     }
 
     fn reset(&mut self) {
         self.expected = None;
+        if let Some(chain) = self.midi_fx.as_deref_mut() {
+            chain.forget();
+        }
         self.instrument.reset();
     }
 
@@ -407,6 +548,10 @@ impl AudioNode for MidiTrack {
             self.live = value > 0.5;
         } else if id == MIDI_TRACK_CAPTURE {
             self.capture = value > 0.5;
+        } else if id.0 >= MIDI_FX_PARAM_BASE {
+            if let Some(chain) = self.midi_fx.as_deref_mut() {
+                chain.set_param(id.0, value);
+            }
         } else {
             self.instrument.set_param(id, value);
         }

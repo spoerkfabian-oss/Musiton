@@ -1,5 +1,5 @@
-//! Device panel: the selected track's instrument (type, presets, samples, knobs) and its
-//! effect rack (add, remove, reorder, bypass, drag to another track, EQ display).
+//! Device panel: the selected track's MIDI effects, instrument (type, presets, samples,
+//! knobs) and effect rack (add, remove, reorder, bypass, drag to another track, EQ display).
 
 use std::collections::HashMap;
 
@@ -49,13 +49,15 @@ pub struct DeviceType {
     pub sidechain_param: Option<u64>,
 }
 
-/// Drag payload: an effect being dragged to another track.
+/// Drag payload: an effect (or MIDI effect) being dragged to another track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FxDrag {
     /// Track it comes from.
     pub track: TrackId,
     /// The effect.
     pub device: DeviceId,
+    /// It is a MIDI effect (only instrument tracks take it).
+    pub midi: bool,
 }
 
 /// Drag payload: a track's modulator being dragged onto a knob.
@@ -97,6 +99,8 @@ pub struct PanelInput<'a> {
     pub instruments: &'a [DeviceType],
     /// Effect types.
     pub effects: &'a [DeviceType],
+    /// MIDI effect types.
+    pub midi_effects: &'a [DeviceType],
     /// Effect-chain presets that fit the song's genre.
     pub chains: &'a [ChainChoice],
     /// Names of audio files.
@@ -358,16 +362,28 @@ impl DevicePanel {
             return actions;
         };
         if t.kind == TrackKind::Instrument {
+            // In signal order: the MIDI effects change the notes the instrument plays.
+            rack(
+                ui,
+                project,
+                t,
+                input,
+                Rack::Midi,
+                (&mut self.sizes, &mut self.fx_preset_at),
+                &mut actions,
+            );
+            ui.separator();
             self.instrument(ui, project, t, input, &mut actions);
             ui.separator();
         } else {
             ui.strong(&t.name);
         }
-        effects(
+        rack(
             ui,
             project,
             t,
             input,
+            Rack::Audio,
             (&mut self.sizes, &mut self.fx_preset_at),
             &mut actions,
         );
@@ -664,22 +680,46 @@ impl DevicePanel {
     }
 }
 
-/// The effect rack of track `t`.
-fn effects(
+/// Which rack of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rack {
+    /// The MIDI effects in front of the instrument (no plugins, chains, sidechain or EQ).
+    Midi,
+    /// The audio effects after the instrument.
+    Audio,
+}
+
+/// A rack of track `t`: its MIDI effects or its audio effects.
+fn rack(
     ui: &mut Ui,
     project: &Project,
     t: &Track,
     input: &PanelInput,
+    which: Rack,
     (sizes, preset_at): (
         &mut HashMap<DeviceId, PicSize>,
         &mut HashMap<DeviceId, usize>,
     ),
     actions: &mut Vec<UiAction>,
 ) {
+    let midi = which == Rack::Midi;
     let instrument = t.kind == TrackKind::Instrument;
     let first = usize::from(instrument && !t.devices.is_empty());
-    let chain: Vec<DeviceSlot> = t.devices.get(first..).unwrap_or(&[]).to_vec();
+    let (chain, types): (Vec<DeviceSlot>, &[DeviceType]) = if midi {
+        (t.midi_effects.clone(), input.midi_effects)
+    } else {
+        (
+            t.devices.get(first..).unwrap_or(&[]).to_vec(),
+            input.effects,
+        )
+    };
     let set_chain = |chain: Vec<DeviceSlot>| {
+        if midi {
+            return UiAction::NewMidiEffects {
+                track: t.id,
+                devices: chain,
+            };
+        }
         let mut devices: Vec<DeviceSlot> = t.devices.get(..first).unwrap_or(&[]).to_vec();
         // An instrument track's first device is its instrument: create the default one.
         if instrument && devices.is_empty() {
@@ -694,15 +734,23 @@ fn effects(
         }
     };
     ui.horizontal(|ui| {
-        ui.strong("Effects");
-        ui.menu_button("+ Add effect", |ui| {
-            for ty in input.effects {
+        let (title, add) = if midi {
+            ("MIDI effects", "+ Add MIDI effect")
+        } else {
+            ("Effects", "+ Add effect")
+        };
+        ui.strong(title);
+        ui.menu_button(add, |ui| {
+            for ty in types {
                 if ui.button(ty.name).clicked() {
                     let mut c = chain.clone();
                     c.push(DeviceSlot::builtin(DeviceId(project.next_id), ty.type_id));
                     actions.push(set_chain(c));
                     ui.close();
                 }
+            }
+            if midi {
+                return;
             }
             if !input.chains.is_empty() {
                 ui.separator();
@@ -753,14 +801,20 @@ fn effects(
                 });
             }
         });
-        if chain.is_empty() {
-            ui.weak("No effects yet.");
-        } else {
-            ui.weak("Drag an effect's name onto another track's header to move it there.");
+        match (chain.is_empty(), midi) {
+            (true, true) => {
+                ui.weak("None yet. They change the notes before the instrument plays them.");
+            }
+            (true, false) => {
+                ui.weak("No effects yet.");
+            }
+            (false, _) => {
+                ui.weak("Drag an effect's name onto another track's header to move it there.");
+            }
         }
     });
     for (i, d) in chain.iter().enumerate() {
-        let ty = input.effects.iter().find(|x| x.type_id == d.type_id());
+        let ty = types.iter().find(|x| x.type_id == d.type_id());
         let name = match (&d.kind, ty) {
             (DeviceKind::Plugin { name, .. }, _) => name.as_str(),
             (_, Some(ty)) => ty.name,
@@ -774,6 +828,7 @@ fn effects(
                     FxDrag {
                         track: t.id,
                         device: d.id,
+                        midi,
                     },
                     |ui| {
                         ui.strong(name);
@@ -829,7 +884,7 @@ fn effects(
                     c.remove(i);
                     actions.push(set_chain(c));
                 }
-                if ty.is_some_and(|ty| ty.sidechain_param.is_some()) {
+                if !midi && ty.is_some_and(|ty| ty.sidechain_param.is_some()) {
                     let mut src = d.sidechain;
                     if sidechain_picker(ui, project, t, d, &mut src) {
                         let mut c = chain.clone();
@@ -1163,10 +1218,14 @@ fn target_name(t: &Track, input: &PanelInput, target: ParamTarget) -> String {
         ParamTarget::Volume => "Volume".to_owned(),
         ParamTarget::Pan => "Pan".to_owned(),
         ParamTarget::Device { device, param } => {
-            let Some((i, d)) = t.devices.iter().enumerate().find(|(_, d)| d.id == device) else {
+            let Some(d) = t.device(device) else {
                 return "?".to_owned();
             };
-            let list = if i == 0 && t.kind == TrackKind::Instrument {
+            let list = if t.is_midi_effect(device) {
+                input.midi_effects
+            } else if t.kind == TrackKind::Instrument
+                && t.devices.first().is_some_and(|x| x.id == device)
+            {
                 input.instruments
             } else {
                 input.effects

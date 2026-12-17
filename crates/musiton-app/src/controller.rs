@@ -36,11 +36,12 @@ pub fn profile_for(port: &str) -> Option<(&'static str, [u8; 8])> {
         .map(|(_, name, knobs)| (*name, *knobs))
 }
 
-/// The parameters of a built-in device type.
+/// The parameters of a built-in device type (instrument, effect or MIDI effect).
 fn params_of(type_id: &str) -> Option<&'static [ParamInfo]> {
     musiton_devices::instrument_type(type_id)
         .map(|t| t.params)
         .or_else(|| musiton_devices::effect_type(type_id).map(|t| t.params))
+        .or_else(|| musiton_devices::midi_effect_type(type_id).map(|t| t.params))
 }
 
 /// Knob parameters (continuous ones) of a device, in panel order.
@@ -74,10 +75,7 @@ pub fn edits(
         });
     };
     for m in project.midi_maps.iter().filter(|m| m.cc == cc) {
-        let Some(d) = project
-            .track(m.track)
-            .and_then(|t| t.devices.iter().find(|d| d.id == m.device))
-        else {
+        let Some(d) = project.track(m.track).and_then(|t| t.device(m.device)) else {
             continue;
         };
         if let Some(info) =
@@ -214,5 +212,45 @@ mod tests {
             }]
         );
         assert!(edits(&p, 72, 0, Some(&knobs), None).is_empty());
+    }
+
+    #[test]
+    fn a_linked_midi_effect_knob_follows_its_controller() {
+        let mut p = project();
+        for (i, t) in musiton_devices::MIDI_EFFECTS.iter().enumerate() {
+            let Some(info) = knob_params(t.params).next() else {
+                continue;
+            };
+            let device = DeviceId(100 + i as u64);
+            p.tracks[0]
+                .midi_effects
+                .push(DeviceSlot::builtin(device, t.type_id));
+            p.midi_maps = link(
+                &[],
+                MidiMap {
+                    cc: 40,
+                    track: TrackId(1),
+                    device,
+                    param: info.id.0,
+                },
+            );
+            assert_eq!(
+                edits(&p, 40, 127, None, None),
+                [Edit::SetDeviceParam {
+                    track: TrackId(1),
+                    device,
+                    param: info.id.0,
+                    value: Some(info.max),
+                }],
+                "{}",
+                t.type_id
+            );
+        }
+        // Profile knobs keep moving the instrument, not the MIDI effects in front of it.
+        let knobs = [70, 71, 72, 73, 74, 75, 76, 77];
+        let e = edits(&p, 70, 0, Some(&knobs), Some(TrackId(1)));
+        assert!(e
+            .iter()
+            .all(|e| matches!(e, Edit::SetDeviceParam { device, .. } if *device == DeviceId(2))));
     }
 }

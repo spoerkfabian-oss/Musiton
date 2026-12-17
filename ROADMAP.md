@@ -212,7 +212,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)
 - [x] Count-in, pause, discard-and-retry take
 - [x] Clip tools: consolidate, reverse audio, insert / duplicate time, ADSR per audio clip
-- [ ] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
+- [x] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
 - [ ] Drum rack with choke groups and factory kits; A/B morph synth; note generators
 - [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)

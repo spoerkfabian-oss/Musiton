@@ -5,6 +5,7 @@ pub mod controllers;
 pub mod effects;
 pub mod genres;
 pub mod instruments;
+pub mod midi_fx;
 pub mod voices;
 
 pub use instruments::{
@@ -190,8 +191,51 @@ pub struct MidiEffectType {
     pub create: fn() -> Box<dyn musiton_engine::midi_fx::MidiEffect>,
 }
 
-/// All built-in MIDI effects.
-pub const MIDI_EFFECTS: &[MidiEffectType] = &[];
+/// All built-in MIDI effects (type ids are stored in songs: never renamed).
+pub const MIDI_EFFECTS: &[MidiEffectType] = &[
+    MidiEffectType {
+        type_id: "arp",
+        name: "Arpeggiator",
+        params: &midi_fx::arp::PARAMS,
+        presets: midi_fx::arp::PRESETS,
+        create: || Box::<midi_fx::arp::Arp>::default(),
+    },
+    MidiEffectType {
+        type_id: "chord",
+        name: "Chord",
+        params: &midi_fx::chord::PARAMS,
+        presets: midi_fx::chord::PRESETS,
+        create: || Box::<midi_fx::chord::Chord>::default(),
+    },
+    MidiEffectType {
+        type_id: "scale",
+        name: "Scale",
+        params: &midi_fx::scale::PARAMS,
+        presets: midi_fx::scale::PRESETS,
+        create: || Box::<midi_fx::scale::ScaleFx>::default(),
+    },
+    MidiEffectType {
+        type_id: "velocity",
+        name: "Velocity",
+        params: &midi_fx::velocity::PARAMS,
+        presets: midi_fx::velocity::PRESETS,
+        create: || Box::<midi_fx::velocity::Velocity>::default(),
+    },
+    MidiEffectType {
+        type_id: "random",
+        name: "Random",
+        params: &midi_fx::random::PARAMS,
+        presets: midi_fx::random::PRESETS,
+        create: || Box::<midi_fx::random::Random>::default(),
+    },
+    MidiEffectType {
+        type_id: "notelength",
+        name: "Note length",
+        params: &midi_fx::note_length::PARAMS,
+        presets: midi_fx::note_length::PRESETS,
+        create: || Box::<midi_fx::note_length::NoteLength>::default(),
+    },
+];
 
 /// The MIDI effect type with `type_id`.
 pub fn midi_effect_type(type_id: &str) -> Option<&'static MidiEffectType> {
@@ -424,7 +468,15 @@ mod tests {
             .iter()
             .map(|t| t.type_id)
             .chain(EFFECTS.iter().map(|t| t.type_id))
+            .chain(MIDI_EFFECTS.iter().map(|t| t.type_id))
             .collect();
+        for t in MIDI_EFFECTS {
+            let mut fx = (t.create)();
+            fx.prepare(48_000.0);
+            assert_eq!(fx.params().len(), t.params.len(), "{}", t.type_id);
+            assert!(create_midi_effect(t.type_id, &[(0, 1.0)]).is_some());
+        }
+        assert!(create_midi_effect("nope", &[]).is_none());
         for t in INSTRUMENTS {
             let mut n = (t.create)(&[]);
             n.prepare(48_000.0, 64);
@@ -461,6 +513,12 @@ mod tests {
             let (n, a) = create_effect(t.type_id, &[]);
             assert_eq!(n.num_outputs(), 2);
             assert_eq!(a.is_some(), t.type_id == "eq");
+        }
+        for t in MIDI_EFFECTS {
+            for (i, p) in t.params.iter().enumerate() {
+                assert_eq!(p.id.0, i as u64, "{} param {}", t.name, p.name);
+                assert!(p.id.0 < musiton_engine::midi_fx::MIDI_FX_BYPASS);
+            }
         }
         assert!(instrument_type("nope").is_none());
         let n = create_instrument(SAMPLER, &[(sampler::id::DRUM, 1.0)], &[]);

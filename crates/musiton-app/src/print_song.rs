@@ -41,27 +41,33 @@ fn track_name(p: &Project, id: musiton_core::ids::TrackId) -> &str {
     p.track(id).map_or("?", |t| t.name.as_str())
 }
 
+/// The device chain of `t`, its MIDI effects first ("MIDI arp (…) → polysynth (…) → …").
 fn devices(p: &Project, t: &Track) -> String {
-    t.devices
-        .iter()
-        .map(|d| {
-            let text = match &d.kind {
-                DeviceKind::Plugin { name, .. } => format!("{name} (plugin)"),
-                DeviceKind::Builtin { params, sfz, .. } => {
-                    let file = sfz.as_deref().map_or(String::new(), |f| {
-                        let f = f.rsplit(['/', '\\']).next().unwrap_or(f);
-                        format!(", file {f}")
-                    });
-                    format!("{} ({} settings changed{file})", d.type_id(), params.len())
-                }
-            };
-            match d.sidechain {
-                Some(s) => format!("{text} [sidechain from \"{}\"]", track_name(p, s)),
-                None => text,
+    let midi = t.midi_effects.iter().map(|d| {
+        let state = if d.bypass { ", bypassed" } else { "" };
+        format!(
+            "MIDI {} ({} settings changed{state})",
+            d.type_id(),
+            d.params().len()
+        )
+    });
+    let chain = t.devices.iter().map(|d| {
+        let text = match &d.kind {
+            DeviceKind::Plugin { name, .. } => format!("{name} (plugin)"),
+            DeviceKind::Builtin { params, sfz, .. } => {
+                let file = sfz.as_deref().map_or(String::new(), |f| {
+                    let f = f.rsplit(['/', '\\']).next().unwrap_or(f);
+                    format!(", file {f}")
+                });
+                format!("{} ({} settings changed{file})", d.type_id(), params.len())
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" → ")
+        };
+        match d.sidechain {
+            Some(s) => format!("{text} [sidechain from \"{}\"]", track_name(p, s)),
+            None => text,
+        }
+    });
+    midi.chain(chain).collect::<Vec<_>>().join(" → ")
 }
 
 /// Output and sends of `t`, or `None` when it only goes to the master.
@@ -145,7 +151,7 @@ pub fn describe(p: &Project) -> String {
         if let Some(r) = routing(p, t) {
             let _ = writeln!(out, "Routing: {r}");
         }
-        if !t.devices.is_empty() {
+        if !t.devices.is_empty() || !t.midi_effects.is_empty() {
             let _ = writeln!(out, "Devices: {}", devices(p, t));
         }
         for c in &t.clips {
@@ -262,6 +268,31 @@ mod tests {
         assert_eq!(length_name(3 * PPQ / 4, 4 * PPQ), "3/16");
         assert_eq!(length_name(8 * PPQ, 4 * PPQ), "2 bars");
         assert_eq!(musiton_project::key_name(60), "C4");
+    }
+
+    #[test]
+    fn midi_effects_are_printed_before_the_instrument() {
+        use musiton_core::ids::{DeviceId, TrackId};
+        use musiton_project::{DeviceSlot, TrackKind};
+        let mut arp = DeviceSlot::builtin(DeviceId(5), "arp");
+        arp.set_param(1, Some(2.0));
+        let mut chord = DeviceSlot::builtin(DeviceId(6), "chord");
+        chord.bypass = true;
+        let p = Project {
+            tracks: vec![Track {
+                id: TrackId(1),
+                name: "Lead".into(),
+                kind: TrackKind::Instrument,
+                devices: vec![DeviceSlot::builtin(DeviceId(2), "polysynth")],
+                midi_effects: vec![arp, chord],
+                ..Track::default()
+            }],
+            ..Project::default()
+        };
+        assert!(describe(&p).contains(
+            "Devices: MIDI arp (1 settings changed) → MIDI chord (0 settings changed, \
+             bypassed) → polysynth (0 settings changed)"
+        ));
     }
 
     #[test]

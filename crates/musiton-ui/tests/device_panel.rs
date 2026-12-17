@@ -1,0 +1,181 @@
+//! Headless tests of the device panel's MIDI-effects rack, driven by the keyboard (Tab to a
+//! control by its label, Space to press it).
+
+use std::collections::HashMap;
+
+use egui::{Pos2, RawInput, Rect};
+use musiton_core::ids::{DeviceId, TrackId};
+use musiton_core::params::ParamInfo;
+use musiton_project::{DeviceSlot, Project, Track, TrackKind};
+use musiton_ui::device_panel::{DevicePanel, DeviceType, PanelInput};
+use musiton_ui::UiAction;
+
+const ARP_PARAMS: [ParamInfo; 1] = [ParamInfo::choice(0, "Rate", &["1/8", "1/16"], 1)];
+const CHORD_PARAMS: [ParamInfo; 1] = [ParamInfo::new(0, "Shift 1", -24.0, 24.0, 7.0)];
+
+fn ty(type_id: &'static str, name: &'static str, params: &'static [ParamInfo]) -> DeviceType {
+    DeviceType {
+        type_id,
+        name,
+        params,
+        uses_samples: false,
+        listed: true,
+        sfz: false,
+        presets: Vec::new(),
+        quick: &[],
+        drum_param: None,
+        root_param: None,
+        sidechain_param: None,
+    }
+}
+
+fn song() -> Project {
+    let mut p = Project::default();
+    p.tracks.push(Track {
+        id: TrackId(1),
+        name: "Keys".into(),
+        kind: TrackKind::Instrument,
+        devices: vec![DeviceSlot::builtin(DeviceId(2), "synth")],
+        midi_effects: vec![
+            DeviceSlot::builtin(DeviceId(5), "arp"),
+            DeviceSlot::builtin(DeviceId(6), "chord"),
+        ],
+        ..Track::default()
+    });
+    p.next_id = 50;
+    p
+}
+
+/// Draws the panel once; returns its actions and the widgets that got keyboard focus.
+fn frame(
+    ctx: &egui::Context,
+    panel: &mut DevicePanel,
+    p: &Project,
+    events: Vec<egui::Event>,
+) -> (Vec<UiAction>, Vec<String>) {
+    let instruments = [ty("synth", "Synth", &[])];
+    let midi_effects = [
+        ty("arp", "Arpeggiator", &ARP_PARAMS),
+        ty("chord", "Chord", &CHORD_PARAMS),
+    ];
+    let none = HashMap::new();
+    let spectra = HashMap::new();
+    let input = PanelInput {
+        track: Some(TrackId(1)),
+        instruments: &instruments,
+        effects: &[],
+        midi_effects: &midi_effects,
+        chains: &[],
+        asset_name: &|_| String::new(),
+        eq_views: &none,
+        spectra: &spectra,
+        playhead: None,
+        plugins: &[],
+        plugin_view: &|_| None,
+    };
+    let mut actions = Vec::new();
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1400.0, 900.0))),
+        events,
+        ..RawInput::default()
+    };
+    let mut out = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            actions = panel.ui(ui, p, &input);
+        });
+    });
+    out.textures_delta.clear();
+    let focused = out
+        .platform_output
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            egui::output::OutputEvent::FocusGained(w) => w.label.clone(),
+            _ => None,
+        })
+        .collect();
+    (actions, focused)
+}
+
+fn key(k: egui::Key) -> Vec<egui::Event> {
+    let e = |pressed| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::default(),
+    };
+    vec![e(true), e(false)]
+}
+
+/// Tabs (on a fresh panel) to the `nth` control labelled `label`, presses Space and
+/// returns what the panel asked for. `before` labels are pressed first, in order (e.g. a
+/// menu button whose menu holds the control).
+fn press(p: &Project, before: &[&str], label: &str, nth: usize) -> Vec<UiAction> {
+    let ctx = egui::Context::default();
+    let mut panel = DevicePanel::default();
+    for _ in 0..3 {
+        frame(&ctx, &mut panel, p, vec![]);
+    }
+    let mut steps: Vec<(&str, usize)> = before.iter().map(|l| (*l, 0)).collect();
+    steps.push((label, nth));
+    let mut last = Vec::new();
+    for (want, nth) in steps {
+        let mut seen = 0;
+        let mut found = false;
+        for _ in 0..400 {
+            let (_, focused) = frame(&ctx, &mut panel, p, key(egui::Key::Tab));
+            if focused.iter().any(|l| l == want) {
+                if seen == nth {
+                    found = true;
+                    break;
+                }
+                seen += 1;
+            }
+        }
+        assert!(found, "no control labelled {want:?}");
+        last = frame(&ctx, &mut panel, p, key(egui::Key::Space)).0;
+        for _ in 0..2 {
+            last.extend(frame(&ctx, &mut panel, p, vec![]).0);
+        }
+    }
+    last
+}
+
+/// The MIDI effects a [`UiAction::NewMidiEffects`] among `actions` asks for.
+fn new_midi_effects(actions: Vec<UiAction>) -> Vec<DeviceSlot> {
+    actions
+        .into_iter()
+        .find_map(|a| match a {
+            UiAction::NewMidiEffects { track, devices } => {
+                assert_eq!(track, TrackId(1));
+                Some(devices)
+            }
+            UiAction::NewDevice { .. } => panic!("the device chain must stay as it is"),
+            _ => None,
+        })
+        .expect("no change to the MIDI effects")
+}
+
+#[test]
+fn midi_effects_are_bypassed_reordered_removed_and_added() {
+    let p = song();
+    let ids = |d: &[DeviceSlot]| d.iter().map(|d| d.id.0).collect::<Vec<_>>();
+
+    let fx = new_midi_effects(press(&p, &[], "On", 0));
+    assert_eq!(ids(&fx), [5, 6]);
+    assert!(
+        fx[0].bypass && !fx[1].bypass,
+        "the first one is switched off"
+    );
+
+    let fx = new_midi_effects(press(&p, &[], ">", 0));
+    assert_eq!(ids(&fx), [6, 5], "the arpeggiator moves after the chord");
+
+    let fx = new_midi_effects(press(&p, &[], "x", 1));
+    assert_eq!(ids(&fx), [5], "the chord is removed");
+
+    let fx = new_midi_effects(press(&p, &["+ Add MIDI effect"], "Arpeggiator", 0));
+    assert_eq!(fx.len(), 3);
+    assert_eq!(fx[2].type_id(), "arp");
+}

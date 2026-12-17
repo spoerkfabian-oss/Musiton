@@ -74,19 +74,21 @@ impl App {
                 path,
                 discard_unsaved,
             } => self.remote_open_song(path, discard_unsaved),
-            C::Params { track, device } => {
-                match ai::params_json(&self.doc.project, &track, device) {
-                    Ok(mut answer) => {
-                        answer["ok"] = json!(true);
-                        let d = ai::find_device(&self.doc.project, &track, device);
-                        if let Some(sfz) = d.and_then(|d| self.sfz_status(d)) {
-                            answer["sfz"] = sfz;
-                        }
-                        Some(answer)
+            C::Params {
+                track,
+                device,
+                midi,
+            } => match ai::params_json(&self.doc.project, &track, device, midi) {
+                Ok(mut answer) => {
+                    answer["ok"] = json!(true);
+                    let d = ai::find_device(&self.doc.project, &track, device, midi);
+                    if let Some(sfz) = d.and_then(|d| self.sfz_status(d)) {
+                        answer["sfz"] = sfz;
                     }
-                    Err(e) => fail(e),
+                    Some(answer)
                 }
-            }
+                Err(e) => fail(e),
+            },
             C::SetSamples {
                 track,
                 device,
@@ -176,6 +178,7 @@ impl App {
                             "mute": t.strip.mute, "solo": t.strip.solo,
                             "output": ai::output_json(p, t), "sends": ai::sends_json(p, t),
                             "automation": ai::automation_json(p, t),
+                            "midi_effects": ai::midi_effects_json(t),
                             "devices": devices, "clips": clips})
                     })
                     .collect();
@@ -558,6 +561,7 @@ impl App {
                     "solo": t.strip.solo,
                     "output": ai::output_json(&self.doc.project, t),
                     "sends": ai::sends_json(&self.doc.project, t),
+                    "midi_effects": ai::midi_effects_json(t),
                     "devices": devices,
                     "level_db": level(Some(t.id)),
                 })

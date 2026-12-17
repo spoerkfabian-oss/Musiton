@@ -1047,7 +1047,13 @@ impl Arrange {
             });
         }
         if let Some(fx) = resp.dnd_release_payload::<crate::device_panel::FxDrag>() {
-            if fx.track != track.id && track.kind != TrackKind::Folder {
+            // MIDI effects only go to instrument tracks.
+            let fits = if fx.midi {
+                track.kind == TrackKind::Instrument
+            } else {
+                track.kind != TrackKind::Folder
+            };
+            if fx.track != track.id && fits {
                 actions.push(UiAction::MoveDevice {
                     from: fx.track,
                     device: fx.device,

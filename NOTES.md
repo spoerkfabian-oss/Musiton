@@ -19,7 +19,11 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - Agents (2026-12-01): `planner` for non-trivial tasks; always one `code-reviewer` after every change, all three reviewers only when asked; `coder-a` + `coder-b` only for very big tasks. Code agents live in `spoerkfabian-oss/ClaudeCode_Agents_Coding`, music agents in `spoerkfabian-oss/ClaudeCode_Agents_Music`; Musiton keeps copies in `.claude/agents/code/` and `music/`.
 - Engine target: songs at least 2.5× bigger in every respect (tracks, clips, notes, devices, automation) on the owner's 4-core i7-3770 desktop and i5-1135G7 laptop (4 cores / 8 threads).
 
+- 2026-12-17 MIDI effects (phase 20): saved as `Track::midi_effects` (only when not empty; an older Musiton drops them on save), no format version bump. Recording and looper pads keep what is played. Type ids `arp`, `chord`, `scale`, `velocity`, `random`, `notelength` are stored and never renamed; their choice lists and `musiton_core::scale::SCALES` only grow at the end.
+
 ## Open issues
+- MIDI effects, known limits: envelope modulators follow the clip notes, not the arp's notes; a live key during playback waits for the next arp step; note length allows one sounding note per key; arp "Random" repeats its pattern after each restart on the free clock; on transport start, chord / scale notes of a held live key are cut. Presets not yet reviewed by the music agents. DAWproject ignores MIDI effects.
+- `MidiTrack::set_param` handles ids 100 / 101 itself (live, capture), so a plugin instrument's own parameters 100 and 101 cannot be set.
 **Needs the owner's PC:**
 - By ear: test tone, demo song, no crackle at 256 samples; the dropout counter (it rises in the cloud without a sound card).
 - Recording 30 min / 2 tracks without dropouts; takes line up with the metronome.

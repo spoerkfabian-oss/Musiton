@@ -1,7 +1,7 @@
-//! Browser panel: categories on the left (sounds, instruments, effects, plugins, sample
-//! libraries, the song's folder and the user's own folders), their contents as a folder
-//! tree on the right, a search over the shown category, preview on click and drag and drop
-//! onto tracks.
+//! Browser panel: categories on the left (sounds, instruments, MIDI effects, effects,
+//! plugins, sample libraries, the song's folder and the user's own folders), their contents
+//! as a folder tree on the right, a search over the shown category, preview on click and
+//! drag and drop onto tracks.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use eframe::egui;
 use musiton_io::file::is_audio_file;
 use musiton_project::{DeviceKind, DeviceSlot};
 use musiton_ui::device_panel::{DeviceType, PluginChoice};
-use musiton_ui::DeviceDrop;
+use musiton_ui::{DeviceDrop, DeviceRole};
 
 /// Most files a search looks at (keeps typing responsive in huge folders).
 const SEARCH_LIMIT: usize = 20_000;
@@ -25,6 +25,8 @@ pub enum Category {
     Sounds,
     /// Built-in and plugin instruments with their presets.
     Instruments,
+    /// Built-in MIDI effects (arpeggiator, chord, …).
+    MidiEffects,
     /// Built-in and plugin effects.
     Effects,
     /// Downloaded sample libraries (Options → Sound library).
@@ -41,6 +43,8 @@ pub struct BrowserInput<'a> {
     pub instruments: &'a [DeviceType],
     /// Effect types.
     pub effects: &'a [DeviceType],
+    /// MIDI effect types.
+    pub midi_effects: &'a [DeviceType],
     /// Installed plugins.
     pub plugins: &'a [PluginChoice],
     /// Folder of the genre's sound pack (may not be made yet).
@@ -65,7 +69,7 @@ pub enum BrowserAction {
     Preview(PathBuf),
     /// Stop the preview.
     StopPreview,
-    /// Double-clicked an instrument or effect: put it on the selected track.
+    /// Double-clicked an instrument, MIDI effect or effect: put it on the selected track.
     AddDevice(DeviceDrop),
 }
 
@@ -183,6 +187,12 @@ impl Browser {
         );
         pick(
             ui,
+            Category::MidiEffects,
+            "MIDI effects",
+            "Arpeggiator, chords, scale …: drag onto an instrument track",
+        );
+        pick(
+            ui,
             Category::Effects,
             "Effects",
             "Effects: drag onto a track",
@@ -248,14 +258,17 @@ impl Browser {
         let query = self.search.trim().to_lowercase();
         match self.category.clone() {
             Category::Instruments => {
-                let mut action = devices(ui, input.instruments, true, &query);
+                let mut action = devices(ui, input.instruments, DeviceRole::Instrument, &query);
                 let plugins: Vec<&PluginChoice> =
                     input.plugins.iter().filter(|p| p.instrument).collect();
                 action = action.or(plugin_list(ui, &plugins, &query));
                 action
             }
+            Category::MidiEffects => {
+                devices(ui, input.midi_effects, DeviceRole::MidiEffect, &query)
+            }
             Category::Effects => {
-                let mut action = devices(ui, input.effects, false, &query);
+                let mut action = devices(ui, input.effects, DeviceRole::Effect, &query);
                 let plugins: Vec<&PluginChoice> =
                     input.plugins.iter().filter(|p| !p.instrument).collect();
                 action = action.or(plugin_list(ui, &plugins, &query));
@@ -425,7 +438,7 @@ impl Browser {
 fn devices(
     ui: &mut egui::Ui,
     types: &[DeviceType],
-    instrument: bool,
+    role: DeviceRole,
     query: &str,
 ) -> Option<BrowserAction> {
     let mut action = None;
@@ -441,7 +454,7 @@ fn devices(
         }
         let drop = |preset: Option<&(String, Vec<(u64, f32)>)>| DeviceDrop {
             slot: builtin_slot(t.type_id, preset.map(|(_, v)| v.as_slice()).unwrap_or(&[])),
-            instrument,
+            role,
             name: preset.map_or(t.name.to_owned(), |(n, _)| n.clone()),
         };
         let id = ui.make_persistent_id(("browser-type", t.type_id));
@@ -508,7 +521,11 @@ fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Opt
                             kind: p.kind.clone(),
                             sidechain: None,
                         },
-                        instrument: p.instrument,
+                        role: if p.instrument {
+                            DeviceRole::Instrument
+                        } else {
+                            DeviceRole::Effect
+                        },
                         name: p.label.clone(),
                     };
                     if let Some(a) = device_row(ui, ("plugin", &p.label), &p.label, drop) {

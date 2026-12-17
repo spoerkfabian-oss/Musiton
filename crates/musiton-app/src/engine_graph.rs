@@ -10,6 +10,7 @@ use musiton_core::ids::{ParamId, TrackId};
 use musiton_core::units::db_to_gain;
 use musiton_core::Tick;
 use musiton_engine::graph::{CompiledGraph, GraphBuilder, GraphError, NodeIdx};
+use musiton_engine::midi_fx::{midi_fx_param, MIDI_FX_BYPASS};
 use musiton_engine::nodes::{
     Analyzer, AudioInput, ClipPlayer, FxSlot, LatencyDelay, Meter, Metronome, MidiCc, MidiNote,
     MidiNotes, MidiTrack, Mix, PlayerClip, RecChunk, RecMidi, Recorder, SendGain, Strip, FX_BYPASS,
@@ -26,10 +27,10 @@ pub struct Structure {
     input_channels: usize,
 }
 
-/// Rebuild-relevant parts of one track: id, kind, output, sends (target, pre-fader), clips.
 /// Rebuild-relevant parts of one track: id, kind, output, sends (target, pre-fader),
-/// audio clips, record setup, instrument (type, samples). MIDI notes and parameter values
-/// are sent to the running graph instead.
+/// audio clips, record setup, instrument (type, samples), effects (id, type, sidechain),
+/// MIDI effects (id, type). MIDI notes, parameter values and bypass switches are sent to
+/// the running graph instead.
 type TrackStructure = (
     TrackId,
     TrackKind,
@@ -39,6 +40,7 @@ type TrackStructure = (
     RecordSetup,
     Option<(String, Vec<SampleZone>)>,
     Vec<(musiton_core::ids::DeviceId, String, Option<TrackId>)>,
+    Vec<(musiton_core::ids::DeviceId, String)>,
 );
 
 /// The effect devices of a track (everything after the instrument).
@@ -66,6 +68,30 @@ fn effect_params(d: &musiton_project::DeviceSlot) -> Vec<(u64, f32)> {
         }
     }
     out.push((FX_BYPASS.0, if d.bypass { 1.0 } else { 0.0 }));
+    out
+}
+
+/// The MIDI effects a track plays through (instrument tracks only).
+fn midi_effects_of(t: &musiton_project::Track) -> &[musiton_project::DeviceSlot] {
+    if t.kind == TrackKind::Instrument {
+        &t.midi_effects
+    } else {
+        &[]
+    }
+}
+
+/// Parameter values of a MIDI effect (settings over defaults) plus its bypass switch, as
+/// the effect's own ids (see [`midi_fx_param`] for the ids the `MidiTrack` node uses).
+fn midi_effect_params(d: &musiton_project::DeviceSlot) -> Vec<(u64, f32)> {
+    let mut out: Vec<(u64, f32)> = musiton_devices::midi_effect_type(d.type_id())
+        .map(|info| {
+            info.params
+                .iter()
+                .map(|p| (p.id.0, d.param(p.id.0).unwrap_or(p.default)))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.push((MIDI_FX_BYPASS, if d.bypass { 1.0 } else { 0.0 }));
     out
 }
 
@@ -139,6 +165,10 @@ pub fn structure(project: &Project, input_channels: usize) -> Structure {
                         .iter()
                         .map(|d| (d.id, d.type_id().to_owned(), d.sidechain))
                         .collect(),
+                    midi_effects_of(t)
+                        .iter()
+                        .map(|d| (d.id, d.type_id().to_owned()))
+                        .collect(),
                 )
             })
             .collect(),
@@ -211,27 +241,40 @@ pub struct GraphInfo {
     midi: HashMap<TrackId, NodeIdx>,
     /// Effect slot node per effect device.
     fx: HashMap<musiton_core::ids::DeviceId, NodeIdx>,
+    /// `MidiTrack` node and chain slot per MIDI effect.
+    midi_fx: MidiFxMap,
     /// Spectrum taps of EQ devices.
     pub analyzers: HashMap<musiton_core::ids::DeviceId, Arc<Analyzer>>,
     /// Parameters of the plugin devices.
     plugin_params: PluginParams,
 }
 
-/// Mixer parameter values of `project` for the given nodes.
-fn params(
-    project: &Project,
-    strips: &HashMap<Option<TrackId>, NodeIdx>,
-    sends: &HashMap<(TrackId, usize), NodeIdx>,
-    midi: &HashMap<TrackId, NodeIdx>,
-    fx: &HashMap<musiton_core::ids::DeviceId, NodeIdx>,
-    live: Option<TrackId>,
-) -> HashMap<ParamKey, f32> {
+/// Where each MIDI effect runs: its track's `MidiTrack` node and its slot in the chain.
+type MidiFxMap = HashMap<musiton_core::ids::DeviceId, (NodeIdx, usize)>;
+
+/// Mixer parameter values of `project` for the nodes of `info`.
+fn params(project: &Project, info: &GraphInfo, live: Option<TrackId>) -> HashMap<ParamKey, f32> {
+    let GraphInfo {
+        strips,
+        sends,
+        midi,
+        fx,
+        midi_fx,
+        ..
+    } = info;
     let mut out = HashMap::new();
     for t in &project.tracks {
         for d in effects_of(t) {
             if let Some(&node) = fx.get(&d.id) {
                 for (id, v) in effect_params(d) {
                     out.insert((node, ParamId(id)), v);
+                }
+            }
+        }
+        for d in midi_effects_of(t) {
+            if let Some(&(node, slot)) = midi_fx.get(&d.id) {
+                for (id, v) in midi_effect_params(d) {
+                    out.insert((node, midi_fx_param(slot, id)), v);
                 }
             }
         }
@@ -290,11 +333,7 @@ pub fn static_value(
                 .into_iter()
                 .find(|(x, _, _)| *x == target)
                 .map(|(_, _, i)| i);
-            let value = t
-                .devices
-                .iter()
-                .find(|d| d.id == device)
-                .and_then(|d| d.param(param));
+            let value = t.device(device).and_then(|d| d.param(param));
             info.map_or(0.0, |i| i.to_normalized(value.unwrap_or(i.default)))
         }
     }
@@ -314,6 +353,22 @@ pub fn automation_targets(
         (ParamTarget::Volume, "Volume".to_owned(), VOLUME_PARAM),
         (ParamTarget::Pan, "Pan".to_owned(), PAN_PARAM),
     ];
+    // MIDI effects first: they come before the instrument in the signal flow.
+    for d in midi_effects_of(t) {
+        let Some(info) = musiton_devices::midi_effect_type(d.type_id()) else {
+            continue;
+        };
+        for p in info.params {
+            out.push((
+                ParamTarget::Device {
+                    device: d.id,
+                    param: p.id.0,
+                },
+                format!("{}: {}", info.name, p.name),
+                *p,
+            ));
+        }
+    }
     for (i, d) in t.devices.iter().enumerate() {
         if let musiton_project::DeviceKind::Plugin { name, .. } = &d.kind {
             // Plugin parameters are 0..1.
@@ -375,6 +430,9 @@ impl GraphInfo {
                     .into_iter()
                     .find(|(x, _, _)| *x == target)
                     .map(|(_, _, i)| i)?;
+                if let Some(&(node, slot)) = self.midi_fx.get(&device) {
+                    return Some((node, midi_fx_param(slot, param), info, false));
+                }
                 let is_instrument = t.kind == TrackKind::Instrument
                     && t.devices.first().is_some_and(|d| d.id == device);
                 let node = if is_instrument {
@@ -480,14 +538,7 @@ impl GraphInfo {
 
     /// Current parameter values for this graph's nodes; `live` receives the live MIDI.
     pub fn params(&self, project: &Project, live: Option<TrackId>) -> HashMap<ParamKey, f32> {
-        params(
-            project,
-            &self.strips,
-            &self.sends,
-            &self.midi,
-            &self.fx,
-            live,
-        )
+        params(project, self, live)
     }
 }
 
@@ -545,6 +596,7 @@ pub fn build(
     let mut midi_taps = Vec::new();
     let mut midi = HashMap::new();
     let mut fx = HashMap::new();
+    let mut midi_fx = HashMap::new();
     let mut analyzers = HashMap::new();
     let record_dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut strips = HashMap::new();
@@ -653,12 +705,30 @@ pub fn build(
                 let mut instrument = instrument;
                 instrument.prepare(sample_rate, max_block);
                 chain += instrument.latency();
+                // MIDI effects of an unknown type (a newer Musiton's) are left out.
+                let mut chain_fx = Vec::new();
+                let mut slots = Vec::new();
+                for d in midi_effects_of(t) {
+                    // The bypass switch belongs to the chain slot, not to the effect.
+                    let mut settings = midi_effect_params(d);
+                    settings.retain(|(id, _)| *id != MIDI_FX_BYPASS);
+                    let Some(mut effect) =
+                        musiton_devices::create_midi_effect(d.type_id(), &settings)
+                    else {
+                        continue;
+                    };
+                    effect.prepare(sample_rate);
+                    slots.push((d.id, chain_fx.len()));
+                    chain_fx.push((effect, d.bypass));
+                }
                 let node = b.add(Box::new(
                     MidiTrack::new(notes, instrument, rec)
                         .armed(t.record.armed)
-                        .with_ccs(ccs),
+                        .with_ccs(ccs)
+                        .with_midi_fx(chain_fx),
                 ));
                 midi.insert(t.id, node);
+                midi_fx.extend(slots.into_iter().map(|(id, slot)| (id, (node, slot))));
                 node
             }
             _ => b.add(Box::new(Mix::new(2))),
@@ -840,6 +910,7 @@ pub fn build(
             meters,
             midi,
             fx,
+            midi_fx,
             analyzers,
             plugin_params: plugins.params.clone(),
         },
@@ -1853,5 +1924,212 @@ mod rate_tests {
         // Without a converted copy at the device rate the original plays: no scaling.
         let at_96k = player_clip(&clip, &tempo, &assets, 96_000).unwrap();
         assert_eq!(at_96k.source_offset, 22_050);
+    }
+}
+
+#[cfg(test)]
+mod midi_fx_tests {
+    use super::*;
+    use musiton_core::ids::{ClipId, DeviceId};
+    use musiton_core::modulation::{LfoRate, LfoShape};
+    use musiton_core::{TempoMap, PPQ};
+    use musiton_engine::{create, render_offline, EngineCommand};
+    use musiton_project::{
+        AutoMode, AutoPoint, AutomationLane, DeviceSlot, MidiClip, ModKind, ModTarget, Modulator,
+        Note, ParamTarget, Track,
+    };
+
+    /// An instrument track playing a C major chord for two bars through `midi_effects`.
+    fn song(midi_effects: Vec<DeviceSlot>) -> Project {
+        let mut p = Project {
+            metronome: false,
+            tempo: TempoMap::constant(120.0),
+            ..Project::default()
+        };
+        let notes = [60u8, 64, 67]
+            .iter()
+            .map(|&pitch| Note {
+                pitch,
+                velocity: 100,
+                start: Tick(0),
+                length: Tick(8 * PPQ),
+                channel: 0,
+            })
+            .collect();
+        p.tracks.push(Track {
+            id: TrackId(1),
+            kind: TrackKind::Instrument,
+            devices: vec![DeviceSlot::builtin(DeviceId(2), musiton_devices::POLYSYNTH)],
+            midi_effects,
+            clips: vec![Clip::Midi(MidiClip {
+                id: ClipId(3),
+                start: Tick(0),
+                length: Tick(8 * PPQ),
+                notes,
+                cc: Vec::new(),
+            })],
+            ..Track::default()
+        });
+        p
+    }
+
+    fn built(p: &Project) -> BuiltGraph {
+        build(
+            p,
+            &AssetStore::default(),
+            &PluginNodes::default(),
+            48_000.0,
+            512,
+            0,
+        )
+        .unwrap()
+    }
+
+    /// Id of the parameter of MIDI effect `type_id` whose name starts with `name`.
+    fn param_id(type_id: &str, name: &str) -> Option<u64> {
+        musiton_devices::midi_effect_type(type_id)?
+            .params
+            .iter()
+            .find(|p| p.name.to_lowercase().starts_with(&name.to_lowercase()))
+            .map(|p| p.id.0)
+    }
+
+    #[test]
+    fn bypass_and_knobs_need_no_rebuild_but_adding_and_reordering_do() {
+        let fx = vec![
+            DeviceSlot::builtin(DeviceId(10), "arp"),
+            DeviceSlot::builtin(DeviceId(11), "chord"),
+        ];
+        let p = song(fx);
+        let s = structure(&p, 0);
+        let mut q = p.clone();
+        q.tracks[0].midi_effects[0].bypass = true;
+        q.tracks[0].midi_effects[1].set_param(0, Some(1.0));
+        assert_eq!(structure(&q, 0), s, "bypass and knobs go as parameters");
+        q.tracks[0].midi_effects.swap(0, 1);
+        assert_ne!(structure(&q, 0), s, "a new order rebuilds");
+        q.tracks[0].midi_effects.pop();
+        assert_ne!(structure(&q, 0), s);
+        // An audio track's MIDI effects (never shown) change nothing.
+        let mut r = p.clone();
+        r.tracks[0].kind = TrackKind::Audio;
+        let before = structure(&r, 0);
+        r.tracks[0].midi_effects.clear();
+        assert_eq!(structure(&r, 0), before);
+    }
+
+    #[test]
+    fn every_midi_effect_is_built_and_its_knobs_are_addressed_by_slot() {
+        // An unknown type (from a newer Musiton) is left out and takes no slot.
+        let mut fx = vec![DeviceSlot::builtin(DeviceId(10), "from-the-future")];
+        for (i, t) in musiton_devices::MIDI_EFFECTS.iter().enumerate() {
+            let mut d = DeviceSlot::builtin(DeviceId(20 + i as u64), t.type_id);
+            d.bypass = i % 2 == 1;
+            fx.push(d);
+        }
+        let p = song(fx);
+        let g = built(&p);
+        let node = g.info.midi_node(TrackId(1)).unwrap();
+        let params = g.info.params(&p, None);
+        let targets = automation_targets(&p.tracks[0], &PluginNodes::default().params);
+        assert!(!g.info.midi_fx.contains_key(&DeviceId(10)));
+        for (slot, t) in musiton_devices::MIDI_EFFECTS.iter().enumerate() {
+            let device = DeviceId(20 + slot as u64);
+            assert_eq!(g.info.midi_fx.get(&device), Some(&(node, slot)));
+            let bypass = params.get(&(node, midi_fx_param(slot, MIDI_FX_BYPASS)));
+            assert_eq!(bypass, Some(&if slot % 2 == 1 { 1.0 } else { 0.0 }));
+            for info in t.params {
+                let key = (node, midi_fx_param(slot, info.id.0));
+                assert_eq!(params.get(&key), Some(&info.default), "{}", t.type_id);
+                let target = ParamTarget::Device {
+                    device,
+                    param: info.id.0,
+                };
+                let (n, id, _, gain) = g.info.resolve(&p, TrackId(1), target).unwrap();
+                assert_eq!((n, id, gain), (node, key.1, false));
+                assert!(targets.iter().any(|(x, _, _)| *x == target));
+            }
+        }
+        // The instrument's knobs keep their plain ids on the same node.
+        let cutoff = musiton_devices::polysynth::id::CUTOFF;
+        let target = ParamTarget::Device {
+            device: DeviceId(2),
+            param: cutoff,
+        };
+        let (n, id, _, _) = g.info.resolve(&p, TrackId(1), target).unwrap();
+        assert_eq!((n, id), (node, ParamId(cutoff)));
+    }
+
+    /// Needs coder A's arpeggiator ("arp" with "Rate" and "Gate" knobs); skipped until the
+    /// registry has it.
+    #[test]
+    fn arpeggiated_chord_renders_the_same_at_any_buffer_size_with_automation_and_lfo() {
+        let (Some(rate), Some(gate)) = (param_id("arp", "rate"), param_id("arp", "gate")) else {
+            return;
+        };
+        let arp = DeviceSlot::builtin(DeviceId(10), "arp");
+        let mut p = song(vec![arp]);
+        let rate_target = ParamTarget::Device {
+            device: DeviceId(10),
+            param: rate,
+        };
+        let gate_target = ParamTarget::Device {
+            device: DeviceId(10),
+            param: gate,
+        };
+        p.tracks[0].automation.push(AutomationLane {
+            target: rate_target,
+            points: vec![
+                AutoPoint {
+                    tick: Tick(0),
+                    value: 0.2,
+                    curve: 0.0,
+                },
+                AutoPoint {
+                    tick: Tick(4 * PPQ),
+                    value: 0.8,
+                    curve: 0.0,
+                },
+            ],
+            mode: AutoMode::Read,
+        });
+        let mut lfo = Modulator::new(ModKind::Lfo {
+            shape: LfoShape::Triangle,
+            rate: LfoRate::Beats(2.0),
+            phase: 0.0,
+        });
+        lfo.targets.push(ModTarget {
+            target: gate_target,
+            amount: 0.3,
+        });
+        p.tracks[0].modulators.push(lfo);
+
+        let g = built(&p);
+        let auto = g.info.automation(&p, &[]);
+        assert_eq!(auto.lanes.len(), 1, "the Rate lane resolves");
+        assert_eq!(auto.routes.len(), 1, "the LFO on Gate resolves");
+        let render = |p: &Project, block: usize| {
+            let g = built(p);
+            let auto = g.info.automation(p, &[]);
+            let params = g.info.params(p, None);
+            let (mut h, mut e) = create(48_000.0, 512);
+            h.send(EngineCommand::SwapGraph(Box::new(g.graph)));
+            for ((node, id), val) in params {
+                h.send(EngineCommand::SetParam { node, id, val });
+            }
+            h.send(EngineCommand::SetAutomation(
+                (!auto.is_empty()).then(|| Box::new(auto)),
+            ));
+            render_offline(&mut e, 1024, 2, 512);
+            h.send(EngineCommand::Play);
+            render_offline(&mut e, 2 * 48_000, 2, block)
+        };
+        let a = render(&p, 256);
+        assert!(a.iter().any(|s| s.abs() > 1e-3), "the arpeggio is silent");
+        assert_eq!(a, render(&p, 100));
+        assert_eq!(a, render(&p, 333));
+        let mut plain = p.clone();
+        plain.tracks[0].midi_effects.clear();
+        assert_ne!(a, render(&plain, 256), "the arpeggiator changed nothing");
     }
 }

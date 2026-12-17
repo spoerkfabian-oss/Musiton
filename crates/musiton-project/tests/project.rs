@@ -1,10 +1,10 @@
 //! Undo/redo and save/load round trips.
 
-use musiton_core::ids::{AssetId, ClipId, MarkerId, TrackId};
+use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{SamplePos, TempoMap, TempoPoint, Tick, TimeSig};
 use musiton_project::{
-    load, project_dir_for, save, AudioClip, ChannelStrip, Clip, Edit, Marker, MidiClip, Note,
-    Project, ProjectError, Track, TrackKind, UndoStack,
+    load, project_dir_for, save, AudioClip, ChannelStrip, Clip, DeviceSlot, Edit, Marker, MidiClip,
+    Note, Project, ProjectError, Track, TrackKind, UndoStack,
 };
 use proptest::prelude::*;
 
@@ -30,6 +30,8 @@ enum Op {
     ClipToTrack(usize, usize, usize),
     AddAsset(String),
     BatchMove(usize, i64),
+    MidiEffects(usize, Vec<(bool, u64, f32)>),
+    MidiEffectParam(usize, usize, u64, Option<f32>),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -66,7 +68,14 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(t, c, d, g)| Op::TrimClip(t, c, d, g)),
         (i.clone(), i.clone(), i.clone()).prop_map(|(a, c, b)| Op::ClipToTrack(a, c, b)),
         "[a-z]{1,8}".prop_map(Op::AddAsset),
-        (i, 0i64..10_000).prop_map(|(t, d)| Op::BatchMove(t, d)),
+        (i.clone(), 0i64..10_000).prop_map(|(t, d)| Op::BatchMove(t, d)),
+        (
+            i.clone(),
+            prop::collection::vec((any::<bool>(), 0u64..8, 0.0f32..1.0), 0..4)
+        )
+            .prop_map(|(t, fx)| Op::MidiEffects(t, fx)),
+        (i.clone(), i, 0u64..8, proptest::option::of(0.0f32..1.0))
+            .prop_map(|(t, d, k, v)| Op::MidiEffectParam(t, d, k, v)),
     ]
 }
 
@@ -245,6 +254,30 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                 .collect();
             (!edits.is_empty()).then_some(())?;
             Edit::Batch(edits)
+        }
+        Op::MidiEffects(t, fx) => {
+            let track = track_id(p, t)?;
+            let devices = fx
+                .into_iter()
+                .map(|(bypass, param, value)| {
+                    let mut d = DeviceSlot::builtin(DeviceId(p.alloc_id()), "arp");
+                    d.bypass = bypass;
+                    d.set_param(param, Some(value));
+                    d
+                })
+                .collect();
+            Edit::SetMidiEffects { track, devices }
+        }
+        Op::MidiEffectParam(t, d, param, value) => {
+            let track = track_id(p, t)?;
+            let fx = &p.track(track)?.midi_effects;
+            (!fx.is_empty()).then_some(())?;
+            Edit::SetDeviceParam {
+                track,
+                device: fx[d % fx.len()].id,
+                param,
+                value,
+            }
         }
         Op::RemoveMarker(i) => {
             let n = p.markers.len();
@@ -998,4 +1031,99 @@ fn old_sample_zones_load_with_defaults_and_save_unchanged() {
     musiton_project::write_file(&q, &out).unwrap();
     assert_eq!(load(&out).unwrap(), q);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A song saved before MIDI effects existed loads with none and saves back byte for byte
+/// (the new list is left out of the file while it is empty).
+#[test]
+fn songs_without_midi_effects_save_back_unchanged() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format-1-2026-12-01.musiton");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let p = load(&path).unwrap();
+    assert!(p.tracks.iter().all(|t| t.midi_effects.is_empty()));
+    let dir = temp_dir("no-midi-fx");
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("again.musiton");
+    musiton_project::write_file(&p, &out).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(written.replace("\r\n", "\n"), text.replace("\r\n", "\n"));
+    assert!(!written.contains("midi_effects"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn midi_effects_round_trip_undo_and_follow_a_duplicated_track() {
+    use musiton_project::ParamTarget;
+    let mut p = full_song();
+    let mut u = UndoStack::new();
+    let mut arp = DeviceSlot::builtin(DeviceId(30), "arp");
+    arp.set_param(1, Some(4.0));
+    let mut chord = DeviceSlot::builtin(DeviceId(31), "chord");
+    chord.bypass = true;
+    let before = p.clone();
+    u.perform(
+        &mut p,
+        Edit::SetMidiEffects {
+            track: TrackId(1),
+            devices: vec![arp, chord],
+        },
+        false,
+    )
+    .unwrap();
+    assert_eq!(u.undo_label(), Some("MIDI effects"));
+    // Knob changes find the MIDI effect, not only the device chain.
+    u.perform(
+        &mut p,
+        Edit::SetDeviceParam {
+            track: TrackId(1),
+            device: DeviceId(31),
+            param: 2,
+            value: Some(7.0),
+        },
+        false,
+    )
+    .unwrap();
+    let t = p.track(TrackId(1)).unwrap();
+    assert_eq!(t.device(DeviceId(31)).and_then(|d| d.param(2)), Some(7.0));
+    assert!(t.is_midi_effect(DeviceId(30)) && !t.is_midi_effect(DeviceId(2)));
+    assert_eq!(
+        t.device(DeviceId(2)).map(DeviceSlot::type_id),
+        Some("polysynth")
+    );
+
+    // Save/load keeps them in order with bypass and knobs.
+    let dir = temp_dir("midi-fx");
+    let path = dir.join("song.musiton");
+    save(&p, &path).unwrap();
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("midi_effects"));
+    assert_eq!(load(&path).unwrap(), p);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A duplicated track gets new ids for its MIDI effects and its automation follows.
+    p.tracks[0]
+        .automation
+        .push(musiton_project::AutomationLane {
+            target: ParamTarget::Device {
+                device: DeviceId(30),
+                param: 1,
+            },
+            points: Vec::new(),
+            mode: Default::default(),
+        });
+    let (copy, map) = p.duplicate_track(TrackId(1)).unwrap();
+    let new_arp = map.iter().find(|(old, _)| *old == DeviceId(30)).unwrap().1;
+    assert_eq!(copy.midi_effects[0].id, new_arp);
+    assert_ne!(copy.midi_effects[1].id, DeviceId(31));
+    assert!(copy.automation.iter().any(|l| l.target
+        == ParamTarget::Device {
+            device: new_arp,
+            param: 1
+        }));
+
+    p.tracks[0].automation.pop();
+    while u.undo(&mut p).unwrap().is_some() {}
+    assert!(same_content(&before, &p));
 }

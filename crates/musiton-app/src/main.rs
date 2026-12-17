@@ -19,6 +19,7 @@ mod clip_tools;
 mod command_search;
 mod controller;
 mod demo;
+mod device_edits;
 mod document;
 mod export_dialog;
 #[cfg(feature = "link")]
@@ -360,6 +361,32 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
         .collect()
 }
 
+/// MIDI effect types for the device panel and the browser: factory presets, then the
+/// user's.
+fn midi_effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::DeviceType> {
+    musiton_devices::MIDI_EFFECTS
+        .iter()
+        .map(|t| musiton_ui::device_panel::DeviceType {
+            type_id: t.type_id,
+            name: t.name,
+            params: t.params,
+            uses_samples: false,
+            listed: true,
+            sfz: false,
+            presets: t
+                .presets
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), v.to_vec()))
+                .chain(user.get(t.type_id).cloned().unwrap_or_default())
+                .collect(),
+            drum_param: None,
+            root_param: None,
+            sidechain_param: None,
+            quick: &[],
+        })
+        .collect()
+}
+
 /// Two soft bell tones (E6, then B6) for the export-finished chime.
 fn chime(rate: f32) -> musiton_engine::Audition {
     let note = |hz: f32, at: f32, t: f32| {
@@ -669,60 +696,15 @@ impl App {
         }
     }
 
-    /// Puts an instrument or effect from the browser on `track`: an instrument replaces
-    /// an instrument track's instrument, an effect joins the end of the chain. Otherwise
-    /// (no track, or a track that cannot take it) a new track is made for it.
+    /// Puts an instrument, MIDI effect or effect from the browser on `track` (see
+    /// [`drop_device_edit`]).
     fn drop_device(
         &mut self,
         track: Option<musiton_core::ids::TrackId>,
         drop: musiton_ui::DeviceDrop,
     ) {
-        use musiton_project::{Edit, Track, TrackKind};
-        let p = &mut self.doc.project;
-        let mut slot = drop.slot;
-        slot.id = musiton_core::ids::DeviceId(p.alloc_id());
-        let target = track.and_then(|t| p.track(t)).filter(|t| {
-            if drop.instrument {
-                t.kind == TrackKind::Instrument
-            } else {
-                t.kind != TrackKind::Folder
-            }
-        });
-        let edit = match target {
-            Some(t) => {
-                let mut devices = t.devices.clone();
-                if drop.instrument {
-                    match devices.first_mut() {
-                        Some(first) => *first = slot,
-                        None => devices.push(slot),
-                    }
-                } else {
-                    devices.push(slot);
-                }
-                Edit::SetDevices {
-                    track: t.id,
-                    devices,
-                }
-            }
-            None => {
-                let kind = if drop.instrument {
-                    TrackKind::Instrument
-                } else {
-                    TrackKind::Audio
-                };
-                let index = track
-                    .and_then(|t| p.track_index(t))
-                    .map_or(p.tracks.len(), |i| i + 1);
-                let n = p.tracks.len();
-                Edit::AddTrack {
-                    index,
-                    track: Some(Track {
-                        devices: vec![slot],
-                        ..musiton_ui::arrange::new_track(p, drop.name.clone(), kind, n)
-                    }),
-                }
-            }
-        };
+        use musiton_project::Edit;
+        let edit = device_edits::drop_device_edit(&mut self.doc.project, track, &drop);
         let new_track = match &edit {
             Edit::AddTrack { track: Some(t), .. } => Some(t.id),
             _ => None,
@@ -772,6 +754,17 @@ impl App {
         let (Some(src), Some(dst)) = (p.track(from), p.track(to)) else {
             return;
         };
+        if src.is_midi_effect(device) {
+            let Some(edit) = device_edits::move_midi_effect_edit(p, from, device, to) else {
+                self.set_status("MIDI effects only go to instrument tracks");
+                return;
+            };
+            match self.doc.perform(edit, false) {
+                Ok(()) => self.set_status("MIDI effect moved"),
+                Err(e) => self.set_status(format!("Moving the MIDI effect failed: {e}")),
+            }
+            return;
+        }
         let mut src_devices = src.devices.clone();
         let Some(i) = src_devices.iter().position(|d| d.id == device) else {
             return;
@@ -1398,6 +1391,23 @@ impl App {
                         self.set_status(format!("Edit failed: {e}"));
                     }
                 }
+                UiAction::NewMidiEffects { track, mut devices } => {
+                    let existing: Vec<_> = self
+                        .doc
+                        .project
+                        .track(track)
+                        .map(|t| t.midi_effects.iter().map(|d| d.id).collect())
+                        .unwrap_or_default();
+                    for d in &mut devices {
+                        if !existing.contains(&d.id) {
+                            d.id = musiton_core::ids::DeviceId(self.doc.project.alloc_id());
+                        }
+                    }
+                    let edit = musiton_project::Edit::SetMidiEffects { track, devices };
+                    if let Err(e) = self.doc.perform(edit, false) {
+                        self.set_status(format!("Edit failed: {e}"));
+                    }
+                }
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
                 UiAction::ConsolidateAudio { track, clips } => {
@@ -1571,6 +1581,7 @@ impl App {
                 };
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 let effects = effect_types(&self.user_presets);
+                let midi_effects = midi_effect_types(&self.user_presets);
                 let eq_views = self.eq_views();
                 let spectra = self.spectra();
                 let plugin_choices = plugin_choices(&self.plugins.installed.cache.plugins);
@@ -1581,6 +1592,7 @@ impl App {
                     track: self.arrange.selected,
                     instruments: &types,
                     effects: &effects,
+                    midi_effects: &midi_effects,
                     chains: &chains,
                     asset_name: &name,
                     eq_views: &eq_views,
@@ -1747,6 +1759,7 @@ impl App {
     fn browser_panel(&mut self, ui: &mut egui::Ui) {
         let instruments = self.device_types();
         let effects = effect_types(&self.user_presets);
+        let midi_effects = midi_effect_types(&self.user_presets);
         let plugins = plugin_choices(&self.plugins.installed.cache.plugins);
         let data = Settings::data_dir();
         let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
@@ -1755,6 +1768,7 @@ impl App {
         let input = BrowserInput {
             instruments: &instruments,
             effects: &effects,
+            midi_effects: &midi_effects,
             plugins: &plugins,
             sounds: data.as_ref().filter(|_| *sounds_ok).map(|d| {
                 sound_packs::genre_dir(&sound_packs::root(d), self.doc.project.genre.as_deref())

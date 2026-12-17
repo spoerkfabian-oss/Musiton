@@ -7,6 +7,7 @@ pub mod clip_view;
 pub mod device_panel;
 pub mod device_picture;
 pub mod gm;
+pub mod midi_picture;
 pub mod mixer;
 pub mod pads;
 pub mod piano_roll;
@@ -17,13 +18,25 @@ pub mod view;
 use musiton_core::Tick;
 use musiton_project::Edit;
 
-/// Drag payload: an instrument or effect (with a preset's settings) from the browser.
+/// What a device does on a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceRole {
+    /// Plays notes (the first device of an instrument track).
+    Instrument,
+    /// Changes the notes before the instrument (instrument tracks only).
+    MidiEffect,
+    /// Processes audio (the effect chain).
+    Effect,
+}
+
+/// Drag payload: an instrument, MIDI effect or effect (with a preset's settings) from the
+/// browser.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceDrop {
     /// The device; its id is replaced when it is added.
     pub slot: musiton_project::DeviceSlot,
-    /// Whether it is an instrument.
-    pub instrument: bool,
+    /// What it is.
+    pub role: DeviceRole,
     /// Name for a new track made for it.
     pub name: String,
 }
@@ -54,7 +67,15 @@ pub enum UiAction {
         /// The new chain.
         devices: Vec<musiton_project::DeviceSlot>,
     },
-    /// Move an effect to the end of another track's chain.
+    /// Replace a track's MIDI effects; the app allocates ids for new ones.
+    NewMidiEffects {
+        /// Which track.
+        track: musiton_core::ids::TrackId,
+        /// The new MIDI effects, in order.
+        devices: Vec<musiton_project::DeviceSlot>,
+    },
+    /// Move an effect (or a MIDI effect) to the end of another track's chain (or MIDI
+    /// effects).
     MoveDevice {
         /// Track it comes from.
         from: musiton_core::ids::TrackId,
@@ -145,8 +166,9 @@ pub enum UiAction {
         /// The clip.
         clip: musiton_core::ids::ClipId,
     },
-    /// Put an instrument or effect from the browser on a track: an instrument replaces the
-    /// track's instrument, an effect goes to the end of its chain. `None` (or a track that
+    /// Put an instrument, MIDI effect or effect from the browser on a track: an instrument
+    /// replaces the track's instrument, a MIDI effect goes to the end of its MIDI effects
+    /// (instrument tracks only), an effect to the end of its chain. `None` (or a track that
     /// cannot take it) makes a new track for it.
     DropDevice {
         /// Target track.

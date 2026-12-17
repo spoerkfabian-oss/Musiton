@@ -123,6 +123,20 @@ pub enum SongEdit {
         #[serde(default)]
         params: BTreeMap<String, Value>,
     },
+    /// Add a MIDI effect (arpeggiator, chord, …) at the end of an instrument track's MIDI
+    /// effects, which change the notes before the instrument plays them.
+    AddMidiEffect {
+        /// The track.
+        track: TrackRef,
+        /// MIDI effect type id ("arp", "chord", …).
+        effect: String,
+        /// Factory preset (see `get_catalog`); `params` then change single values.
+        #[serde(default)]
+        preset: Option<String>,
+        /// Parameter values by name.
+        #[serde(default)]
+        params: BTreeMap<String, Value>,
+    },
     /// Append all devices of an effect-chain preset to a track.
     AddChain {
         /// The track.
@@ -134,19 +148,25 @@ pub enum SongEdit {
     RemoveDevice {
         /// The track.
         track: TrackRef,
-        /// Index in the chain.
+        /// Index in the chain (with `midi`: among the MIDI effects).
         device: usize,
+        /// The device is a MIDI effect.
+        #[serde(default)]
+        midi: bool,
     },
     /// Set a device parameter by name, in its own units (Hz, dB, %, or an option name).
     SetParam {
         /// The track.
         track: TrackRef,
-        /// Index in the chain.
+        /// Index in the chain (with `midi`: among the MIDI effects).
         device: usize,
         /// Parameter name.
         param: String,
         /// Value.
         value: Value,
+        /// The device is a MIDI effect.
+        #[serde(default)]
+        midi: bool,
     },
     /// Track volume, pan and mute.
     SetMix {
@@ -215,6 +235,9 @@ pub enum SongEdit {
         param: String,
         /// The points (empty removes the lane).
         points: Vec<AutoSpec>,
+        /// The device is a MIDI effect.
+        #[serde(default)]
+        midi: bool,
     },
     /// A new MIDI clip with notes.
     AddClip {
@@ -416,8 +439,20 @@ fn param_value(info: &ParamInfo, value: &Value) -> Result<f32, String> {
     Ok(v.clamp(info.min, info.max))
 }
 
-/// The parameters of the device at `index` on `t`.
-fn device_params(t: &Track, index: usize) -> Result<(&DeviceSlot, &'static [ParamInfo]), String> {
+/// The parameters of the device at `index` on `t` (with `midi`: of its MIDI effect there).
+fn device_params(
+    t: &Track,
+    index: usize,
+    midi: bool,
+) -> Result<(&DeviceSlot, &'static [ParamInfo]), String> {
+    if midi {
+        let d = t
+            .midi_effects
+            .get(index)
+            .ok_or_else(|| format!("{} has no MIDI effect {index}", t.name))?;
+        let params = musiton_devices::midi_effect_type(d.type_id()).map(|x| x.params);
+        return Ok((d, params.ok_or("unknown MIDI effect")?));
+    }
     let d = t
         .devices
         .get(index)
@@ -513,10 +548,33 @@ fn sample_instrument_path(
     }
 }
 
-/// The device at `index` on `track`, if both exist.
-pub fn find_device<'a>(p: &'a Project, track: &TrackRef, index: usize) -> Option<&'a DeviceSlot> {
-    let id = find_track(p, track).ok()?;
-    p.track(id)?.devices.get(index)
+/// The device at `index` on `track` (with `midi`: its MIDI effect there), if both exist.
+pub fn find_device<'a>(
+    p: &'a Project,
+    track: &TrackRef,
+    index: usize,
+    midi: bool,
+) -> Option<&'a DeviceSlot> {
+    let t = p.track(find_track(p, track).ok()?)?;
+    if midi {
+        t.midi_effects.get(index)
+    } else {
+        t.devices.get(index)
+    }
+}
+
+/// `t`'s MIDI effects as `[{"index", "id", "type", "name", "bypass"}]` (the `index` that
+/// `get_params`, `set_param` and `remove_device` take with `midi: true`).
+pub fn midi_effects_json(t: &Track) -> Value {
+    t.midi_effects
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let name = musiton_devices::midi_effect_type(d.type_id()).map(|x| x.name);
+            json!({"index": i, "id": d.id.0, "type": d.type_id(), "name": name,
+                "bypass": d.bypass})
+        })
+        .collect()
 }
 
 /// `t`'s automation lanes as `[{"device", "param", "points": [{"bar", "beat", "value"}]}]`
@@ -532,10 +590,12 @@ pub fn automation_json(p: &Project, t: &Track) -> Value {
                 }
                 ParamTarget::Pan => Some(("pan".to_owned(), None, musiton_project::PAN_PARAM)),
                 ParamTarget::Device { device, param } => {
-                    t.devices.iter().position(|d| d.id == device).and_then(|i| {
-                        let (_, infos) = device_params(t, i).ok()?;
+                    let midi = t.is_midi_effect(device);
+                    let list = if midi { &t.midi_effects } else { &t.devices };
+                    list.iter().position(|d| d.id == device).and_then(|i| {
+                        let (_, infos) = device_params(t, i, midi).ok()?;
                         let x = infos.iter().find(|x| x.id.0 == param)?;
-                        Some((x.name.to_owned(), Some(i), *x))
+                        Some((x.name.to_owned(), Some((i, midi)), *x))
                     })
                 }
             };
@@ -550,8 +610,13 @@ pub fn automation_json(p: &Project, t: &Track) -> Value {
                             .unwrap_or(pt.value)})
                 })
                 .collect();
-            json!({"param": info.as_ref().map(|(n, _, _)| n.clone()),
-                "device": info.as_ref().and_then(|(_, d, _)| *d), "points": points})
+            let device = info.as_ref().and_then(|(_, d, _)| *d);
+            let mut lane = json!({"param": info.as_ref().map(|(n, _, _)| n.clone()),
+                "device": device.map(|(i, _)| i), "points": points});
+            if device.is_some_and(|(_, midi)| midi) {
+                lane["midi"] = json!(true);
+            }
+            lane
         })
         .collect()
 }
@@ -566,20 +631,26 @@ pub fn automation_lines(t: &Track) -> Vec<String> {
         .map(|l| {
             let name = l["param"].as_str().unwrap_or("?");
             let n = l["points"].as_array().map_or(0, Vec::len);
-            match l["device"].as_u64() {
-                Some(d) => format!("{name} on device {d} ({n} points)"),
-                None => format!("{name} ({n} points)"),
+            match (l["device"].as_u64(), l["midi"].as_bool().unwrap_or(false)) {
+                (Some(d), true) => format!("{name} on MIDI effect {d} ({n} points)"),
+                (Some(d), false) => format!("{name} on device {d} ({n} points)"),
+                (None, _) => format!("{name} ({n} points)"),
             }
         })
         .collect()
 }
 
-/// Every parameter of the device at `index` on `track` with its current value (own
-/// units), default, range and unit, for `get_params`.
-pub fn params_json(p: &Project, track: &TrackRef, index: usize) -> Result<Value, String> {
+/// Every parameter of the device at `index` on `track` (with `midi`: of its MIDI effect
+/// there) with its current value (own units), default, range and unit, for `get_params`.
+pub fn params_json(
+    p: &Project,
+    track: &TrackRef,
+    index: usize,
+    midi: bool,
+) -> Result<Value, String> {
     let id = find_track(p, track)?;
     let t = p.track(id).ok_or("no track")?;
-    let (d, infos) = device_params(t, index)?;
+    let (d, infos) = device_params(t, index, midi)?;
     let params: Vec<Value> = infos
         .iter()
         .map(|i| {
@@ -596,6 +667,10 @@ pub fn params_json(p: &Project, track: &TrackRef, index: usize) -> Result<Value,
         })
         .collect();
     let mut answer = json!({"track": id.0, "device": index, "type": d.type_id(), "params": params});
+    if midi {
+        answer["midi"] = json!(true);
+        answer["bypass"] = json!(d.bypass);
+    }
     let samples = samples_json(p, d);
     if !samples.is_null() {
         answer["samples"] = samples;
@@ -862,22 +937,40 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             preset,
             params,
         } => add_effect_edit(p, track, effect, preset, params)?,
-        SongEdit::RemoveDevice { track, device } => {
+        SongEdit::AddMidiEffect {
+            track,
+            effect,
+            preset,
+            params,
+        } => add_midi_effect_edit(p, track, effect, preset, params)?,
+        SongEdit::RemoveDevice {
+            track,
+            device,
+            midi,
+        } => {
             let id = find_track(p, &track)?;
             let t = p.track(id).ok_or("no track")?;
-            if device >= t.devices.len() {
-                return Err(format!("{} has no device {device}", t.name));
+            let list = if midi { &t.midi_effects } else { &t.devices };
+            if device >= list.len() {
+                let what = if midi { "MIDI effect" } else { "device" };
+                return Err(format!("{} has no {what} {device}", t.name));
             }
-            let mut devices = t.devices.clone();
+            let mut devices = list.clone();
             devices.remove(device);
-            (Edit::SetDevices { track: id, devices }, json!({}))
+            let edit = if midi {
+                Edit::SetMidiEffects { track: id, devices }
+            } else {
+                Edit::SetDevices { track: id, devices }
+            };
+            (edit, json!({}))
         }
         SongEdit::SetParam {
             track,
             device,
             param,
             value,
-        } => set_param_edit(p, track, device, param, value)?,
+            midi,
+        } => set_param_edit(p, track, (device, midi), param, value)?,
         SongEdit::SetMix {
             track,
             volume_db,
@@ -979,7 +1072,8 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             device,
             param,
             points,
-        } => set_automation_edit(p, track, device, param, points)?,
+            midi,
+        } => set_automation_edit(p, track, device.map(|d| (d, midi)), param, points)?,
         SongEdit::AddBus { name } => {
             let n = p.tracks.len();
             let track = musiton_ui::arrange::new_track(p, name, TrackKind::Bus, n);
@@ -1045,16 +1139,17 @@ fn add_track_edit(
 }
 
 /// [`edit_for`] for [`SongEdit::SetParam`].
+/// `device` is (index, is a MIDI effect).
 fn set_param_edit(
     p: &mut Project,
     track: TrackRef,
-    device: usize,
+    device: (usize, bool),
     param: String,
     value: Value,
 ) -> Result<(Edit, Value), String> {
     let id = find_track(p, &track)?;
     let t = p.track(id).ok_or("no track")?;
-    let (d, params) = device_params(t, device)?;
+    let (d, params) = device_params(t, device.0, device.1)?;
     let info = params
         .iter()
         .find(|i| i.name.eq_ignore_ascii_case(&param))
@@ -1290,11 +1385,67 @@ fn add_effect_edit(
     ))
 }
 
+/// [`edit_for`] for [`SongEdit::AddMidiEffect`].
+fn add_midi_effect_edit(
+    p: &mut Project,
+    track: TrackRef,
+    effect: String,
+    preset: Option<String>,
+    params: BTreeMap<String, Value>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let t = p.track(id).ok_or("no track")?;
+    if t.kind != TrackKind::Instrument {
+        return Err(format!(
+            "{} is not an instrument track; MIDI effects need one",
+            t.name
+        ));
+    }
+    let ty = musiton_devices::midi_effect_type(&effect).ok_or_else(|| {
+        let all: Vec<&str> = musiton_devices::MIDI_EFFECTS
+            .iter()
+            .map(|t| t.type_id)
+            .collect();
+        format!(
+            "unknown MIDI effect {effect}; choose from {}",
+            all.join(", ")
+        )
+    })?;
+    let mut slot = DeviceSlot::builtin(DeviceId(p.alloc_id()), ty.type_id);
+    if let Some(name) = &preset {
+        let (_, values) = ty
+            .presets
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("{effect} has no preset {name}"))?;
+        for &(id, v) in *values {
+            slot.set_param(id, Some(v));
+        }
+    }
+    for (name, value) in &params {
+        let info = ty
+            .params
+            .iter()
+            .find(|i| i.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("{effect} has no parameter {name}"))?;
+        slot.set_param(info.id.0, Some(param_value(info, value)?));
+    }
+    let t = p.track(id).ok_or("no track")?;
+    let mut devices = t.midi_effects.clone();
+    devices.push(slot);
+    let index = devices.len() - 1;
+    Ok((
+        Edit::SetMidiEffects { track: id, devices },
+        json!({"device": index, "midi": true}),
+    ))
+}
+
 /// [`edit_for`] for [`SongEdit::SetAutomation`].
+/// `device` is (index, is a MIDI effect), `None` for volume or pan.
 fn set_automation_edit(
     p: &mut Project,
     track: TrackRef,
-    device: Option<usize>,
+    device: Option<(usize, bool)>,
     param: String,
     points: Vec<AutoSpec>,
 ) -> Result<(Edit, Value), String> {
@@ -1302,8 +1453,8 @@ fn set_automation_edit(
     let id = find_track(p, &track)?;
     let t = p.track(id).ok_or("no track")?;
     let (target, info): (ParamTarget, &ParamInfo) = match device {
-        Some(i) => {
-            let (d, params) = device_params(t, i)?;
+        Some((i, midi)) => {
+            let (d, params) = device_params(t, i, midi)?;
             let info = params
                 .iter()
                 .find(|x| x.name.eq_ignore_ascii_case(&param))
@@ -1503,6 +1654,10 @@ pub fn catalog() -> Value {
             "type": t.type_id, "name": t.name, "params": params(t.params),
             "presets": t.presets.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "midi_effects": musiton_devices::MIDI_EFFECTS.iter().map(|t| json!({
+            "type": t.type_id, "name": t.name, "params": params(t.params),
+            "presets": t.presets.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
         "chains": musiton_devices::chains::CHAINS.iter().map(|c| json!({
             "name": c.name, "about": c.about, "genres": c.genres,
             "effects": c.steps.iter().map(|s| match s {
@@ -1568,6 +1723,94 @@ mod tests {
         let cat = catalog();
         assert!(cat["effects"][0]["presets"].as_array().unwrap().len() >= 4);
         assert!(cat["chains"].as_array().unwrap().len() >= 13);
+    }
+
+    #[test]
+    fn midi_effects_are_added_set_listed_and_removed() {
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Keys", "instrument": "polysynth"}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        let audio = apply(&mut p, json!({"action": "add_track", "name": "Vox"}))["track"]
+            .as_u64()
+            .unwrap();
+        let bad = |p: &Project, e: Value| {
+            let e: SongEdit = serde_json::from_value(e).unwrap();
+            edit_for(&mut p.clone(), e).map(|_| ()).unwrap_err()
+        };
+        assert!(bad(
+            &p,
+            json!({"action": "add_midi_effect", "track": t, "effect": "nope"})
+        )
+        .contains("unknown MIDI effect"));
+        assert!(bad(
+            &p,
+            json!({"action": "add_midi_effect", "track": audio, "effect": "arp"})
+        )
+        .contains("not an instrument track"));
+        assert!(bad(
+            &p,
+            json!({"action": "remove_device", "track": t, "device": 0, "midi": true})
+        )
+        .contains("no MIDI effect 0"));
+        assert_eq!(
+            catalog()["midi_effects"].as_array().map(Vec::len),
+            Some(musiton_devices::MIDI_EFFECTS.len())
+        );
+
+        // Every MIDI effect type: add (with its last preset and a knob by name), read back,
+        // set, then remove; the instrument chain is never touched.
+        for ty in musiton_devices::MIDI_EFFECTS {
+            let preset = ty.presets.last().map(|(n, _)| *n);
+            let knob = ty.params.first().map(|i| (i.name, i.max));
+            let mut edit = json!({"action": "add_midi_effect", "track": "keys",
+                "effect": ty.type_id, "preset": preset});
+            if let Some((name, max)) = knob {
+                edit["params"] = json!({ name: max });
+            }
+            let out = apply(&mut p, edit);
+            assert_eq!(out["midi"], true);
+            let index = out["device"].as_u64().unwrap() as usize;
+            let track = p.track(TrackId(t)).unwrap();
+            assert_eq!(track.devices.len(), 1, "{}", ty.type_id);
+            assert_eq!(track.midi_effects[index].type_id(), ty.type_id);
+            assert_eq!(midi_effects_json(track)[index]["type"], ty.type_id);
+            let r = params_json(&p, &TrackRef::Id(t), index, true).unwrap();
+            assert_eq!(
+                (r["type"].as_str(), r["midi"].as_bool()),
+                (Some(ty.type_id), Some(true))
+            );
+            if let Some((name, max)) = knob {
+                assert_eq!(r["params"][0]["value"].as_f64(), Some(f64::from(max)));
+                apply(
+                    &mut p,
+                    json!({"action": "set_param", "track": t, "device": index, "midi": true,
+                        "param": name, "value": max}),
+                );
+                apply(
+                    &mut p,
+                    json!({"action": "set_automation", "track": t, "device": index,
+                        "midi": true, "param": name, "points": [{"bar": 1, "value": max}]}),
+                );
+                let track = p.track(TrackId(t)).unwrap();
+                let lanes = automation_json(&p, track);
+                let lane = lanes.as_array().unwrap().last().unwrap();
+                assert_eq!(
+                    (lane["device"].as_u64(), lane["midi"].as_bool()),
+                    (Some(index as u64), Some(true))
+                );
+            }
+            apply(
+                &mut p,
+                json!({"action": "remove_device", "track": t, "device": index, "midi": true}),
+            );
+            let track = p.track(TrackId(t)).unwrap();
+            assert!(track.midi_effects.is_empty());
+            assert_eq!(track.devices.len(), 1);
+        }
     }
 
     #[test]
@@ -1939,7 +2182,7 @@ mod tests {
             &mut p,
             json!({"action": "set_param", "track": t, "device": fx, "param": first.name, "value": first.max}),
         );
-        let r = params_json(&p, &TrackRef::Name("pad".into()), fx).unwrap();
+        let r = params_json(&p, &TrackRef::Name("pad".into()), fx, false).unwrap();
         assert_eq!(r["type"], "eq");
         let params = r["params"].as_array().unwrap();
         assert_eq!(params.len(), ty.params.len());
@@ -1948,10 +2191,10 @@ mod tests {
         assert_eq!(params[0]["changed"], true);
         assert!(params[1..].iter().all(|x| x["changed"] == false));
         assert!(params[0]["text"].as_str().is_some_and(|s| !s.is_empty()));
-        assert!(params_json(&p, &TrackRef::Id(t), 9).is_err());
-        assert!(params_json(&p, &TrackRef::Name("none".into()), 0).is_err());
+        assert!(params_json(&p, &TrackRef::Id(t), 9, false).is_err());
+        assert!(params_json(&p, &TrackRef::Name("none".into()), 0, false).is_err());
         // Instruments list theirs too.
-        let r = params_json(&p, &TrackRef::Id(t), 0).unwrap();
+        let r = params_json(&p, &TrackRef::Id(t), 0, false).unwrap();
         assert_eq!(
             r["params"].as_array().unwrap().len(),
             musiton_devices::instrument_type("polysynth")
@@ -2091,7 +2334,7 @@ mod tests {
         assert_ne!(z[0].asset, z[1].asset);
 
         // The zones show in get_params with their defaults filled in.
-        let j = params_json(&p, &track, 0).unwrap();
+        let j = params_json(&p, &track, 0, false).unwrap();
         assert_eq!(j["samples"][1]["hi_key"], 127);
         assert_eq!(j["samples"][1]["lo_key"], 60);
         assert_eq!(j["samples"][0]["root_key"], 48.0);

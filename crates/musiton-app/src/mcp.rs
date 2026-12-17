@@ -22,6 +22,11 @@ fn track() -> Value {
     json!({"description": "Track id (number) or track name", "type": ["integer", "string"]})
 }
 
+/// The schema of the "the device is a MIDI effect" switch.
+fn midi() -> Value {
+    json!({"type": "boolean", "description": "The device is a MIDI effect: device is its index among the track's MIDI effects (default false)"})
+}
+
 fn notes() -> Value {
     json!({
         "type": "array",
@@ -55,22 +60,23 @@ fn tools() -> Vec<Tool> {
     use Kind::{Command, Edit};
     vec![
         ("get_song", "The open song as text (tempo, tracks, devices, notes by bar.beat.sixteenth with chord names) and the ids of tracks and clips. Read this first.", json!({}), vec![], Command("song")),
-        ("get_catalog", "All built-in instruments and effects with their parameters (name, range, unit, options), factory presets and the effect-chain presets.", json!({}), vec![], Command("catalog")),
+        ("get_catalog", "All built-in instruments, effects and MIDI effects with their parameters (name, range, unit, options), factory presets and the effect-chain presets.", json!({}), vec![], Command("catalog")),
         ("get_state", "Transport, levels, audio status and problems of the running app.", json!({}), vec![], Command("state")),
         ("new_song", "Start a new song, empty or from a template (e.g. \"Raw\", \"House\"). Musiton asks the person about unsaved changes first.", json!({"template": {"type": "string"}}), vec![], Command("new")),
         ("add_track", "Add a track at the end: an instrument track with a built-in instrument (and optional preset), or an audio track without one. Returns the track id.", json!({"name": {"type": "string"}, "instrument": {"type": "string", "description": "Instrument type id from get_catalog"}, "preset": {"type": "string"}}), vec!["name"], Edit),
         ("remove_track", "Delete a track.", json!({"track": track()}), vec!["track"], Edit),
         ("set_instrument", "Replace the instrument of an instrument track. With sfz it loads a sample instrument (type \"sfz\", \"Sample instrument\") from an .sfz file or an .sf2 SoundFont, like the file picker; the samples load in the background, so check get_state (device \"sfz\": state, regions, problem).", json!({"track": track(), "instrument": {"type": "string", "description": "Instrument type id from get_catalog (not needed with sfz)"}, "preset": {"type": "string"}, "sfz": {"type": "string", "description": "Absolute path of an .sfz or .sf2 file"}, "bank": {"type": "integer", "description": ".sf2 only: SoundFont bank (default 0, 128 = drums)"}, "program": {"type": "integer", "description": ".sf2 only: SoundFont program (default 0)"}}), vec!["track"], Edit),
         ("set_samples", "Load audio files into the plain Sampler of an instrument track as zones: each with a root key (where it plays at its original pitch), an optional key range (lo_key..hi_key) and velocity range (lo_vel..hi_vel, 1-127) and a fine tune in cents. The zone that covers the played key and velocity sounds, pitched from its root key. The files are copied into the song folder, so the song must be saved first. The track's first device becomes a Sampler if it is another instrument. Keys are numbers or names (\"C4\" = 60). Returns the zones as stored.", json!({"track": track(), "device": {"type": "integer", "description": "Index of the Sampler in the chain (default 0)"}, "zones": {"type": "array", "items": {"type": "object", "properties": {"path": {"type": "string", "description": "Absolute path of the audio file"}, "root_key": {"type": ["integer", "string"]}, "lo_key": {"type": ["integer", "string"], "description": "Default 0"}, "hi_key": {"type": ["integer", "string"], "description": "Default 127"}, "lo_vel": {"type": "integer", "description": "1-127, default 1"}, "hi_vel": {"type": "integer", "description": "1-127, default 127"}, "tune": {"type": "number", "description": "Cents, default 0"}}, "required": ["path", "root_key"]}}, "replace": {"type": "boolean", "description": "Replace the existing zones (default true); false adds to them"}}), vec!["track", "zones"], Command("set_samples")),
-        ("get_params", "All parameters of a built-in device with name, current value (own units), text, default, range, unit and options. Device is the index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Command("params")),
+        ("get_params", "All parameters of a built-in device with name, current value (own units), text, default, range, unit and options. Device is the index in the chain (0 is the instrument on instrument tracks); with midi true it is the index among the track's MIDI effects.", json!({"track": track(), "device": {"type": "integer"}, "midi": midi()}), vec!["track", "device"], Command("params")),
         ("rename_track", "Rename a track.", json!({"track": track(), "name": {"type": "string"}}), vec!["track", "name"], Edit),
         ("move_clip", "Move a clip to another bar, and optionally to another track (MIDI clips to instrument tracks, audio clips to audio tracks). Name the clip by id or by a bar it starts at or covers.", json!({"track": track(), "clip": {"type": "integer", "description": "Clip id"}, "bar": {"type": "number", "description": "Instead of clip: the clip that starts at or covers this bar"}, "to_bar": {"type": "number", "description": "New start bar, 1 = song start"}, "to_track": track()}), vec!["track", "to_bar"], Edit),
         ("duplicate_clip", "Copy a clip to another bar (and optionally another track). Returns the new clip id.", json!({"track": track(), "clip": {"type": "integer", "description": "Clip id"}, "bar": {"type": "number", "description": "Instead of clip: the clip that starts at or covers this bar"}, "to_bar": {"type": "number", "description": "Start bar of the copy"}, "to_track": track()}), vec!["track", "to_bar"], Edit),
-        ("set_automation", "Replace the automation lane of one parameter with points (straight lines between them); no points removes the lane. Values are in the parameter's units (Hz, dB, %) or an option name. Leave out device and use param \"volume\" (dB) or \"pan\" for the track's fader or pan.", json!({"track": track(), "device": {"type": "integer", "description": "Index in the chain"}, "param": {"type": "string"}, "points": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number", "description": "1 = song start"}, "beat": {"type": "number", "description": "Beats after the start of the bar (default 0)"}, "value": {"type": ["number", "string", "boolean"]}}, "required": ["bar", "value"]}}}), vec!["track", "param", "points"], Edit),
+        ("set_automation", "Replace the automation lane of one parameter with points (straight lines between them); no points removes the lane. Values are in the parameter's units (Hz, dB, %) or an option name. Leave out device and use param \"volume\" (dB) or \"pan\" for the track's fader or pan.", json!({"track": track(), "device": {"type": "integer", "description": "Index in the chain"}, "midi": midi(), "param": {"type": "string"}, "points": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number", "description": "1 = song start"}, "beat": {"type": "number", "description": "Beats after the start of the bar (default 0)"}, "value": {"type": ["number", "string", "boolean"]}}, "required": ["bar", "value"]}}}), vec!["track", "param", "points"], Edit),
         ("add_effect", "Add a built-in effect at the end of a track's chain, optionally with parameter values by name. Returns its index in the chain.", json!({"track": track(), "effect": {"type": "string"}, "preset": {"type": "string", "description": "Factory preset from get_catalog; params then override single values"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
+        ("add_midi_effect", "Add a MIDI effect (see midi_effects in get_catalog: arpeggiator, chord, scale, velocity, random, note length) after the other MIDI effects of an instrument track; they change the notes before the instrument plays them, in order. Optionally a factory preset and parameter values by name. Returns its index among the MIDI effects (use it with midi true in get_params, set_param, set_automation and remove_device).", json!({"track": track(), "effect": {"type": "string", "description": "MIDI effect type id from get_catalog, e.g. \"arp\""}, "preset": {"type": "string", "description": "Factory preset from get_catalog; params then override single values"}, "params": {"type": "object", "description": "Parameter name → value"}}), vec!["track", "effect"], Edit),
         ("add_chain", "Append all effects of an effect-chain preset (see chains in get_catalog) to a track, e.g. \"Festival saw lead chain\". Returns the index of the first new device.", json!({"track": track(), "chain": {"type": "string"}}), vec!["track", "chain"], Edit),
-        ("remove_device", "Remove a device by its index in the chain (0 is the instrument on instrument tracks).", json!({"track": track(), "device": {"type": "integer"}}), vec!["track", "device"], Edit),
-        ("set_param", "Set a device parameter by name, in its own units (Hz, dB, ms, %), an option name, or true/false.", json!({"track": track(), "device": {"type": "integer"}, "param": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}), vec!["track", "device", "param", "value"], Edit),
+        ("remove_device", "Remove a device by its index in the chain (0 is the instrument on instrument tracks), or with midi true a MIDI effect by its index among the MIDI effects.", json!({"track": track(), "device": {"type": "integer"}, "midi": midi()}), vec!["track", "device"], Edit),
+        ("set_param", "Set a device parameter by name, in its own units (Hz, dB, ms, %), an option name, or true/false. With midi true, device is the index among the track's MIDI effects.", json!({"track": track(), "device": {"type": "integer"}, "midi": midi(), "param": {"type": "string"}, "value": {"type": ["number", "string", "boolean"]}}), vec!["track", "device", "param", "value"], Edit),
         ("set_mix", "Track volume (dB, −60..6), pan (−1..1), mute and solo.", json!({"track": track(), "volume_db": {"type": "number"}, "pan": {"type": "number"}, "mute": {"type": "boolean"}, "solo": {"type": "boolean"}}), vec!["track"], Edit),
         ("add_clip", "Add a MIDI clip with notes to an instrument track. Returns the clip id.", json!({"track": track(), "bar": {"type": "number", "description": "Start bar, 1 = song start"}, "bars": {"type": "number"}, "notes": notes()}), vec!["track", "bar", "bars"], Edit),
         ("set_notes", "Replace all notes of a MIDI clip.", json!({"track": track(), "clip": {"type": "integer"}, "notes": notes()}), vec!["track", "clip", "notes"], Edit),
@@ -302,5 +308,24 @@ mod tests {
         let all = tools();
         let add = all.iter().find(|t| t.0 == "add_effect").unwrap();
         assert!(add.2.get("preset").is_some());
+    }
+
+    #[test]
+    fn midi_effects_have_tools_and_a_midi_switch() {
+        let cmd = command(
+            "add_midi_effect",
+            &json!({"track": "Keys", "effect": "arp", "preset": "Up 1/16"}),
+        )
+        .unwrap();
+        assert_eq!(cmd["edit"]["action"], "add_midi_effect");
+        assert_eq!(cmd["edit"]["effect"], "arp");
+        let all = tools();
+        for name in ["get_params", "set_param", "remove_device", "set_automation"] {
+            let tool = all.iter().find(|t| t.0 == name).unwrap();
+            assert_eq!(tool.2["midi"]["type"], "boolean", "{name}");
+            assert!(!tool.3.contains(&"midi"), "{name}: midi is optional");
+        }
+        let cmd = command("set_param", &json!({"track": 1, "device": 0, "midi": true})).unwrap();
+        assert_eq!(cmd["edit"]["midi"], true);
     }
 }

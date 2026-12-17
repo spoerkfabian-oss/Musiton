@@ -164,6 +164,13 @@ pub enum Edit {
         /// New (after apply: old) chain.
         devices: Vec<DeviceSlot>,
     },
+    /// Replace a track's MIDI effects (add/remove/reorder/bypass, presets).
+    SetMidiEffects {
+        /// Which track.
+        track: TrackId,
+        /// New (after apply: old) MIDI effects.
+        devices: Vec<DeviceSlot>,
+    },
     /// Change one device parameter (`None` = back to the default).
     SetDeviceParam {
         /// Which track.
@@ -248,6 +255,7 @@ impl Edit {
             Edit::SetOutput { .. } => "Output routing",
             Edit::SetRecord { .. } => "Record setup",
             Edit::SetDevices { .. } => "Devices",
+            Edit::SetMidiEffects { .. } => "MIDI effects",
             Edit::SetAutomation { .. } => "Automation",
             Edit::SetModulators { .. } => "Modulators",
             Edit::SetDeviceParam { .. } => "Parameter change",
@@ -530,6 +538,10 @@ impl Edit {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
                 std::mem::swap(&mut t.devices, devices);
             }
+            Edit::SetMidiEffects { track, devices } => {
+                let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
+                std::mem::swap(&mut t.midi_effects, devices);
+            }
             Edit::SetDeviceParam {
                 track,
                 device,
@@ -537,11 +549,7 @@ impl Edit {
                 value,
             } => {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
-                let d = t
-                    .devices
-                    .iter_mut()
-                    .find(|d| d.id == *device)
-                    .ok_or(EditError::NoDevice)?;
+                let d = t.device_mut(*device).ok_or(EditError::NoDevice)?;
                 *value = d.set_param(*param, *value);
             }
             Edit::SetOutput { id, output } => {

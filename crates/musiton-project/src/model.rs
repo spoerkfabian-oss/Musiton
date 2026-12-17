@@ -147,7 +147,7 @@ impl Project {
             c.set_id(ClipId(self.alloc_id()));
         }
         let mut devices = Vec::new();
-        for d in &mut t.devices {
+        for d in t.devices.iter_mut().chain(t.midi_effects.iter_mut()) {
             let new = DeviceId(self.alloc_id());
             devices.push((d.id, new));
             d.id = new;
@@ -384,6 +384,10 @@ pub struct Track {
     pub record: RecordSetup,
     /// Device chain: the instrument first (instrument tracks), then effects.
     pub devices: Vec<DeviceSlot>,
+    /// MIDI effects (instrument tracks): they change the notes, in this order, before the
+    /// instrument plays them (arpeggiator, chord, scale, …).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi_effects: Vec<DeviceSlot>,
     /// Automation lanes.
     pub automation: Vec<AutomationLane>,
     /// The folder track this track sits in (`None` = top level).
@@ -492,6 +496,27 @@ impl Modulator {
 }
 
 impl Track {
+    /// The device with `id`: in the device chain or among the MIDI effects.
+    pub fn device(&self, id: DeviceId) -> Option<&DeviceSlot> {
+        self.devices
+            .iter()
+            .chain(&self.midi_effects)
+            .find(|d| d.id == id)
+    }
+
+    /// Mutable [`Self::device`].
+    pub fn device_mut(&mut self, id: DeviceId) -> Option<&mut DeviceSlot> {
+        self.devices
+            .iter_mut()
+            .chain(&mut self.midi_effects)
+            .find(|d| d.id == id)
+    }
+
+    /// Whether `id` is one of the track's MIDI effects.
+    pub fn is_midi_effect(&self, id: DeviceId) -> bool {
+        self.midi_effects.iter().any(|d| d.id == id)
+    }
+
     /// Every note in the track's MIDI clips as (on, off) song ticks, sorted by `on`;
     /// notes are cut at their clip's end.
     pub fn note_spans(&self) -> Vec<(f64, f64)> {
@@ -799,6 +824,7 @@ impl Default for Track {
             output: OutputRoute::Master,
             record: RecordSetup::default(),
             devices: Vec::new(),
+            midi_effects: Vec::new(),
             automation: Vec::new(),
             parent: None,
             modulators: Vec::new(),

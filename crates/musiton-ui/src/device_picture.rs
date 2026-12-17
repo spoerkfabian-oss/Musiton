@@ -1,7 +1,8 @@
 //! Live pictures in the device panel: each built-in device draws what it does from its
 //! current parameter values (stored, automated or modulated), so turning a knob shows
 //! its effect at once — envelope shapes, filter curves, dynamics curves, saturation
-//! curves, echoes, reverb tails, ducking and LFO motion.
+//! curves, echoes, reverb tails, ducking and LFO motion. The MIDI effects' pictures are in
+//! [`crate::midi_picture`].
 
 use egui::{Color32, Pos2, Sense, Shape, Stroke, Ui};
 use musiton_core::params::{ParamInfo, ParamKind};
@@ -88,7 +89,7 @@ pub enum PicSize {
 }
 
 impl Picture {
-    fn new(title: &'static str) -> Self {
+    pub(crate) fn new(title: &'static str) -> Self {
         Self {
             title,
             lines: Vec::new(),
@@ -97,13 +98,13 @@ impl Picture {
         }
     }
 
-    fn line(mut self, ink: Ink, points: Vec<[f32; 2]>) -> Self {
+    pub(crate) fn line(mut self, ink: Ink, points: Vec<[f32; 2]>) -> Self {
         self.lines.push(Line { points, ink });
         self
     }
 
     /// A curve sampled at `n + 1` points of `f(x)` for x in 0..1 (y clamped to 0..1).
-    fn curve(self, ink: Ink, n: usize, f: impl Fn(f32) -> f32) -> Self {
+    pub(crate) fn curve(self, ink: Ink, n: usize, f: impl Fn(f32) -> f32) -> Self {
         let points = (0..=n)
             .map(|i| {
                 let x = i as f32 / n as f32;
@@ -138,6 +139,9 @@ fn beats(label: &str) -> Option<f32> {
 
 /// The pictures for a device (none for devices without one).
 pub fn pictures(look: &Look) -> Vec<Picture> {
+    if let Some(midi) = crate::midi_picture::pictures(look) {
+        return midi;
+    }
     let mut out = Vec::new();
     match look.type_id {
         "eq" => {} // The EQ has its own curve over the spectrum.
