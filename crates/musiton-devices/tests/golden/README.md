@@ -15,7 +15,7 @@ MUSITON_BLESS=1 cargo test -p musiton-devices --test effects
 
 ## Instruments
 
-`tests/instruments.rs` → `golden_renders` renders the first two factory presets of every built-in synth (`<type id>-<preset>.wav`, e.g. `fm-e-piano.wav`): 1 s at 48 kHz of a C-major chord (or, for the drum synth, one hit of each drum) released after 0.5 s. Regenerate with:
+`tests/instruments.rs` → `golden_renders` renders the first two factory presets of every built-in synth (`<type id>-<preset>.wav`, e.g. `fm-e-piano.wav`): 1 s at 48 kHz of a C-major chord (or, for the drum synth and the drum rack, one hit of each drum; files `drums-*.wav` and `drumrack-*.wav`) released after 0.5 s. Regenerate with:
 
 ```bash
 MUSITON_BLESS=1 cargo test -p musiton-devices --test instruments golden

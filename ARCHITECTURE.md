@@ -48,7 +48,7 @@ musiton/
 │  │                        # player, MIDI track, strip, FX slot, …)
 │  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, SFZ player, FM,
 │  │                        #   wavetable, acid bass, organ, electric piano, plucked strings, string
-│  │                        #   ensemble, drum synth, mallets) and effects in effects/; shared voice
+│  │                        #   ensemble, drum synth, drum rack, mallets) and effects in effects/; shared voice
 │  │                        #   handling in voices.rs. One registry in lib.rs (INSTRUMENTS, EFFECTS):
 │  │                        #   each entry has its parameters, presets and a `create` function;
 │  │                        #   genres.rs (genre environments), controllers.rs (MIDI controllers)
