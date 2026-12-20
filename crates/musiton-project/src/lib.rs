@@ -6,6 +6,7 @@ pub mod clip_edit;
 pub mod comp;
 mod edit;
 mod file;
+pub mod generate;
 mod model;
 pub mod note_edit;
 mod pads;
