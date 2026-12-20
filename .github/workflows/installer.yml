@@ -153,6 +153,8 @@ jobs:
           name: Musiton-portable
           path: target/portable/
           if-no-files-found: error
+          # The release zip is built from this artifact: keep dotfiles in plugin data.
+          include-hidden-files: true
 
   linux:
     # Ubuntu 22.04 (glibc 2.35): the packages then run on Zorin 17 / Ubuntu 22.04 and newer,
@@ -233,4 +235,4 @@ jobs:
             --target "$GITHUB_SHA" --latest
           # Keep the five newest builds.
           gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | tail -n +6 |
-            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
+            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag || echo "::warning::could not delete $tag"; done
