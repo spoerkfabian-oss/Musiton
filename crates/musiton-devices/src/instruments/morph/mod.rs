@@ -8,7 +8,7 @@ use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_engine::midi_fx::EventBuf;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
-use crate::wavetable::{self, Wavetable};
+use crate::wavetable::{self, id as wt, Wavetable};
 
 /// Settings per layer (the wavetable synth's parameters; its Volume is the layer's Level).
 pub const LAYER: usize = 23;
@@ -231,8 +231,172 @@ impl AudioNode for Morph {
     }
 }
 
-/// Factory presets: (name, values); each sets its own Morph.
-pub const PRESETS: &[(&str, &[(u64, f32)])] = &[("Init", &[])];
+/// Factory presets: (name, values); each sets its own Morph. Unison is the same in A and
+/// B (it switches at the middle without a fade).
+pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
+    ("Init", &[]),
+    (
+        // A: slow detuned saw pad. B: the same saws as a filter-enveloped pluck.
+        "Pad to pluck",
+        &[
+            (id::a(wt::POSITION), 0.67),
+            (id::a(wt::UNISON), 3.0),
+            (id::a(wt::DETUNE), 14.0),
+            (id::a(wt::WIDTH), 0.9),
+            (id::a(wt::CUTOFF), 3_000.0),
+            (id::a(wt::AMP_A), 0.8),
+            (id::a(wt::AMP_S), 1.0),
+            (id::a(wt::AMP_R), 1.5),
+            (id::b(wt::POSITION), 0.6),
+            (id::b(wt::UNISON), 3.0),
+            (id::b(wt::DETUNE), 14.0),
+            (id::b(wt::WIDTH), 0.9),
+            (id::b(wt::CUTOFF), 800.0),
+            (id::b(wt::FILTER_ENV), 0.8),
+            (id::b(wt::MOD_D), 0.3),
+            (id::b(wt::AMP_D), 0.5),
+            (id::b(wt::AMP_S), 0.0),
+            (id::b(wt::AMP_R), 0.3),
+            (id::MORPH, 0.3),
+        ],
+    ),
+    (
+        // A: round triangle bass with sub, filter closed. B: open, resonant saw bass.
+        "Dark to bright bass",
+        &[
+            (id::a(wt::POSITION), 0.33),
+            (id::a(wt::SUB), 0.6),
+            (id::a(wt::CUTOFF), 300.0),
+            (id::a(wt::AMP_S), 1.0),
+            (id::a(wt::AMP_R), 0.1),
+            (id::a(wt::DRIFT), 0.1),
+            (id::a(wt::VOLUME), 0.62),
+            (id::b(wt::POSITION), 0.67),
+            (id::b(wt::SUB), 0.4),
+            (id::b(wt::CUTOFF), 3_000.0),
+            (id::b(wt::RESONANCE), 0.3),
+            (id::b(wt::FILTER_ENV), 0.3),
+            (id::b(wt::MOD_D), 0.25),
+            (id::b(wt::AMP_S), 1.0),
+            (id::b(wt::AMP_R), 0.1),
+            (id::b(wt::DRIFT), 0.1),
+            (id::b(wt::VOLUME), 0.55),
+            (id::MORPH, 0.25),
+        ],
+    ),
+    (
+        // Both on the vocal table: A sings "a" opening to "e", B "o" closing to "u".
+        "Vowel morph lead",
+        &[
+            (id::a(wt::TABLE), 2.0),
+            (id::a(wt::POSITION), 0.0),
+            (id::a(wt::POS_ENV), 0.25),
+            (id::a(wt::MOD_D), 0.6),
+            (id::a(wt::UNISON), 2.0),
+            (id::a(wt::DETUNE), 8.0),
+            (id::a(wt::SUB), 0.25),
+            (id::a(wt::VOLUME), 1.0),
+            (id::b(wt::TABLE), 2.0),
+            (id::b(wt::POSITION), 0.75),
+            (id::b(wt::POS_ENV), 0.25),
+            (id::b(wt::MOD_D), 0.6),
+            (id::b(wt::UNISON), 2.0),
+            (id::b(wt::DETUNE), 8.0),
+            (id::b(wt::SUB), 0.25),
+            (id::b(wt::VOLUME), 1.0),
+            (id::MORPH, 0.5),
+        ],
+    ),
+    (
+        // A: sustained drawbar organ. B: a bright glass chime on the same table that
+        // decays and darkens.
+        "Organ to glass",
+        &[
+            (id::a(wt::TABLE), 3.0),
+            (id::a(wt::POSITION), 0.3),
+            (id::a(wt::AMP_S), 1.0),
+            (id::a(wt::AMP_R), 0.15),
+            (id::b(wt::TABLE), 3.0),
+            (id::b(wt::POSITION), 0.75),
+            (id::b(wt::POS_ENV), -0.6),
+            (id::b(wt::MOD_D), 0.8),
+            (id::b(wt::AMP_D), 2.0),
+            (id::b(wt::AMP_S), 0.2),
+            (id::b(wt::AMP_R), 1.0),
+            (id::b(wt::VOLUME), 1.0),
+            (id::MORPH, 0.0),
+        ],
+    ),
+    (
+        // A: narrow, mellow triangle pad. B: wide, bright, slowly moving saw pad.
+        "Soft to wide pad",
+        &[
+            (id::a(wt::POSITION), 0.33),
+            (id::a(wt::UNISON), 5.0),
+            (id::a(wt::DETUNE), 4.0),
+            (id::a(wt::WIDTH), 0.1),
+            (id::a(wt::CUTOFF), 2_500.0),
+            (id::a(wt::AMP_A), 1.0),
+            (id::a(wt::AMP_S), 1.0),
+            (id::a(wt::AMP_R), 2.0),
+            (id::a(wt::VOLUME), 0.6),
+            (id::b(wt::POSITION), 0.67),
+            (id::b(wt::POS_LFO), 0.2),
+            (id::b(wt::LFO_RATE), 0.2),
+            (id::b(wt::UNISON), 5.0),
+            (id::b(wt::DETUNE), 25.0),
+            (id::b(wt::WIDTH), 1.0),
+            (id::b(wt::CUTOFF), 7_000.0),
+            (id::b(wt::AMP_A), 1.0),
+            (id::b(wt::AMP_S), 1.0),
+            (id::b(wt::AMP_R), 2.0),
+            (id::b(wt::VOLUME), 0.75),
+            (id::MORPH, 0.4),
+        ],
+    ),
+    (
+        // A: hollow square bass. B: wobbling digital growl with resonance.
+        "Pulse to growl",
+        &[
+            (id::a(wt::TABLE), 1.0),
+            (id::a(wt::POSITION), 0.1),
+            (id::a(wt::SUB), 0.5),
+            (id::a(wt::CUTOFF), 1_500.0),
+            (id::a(wt::AMP_S), 1.0),
+            (id::a(wt::AMP_R), 0.08),
+            (id::b(wt::TABLE), 4.0),
+            (id::b(wt::POSITION), 0.3),
+            (id::b(wt::POS_LFO), 0.6),
+            (id::b(wt::LFO_RATE), 4.0),
+            (id::b(wt::SUB), 0.6),
+            (id::b(wt::CUTOFF), 2_500.0),
+            (id::b(wt::RESONANCE), 0.35),
+            (id::b(wt::AMP_S), 1.0),
+            (id::b(wt::AMP_R), 0.08),
+            (id::MORPH, 0.0),
+        ],
+    ),
+    (
+        // A: thin, nasal 32 % pulse. B: fat, wide detuned saw with sub.
+        "Thin to fat lead",
+        &[
+            (id::a(wt::TABLE), 1.0),
+            (id::a(wt::POSITION), 0.4),
+            (id::a(wt::VOLUME), 1.0),
+            (id::a(wt::UNISON), 3.0),
+            (id::a(wt::DETUNE), 5.0),
+            (id::a(wt::WIDTH), 0.3),
+            (id::b(wt::POSITION), 0.67),
+            (id::b(wt::UNISON), 3.0),
+            (id::b(wt::DETUNE), 30.0),
+            (id::b(wt::WIDTH), 0.9),
+            (id::b(wt::SUB), 0.3),
+            (id::b(wt::CUTOFF), 9_000.0),
+            (id::b(wt::VOLUME), 0.6),
+            (id::MORPH, 0.0),
+        ],
+    ),
+];
 
 #[cfg(test)]
 mod tests;
