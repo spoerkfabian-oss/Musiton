@@ -742,6 +742,33 @@ fn checked_zones(zones: &[ZoneSpec]) -> Result<Vec<musiton_project::SampleZone>,
     Ok(out)
 }
 
+/// Drum rack pads take a plain key (36–51) per file; ranges, velocities and tune belong
+/// to samplers.
+fn check_rack_zones(zones: &[musiton_project::SampleZone]) -> Result<(), String> {
+    use musiton_devices::drum_rack::{pad_of, FIRST_KEY, PADS};
+    for (i, z) in zones.iter().enumerate() {
+        let n = i + 1;
+        if pad_of(z.key).is_none() {
+            return Err(format!(
+                "zone {n}: drum rack pads are keys {FIRST_KEY}..{} (pad 1 = C2)",
+                usize::from(FIRST_KEY) + PADS - 1
+            ));
+        }
+        if z.lo_key.is_some() || z.hi_key.is_some() || z.lo_vel.is_some() || z.hi_vel.is_some() {
+            return Err(format!(
+                "zone {n}: a drum rack pad plays one file on its key: leave out lo_key, \
+                 hi_key, lo_vel and hi_vel"
+            ));
+        }
+        if z.tune != 0.0 {
+            return Err(format!(
+                "zone {n}: tune a drum rack pad with its \"Pad N tune\" parameter"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// What `set_samples` did: the undo step, the decoded audio to load into the asset store
 /// and the answer.
 pub struct SamplesEdit {
@@ -773,8 +800,14 @@ pub fn set_samples(
     let index = device.unwrap_or(0);
     let zones_in = checked_zones(zones)?;
     let mut devices = t.devices.clone();
+    let rack = devices
+        .get(index)
+        .is_some_and(|d| d.type_id() == musiton_devices::DRUM_RACK);
+    if rack {
+        check_rack_zones(&zones_in)?;
+    }
     let replaced = match devices.get(index) {
-        Some(d) if d.type_id() == musiton_devices::SAMPLER => None,
+        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack => None,
         Some(d) if index == 0 => Some(d.type_id().to_owned()),
         None if index == devices.len() && index == 0 => Some(String::new()),
         _ => {
@@ -827,11 +860,18 @@ pub fn set_samples(
             }
         };
         zone.asset = asset;
-        out_zones.push(
-            json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
-            "hi_key": zone.hi_key.unwrap_or(127), "lo_vel": zone.lo_vel.unwrap_or(1),
-            "hi_vel": zone.hi_vel.unwrap_or(127), "tune": zone.tune}),
-        );
+        if rack {
+            // A pad zone is a plain key: the pad's knobs tune and shape it.
+            zone = musiton_project::SampleZone::new(zone.key, asset);
+            out_zones.push(json!({"file": file, "key": zone.key,
+                "pad": musiton_devices::drum_rack::pad_of(zone.key).map(|p| p + 1)}));
+        } else {
+            out_zones.push(
+                json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
+                "hi_key": zone.hi_key.unwrap_or(127), "lo_vel": zone.lo_vel.unwrap_or(1),
+                "hi_vel": zone.hi_vel.unwrap_or(127), "tune": zone.tune}),
+            );
+        }
         new_zones.push(zone);
     }
     if replaced.is_some() {
@@ -841,20 +881,31 @@ pub fn set_samples(
             None => devices.push(slot),
         }
     }
+    if let Some(d) = devices.get_mut(index).filter(|_| rack) {
+        use musiton_devices::drum_rack::{id, pad_of, sound};
+        for pad in new_zones.iter().filter_map(|z| pad_of(z.key)) {
+            d.set_param(id::pad(pad, id::SOUND), Some(f32::from(sound::SAMPLE)));
+        }
+    }
     if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
         devices.get_mut(index).map(|d| &mut d.kind)
     {
         if replace {
             samples.clear();
         } else {
-            // A zone with the same root key and range is replaced, not doubled.
+            // A zone with the same root key and range (or the same pad) is replaced,
+            // not doubled.
             samples.retain(|old| {
                 !new_zones.iter().any(|n| {
-                    n.root_key == old.root_key
-                        && n.lo_key == old.lo_key
-                        && n.hi_key == old.hi_key
-                        && n.lo_vel == old.lo_vel
-                        && n.hi_vel == old.hi_vel
+                    if rack {
+                        n.key == old.key
+                    } else {
+                        n.root_key == old.root_key
+                            && n.lo_key == old.lo_key
+                            && n.hi_key == old.hi_key
+                            && n.lo_vel == old.lo_vel
+                            && n.hi_vel == old.hi_vel
+                    }
                 })
             });
         }
@@ -878,6 +929,16 @@ pub fn samples_json(p: &Project, d: &DeviceSlot) -> Value {
     let zones = d.samples();
     if zones.is_empty() {
         return Value::Null;
+    }
+    if d.type_id() == musiton_devices::DRUM_RACK {
+        return zones
+            .iter()
+            .map(|z| {
+                let file = p.assets.iter().find(|a| a.id == z.asset).map(|a| &a.file);
+                json!({"file": file, "key": z.key,
+                    "pad": musiton_devices::drum_rack::pad_of(z.key).map(|p| p + 1)})
+            })
+            .collect();
     }
     let drum = d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
     let root_param = d
@@ -2351,6 +2412,38 @@ mod tests {
         assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 1);
         // Another device index that is no Sampler is refused.
         assert!(set_samples(&mut p, Some(&song), &track, Some(3), &one, true).is_err());
+
+        // A drum rack keeps its type: files go onto pads, whose sound becomes Sample.
+        apply(
+            &mut p,
+            json!({"action": "set_instrument", "track": t, "instrument": "drumrack"}),
+        );
+        for bad in [
+            json!([{"path": a, "root_key": 60}]),
+            json!([{"path": a, "root_key": 38, "hi_key": 40}]),
+            json!([{"path": a, "root_key": 38, "tune": 20}]),
+        ] {
+            let e = set_samples(&mut p, Some(&song), &track, None, &zones(bad), true);
+            assert!(e.is_err(), "should refuse");
+        }
+        let pads = zones(json!([{"path": a, "root_key": "D2"}, {"path": b, "root_key": 39}]));
+        let done = set_samples(&mut p, Some(&song), &track, None, &pads, true).unwrap();
+        assert!(done.answer.get("replaced_instrument").is_none());
+        assert_eq!(done.answer["zones"][0]["pad"], 3);
+        done.edit.clone().apply(&mut p).unwrap();
+        let d = &p.track(TrackId(t)).unwrap().devices[0];
+        assert_eq!(d.type_id(), musiton_devices::DRUM_RACK);
+        assert_eq!(d.samples().len(), 2);
+        use musiton_devices::drum_rack::{id, sound};
+        let sample = Some(f32::from(sound::SAMPLE));
+        assert_eq!(d.param(id::pad(2, id::SOUND)), sample);
+        assert_eq!(d.param(id::pad(3, id::SOUND)), sample);
+        let one_pad = zones(json!([{"path": b, "root_key": 38}]));
+        let done = set_samples(&mut p, Some(&song), &track, None, &one_pad, false).unwrap();
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 2);
+        let j = params_json(&p, &track, 0, false).unwrap();
+        assert_eq!(j["samples"][1]["pad"], 3);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
