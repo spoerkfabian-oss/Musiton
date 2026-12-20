@@ -24,6 +24,8 @@ use musiton_engine::node::AudioNode;
 pub const POLYSYNTH: &str = "polysynth";
 /// Type id of the sampler.
 pub const SAMPLER: &str = "sampler";
+/// Type id of the drum rack.
+pub const DRUM_RACK: &str = "drumrack";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
@@ -134,7 +136,7 @@ pub const INSTRUMENTS: [InstrumentType; 13] = [
         presets: drums::PRESETS,
     },
     InstrumentType {
-        type_id: "drumrack",
+        type_id: DRUM_RACK,
         create: |samples| Box::new(drum_rack::DrumRack::new(samples)),
         name: "Drum rack",
         params: &drum_rack::PARAMS,

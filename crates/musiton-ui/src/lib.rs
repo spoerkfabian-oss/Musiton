@@ -6,6 +6,7 @@ pub mod chord_lane;
 pub mod clip_view;
 pub mod device_panel;
 pub mod device_picture;
+pub mod drum_rack;
 pub mod gm;
 pub mod midi_picture;
 pub mod mixer;

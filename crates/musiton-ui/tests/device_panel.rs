@@ -26,6 +26,7 @@ fn ty(type_id: &'static str, name: &'static str, params: &'static [ParamInfo]) -
         drum_param: None,
         root_param: None,
         sidechain_param: None,
+        pads: None,
     }
 }
 

@@ -356,9 +356,32 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
             drum_param: None,
             root_param: None,
             sidechain_param: t.sidechain_param,
+            pads: None,
             quick: &[],
         })
         .collect()
+}
+
+/// The synthesized sound of drum rack pad `key` (`None` for a sample pad).
+fn rack_sound(d: &musiton_project::DeviceSlot, key: u8) -> Option<&'static str> {
+    use musiton_devices::drum_rack::{id, pad_of, sound, PARAMS, SOUNDS};
+    let sound_id = id::pad(pad_of(key)?, id::SOUND);
+    let default = PARAMS.get(sound_id as usize)?.default;
+    let v = d.param(sound_id).unwrap_or(default).round().max(0.0) as usize;
+    (v != usize::from(sound::SAMPLE))
+        .then(|| SOUNDS.get(v).copied())
+        .flatten()
+}
+
+/// Where the drum rack keeps its pads, for the device panel.
+fn drum_rack_layout() -> musiton_ui::drum_rack::PadLayout {
+    use musiton_devices::drum_rack::{id, sound, FIRST_KEY, PADS};
+    musiton_ui::drum_rack::PadLayout {
+        first_key: FIRST_KEY,
+        count: PADS as u8,
+        fields: id::FIELDS,
+        sound_sample: f32::from(sound::SAMPLE),
+    }
 }
 
 /// MIDI effect types for the device panel and the browser: factory presets, then the
@@ -382,6 +405,7 @@ fn midi_effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel:
             drum_param: None,
             root_param: None,
             sidechain_param: None,
+            pads: None,
             quick: &[],
         })
         .collect()
@@ -853,6 +877,7 @@ impl App {
                     drum_param: sampler.then_some(musiton_devices::sampler::id::DRUM),
                     root_param: sampler.then_some(musiton_devices::sampler::id::ROOT),
                     sidechain_param: None,
+                    pads: (t.type_id == musiton_devices::DRUM_RACK).then(drum_rack_layout),
                     quick: if t.type_id == musiton_devices::POLYSYNTH {
                         musiton_devices::polysynth::QUICK
                     } else {
@@ -1473,9 +1498,10 @@ impl App {
     fn drum_pads(&self, track: musiton_core::ids::TrackId) -> Option<Vec<(u8, String)>> {
         let t = self.doc.project.track(track)?;
         let d = t.devices.first()?;
+        let rack = d.type_id() == musiton_devices::DRUM_RACK;
         let drum = d.type_id() == musiton_devices::SAMPLER
             && d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
-        if !drum {
+        if !drum && !rack {
             return None;
         }
         let first = musiton_ui::device_panel::FIRST_PAD;
@@ -1493,7 +1519,12 @@ impl App {
                         )
                     });
                     let name = musiton_ui::device_panel::key_name(key);
-                    (key, sample.map_or(name.clone(), |s| format!("{name} {s}")))
+                    let sound = rack
+                        .then(|| rack_sound(d, key))
+                        .flatten()
+                        .filter(|_| sample.is_none());
+                    let label = sound.map(str::to_owned).or(sample);
+                    (key, label.map_or(name.clone(), |s| format!("{name} {s}")))
                 })
                 .collect(),
         )

@@ -47,6 +47,9 @@ pub struct DeviceType {
     /// Id of the sidechain on/off switch (effects with a sidechain input). The panel
     /// shows a source-track choice instead of the switch.
     pub sidechain_param: Option<u64>,
+    /// Pads of a pad instrument (drum rack): the panel shows a pad grid and only the
+    /// selected pad's knobs.
+    pub pads: Option<crate::drum_rack::PadLayout>,
 }
 
 /// Drag payload: an effect (or MIDI effect) being dragged to another track.
@@ -252,6 +255,8 @@ pub struct DevicePanel {
     preset_at: HashMap<DeviceId, usize>,
     /// The preset last chosen per effect (for ‹ › stepping).
     fx_preset_at: HashMap<DeviceId, usize>,
+    /// The selected pad per pad instrument (0-based).
+    selected_pad: HashMap<DeviceId, u8>,
 }
 
 /// "S / L / XL" buttons for the picture size of device `id`.
@@ -634,13 +639,77 @@ impl DevicePanel {
                 }
             });
         }
+        let selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
+        if let Some(layout) = ty.pads {
+            let samples = slot
+                .as_ref()
+                .map(|s| s.samples().to_vec())
+                .unwrap_or_default();
+            let default = |id: u64| {
+                ty.params
+                    .iter()
+                    .find(|p| p.id.0 == id)
+                    .map_or(0.0, |p| p.default)
+            };
+            let click = crate::drum_rack::grid(
+                ui,
+                layout,
+                ty.params,
+                &|id| value(id, default(id)),
+                &samples,
+                input.asset_name,
+                selected,
+            );
+            let key_of = |pad: u8| layout.first_key.saturating_add(pad);
+            match click {
+                Some(crate::drum_rack::PadClick::Select(pad)) => {
+                    self.selected_pad.insert(slot_id, pad);
+                    actions.push(UiAction::PreviewNote {
+                        on: true,
+                        key: key_of(pad),
+                    });
+                    actions.push(UiAction::PreviewNote {
+                        on: false,
+                        key: key_of(pad),
+                    });
+                }
+                Some(crate::drum_rack::PadClick::LoadSample(pad)) => {
+                    self.selected_pad.insert(slot_id, pad);
+                    actions.push(UiAction::LoadSample {
+                        track: t.id,
+                        key: Some(key_of(pad)),
+                    });
+                }
+                None => {}
+            }
+            let selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
+            ui.horizontal(|ui| {
+                ui.label(format!("Pad {}", selected + 1));
+                if ui
+                    .button("Load sample…")
+                    .on_hover_text("Play a sample file on this pad (its Sound becomes \"Sample\")")
+                    .clicked()
+                {
+                    actions.push(UiAction::LoadSample {
+                        track: t.id,
+                        key: Some(key_of(selected)),
+                    });
+                }
+                ui.weak("Click a pad to hear and edit it; right-click to load a sample.");
+            });
+        }
+        // A pad instrument shows the selected pad's knobs and its own (volume).
+        let show = |id: u64| {
+            ty.pads
+                .is_none_or(|l| l.pad_of_param(id).is_none_or(|p| p == selected))
+        };
         match &slot {
             Some(d) => param_knobs(
                 ui,
                 (&project.tempo, input.playhead, &project.midi_maps),
                 t,
                 d,
-                ty,
+                (ty, &show),
                 (self.sizes.get(&d.id).copied().unwrap_or_default(), None),
                 actions,
             ),
@@ -653,7 +722,7 @@ impl DevicePanel {
                     (&project.tempo, input.playhead, &project.midi_maps),
                     t,
                     &d,
-                    ty,
+                    (ty, &show),
                     (PicSize::default(), None),
                     &mut pending,
                 );
@@ -904,7 +973,7 @@ fn rack(
                     (&project.tempo, input.playhead, &project.midi_maps),
                     t,
                     d,
-                    ty,
+                    (ty, &|_| true),
                     (
                         sizes.get(&d.id).copied().unwrap_or_default(),
                         input.spectra.get(&d.id).map(Vec::as_slice),
@@ -1015,7 +1084,7 @@ fn param_knobs(
     (tempo, playhead, midi_maps): (&musiton_core::TempoMap, Option<f64>, &[MidiMap]),
     t: &Track,
     d: &DeviceSlot,
-    ty: &DeviceType,
+    (ty, show): (&DeviceType, &dyn Fn(u64) -> bool),
     (size, spectrum): (PicSize, Option<&[f32]>),
     actions: &mut Vec<UiAction>,
 ) {
@@ -1084,7 +1153,7 @@ fn param_knobs(
         for p in ty
             .params
             .iter()
-            .filter(|p| Some(p.id.0) != ty.sidechain_param)
+            .filter(|p| Some(p.id.0) != ty.sidechain_param && show(p.id.0))
         {
             let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
             let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));

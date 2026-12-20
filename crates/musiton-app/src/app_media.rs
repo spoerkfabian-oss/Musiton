@@ -25,7 +25,8 @@ impl App {
     }
 
     /// Copies `src` into the project folder `dir` and makes it the sample of the track's
-    /// sampler (pad `key` in drum mode); another instrument is replaced by a sampler.
+    /// sampler (pad `key` in drum mode) or of drum rack pad `key`; another instrument is
+    /// replaced by a sampler.
     pub(crate) fn load_sample_file(
         &mut self,
         track: musiton_core::ids::TrackId,
@@ -33,6 +34,26 @@ impl App {
         src: &Path,
         dir: &Path,
     ) {
+        let Some(t) = self.doc.project.track(track) else {
+            return;
+        };
+        // A sample dropped on a drum rack goes onto its first free pad.
+        let rack = t
+            .devices
+            .first()
+            .filter(|d| d.type_id() == musiton_devices::DRUM_RACK);
+        let key = match (rack, key) {
+            (Some(d), None) => match rack_free_pad(d) {
+                Some(k) => Some(k),
+                None => {
+                    self.set_status(
+                        "Every drum rack pad plays a sound: right-click a pad → Load sample…",
+                    );
+                    return;
+                }
+            },
+            _ => key,
+        };
         let imported = match musiton_io::file::import_audio(src, dir, self.doc.project.sample_rate)
         {
             Ok(i) => i,
@@ -46,32 +67,9 @@ impl App {
             return;
         };
         let mut devices = t.devices.clone();
-        if devices
-            .first()
-            .is_none_or(|d| d.type_id() != musiton_devices::SAMPLER)
-        {
-            let d = musiton_project::DeviceSlot::builtin(
-                musiton_core::ids::DeviceId(p.alloc_id()),
-                musiton_devices::SAMPLER,
-            );
-            match devices.first_mut() {
-                Some(x) => *x = d,
-                None => devices.push(d),
-            }
-        }
+        let new_id = musiton_core::ids::DeviceId(p.alloc_id());
         let asset = musiton_core::ids::AssetId(p.alloc_id());
-        if let Some(musiton_project::DeviceSlot {
-            kind: musiton_project::DeviceKind::Builtin { samples, .. },
-            ..
-        }) = devices.first_mut()
-        {
-            let zone_key = key.unwrap_or(60);
-            match key {
-                Some(k) => samples.retain(|z| z.key != k),
-                None => samples.clear(),
-            }
-            samples.push(musiton_project::SampleZone::new(zone_key, asset));
-        }
+        place_sample(&mut devices, key, asset, new_id);
         let edits = vec![
             musiton_project::Edit::AddAsset(Some(musiton_project::Asset {
                 id: asset,
@@ -609,4 +607,90 @@ pub(crate) struct MediaJobs {
     /// A DAWproject import running in the background: the new song file, or why it failed.
     pub(crate) dawproject_import:
         Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+}
+
+/// The key of the first drum rack pad that is off and has no sample.
+fn rack_free_pad(d: &musiton_project::DeviceSlot) -> Option<u8> {
+    use musiton_devices::drum_rack::{id, sound, FIRST_KEY, PADS, PARAMS};
+    (0..PADS).find_map(|pad| {
+        let sound_id = id::pad(pad, id::SOUND);
+        let default = PARAMS.get(sound_id as usize)?.default;
+        let key = FIRST_KEY + u8::try_from(pad).ok()?;
+        let off = d.param(sound_id).unwrap_or(default) == f32::from(sound::OFF);
+        let empty = d.samples().iter().all(|z| z.key != key);
+        (off && empty).then_some(key)
+    })
+}
+
+/// Makes `asset` the sample of the first device: drum rack pad `key` (its sound becomes
+/// "Sample"), the sampler's pad `key`, or its only sample (`key` = `None`). Any other
+/// instrument is replaced by a sampler with id `new_id`.
+fn place_sample(
+    devices: &mut Vec<musiton_project::DeviceSlot>,
+    key: Option<u8>,
+    asset: musiton_core::ids::AssetId,
+    new_id: musiton_core::ids::DeviceId,
+) {
+    use musiton_devices::drum_rack::{id, pad_of, sound};
+    let rack_pad = key.and_then(pad_of).filter(|_| {
+        devices
+            .first()
+            .is_some_and(|d| d.type_id() == musiton_devices::DRUM_RACK)
+    });
+    if let (Some(pad), Some(d)) = (rack_pad, devices.first_mut()) {
+        d.set_param(id::pad(pad, id::SOUND), Some(f32::from(sound::SAMPLE)));
+    } else if devices
+        .first()
+        .is_none_or(|d| d.type_id() != musiton_devices::SAMPLER)
+    {
+        let d = musiton_project::DeviceSlot::builtin(new_id, musiton_devices::SAMPLER);
+        match devices.first_mut() {
+            Some(x) => *x = d,
+            None => devices.push(d),
+        }
+    }
+    if let Some(musiton_project::DeviceSlot {
+        kind: musiton_project::DeviceKind::Builtin { samples, .. },
+        ..
+    }) = devices.first_mut()
+    {
+        match key {
+            Some(k) => samples.retain(|z| z.key != k),
+            None => samples.clear(),
+        }
+        samples.push(musiton_project::SampleZone::new(key.unwrap_or(60), asset));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use musiton_core::ids::{AssetId, DeviceId};
+    use musiton_devices::drum_rack::{id, sound};
+    use musiton_project::DeviceSlot;
+
+    #[test]
+    fn a_sample_on_a_drum_rack_pad_keeps_the_rack() {
+        let mut devices = vec![DeviceSlot::builtin(DeviceId(1), musiton_devices::DRUM_RACK)];
+        place_sample(&mut devices, Some(38), AssetId(5), DeviceId(9));
+        let d = &devices[0];
+        assert_eq!(d.type_id(), musiton_devices::DRUM_RACK);
+        assert_eq!(d.id, DeviceId(1));
+        assert_eq!(
+            d.param(id::pad(2, id::SOUND)),
+            Some(f32::from(sound::SAMPLE))
+        );
+        assert_eq!(d.samples().len(), 1);
+        assert_eq!((d.samples()[0].key, d.samples()[0].asset), (38, AssetId(5)));
+        // A second file on the same pad replaces the first.
+        place_sample(&mut devices, Some(38), AssetId(6), DeviceId(9));
+        assert_eq!(devices[0].samples().len(), 1);
+        // No free pad in the Init kit (every pad plays a sound); one switched off is.
+        assert_eq!(rack_free_pad(&devices[0]), None);
+        devices[0].set_param(id::pad(4, id::SOUND), Some(f32::from(sound::OFF)));
+        assert_eq!(rack_free_pad(&devices[0]), Some(40));
+        // A key outside the pads turns the track into a sampler, as before.
+        place_sample(&mut devices, None, AssetId(7), DeviceId(9));
+        assert_eq!(devices[0].type_id(), musiton_devices::SAMPLER);
+    }
 }
