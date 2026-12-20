@@ -178,3 +178,27 @@ fn every_instrument_is_independent_of_the_block_size() {
         "block size changes the sound: {failed:?}"
     );
 }
+
+/// Switching the wavetable's table while a note sounds fades instead of clicking.
+#[test]
+fn a_table_change_does_not_click() {
+    use musiton_devices::wavetable::id;
+    let t = musiton_devices::instrument_type("wavetable").unwrap();
+    let switch = |to: f32| {
+        let mut ev = vec![note(0, 45, true)];
+        let kind = EventKind::Param {
+            id: musiton_core::ids::ParamId(id::TABLE),
+            val: to,
+        };
+        ev.push((10_003, Event { offset: 0, kind }));
+        play(t, &[(id::CUTOFF, 20_000.0)], &ev, 20_000)
+    };
+    let steady = switch(0.0);
+    let jumped = switch(4.0);
+    let calm = max_step(&steady[0][5_000..20_000]).max(max_step(&switch(4.0)[0][12_000..20_000]));
+    let at = max_step(&jumped[0][9_900..10_400]);
+    assert!(
+        at <= calm * 1.5 + 0.02,
+        "table change clicks ({at} vs {calm})"
+    );
+}

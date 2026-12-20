@@ -29,6 +29,8 @@ const MAX_HARMONIC: usize = LEN / 2;
 const MAX_UNISON: usize = 5;
 /// Filter coefficients are recomputed every this many samples.
 const FILTER_UPDATE: u32 = 8;
+/// Crossfade when the table changes while notes sound (seconds).
+const TABLE_FADE: f32 = 0.005;
 
 const TABLES: &[&str] = &[
     "Basic shapes",
@@ -298,6 +300,10 @@ pub struct Wavetable {
     counter: u32,
     /// Seeds each note's drift.
     notes: u32,
+    /// The table heard now, the one it fades from and the samples of fade left.
+    shown_table: usize,
+    fade_from: usize,
+    fade_left: u32,
 }
 
 impl Default for Wavetable {
@@ -310,11 +316,19 @@ impl Default for Wavetable {
             lfo: 0.0,
             counter: 0,
             notes: 0,
+            shown_table: 0,
+            fade_from: 0,
+            fade_left: 0,
         }
     }
 }
 
 impl Wavetable {
+    /// Samples of a table crossfade.
+    fn fade_len(&self) -> u32 {
+        (TABLE_FADE * self.sample_rate) as u32
+    }
+
     fn note_on(&mut self, key: u8, vel: f32) {
         let sens = self.p.target(id::VELOCITY);
         let drift = self.p.target(id::DRIFT) > 0.0;
@@ -351,6 +365,13 @@ impl Wavetable {
             v.modenv.set(modenv[0], modenv[1], modenv[2], modenv[3], sr);
         }
         let table = self.p.index(id::TABLE).min(TABLES.len() - 1);
+        if table != self.shown_table {
+            // A new table fades in over a few milliseconds instead of jumping (a click).
+            self.fade_from = self.shown_table;
+            self.shown_table = table;
+            self.fade_left = self.fade_len();
+        }
+        let fade_len = self.fade_len().max(1) as f32;
         let unison = self.p.index(id::UNISON).clamp(1, MAX_UNISON);
         let gain = self.voices.controllers.gain();
         let vibrato = self.voices.controllers.mod_wheel * 0.3;
@@ -373,6 +394,10 @@ impl Wavetable {
             let retarget = self.counter.is_multiple_of(Drift::<MAX_UNISON>::STEP);
             let update = self.counter.is_multiple_of(FILTER_UPDATE);
             self.counter = self.counter.wrapping_add(1);
+            // Share of the old table while a table change fades (0 = none).
+            let old = self.fade_left as f32 / fade_len;
+            self.fade_left = self.fade_left.saturating_sub(1);
+            let from_table = self.fade_from;
             let (mut l, mut r) = (0.0, 0.0);
             for v in self.voices.active() {
                 let a = v.amp.next_value() * v.vel;
@@ -403,7 +428,13 @@ impl Wavetable {
                         .min(MIPS - 1);
                     let x0 = tables.read(Tables::offset(table, f0, mip), *ph);
                     let x1 = tables.read(Tables::offset(table, f0 + 1, mip), *ph);
-                    let x = (x0 + (x1 - x0) * ff) * norm;
+                    let mut x = (x0 + (x1 - x0) * ff) * norm;
+                    if old > 0.0 {
+                        let y0 = tables.read(Tables::offset(from_table, f0, mip), *ph);
+                        let y1 = tables.read(Tables::offset(from_table, f0 + 1, mip), *ph);
+                        let y = (y0 + (y1 - y0) * ff) * norm;
+                        x += (y - x) * old;
+                    }
                     *ph = (*ph + inc).fract();
                     let pan = spread * width;
                     sl += x * (1.0 - pan.max(0.0));
@@ -445,6 +476,9 @@ impl AudioNode for Wavetable {
         self.p.prepare(sample_rate);
         self.voices.prepare(VOICES);
         self.tables = Some(tables());
+        // A preset's table is there from the start, not faded in from table 0.
+        self.shown_table = self.p.index(id::TABLE).min(TABLES.len() - 1);
+        self.fade_left = 0;
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
