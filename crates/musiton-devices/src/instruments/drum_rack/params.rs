@@ -154,9 +154,9 @@ pub const INIT: [Pad; PADS] = {
         Pad::new(OPEN_HAT).level(0.5).pan(0.3).choke(1),
         Pad::new(TOM_MID).level(0.7).pan(0.1).tune(2.0),
         Pad::new(TOM_HIGH).level(0.7).pan(0.3),
-        Pad::new(CRASH).level(0.4).pan(-0.3),
+        Pad::new(CRASH).level(0.4).pan(0.3),
         Pad::new(TOM_HIGH).level(0.7).pan(0.4).tune(3.0),
-        Pad::new(RIDE).level(0.4).pan(0.35),
+        Pad::new(RIDE).level(0.4).pan(-0.35),
     ]
 };
 
