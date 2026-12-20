@@ -12,7 +12,9 @@ on:
 
 jobs:
   test:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Any finished run: a failed Linux job must not skip this test (the Windows build is
+    # checked by downloading its artifact below).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
     runs-on: windows-latest
     timeout-minutes: 40
     permissions:
@@ -24,12 +26,16 @@ jobs:
       - name: Get the portable build
         shell: pwsh
         run: |
-          $run = '${{ github.event.workflow_run.id }}'
-          if (-not $run) {
-            $run = gh run list -R $env:GITHUB_REPOSITORY --workflow installer.yml --status success -L 1 --json databaseId --jq '.[0].databaseId'
+          $runs = @('${{ github.event.workflow_run.id }}')
+          if (-not $runs[0]) {
+            # The newest run whose Windows build finished (its Linux job may have failed).
+            $runs = gh run list -R $env:GITHUB_REPOSITORY --workflow installer.yml -L 10 --json databaseId --jq '.[].databaseId'
           }
-          Write-Host "Installer run $run"
-          gh run download $run -R $env:GITHUB_REPOSITORY -n Musiton-portable -D app
+          foreach ($run in $runs) {
+            gh run download $run -R $env:GITHUB_REPOSITORY -n Musiton-portable -D app 2>$null
+            if ($LASTEXITCODE -eq 0) { Write-Host "Installer run $run"; break }
+          }
+          if (-not (Test-Path app\Musiton.exe)) { throw 'no Windows build (Musiton-portable) in the installer run' }
           Get-ChildItem app
       - name: Bundled FFmpeg can write MP3 and OGG
         shell: pwsh

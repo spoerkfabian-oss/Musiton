@@ -196,7 +196,9 @@ jobs:
         run: |
           sudo apt-get install -y ./target/packages/musiton_*_amd64.deb xvfb
           test -x /usr/bin/musiton && test -f /usr/share/applications/musiton.desktop
-          timeout 10 xvfb-run -a musiton --remote-control > run.log 2>&1 || code=$?
+          # OpenGL: without a GPU wgpu may find no adapter and restart itself with OpenGL,
+          # which would end this process early.
+          MUSITON_RENDERER=opengl timeout 10 xvfb-run -a musiton --remote-control > run.log 2>&1 || code=$?
           cat run.log
           # Still running after 10 s (timeout = 124) means it started.
           test "${code:-0}" = 124

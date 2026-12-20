@@ -7,4 +7,4 @@ Exec=musiraw
 Icon=musiton
 Terminal=false
 Categories=AudioVideo;Audio;Music;
-StartupWMClass=musiraw
+StartupWMClass=MusiRaw

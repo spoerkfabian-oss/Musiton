@@ -66,7 +66,7 @@ Installed-Size: $size
 Section: sound
 Priority: optional
 Homepage: https://github.com/spoerkfabian-oss/Musiton
-Depends: libc6 (>= 2.35), libasound2t64 | libasound2, libxkbcommon-x11-0, libx11-6, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-egl1, libegl1, libgl1
+Depends: libc6 (>= 2.35), libasound2t64 | libasound2, libxkbcommon-x11-0, libx11-6, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1
 Recommends: ffmpeg, libvulkan1, xdg-desktop-portal, pipewire-alsa | pulseaudio
 Description: Musiton - a digital audio workstation
  Tracks, built-in instruments and effects, mixer, automation, VST3 and CLAP
@@ -78,7 +78,7 @@ for s in postinst postrm; do
     chmod 755 "$deb/DEBIAN/$s"
 done
 deb_file="$out/musiton_${version}_amd64.deb"
-dpkg-deb --root-owner-group --build "$deb" "$deb_file" >/dev/null
+dpkg-deb -Zxz --root-owner-group --build "$deb" "$deb_file" >/dev/null
 echo "built $deb_file"
 
 # --- .rpm ---------------------------------------------------------------------------
@@ -94,8 +94,8 @@ License:        MIT OR Apache-2.0
 URL:            https://github.com/spoerkfabian-oss/Musiton
 BuildArch:      x86_64
 AutoReqProv:    no
-Requires:       glibc >= 2.35, alsa-lib, libxkbcommon-x11, libX11, libXcursor, libXi, libXrandr, libwayland-client, libwayland-egl, libglvnd-egl, libglvnd-glx
-Recommends:     ffmpeg-free, vulkan-loader, xdg-desktop-portal, pipewire-alsa
+Requires:       glibc >= 2.35, alsa-lib, libxkbcommon-x11, libX11, libXcursor, libXi, libXrandr, libwayland-client, libwayland-cursor, libwayland-egl, libglvnd-egl, libglvnd-glx
+Recommends:     /usr/bin/ffmpeg, vulkan-loader, xdg-desktop-portal, pipewire-alsa
 
 %description
 Tracks, built-in instruments and effects, mixer, automation, VST3 and CLAP

@@ -9,4 +9,4 @@ Terminal=false
 Categories=AudioVideo;Audio;Music;Midi;Sequencer;
 MimeType=application/x-musiton;
 Keywords=DAW;music;audio;MIDI;synth;
-StartupWMClass=musiton
+StartupWMClass=Musiton

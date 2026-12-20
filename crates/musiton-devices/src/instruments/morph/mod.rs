@@ -166,13 +166,19 @@ impl Morph {
             if *sent == v {
                 continue;
             }
-            *sent = v;
             let pid = ParamId(inner as u64);
             match offset {
+                // A full buffer drops the event; `sent` keeps the old value so
+                // the next change retries it.
                 Some(o) => {
-                    self.buf.push_at(o, EventKind::Param { id: pid, val: v });
+                    if self.buf.push_at(o, EventKind::Param { id: pid, val: v }) {
+                        *sent = v;
+                    }
                 }
-                None => self.inner.set_param(pid, v),
+                None => {
+                    self.inner.set_param(pid, v);
+                    *sent = v;
+                }
             }
         }
     }

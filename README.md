@@ -80,7 +80,7 @@ Each release also has Linux packages (64-bit, Ubuntu 22.04 / Zorin 17 / Fedora 3
   ```
 - **Any other distribution:** unpack `Musiton-linux-x86_64.tar.gz` and start `Musiton/musiton`.
 
-The packages put Musiton and MusiRaw into the application menu (Multimedia / Sound & Video) and let a double-click on a `.musiton` project open Musiton. Sound goes through ALSA, which PipeWire (the default on Zorin and Fedora) serves. For video and MP3/FLAC export install FFmpeg (`sudo apt install ffmpeg`; on Fedora `ffmpeg-free` is installed with the package when available). Linux copies do not update themselves: install the newer package over the old one. Plugins (VST3 / CLAP) are found in `~/.vst3`, `~/.clap`, `/usr/lib/vst3` and `/usr/lib/clap`; Surge XT, Dexed and the other plugins of the Windows installer are not bundled (install them from your distribution or their websites).
+The packages put Musiton and MusiRaw into the application menu (Multimedia / Sound & Video) and let a double-click on a `.musiton` project open Musiton. Sound goes through ALSA, which the desktop's sound server serves (PulseAudio on Zorin 17, PipeWire on Fedora). For video and MP3/FLAC export install FFmpeg (`sudo apt install ffmpeg`; on Fedora `sudo dnf install ffmpeg-free`). Linux copies do not update themselves: install the newer package over the old one. Plugins (VST3 / CLAP) are found in `~/.vst3`, `~/.clap`, `/usr/lib/vst3` and `/usr/lib/clap`; Surge XT, Dexed and the other plugins of the Windows installer are not bundled (install them from your distribution or their websites).
 
 The packages are built by `scripts/make-linux-packages.sh` (see `packaging/linux/`).
 
