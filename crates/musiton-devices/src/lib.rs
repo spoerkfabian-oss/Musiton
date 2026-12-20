@@ -9,8 +9,8 @@ pub mod midi_fx;
 pub mod voices;
 
 pub use instruments::{
-    acid, drum_rack, drums, epiano, fm, mallets, organ, pluck, polysynth, sampler, sfz_player,
-    strings, wavetable,
+    acid, drum_rack, drums, epiano, fm, mallets, morph, organ, pluck, polysynth, sampler,
+    sfz_player, strings, wavetable,
 };
 
 use std::sync::Arc;
@@ -26,6 +26,8 @@ pub const POLYSYNTH: &str = "polysynth";
 pub const SAMPLER: &str = "sampler";
 /// Type id of the drum rack.
 pub const DRUM_RACK: &str = "drumrack";
+/// Type id of the morph synth.
+pub const MORPH: &str = "morph";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
@@ -55,7 +57,7 @@ pub struct InstrumentType {
 }
 
 /// All built-in instruments.
-pub const INSTRUMENTS: [InstrumentType; 13] = [
+pub const INSTRUMENTS: [InstrumentType; 14] = [
     InstrumentType {
         type_id: POLYSYNTH,
         create: |_| Box::new(polysynth::Polysynth::new()),
@@ -150,6 +152,14 @@ pub const INSTRUMENTS: [InstrumentType; 13] = [
         params: &wavetable::PARAMS,
         uses_samples: false,
         presets: wavetable::PRESETS,
+    },
+    InstrumentType {
+        type_id: MORPH,
+        create: |_| Box::<morph::Morph>::default(),
+        name: "Morph synth",
+        params: &morph::PARAMS,
+        uses_samples: false,
+        presets: morph::PRESETS,
     },
     InstrumentType {
         type_id: "mallets",

@@ -6,6 +6,7 @@ pub mod drums;
 pub mod epiano;
 pub mod fm;
 pub mod mallets;
+pub mod morph;
 pub mod organ;
 pub mod pluck;
 pub mod polysynth;
