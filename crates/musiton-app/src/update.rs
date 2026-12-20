@@ -247,7 +247,11 @@ impl Updater {
     pub fn check(&mut self, manual: bool) {
         if !cfg!(windows) {
             if manual {
-                self.message = Some("Updates are only published for Windows.".into());
+                self.message = Some(
+                    "Linux copies do not update themselves: install the newest .deb or .rpm \
+                     from the Releases page of Musiton on GitHub."
+                        .into(),
+                );
             }
             return;
         }

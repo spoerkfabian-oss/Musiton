@@ -52,19 +52,37 @@ A second, simple program for songs in the Raw style (`musiraw`, installed next t
 
 ## Install (Windows)
 
-Every push to `main` builds Windows downloads and publishes them as a GitHub release (`build-<n>`, the five newest are kept).
+Every push to `main` builds Windows and Linux downloads and publishes them as a GitHub release (`build-<n>`, the five newest are kept).
 
 **Updates:** once installed, Musiton looks for a newer build at every start (and on Help → Check for updates…). "Download update" fetches it; "Restart and update" closes Musiton (asking to save first), then replaces the portable folder's files and starts again, or runs the new setup for an installed copy. Copies built by hand do not update themselves.
 
 First download:
 
-1. On GitHub, open **Actions → Windows installer**.
+1. On GitHub, open **Actions → Installers**.
 2. Open the latest green run.
 3. Download one of its two artifacts (or take `Musiton-setup.exe` / `Musiton-portable.zip` from the newest release under **Releases**):
    - **Musiton-setup**: an installer. It adds a Start-menu entry and lets double-clicking a `.musiton` project open Musiton.
    - **Musiton-portable**: `Musiton.exe` with `ffmpeg.exe` (for video). Unzip it anywhere, keep both files together and double-click `Musiton.exe`; nothing is installed.
 
 If Musiton does not start, look at `%APPDATA%\Musiton\data\musiton.log`. If the graphics driver cannot run the default renderer, Musiton restarts itself with OpenGL. If that also fails, it shows a message instead of closing silently.
+
+### Linux (Zorin, Ubuntu, Fedora …)
+
+Each release also has Linux packages (64-bit, Ubuntu 22.04 / Zorin 17 / Fedora 36 or newer):
+
+- **Zorin, Ubuntu, Mint, Debian:** download `Musiton-linux-amd64.deb` and double-click it (Software installs it), or in a terminal:
+  ```bash
+  sudo apt install ./Musiton-linux-amd64.deb
+  ```
+- **Fedora (KDE and others):** download `Musiton-linux-x86_64.rpm` and open it with Discover, or in a terminal:
+  ```bash
+  sudo dnf install ./Musiton-linux-x86_64.rpm
+  ```
+- **Any other distribution:** unpack `Musiton-linux-x86_64.tar.gz` and start `Musiton/musiton`.
+
+The packages put Musiton and MusiRaw into the application menu (Multimedia / Sound & Video) and let a double-click on a `.musiton` project open Musiton. Sound goes through ALSA, which PipeWire (the default on Zorin and Fedora) serves. For video and MP3/FLAC export install FFmpeg (`sudo apt install ffmpeg`; on Fedora `ffmpeg-free` is installed with the package when available). Linux copies do not update themselves: install the newer package over the old one. Plugins (VST3 / CLAP) are found in `~/.vst3`, `~/.clap`, `/usr/lib/vst3` and `/usr/lib/clap`; Surge XT, Dexed and the other plugins of the Windows installer are not bundled (install them from your distribution or their websites).
+
+The packages are built by `scripts/make-linux-packages.sh` (see `packaging/linux/`).
 
 ### Building the .exe on Linux
 

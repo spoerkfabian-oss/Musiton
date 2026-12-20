@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Musiton
+GenericName=Digital audio workstation
+Comment=Make music: tracks, instruments, effects and mixing
+Exec=musiton %f
+Icon=musiton
+Terminal=false
+Categories=AudioVideo;Audio;Music;Midi;Sequencer;
+MimeType=application/x-musiton;
+Keywords=DAW;music;audio;MIDI;synth;
+StartupWMClass=musiton

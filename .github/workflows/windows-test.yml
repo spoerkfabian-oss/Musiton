@@ -6,7 +6,7 @@ name: Windows test
 
 on:
   workflow_run:
-    workflows: [Windows installer]
+    workflows: [Installers]
     types: [completed]
   workflow_dispatch:
 

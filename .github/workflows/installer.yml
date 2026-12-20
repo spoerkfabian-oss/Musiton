@@ -1,4 +1,4 @@
-name: Windows installer
+name: Installers
 
 on:
   push:
@@ -174,3 +174,54 @@ jobs:
           gh release list --limit 100 --json tagName --jq '.[].tagName' |
             Where-Object { $_ -like 'build-*' } | Select-Object -Skip 5 |
             ForEach-Object { gh release delete $_ --yes --cleanup-tag }
+
+  linux:
+    # Ubuntu 22.04 (glibc 2.35): the packages then run on Zorin 17 / Ubuntu 22.04 and newer,
+    # and on Fedora 36 and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install toolchain (from rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-packages
+      - name: Install Linux system libraries and package tools
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libudev-dev rpm
+      - name: Build
+        run: cargo build --release -p musiton-app -p musiraw
+      - name: Packages (.deb, .rpm, .tar.gz)
+        run: scripts/make-linux-packages.sh "$MUSITON_BUILD"
+      - name: The .deb installs and the program starts
+        run: |
+          sudo apt-get install -y ./target/packages/musiton_*_amd64.deb xvfb
+          test -x /usr/bin/musiton && test -f /usr/share/applications/musiton.desktop
+          timeout 10 xvfb-run -a musiton --remote-control > run.log 2>&1 || code=$?
+          cat run.log
+          # Still running after 10 s (timeout = 124) means it started.
+          test "${code:-0}" = 124
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Musiton-linux
+          path: target/packages/*
+          if-no-files-found: error
+
+  publish-linux:
+    # Adds the Linux packages to the release the Windows job published.
+    if: github.ref == 'refs/heads/main'
+    needs: [installer, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: Musiton-linux
+          path: linux
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd linux
+          cp musiton_*_amd64.deb Musiton-linux-amd64.deb
+          cp musiton-*.x86_64.rpm Musiton-linux-x86_64.rpm
+          gh release upload "build-$MUSITON_BUILD" Musiton-linux-amd64.deb Musiton-linux-x86_64.rpm \
+            Musiton-linux-x86_64.tar.gz --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MusiRaw
+GenericName=Raw music maker
+Comment=Make songs in the Raw style with a few big controls
+Exec=musiraw
+Icon=musiton
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=musiraw
