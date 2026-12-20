@@ -181,3 +181,22 @@ fn param_names_follow_the_pads() {
     assert_eq!(pad_of(51), Some(15));
     assert_eq!(pad_of(52), None);
 }
+
+#[test]
+fn kits_are_about_equally_loud() {
+    let pattern: Vec<Event> = [36, 42, 38, 42, 36, 46, 39, 44]
+        .iter()
+        .enumerate()
+        .map(|(i, &k)| hit(i as u32 * 6_000, k))
+        .collect();
+    let loudness = |values: &[(u64, f32)]| {
+        let mut r = rack(&[], values);
+        10.0 * energy(&render(&mut r, &pattern, 48_000)).log10()
+    };
+    let init = loudness(&[]);
+    for (name, values) in PRESETS {
+        assert_eq!(values.len(), PADS * 6, "{name} sets every pad");
+        let db = loudness(values) - init;
+        assert!(db.abs() < 3.0, "{name}: {db:.1} dB against Init");
+    }
+}

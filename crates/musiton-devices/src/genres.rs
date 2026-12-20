@@ -49,7 +49,7 @@ pub const GENRES: &[Genre] = &[
     Genre {
         id: "phonk",
         name: "Phonk",
-        instruments: &["polysynth", "drums", "fm", "wavetable"],
+        instruments: &["polysynth", "drums", "drumrack", "fm", "wavetable"],
         presets: &[
             "Soft lead",
             "Square lead",
@@ -76,12 +76,14 @@ pub const GENRES: &[Genre] = &[
             "Phonk",
             "808 style",
             "Lo-fi",
+            "808 kit",
+            "Lo-fi kit",
         ],
     },
     Genre {
         id: "tekk",
         name: "Tekk",
-        instruments: &["polysynth", "drums", "wavetable", "acid"],
+        instruments: &["polysynth", "drums", "drumrack", "wavetable", "acid"],
         presets: &[
             "Soft lead",
             "Square lead",
@@ -102,6 +104,7 @@ pub const GENRES: &[Genre] = &[
             "Screamer",
             "Tekk",
             "Punchy",
+            "Tekk kit",
         ],
     },
     Genre {
@@ -110,6 +113,7 @@ pub const GENRES: &[Genre] = &[
         instruments: &[
             "polysynth",
             "drums",
+            "drumrack",
             "fm",
             "epiano",
             "pluck",
@@ -161,6 +165,8 @@ pub const GENRES: &[Genre] = &[
             "Digital bells",
             "808 style",
             "Lo-fi",
+            "808 kit",
+            "Lo-fi kit",
         ],
     },
     Genre {
@@ -169,6 +175,7 @@ pub const GENRES: &[Genre] = &[
         instruments: &[
             "polysynth",
             "drums",
+            "drumrack",
             "epiano",
             "organ",
             "fm",
@@ -228,12 +235,22 @@ pub const GENRES: &[Genre] = &[
             "Digital bell lead",
             "Festival pluck",
             "Big room bass-lead",
+            "909 kit",
+            "EDM kit",
         ],
     },
     Genre {
         id: "techno",
         name: "Techno",
-        instruments: &["polysynth", "drums", "acid", "wavetable", "strings", "fm"],
+        instruments: &[
+            "polysynth",
+            "drums",
+            "drumrack",
+            "acid",
+            "wavetable",
+            "strings",
+            "fm",
+        ],
         presets: &[
             "Soft lead",
             "Square lead",
@@ -275,12 +292,13 @@ pub const GENRES: &[Genre] = &[
             "Gated trance pad",
             "Detuned saw pad",
             "PWM pad",
+            "909 kit",
         ],
     },
     Genre {
         id: "hyperpop",
         name: "Hyperpop",
-        instruments: &["polysynth", "drums", "pluck", "wavetable", "fm"],
+        instruments: &["polysynth", "drums", "drumrack", "pluck", "wavetable", "fm"],
         presets: &[
             "Soft lead",
             "Square lead",
@@ -315,12 +333,15 @@ pub const GENRES: &[Genre] = &[
             "Bell",
             "Punchy",
             "808 style",
+            "808 kit",
+            "EDM kit",
+            "Lo-fi kit",
         ],
     },
     Genre {
         id: "hardstyle",
         name: "Hardstyle",
-        instruments: &["polysynth", "drums", "wavetable"],
+        instruments: &["polysynth", "drums", "drumrack", "wavetable"],
         presets: &[
             "Soft lead",
             "Square lead",
@@ -356,6 +377,7 @@ pub const GENRES: &[Genre] = &[
             "Analog brass",
             "Festival saw lead",
             "Festival saw lead dark",
+            "Tekk kit",
         ],
     },
     Genre {
@@ -364,6 +386,7 @@ pub const GENRES: &[Genre] = &[
         instruments: &[
             "polysynth",
             "drums",
+            "drumrack",
             "epiano",
             "pluck",
             "strings",
@@ -450,6 +473,8 @@ pub const GENRES: &[Genre] = &[
             "Digital bell lead",
             "Festival saw lead",
             "Festival saw lead dark",
+            "EDM kit",
+            "909 kit",
         ],
     },
     Genre {
