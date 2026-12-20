@@ -357,6 +357,7 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
             root_param: None,
             sidechain_param: t.sidechain_param,
             pads: None,
+            layers: None,
             quick: &[],
         })
         .collect()
@@ -406,6 +407,7 @@ fn midi_effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel:
             root_param: None,
             sidechain_param: None,
             pads: None,
+            layers: None,
             quick: &[],
         })
         .collect()
@@ -878,6 +880,8 @@ impl App {
                     root_param: sampler.then_some(musiton_devices::sampler::id::ROOT),
                     sidechain_param: None,
                     pads: (t.type_id == musiton_devices::DRUM_RACK).then(drum_rack_layout),
+                    layers: (t.type_id == musiton_devices::MORPH)
+                        .then_some(musiton_devices::morph::LAYER as u64),
                     quick: if t.type_id == musiton_devices::POLYSYNTH {
                         musiton_devices::polysynth::QUICK
                     } else {

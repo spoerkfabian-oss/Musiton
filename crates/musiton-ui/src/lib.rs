@@ -8,6 +8,7 @@ pub mod device_panel;
 pub mod device_picture;
 pub mod drum_rack;
 pub mod gm;
+pub mod layers;
 pub mod midi_picture;
 pub mod mixer;
 pub mod pads;

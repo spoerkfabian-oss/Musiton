@@ -50,6 +50,9 @@ pub struct DeviceType {
     /// Pads of a pad instrument (drum rack): the panel shows a pad grid and only the
     /// selected pad's knobs.
     pub pads: Option<crate::drum_rack::PadLayout>,
+    /// Parameters per layer of an A/B instrument (morph synth): the panel shows one
+    /// layer's knobs at a time.
+    pub layers: Option<u64>,
 }
 
 /// Drag payload: an effect (or MIDI effect) being dragged to another track.
@@ -257,6 +260,8 @@ pub struct DevicePanel {
     fx_preset_at: HashMap<DeviceId, usize>,
     /// The selected pad per pad instrument (0-based).
     selected_pad: HashMap<DeviceId, u8>,
+    /// The layer shown per A/B instrument (0 = A).
+    selected_layer: HashMap<DeviceId, u8>,
 }
 
 impl DevicePanel {
@@ -717,10 +722,54 @@ impl DevicePanel {
                 ui.weak("Click a pad to hear and edit it; right-click to load a sample.");
             });
         }
-        // A pad instrument shows the selected pad's knobs and its own (volume).
+        let layer = self.selected_layer.get(&slot_id).copied().unwrap_or(0);
+        if let Some(per_layer) = ty.layers {
+            let mut layer = layer;
+            ui.horizontal(|ui| {
+                ui.label("Layer");
+                for (l, name) in [(0, "A"), (1, "B")] {
+                    if ui
+                        .selectable_label(layer == l, name)
+                        .on_hover_text("Show this sound's knobs (Morph blends A into B)")
+                        .clicked()
+                    {
+                        layer = l;
+                    }
+                }
+                ui.separator();
+                let defaults = |id: u64| {
+                    ty.params
+                        .iter()
+                        .find(|p| p.id.0 == id)
+                        .map_or(0.0, |p| p.default)
+                };
+                let current = slot
+                    .clone()
+                    .unwrap_or_else(|| DeviceSlot::builtin(slot_id, ty.type_id));
+                if ui
+                    .button("Copy A to B")
+                    .on_hover_text("B becomes the same sound as A")
+                    .clicked()
+                {
+                    let d = crate::layers::copy_layer(&current, per_layer, false, &defaults);
+                    actions.push(replace_instrument(d));
+                }
+                if ui.button("Swap A and B").clicked() {
+                    let d = crate::layers::copy_layer(&current, per_layer, true, &defaults);
+                    actions.push(replace_instrument(d));
+                }
+            });
+            self.selected_layer.insert(slot_id, layer);
+        }
+        let layer = self.selected_layer.get(&slot_id).copied().unwrap_or(0);
+        // A pad instrument shows the selected pad's knobs and its own (volume); an A/B
+        // instrument the shown layer's knobs and its own (morph, volume).
         let show = |id: u64| {
             ty.pads
                 .is_none_or(|l| l.pad_of_param(id).is_none_or(|p| p == selected))
+                && ty
+                    .layers
+                    .is_none_or(|n| crate::layers::layer_of_param(id, n).is_none_or(|l| l == layer))
         };
         match &slot {
             Some(d) => param_knobs(
@@ -1168,12 +1217,17 @@ fn param_knobs(
             size,
         },
     );
+    let mut shown: Vec<&ParamInfo> = ty
+        .params
+        .iter()
+        .filter(|p| Some(p.id.0) != ty.sidechain_param && show(p.id.0))
+        .collect();
+    // An A/B instrument shows its own knobs (Morph, Volume) before the layer's.
+    if let Some(n) = ty.layers {
+        shown.sort_by_key(|p| crate::layers::layer_of_param(p.id.0, n).is_some());
+    }
     ui.horizontal_wrapped(|ui| {
-        for p in ty
-            .params
-            .iter()
-            .filter(|p| Some(p.id.0) != ty.sidechain_param && show(p.id.0))
-        {
+        for p in shown {
             let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
             let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
             let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
