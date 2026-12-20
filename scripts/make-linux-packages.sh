@@ -39,6 +39,8 @@ stage() {
     install -Dm644 packaging/linux/musiton.desktop "$dest/usr/share/applications/musiton.desktop"
     install -Dm644 packaging/linux/musiraw.desktop "$dest/usr/share/applications/musiraw.desktop"
     install -Dm644 packaging/linux/musiton-mime.xml "$dest/usr/share/mime/packages/musiton.xml"
+    install -Dm644 packaging/linux/musiton.metainfo.xml \
+        "$dest/usr/share/metainfo/io.github.spoerkfabian_oss.Musiton.metainfo.xml"
     install -Dm644 crates/musiton-app/assets/icon-256.png \
         "$dest/usr/share/icons/hicolor/256x256/apps/musiton.png"
     install -Dm644 LICENSE-MIT "$dest/usr/share/doc/musiton/LICENSE-MIT"
@@ -119,6 +121,7 @@ $caches
 /usr/share/applications/musiton.desktop
 /usr/share/applications/musiraw.desktop
 /usr/share/mime/packages/musiton.xml
+/usr/share/metainfo/io.github.spoerkfabian_oss.Musiton.metainfo.xml
 /usr/share/icons/hicolor/256x256/apps/musiton.png
 %doc /usr/share/doc/musiton
 SPEC

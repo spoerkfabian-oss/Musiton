@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.spoerkfabian_oss.Musiton</id>
+  <name>Musiton</name>
+  <summary>Make music: tracks, instruments, effects and mixing</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <description>
+    <p>
+      Musiton is a digital audio workstation: record and arrange audio and MIDI, play
+      built-in synthesizers, drum machines and samplers, add effects, mix and export songs.
+      The package also installs MusiRaw, a simple music maker for the Raw style.
+    </p>
+  </description>
+  <launchable type="desktop-id">musiton.desktop</launchable>
+  <url type="homepage">https://github.com/spoerkfabian-oss/Musiton</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+  </categories>
+  <provides>
+    <binary>musiton</binary>
+    <binary>musiraw</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>
