@@ -98,7 +98,7 @@ pub enum Install {
     Setup,
     /// Linux: installed from the `.deb` (Ubuntu, Zorin, Mint, Debian).
     Deb,
-    /// Linux: installed from the `.rpm` (Fedora, openSUSE).
+    /// Linux: installed from the `.rpm` on a system with dnf (Fedora).
     Rpm,
     /// Linux: unpacked from the `.tar.gz` or built by hand; does not update itself.
     Unmanaged,
@@ -127,7 +127,7 @@ pub fn windows_kind(exe_dir: &Path) -> Install {
 }
 
 /// Linux: a copy in `/opt/musiton` came from a package; `deb` says dpkg knows the
-/// package, `rpm` that the system has rpm.
+/// package, `rpm` that the system installs rpm packages with dnf.
 pub fn linux_kind(exe_dir: &Path, deb: bool, rpm: bool) -> Install {
     match (exe_dir == Path::new(LINUX_DIR), deb, rpm) {
         (false, _, _) => Install::Unmanaged,
@@ -147,7 +147,7 @@ fn this_install() -> Option<Install> {
         linux_kind(
             dir,
             Path::new("/var/lib/dpkg/info/musiton.list").exists(),
-            Path::new("/usr/bin/rpm").exists(),
+            Path::new("/usr/bin/dnf").exists(),
         )
     })
 }
@@ -157,9 +157,30 @@ fn failed_marker() -> PathBuf {
     work_dir().join("failed")
 }
 
-/// Work folder for downloads (`%TEMP%/musiton-update`).
+/// Work folder for downloads: `%TEMP%/musiton-update` on Windows (per user); on Linux
+/// `~/.cache/musiton-update`, never the shared `/tmp`, where another user could swap the
+/// package that gets installed with administrator rights.
 fn work_dir() -> PathBuf {
-    std::env::temp_dir().join("musiton-update")
+    if cfg!(windows) {
+        return std::env::temp_dir().join("musiton-update");
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir);
+    cache.join("musiton-update")
+}
+
+/// Creates the work folder `dir`, readable by this user only on Linux.
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(work_dir(), std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// Asks GitHub for the newest release (blocking).
@@ -190,7 +211,7 @@ pub enum Ready {
 /// Downloads (and for portable copies unpacks) `release` on the calling thread.
 fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Ready> {
     let dir = work_dir().join(format!("build-{}", release.build));
-    std::fs::create_dir_all(&dir)?;
+    make_private_dir(&dir)?;
     let agent = library::agent();
     let name = install
         .asset()
@@ -262,7 +283,12 @@ fn sh_quote(s: &Path) -> String {
 /// `ready`: PowerShell for Windows packages, POSIX shell for Linux packages.
 pub fn script(ready: &Ready, exe: &Path, pid: u32) -> String {
     let install = match ready {
-        Ready::Deb(file) => format!("apt-get install -y {}", sh_quote(file)),
+        // Wait for an automatic system update holding the package lock; do not reinstall
+        // recommended packages the user removed.
+        Ready::Deb(file) => format!(
+            "apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends {}",
+            sh_quote(file)
+        ),
         Ready::Rpm(file) => format!("dnf install -y {}", sh_quote(file)),
         Ready::Portable(_) | Ready::Setup(_) => return windows_script(ready, exe, pid),
     };
@@ -371,7 +397,7 @@ pub struct Updater {
 impl Updater {
     /// Looks for a newer build in the background; `manual` reports "up to date" too.
     pub fn check(&mut self, manual: bool) {
-        if !manual && failed_marker().exists() {
+        if !manual && std::fs::remove_file(failed_marker()).is_ok() {
             self.message = Some(
                 "The last update was not installed (the password dialog was closed, or the \
                  package manager reported an error). Try again with Help → Check for updates…"
@@ -513,8 +539,8 @@ impl Updater {
                         Ready::Portable(_) => "Musiton closes, swaps its files and starts again.",
                         Ready::Setup(_) => "Musiton closes and starts the setup.",
                         Ready::Deb(_) | Ready::Rpm(_) => {
-                            "Musiton closes, asks for your password to install the update \
-                             and starts again."
+                            "Musiton closes and asks for your password to install the \
+                             update. Installing can take a minute; then Musiton starts again."
                         }
                     });
                     ui.horizontal(|ui| {
@@ -634,7 +660,7 @@ mod tests {
         let s = script(&Ready::Deb(deb.to_owned()), exe, 7);
         assert!(s.starts_with("#!/bin/sh\n"));
         assert!(s.contains("while kill -0 7 "));
-        assert!(s.contains("pkexec apt-get install -y '/tmp/it'\\''s/Musiton-linux-amd64.deb'"));
+        assert!(s.contains("pkexec apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends '/tmp/it'\\''s/Musiton-linux-amd64.deb'"));
         assert!(s.contains("'/opt/musiton/musiton' >/dev/null 2>&1 &"));
         assert!(!s.contains("robocopy"));
         let s = script(&Ready::Rpm("/tmp/a.rpm".into()), exe, 7);
