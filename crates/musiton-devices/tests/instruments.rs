@@ -13,7 +13,7 @@ fn synths() -> impl Iterator<Item = InstrumentType> {
 }
 
 fn is_drums(t: &InstrumentType) -> bool {
-    t.type_id == "drums"
+    t.type_id == "drums" || t.type_id == "drumrack"
 }
 
 fn note(at: usize, key: u8, on: bool) -> (usize, Event) {

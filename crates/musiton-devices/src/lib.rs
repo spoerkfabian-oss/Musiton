@@ -9,8 +9,8 @@ pub mod midi_fx;
 pub mod voices;
 
 pub use instruments::{
-    acid, drums, epiano, fm, mallets, organ, pluck, polysynth, sampler, sfz_player, strings,
-    wavetable,
+    acid, drum_rack, drums, epiano, fm, mallets, organ, pluck, polysynth, sampler, sfz_player,
+    strings, wavetable,
 };
 
 use std::sync::Arc;
@@ -44,7 +44,7 @@ pub struct InstrumentType {
     pub name: &'static str,
     /// Its parameters.
     pub params: &'static [ParamInfo],
-    /// Whether it plays audio samples.
+    /// Whether it needs samples to make any sound.
     pub uses_samples: bool,
     /// Factory presets: (name, parameter values).
     pub presets: &'static [(&'static str, &'static [(u64, f32)])],
@@ -53,7 +53,7 @@ pub struct InstrumentType {
 }
 
 /// All built-in instruments.
-pub const INSTRUMENTS: [InstrumentType; 12] = [
+pub const INSTRUMENTS: [InstrumentType; 13] = [
     InstrumentType {
         type_id: POLYSYNTH,
         create: |_| Box::new(polysynth::Polysynth::new()),
@@ -132,6 +132,14 @@ pub const INSTRUMENTS: [InstrumentType; 12] = [
         params: &drums::PARAMS,
         uses_samples: false,
         presets: drums::PRESETS,
+    },
+    InstrumentType {
+        type_id: "drumrack",
+        create: |samples| Box::new(drum_rack::DrumRack::new(samples)),
+        name: "Drum rack",
+        params: &drum_rack::PARAMS,
+        uses_samples: false,
+        presets: drum_rack::PRESETS,
     },
     InstrumentType {
         type_id: "wavetable",

@@ -1,6 +1,7 @@
 //! Built-in instruments, one file each. Registered in `crate::INSTRUMENTS`.
 
 pub mod acid;
+pub mod drum_rack;
 pub mod drums;
 pub mod epiano;
 pub mod fm;
