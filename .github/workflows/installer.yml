@@ -20,7 +20,7 @@ env:
   MUSITON_BUILD: ${{ github.run_number }}
 
 jobs:
-  installer:
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -153,27 +153,6 @@ jobs:
           name: Musiton-portable
           path: target/portable/
           if-no-files-found: error
-      - name: Publish update (GitHub release)
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ github.event.head_commit.message }}
-        run: |
-          $n = $env:MUSITON_BUILD
-          Compress-Archive -Path target/portable/* -DestinationPath target/Musiton-portable.zip -Force
-          $setup = Get-ChildItem target/packages/*.exe | Select-Object -First 1
-          Copy-Item $setup.FullName target/Musiton-setup.exe
-          # The update window shows the commit's first line.
-          $notes = if ($env:NOTES) { ($env:NOTES -split "`n")[0] } else { "Build $n" }
-          # A re-run of the same run number replaces its release.
-          gh release delete "build-$n" --yes --cleanup-tag 2>$null
-          gh release create "build-$n" target/Musiton-portable.zip target/Musiton-setup.exe `
-            --title "Musiton build $n" --notes "$notes" --target $env:GITHUB_SHA --latest
-          # Keep the five newest builds.
-          gh release list --limit 100 --json tagName --jq '.[].tagName' |
-            Where-Object { $_ -like 'build-*' } | Select-Object -Skip 5 |
-            ForEach-Object { gh release delete $_ --yes --cleanup-tag }
 
   linux:
     # Ubuntu 22.04 (glibc 2.35): the packages then run on Zorin 17 / Ubuntu 22.04 and newer,
@@ -208,22 +187,50 @@ jobs:
           path: target/packages/*
           if-no-files-found: error
 
-  publish-linux:
-    # Adds the Linux packages to the release the Windows job published.
-    if: github.ref == 'refs/heads/main'
-    needs: [installer, linux]
+  release:
+    # Collects every package into one download (artifact "Musiton-all") and, on main,
+    # publishes them together as one GitHub release. A failed Linux build does not hold
+    # back the Windows update: the release then has the Windows files only.
+    needs: [windows, linux]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v6
         with:
-          name: Musiton-linux
-          path: linux
-      - name: Upload to the release
+          path: dl
+      - name: Collect the files
+        run: |
+          mkdir all
+          (cd dl/Musiton-portable && zip -qr ../../all/Musiton-portable.zip .)
+          cp "$(ls dl/Musiton-setup/*.exe | head -n 1)" all/Musiton-setup.exe
+          if [ -d dl/Musiton-linux ]; then
+            cp dl/Musiton-linux/musiton_*_amd64.deb all/Musiton-linux-amd64.deb
+            cp dl/Musiton-linux/musiton-*.x86_64.rpm all/Musiton-linux-x86_64.rpm
+            cp dl/Musiton-linux/Musiton-linux-x86_64.tar.gz all/
+          else
+            echo "::warning::Linux build failed: this build has Windows files only"
+          fi
+          ls -l all
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Musiton-all
+          path: all/*
+          if-no-files-found: error
+      - name: Publish update (GitHub release)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: ${{ github.event.head_commit.message }}
         run: |
-          cd linux
-          cp musiton_*_amd64.deb Musiton-linux-amd64.deb
-          cp musiton-*.x86_64.rpm Musiton-linux-x86_64.rpm
-          gh release upload "build-$MUSITON_BUILD" Musiton-linux-amd64.deb Musiton-linux-x86_64.rpm \
-            Musiton-linux-x86_64.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
+          n="$MUSITON_BUILD"
+          # The update window shows the commit's first line.
+          notes="$(printf '%s\n' "$NOTES" | head -n 1)"
+          [ -n "$notes" ] || notes="Build $n"
+          # A re-run of the same run number replaces its release.
+          gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "build-$n" all/* --title "Musiton build $n" --notes "$notes" \
+            --target "$GITHUB_SHA" --latest
+          # Keep the five newest builds.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | tail -n +6 |
+            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done
