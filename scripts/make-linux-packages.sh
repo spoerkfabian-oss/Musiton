@@ -67,7 +67,7 @@ Section: sound
 Priority: optional
 Homepage: https://github.com/spoerkfabian-oss/Musiton
 Depends: libc6 (>= 2.35), libasound2t64 | libasound2, libxkbcommon-x11-0, libx11-6, libxcursor1, libxi6, libxrandr2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1
-Recommends: ffmpeg, libvulkan1, xdg-desktop-portal, pipewire-alsa | pulseaudio
+Recommends: ffmpeg, libvulkan1, xdg-desktop-portal, pipewire-alsa | pulseaudio, pkexec | policykit-1
 Description: Musiton - a digital audio workstation
  Tracks, built-in instruments and effects, mixer, automation, VST3 and CLAP
  plugins, export to WAV, FLAC, MP3 and OGG. Includes MusiRaw, a simple program
@@ -95,7 +95,7 @@ URL:            https://github.com/spoerkfabian-oss/Musiton
 BuildArch:      x86_64
 AutoReqProv:    no
 Requires:       glibc >= 2.35, alsa-lib, libxkbcommon-x11, libX11, libXcursor, libXi, libXrandr, libwayland-client, libwayland-cursor, libwayland-egl, libglvnd-egl, libglvnd-glx
-Recommends:     /usr/bin/ffmpeg, vulkan-loader, xdg-desktop-portal, pipewire-alsa
+Recommends:     /usr/bin/ffmpeg, vulkan-loader, xdg-desktop-portal, pipewire-alsa, /usr/bin/pkexec
 
 %description
 Tracks, built-in instruments and effects, mixer, automation, VST3 and CLAP

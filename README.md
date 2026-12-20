@@ -54,7 +54,7 @@ A second, simple program for songs in the Raw style (`musiraw`, installed next t
 
 Every push to `main` builds Windows and Linux downloads and publishes them as a GitHub release (`build-<n>`, the five newest are kept).
 
-**Updates:** once installed, Musiton looks for a newer build at every start (and on Help → Check for updates…). "Download update" fetches it; "Restart and update" closes Musiton (asking to save first), then replaces the portable folder's files and starts again, or runs the new setup for an installed copy. Copies built by hand do not update themselves.
+**Updates:** once installed, Musiton looks for a newer build at every start (and on Help → Check for updates…). "Download update" fetches it; "Restart and update" closes Musiton (asking to save first), then replaces the portable folder's files and starts again, or runs the new setup for an installed copy. On Linux, copies installed from the `.deb` or `.rpm` update the same way: Musiton closes, the system asks for your password, the package manager installs the new package and Musiton starts again. Copies built by hand or unpacked from the `.tar.gz` do not update themselves.
 
 First download:
 
@@ -80,7 +80,7 @@ Each release also has Linux packages (64-bit, Ubuntu 22.04 / Zorin 17 / Fedora 3
   ```
 - **Any other distribution:** unpack `Musiton-linux-x86_64.tar.gz` and start `Musiton/musiton`.
 
-The packages put Musiton and MusiRaw into the application menu (Multimedia / Sound & Video) and let a double-click on a `.musiton` project open Musiton. Sound goes through ALSA, which the desktop's sound server serves (PulseAudio on Zorin 17, PipeWire on Fedora). For video and MP3/FLAC export install FFmpeg (`sudo apt install ffmpeg`; on Fedora `sudo dnf install ffmpeg-free`). Linux copies do not update themselves: install the newer package over the old one. Plugins (VST3 / CLAP) are found in `~/.vst3`, `~/.clap`, `/usr/lib/vst3` and `/usr/lib/clap`; Surge XT, Dexed and the other plugins of the Windows installer are not bundled (install them from your distribution or their websites).
+The packages put Musiton and MusiRaw into the application menu (Multimedia / Sound & Video) and let a double-click on a `.musiton` project open Musiton. Sound goes through ALSA, which the desktop's sound server serves (PulseAudio on Zorin 17, PipeWire on Fedora). For video and MP3/FLAC export install FFmpeg (`sudo apt install ffmpeg`; on Fedora `sudo dnf install ffmpeg-free`). Installed packages update themselves like the Windows version (Help → Check for updates…; installing asks for your password). Plugins (VST3 / CLAP) are found in `~/.vst3`, `~/.clap`, `/usr/lib/vst3` and `/usr/lib/clap`; Surge XT, Dexed and the other plugins of the Windows installer are not bundled (install them from your distribution or their websites).
 
 The packages are built by `scripts/make-linux-packages.sh` (see `packaging/linux/`).
 

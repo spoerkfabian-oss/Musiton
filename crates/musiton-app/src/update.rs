@@ -1,7 +1,11 @@
-//! Self-update: every Windows build CI publishes is a GitHub release `build-<n>` with
-//! `Musiton-portable.zip` and `Musiton-setup.exe`. Musiton compares its own build number
-//! with the newest release, downloads the matching package and, once Musiton has closed,
-//! a small PowerShell script swaps the files (portable) or runs the setup (installed).
+//! Self-update: every build CI publishes is a GitHub release `build-<n>` with
+//! `Musiton-portable.zip` and `Musiton-setup.exe` for Windows and, when the Linux build
+//! succeeded, `Musiton-linux-amd64.deb` and `Musiton-linux-x86_64.rpm`. Musiton compares
+//! its own build number with the newest release, downloads the package for this copy and,
+//! once Musiton has closed, a small script installs it: on Windows a PowerShell script
+//! swaps the files (portable) or runs the setup; on Linux a shell script installs the
+//! package with the system's package manager (`pkexec` asks for the password) and starts
+//! Musiton again.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -17,6 +21,10 @@ pub const BUILD: Option<&str> = option_env!("MUSITON_BUILD");
 const LATEST: &str = "https://api.github.com/repos/spoerkfabian-oss/Musiton/releases/latest";
 const PORTABLE_ASSET: &str = "Musiton-portable.zip";
 const SETUP_ASSET: &str = "Musiton-setup.exe";
+const DEB_ASSET: &str = "Musiton-linux-amd64.deb";
+const RPM_ASSET: &str = "Musiton-linux-x86_64.rpm";
+/// Where the Linux packages install the program.
+const LINUX_DIR: &str = "/opt/musiton";
 
 /// The newest published build.
 #[derive(Debug, Clone, PartialEq)]
@@ -25,14 +33,26 @@ pub struct Release {
     pub build: u64,
     /// What changed (the commit message).
     pub notes: String,
-    /// Download of the portable folder.
-    pub portable_url: String,
-    /// Download of the installer.
-    pub setup_url: String,
-    /// SHA-256 (hex) GitHub publishes for the portable package, if any.
-    pub portable_sha256: Option<String>,
-    /// SHA-256 (hex) of the installer, if any.
-    pub setup_sha256: Option<String>,
+    /// The release's files.
+    pub assets: Vec<Asset>,
+}
+
+/// One file of a release.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asset {
+    /// File name, e.g. `Musiton-setup.exe`.
+    pub name: String,
+    /// Download address.
+    pub url: String,
+    /// SHA-256 (hex) GitHub publishes for the file, if any.
+    pub sha256: Option<String>,
+}
+
+impl Release {
+    /// The file called `name`, if the release has it.
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.name == name)
+    }
 }
 
 /// This program's build number, if it was built by CI.
@@ -48,23 +68,24 @@ pub fn parse_release(json: &str) -> Option<Release> {
         .strip_prefix("build-")?
         .parse()
         .ok()?;
-    let field = |name: &str, key: &str| {
-        v["assets"].as_array()?.iter().find_map(|a| {
-            (a["name"].as_str() == Some(name))
-                .then(|| a[key].as_str().map(str::to_owned))
-                .flatten()
+    let assets = v["assets"]
+        .as_array()?
+        .iter()
+        .filter_map(|a| {
+            Some(Asset {
+                name: a["name"].as_str()?.to_owned(),
+                url: a["browser_download_url"].as_str()?.to_owned(),
+                sha256: a["digest"]
+                    .as_str()
+                    .and_then(|d| d.strip_prefix("sha256:"))
+                    .map(str::to_ascii_lowercase),
+            })
         })
-    };
-    let digest = |name: &str| {
-        field(name, "digest").and_then(|d| d.strip_prefix("sha256:").map(str::to_ascii_lowercase))
-    };
+        .collect();
     Some(Release {
         build,
         notes: v["body"].as_str().unwrap_or_default().trim().to_owned(),
-        portable_url: field(PORTABLE_ASSET, "browser_download_url")?,
-        setup_url: field(SETUP_ASSET, "browser_download_url")?,
-        portable_sha256: digest(PORTABLE_ASSET),
-        setup_sha256: digest(SETUP_ASSET),
+        assets,
     })
 }
 
@@ -75,15 +96,65 @@ pub enum Install {
     Portable(PathBuf),
     /// Installed by the setup (its uninstaller sits next to the program).
     Setup,
+    /// Linux: installed from the `.deb` (Ubuntu, Zorin, Mint, Debian).
+    Deb,
+    /// Linux: installed from the `.rpm` (Fedora, openSUSE).
+    Rpm,
+    /// Linux: unpacked from the `.tar.gz` or built by hand; does not update itself.
+    Unmanaged,
 }
 
-/// Portable or installed, judged from the folder `exe_dir` of the running program.
-pub fn install_kind(exe_dir: &Path) -> Install {
+impl Install {
+    /// The release file this copy updates from (none for an unmanaged Linux copy).
+    pub fn asset(&self) -> Option<&'static str> {
+        match self {
+            Install::Portable(_) => Some(PORTABLE_ASSET),
+            Install::Setup => Some(SETUP_ASSET),
+            Install::Deb => Some(DEB_ASSET),
+            Install::Rpm => Some(RPM_ASSET),
+            Install::Unmanaged => None,
+        }
+    }
+}
+
+/// Windows: portable or installed, judged from the folder `exe_dir` of the running program.
+pub fn windows_kind(exe_dir: &Path) -> Install {
     if exe_dir.join("uninstall.exe").exists() {
         Install::Setup
     } else {
         Install::Portable(exe_dir.to_owned())
     }
+}
+
+/// Linux: a copy in `/opt/musiton` came from a package; `deb` says dpkg knows the
+/// package, `rpm` that the system has rpm.
+pub fn linux_kind(exe_dir: &Path, deb: bool, rpm: bool) -> Install {
+    match (exe_dir == Path::new(LINUX_DIR), deb, rpm) {
+        (false, _, _) => Install::Unmanaged,
+        (true, true, _) => Install::Deb,
+        (true, false, true) => Install::Rpm,
+        (true, false, false) => Install::Unmanaged,
+    }
+}
+
+/// How the running copy was installed (`None` if its folder is unknown).
+fn this_install() -> Option<Install> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    Some(if cfg!(windows) {
+        windows_kind(dir)
+    } else {
+        linux_kind(
+            dir,
+            Path::new("/var/lib/dpkg/info/musiton.list").exists(),
+            Path::new("/usr/bin/rpm").exists(),
+        )
+    })
+}
+
+/// Marker the Linux update script leaves when installing the package failed.
+fn failed_marker() -> PathBuf {
+    work_dir().join("failed")
 }
 
 /// Work folder for downloads (`%TEMP%/musiton-update`).
@@ -110,6 +181,10 @@ pub enum Ready {
     Portable(PathBuf),
     /// Downloaded setup program.
     Setup(PathBuf),
+    /// Downloaded Linux `.deb` package.
+    Deb(PathBuf),
+    /// Downloaded Linux `.rpm` package.
+    Rpm(PathBuf),
 }
 
 /// Downloads (and for portable copies unpacks) `release` on the calling thread.
@@ -117,11 +192,17 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
     let dir = work_dir().join(format!("build-{}", release.build));
     std::fs::create_dir_all(&dir)?;
     let agent = library::agent();
+    let name = install
+        .asset()
+        .ok_or_else(|| anyhow::anyhow!("this copy does not update itself"))?;
+    let asset = release
+        .asset(name)
+        .ok_or_else(|| anyhow::anyhow!("the newest release has no {name}"))?;
+    let part = dir.join(format!("{name}.part"));
+    library::download(&agent, &asset.url, &part, job)?;
+    verify(&part, asset.sha256.as_deref())?;
     match install {
         Install::Portable(_) => {
-            let part = dir.join(format!("{PORTABLE_ASSET}.part"));
-            library::download(&agent, &release.portable_url, &part, job)?;
-            verify(&part, release.portable_sha256.as_deref())?;
             job.set(Status::Unpacking(0, 0));
             let target = dir.join("files");
             if target.exists() {
@@ -134,13 +215,14 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
             );
             Ok(Ready::Portable(target))
         }
-        Install::Setup => {
-            let part = dir.join(format!("{SETUP_ASSET}.part"));
-            library::download(&agent, &release.setup_url, &part, job)?;
-            verify(&part, release.setup_sha256.as_deref())?;
-            let setup = dir.join(SETUP_ASSET);
-            std::fs::rename(&part, &setup)?;
-            Ok(Ready::Setup(setup))
+        Install::Setup | Install::Deb | Install::Rpm | Install::Unmanaged => {
+            let file = dir.join(name);
+            std::fs::rename(&part, &file)?;
+            Ok(match install {
+                Install::Deb => Ready::Deb(file),
+                Install::Rpm => Ready::Rpm(file),
+                _ => Ready::Setup(file),
+            })
         }
     }
 }
@@ -171,9 +253,33 @@ fn ps_quote(s: &Path) -> String {
     format!("'{}'", s.display().to_string().replace('\'', "''"))
 }
 
-/// The PowerShell script that waits for Musiton (`pid`, program `exe`) to close, then
-/// installs `ready`.
+/// Quotes `s` for a single-quoted POSIX shell string.
+fn sh_quote(s: &Path) -> String {
+    format!("'{}'", s.display().to_string().replace('\'', "'\\''"))
+}
+
+/// The script that waits for Musiton (`pid`, program `exe`) to close, then installs
+/// `ready`: PowerShell for Windows packages, POSIX shell for Linux packages.
 pub fn script(ready: &Ready, exe: &Path, pid: u32) -> String {
+    let install = match ready {
+        Ready::Deb(file) => format!("apt-get install -y {}", sh_quote(file)),
+        Ready::Rpm(file) => format!("dnf install -y {}", sh_quote(file)),
+        Ready::Portable(_) | Ready::Setup(_) => return windows_script(ready, exe, pid),
+    };
+    // pkexec shows the desktop's password dialog; a cancelled dialog or a failed install
+    // leaves a marker that the next start reports. Musiton starts again either way.
+    format!(
+        "#!/bin/sh\n\
+         while kill -0 {pid} 2>/dev/null; do sleep 0.2; done\n\
+         if ! pkexec {install}; then touch {}; fi\n\
+         {} >/dev/null 2>&1 &\n",
+        sh_quote(&failed_marker()),
+        sh_quote(exe)
+    )
+}
+
+/// The PowerShell part of [`script`].
+fn windows_script(ready: &Ready, exe: &Path, pid: u32) -> String {
     let mut s = format!(
         "$ErrorActionPreference = 'Continue'\r\n\
          Wait-Process -Id {pid} -ErrorAction SilentlyContinue\r\n\
@@ -200,6 +306,7 @@ pub fn script(ready: &Ready, exe: &Path, pid: u32) -> String {
         Ready::Setup(setup) => {
             s += &format!("Start-Process -FilePath {}\r\n", ps_quote(setup));
         }
+        Ready::Deb(_) | Ready::Rpm(_) => {}
     }
     s
 }
@@ -207,8 +314,27 @@ pub fn script(ready: &Ready, exe: &Path, pid: u32) -> String {
 /// Starts the script for `ready`; Musiton must close right after this.
 pub fn launch(ready: &Ready) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
+    let text = script(ready, &exe, std::process::id());
+    if matches!(ready, Ready::Deb(_) | Ready::Rpm(_)) {
+        let path = work_dir().join("apply-update.sh");
+        std::fs::write(&path, text)?;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg(&path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // Own process group: closing a terminal Musiton was started from does not
+            // stop the update.
+            cmd.process_group(0);
+        }
+        cmd.spawn()?;
+        return Ok(());
+    }
     let path = work_dir().join("apply-update.ps1");
-    std::fs::write(&path, script(ready, &exe, std::process::id()))?;
+    std::fs::write(&path, text)?;
     let mut cmd = std::process::Command::new("powershell");
     cmd.args([
         "-NoProfile",
@@ -245,20 +371,27 @@ pub struct Updater {
 impl Updater {
     /// Looks for a newer build in the background; `manual` reports "up to date" too.
     pub fn check(&mut self, manual: bool) {
-        if !cfg!(windows) {
-            if manual {
-                self.message = Some(
-                    "Linux copies do not update themselves: install the newest .deb or .rpm \
-                     from the Releases page of Musiton on GitHub."
-                        .into(),
-                );
-            }
-            return;
+        if !manual && failed_marker().exists() {
+            self.message = Some(
+                "The last update was not installed (the password dialog was closed, or the \
+                 package manager reported an error). Try again with Help → Check for updates…"
+                    .into(),
+            );
         }
         if current_build().is_none() {
             if manual {
                 self.message =
                     Some("This copy was built by hand, so it cannot update itself.".into());
+            }
+            return;
+        }
+        if this_install().is_some_and(|i| i.asset().is_none()) {
+            if manual {
+                self.message = Some(
+                    "This copy does not update itself: install the .deb or .rpm from the \
+                     Releases page of Musiton on GitHub, then it updates by itself."
+                        .into(),
+                );
             }
             return;
         }
@@ -286,8 +419,19 @@ impl Updater {
             if let Ok(result) = rx.try_recv() {
                 let manual = *manual;
                 self.check = None;
+                let fits = |r: &Release| {
+                    this_install()
+                        .and_then(|i| i.asset())
+                        .is_some_and(|name| r.asset(name).is_some())
+                };
                 match result {
-                    Ok(r) if Some(r.build) > current_build() => self.offer = Some(r),
+                    Ok(r) if Some(r.build) > current_build() && fits(&r) => self.offer = Some(r),
+                    Ok(r) if Some(r.build) > current_build() && manual => {
+                        self.message = Some(format!(
+                            "Build {} is out, but it has no package for this system yet.",
+                            r.build
+                        ));
+                    }
                     Ok(_) if manual => self.message = Some("Musiton is up to date.".into()),
                     Err(e) if manual => {
                         self.message = Some(format!("Could not check for updates: {e}"));
@@ -308,14 +452,10 @@ impl Updater {
     }
 
     fn start_download(&mut self, release: Release) {
-        let Some(dir) = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(Path::to_owned))
-        else {
+        let Some(install) = this_install() else {
             self.message = Some("The program folder is unknown.".into());
             return;
         };
-        let install = install_kind(&dir);
         let job = Job::new();
         let (tx, rx) = channel();
         let j = job.clone();
@@ -372,6 +512,10 @@ impl Updater {
                     ui.label(match ready {
                         Ready::Portable(_) => "Musiton closes, swaps its files and starts again.",
                         Ready::Setup(_) => "Musiton closes and starts the setup.",
+                        Ready::Deb(_) | Ready::Rpm(_) => {
+                            "Musiton closes, asks for your password to install the update \
+                             and starts again."
+                        }
                     });
                     ui.horizontal(|ui| {
                         install = ui.button("Restart and update").clicked();
@@ -448,22 +592,53 @@ mod tests {
         let r = parse_release(ANSWER).unwrap();
         assert_eq!(r.build, 42);
         assert_eq!(r.notes, "fix: something");
-        assert_eq!(r.portable_url, "https://x/portable.zip");
-        assert_eq!(r.setup_url, "https://x/setup.exe");
-        assert_eq!(r.setup_sha256.as_deref(), Some("abcdef"));
-        assert_eq!(r.portable_sha256, None);
+        let portable = r.asset(PORTABLE_ASSET).unwrap();
+        let setup = r.asset(SETUP_ASSET).unwrap();
+        assert_eq!(portable.url, "https://x/portable.zip");
+        assert_eq!(setup.url, "https://x/setup.exe");
+        assert_eq!(setup.sha256.as_deref(), Some("abcdef"));
+        assert_eq!(portable.sha256, None);
+        assert!(
+            r.asset(DEB_ASSET).is_none(),
+            "a release without Linux packages"
+        );
         assert!(parse_release(&ANSWER.replace("build-42", "v1.0")).is_none());
-        assert!(parse_release(&ANSWER.replace("Musiton-setup.exe", "other.exe")).is_none());
     }
 
     #[test]
     fn tells_portable_from_installed_copies() {
         let dir = std::env::temp_dir().join(format!("musiton-kind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(install_kind(&dir), Install::Portable(dir.clone()));
+        assert_eq!(windows_kind(&dir), Install::Portable(dir.clone()));
         std::fs::write(dir.join("uninstall.exe"), b"").unwrap();
-        assert_eq!(install_kind(&dir), Install::Setup);
+        assert_eq!(windows_kind(&dir), Install::Setup);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tells_linux_packages_from_unpacked_copies() {
+        let opt = Path::new(LINUX_DIR);
+        assert_eq!(linux_kind(opt, true, true), Install::Deb);
+        assert_eq!(linux_kind(opt, false, true), Install::Rpm);
+        assert_eq!(linux_kind(opt, false, false), Install::Unmanaged);
+        let home = Path::new("/home/me/Musiton");
+        assert_eq!(linux_kind(home, true, true), Install::Unmanaged);
+        assert_eq!(Install::Unmanaged.asset(), None);
+        assert_eq!(Install::Rpm.asset(), Some(RPM_ASSET));
+    }
+
+    #[test]
+    fn the_linux_script_waits_installs_with_pkexec_and_restarts() {
+        let exe = Path::new("/opt/musiton/musiton");
+        let deb = Path::new("/tmp/it's/Musiton-linux-amd64.deb");
+        let s = script(&Ready::Deb(deb.to_owned()), exe, 7);
+        assert!(s.starts_with("#!/bin/sh\n"));
+        assert!(s.contains("while kill -0 7 "));
+        assert!(s.contains("pkexec apt-get install -y '/tmp/it'\\''s/Musiton-linux-amd64.deb'"));
+        assert!(s.contains("'/opt/musiton/musiton' >/dev/null 2>&1 &"));
+        assert!(!s.contains("robocopy"));
+        let s = script(&Ready::Rpm("/tmp/a.rpm".into()), exe, 7);
+        assert!(s.contains("pkexec dnf install -y '/tmp/a.rpm'"));
     }
 
     #[test]
