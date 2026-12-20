@@ -680,8 +680,14 @@ fn seed(s: &SeedParams, seed: u64, step: i64, follow: bool, cx: &Context) -> Vec
         f32::from(s.vel_low.min(s.vel_high)),
         f32::from(s.vel_high.max(s.vel_low)),
     );
-    let (from, to) = cx.range;
     let (beat, bar) = (cx.beat(), cx.bar());
+    // The melody starts on the first eighth of the bar grid in the range.
+    let (from, to) = {
+        let (from, to) = cx.range;
+        let off = cx.pos(from).rem_euclid(PPQ / 2);
+        let start = if off == 0 { from } else { from + PPQ / 2 - off };
+        (if start + MIN_NOTE <= to { start } else { from }, to)
+    };
     let span = if s.motif_bars == 0 {
         to - from
     } else {
@@ -925,13 +931,20 @@ fn degree_chord(scale: Scale, degree: usize, next: usize, size: usize) -> Vec<u8
     };
     let steps = parent.kind.steps;
     let root_of = |d: usize| 48 + (parent.root + steps.get(d % 7).copied().unwrap_or(0)) % 12;
-    let triad = parent.chord(root_of(degree), 3);
-    let odd = matches!(
-        (triad.get(1).zip(triad.first()), triad.get(2).zip(triad.first())),
-        (Some((t, r)), Some((f, _))) if matches!((t - r, f - r), (3, 6) | (4, 8))
-    );
-    // A diminished or augmented chord is swapped for the chord a third below.
-    let degree = if odd { (degree + 5) % 7 } else { degree };
+    let odd = |d: usize| {
+        let triad = parent.chord(root_of(d), 3);
+        matches!(
+            (triad.get(1).zip(triad.first()), triad.get(2).zip(triad.first())),
+            (Some((t, r)), Some((f, _))) if matches!((t - r, f - r), (3, 6) | (4, 8))
+        )
+    };
+    // A diminished or augmented chord is swapped for the chord a third below, or for the
+    // chord on the fifth when that one is odd too (harmonic minor).
+    let degree = match (odd(degree), odd((degree + 5) % 7)) {
+        (false, _) => degree,
+        (true, false) => (degree + 5) % 7,
+        (true, true) => 4,
+    };
     let mut keys = parent.chord(root_of(degree), size);
     // A 9th a semitone above the root rubs: take the 11th instead.
     if let (Some(&r), Some(ninth)) = (keys.first(), keys.get(4).copied()) {

@@ -344,6 +344,11 @@ fn progressions_avoid_diminished_chords_and_lead_home_in_minor() {
         vec![4, 7, 11],
         "only before i"
     );
+    // Harmonic minor: ii and vii are both diminished, so ii becomes V.
+    assert_eq!(
+        degree_chord(scale(0, "Harmonic minor"), 1, 4, 3),
+        vec![7, 11, 2]
+    );
     // Pentatonic scales take the chords of their parent scale.
     let pent = scale(0, "Major pentatonic");
     assert_eq!(degree_chord(pent, 4, 5, 3), vec![7, 11, 2]);
@@ -409,5 +414,22 @@ proptest! {
             prop_assert!(n.length.0 >= MIN_NOTE);
             prop_assert!(n.pitch <= 127 && (1..=127).contains(&n.velocity));
         }
+    }
+}
+
+#[test]
+fn melodies_start_on_the_bar_grid() {
+    let c = Context {
+        clip_start: 1234,
+        bar_origin: 0,
+        ..cx(&[], 4)
+    };
+    for seed in 0..10 {
+        let notes = generate(&params(Generator::Seed(SeedParams::default()), seed), &c);
+        assert!(!notes.is_empty());
+        assert!(
+            notes.iter().all(|n| (1234 + n.start.0) % (PPQ / 2) == 0),
+            "seed {seed}"
+        );
     }
 }
