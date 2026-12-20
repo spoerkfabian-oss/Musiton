@@ -7,6 +7,7 @@ use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 
+use crate::generate_panel::{GeneratePanel, Inputs};
 use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_core::scale::{Scale, KEY_NAMES, SCALES};
@@ -99,6 +100,8 @@ pub struct PianoRoll {
     chord_size: usize,
     /// Order of the arpeggiator.
     arp_order: ArpOrder,
+    /// The note generators' panel.
+    generate: GeneratePanel,
 }
 
 impl Default for PianoRoll {
@@ -134,6 +137,7 @@ impl Default for PianoRoll {
             scale: None,
             chord_size: 1,
             arp_order: ArpOrder::Up,
+            generate: GeneratePanel::default(),
         }
     }
 }
@@ -150,6 +154,7 @@ impl PianoRoll {
             self.cc_stroke = None;
             self.view.scroll = 0.0;
             self.center = true;
+            self.generate.end();
         }
     }
 
@@ -211,6 +216,32 @@ impl PianoRoll {
         }
         self.toolbar(ui, track, &clip, sig, &mut actions);
         self.tools_row(ui, track, &clip, sig, &mut actions);
+        if self.generate.open {
+            let selection = self.sel().iter().filter_map(|&i| clip.notes.get(i)).fold(
+                None,
+                |span: Option<(i64, i64)>, n| {
+                    let (a, b) = (n.start.0, n.start.0 + n.length.0);
+                    Some(span.map_or((a, b), |(x, y)| (x.min(a), y.max(b))))
+                },
+            );
+            let inputs = Inputs {
+                track,
+                clip: &clip,
+                scale: self.scale,
+                chords: &project.chords,
+                loop_range: project.loop_range,
+                selection,
+                step: self.snap.step(sig).unwrap_or(sig.ticks_per_beat() / 4),
+                sig,
+            };
+            if let Some(a) = self.generate.ui(ui, &inputs) {
+                // Indices of the old notes mean nothing in the new ones.
+                self.selected.clear();
+                actions.push(a);
+            }
+        } else {
+            self.generate.end();
+        }
         self.shortcuts(ui, track, &clip, sig, &mut actions);
 
         let area = ui.available_rect_before_wrap();
@@ -1057,6 +1088,11 @@ impl PianoRoll {
                 self.selected = new.into_iter().collect();
                 actions.push(Self::commit(track, clip, notes));
             }
+            ui.separator();
+            ui.toggle_value(&mut self.generate.open, "Generate…")
+                .on_hover_text(
+                    "Note generators: rhythms, euclidean beats, melodies, chords and shapes",
+                );
         });
     }
 
