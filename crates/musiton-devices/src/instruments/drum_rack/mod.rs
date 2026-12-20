@@ -23,8 +23,8 @@ use pieces::{Inputs, Voice};
 
 /// Output headroom.
 const HEADROOM: f32 = 0.5;
-/// Voices per pad: the sounding hit and one fading out.
-const PER_PAD: usize = 2;
+/// Voices per pad: the sounding hit and up to two fading out (fast rolls).
+const PER_PAD: usize = 3;
 /// Fade of a choked hit (seconds).
 const CHOKE_FADE: f32 = 0.005;
 
@@ -56,7 +56,7 @@ impl DrumRack {
             controllers: Controllers::default(),
             sample_rate: 48_000.0,
             noise: Noise::default(),
-            voices: Default::default(),
+            voices: std::array::from_fn(|_| Voice::default()),
             samples: pads,
             serial: 0,
         }
@@ -78,6 +78,11 @@ impl DrumRack {
                 v.choke();
             }
         }
+        let snd = u8::try_from(snd).unwrap_or(0);
+        let sample = self.samples.get(pad).and_then(Option::as_ref);
+        if !pieces::playable_sound(snd, sample) {
+            return;
+        }
         let ratio = (self.p.target(id::pad(pad, id::TUNE)) / 12.0).exp2();
         let base = pad * PER_PAD;
         let Some(slots) = self.voices.get_mut(base..base + PER_PAD) else {
@@ -91,12 +96,11 @@ impl DrumRack {
             return;
         };
         self.serial += 1;
-        let sample = self.samples.get(pad).and_then(Option::as_ref);
         slot.trigger(
             pad,
             group,
             self.serial,
-            u8::try_from(snd).unwrap_or(0),
+            snd,
             vel,
             ratio,
             self.sample_rate,

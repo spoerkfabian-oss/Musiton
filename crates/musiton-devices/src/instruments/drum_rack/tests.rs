@@ -200,3 +200,24 @@ fn kits_are_about_equally_loud() {
         assert!(db.abs() < 3.0, "{name}: {db:.1} dB against Init");
     }
 }
+
+#[test]
+fn a_fast_roll_and_a_sample_end_do_not_click() {
+    let mut r = rack(&[], &[]);
+    let out = render(&mut r, &[hit(0, 41), hit(60, 41), hit(120, 41)], 2_400);
+    let mut one = rack(&[], &[]);
+    let single = render(&mut one, &[hit(0, 41)], 2_400);
+    assert!(max_step(&out) <= max_step(&single) * 1.5, "roll clicks");
+
+    let dc = Arc::new(AudioData {
+        sample_rate: 48_000,
+        channels: vec![vec![0.5; 2_000]],
+    });
+    let mut r = rack(
+        &[(38, dc)],
+        &[(id::pad(2, id::SOUND), f32::from(sound::SAMPLE))],
+    );
+    let out = render(&mut r, &[hit(0, 38)], 4_000);
+    assert!(max_step(&out[100..]) < 0.01, "the end of the file clicks");
+    assert!(out[2_100..].iter().all(|s| *s == 0.0));
+}

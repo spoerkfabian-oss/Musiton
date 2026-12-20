@@ -13,6 +13,8 @@ use super::params::sound;
 
 /// Square-wave partials of the metallic hi-hat and cymbal sound (Hz).
 const METAL: [f32; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
+/// Frames over which the end of a sample fades out.
+const END_FADE: f64 = 64.0;
 /// Loudness below which a voice counts as silent.
 const SILENT: f32 = 1e-5;
 
@@ -84,6 +86,19 @@ fn recipe(s: u8) -> Recipe {
     }
 }
 
+/// Whether `kind` makes sound with the pad's `sample` (a file needs frames and a rate).
+pub(super) fn playable_sound(sound: u8, sample: Option<&Arc<AudioData>>) -> bool {
+    playable(recipe(sound).kind, sample)
+}
+
+fn playable(kind: Kind, sample: Option<&Arc<AudioData>>) -> bool {
+    match kind {
+        Kind::Off => false,
+        Kind::Sample => sample.is_some_and(|a| a.frames() > 0 && a.sample_rate > 0),
+        _ => true,
+    }
+}
+
 /// What a voice reads each sample.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Inputs {
@@ -134,7 +149,7 @@ impl Voice {
     }
 
     /// Starts `sound` at velocity `vel` (0–1); `ratio` is the pitch factor, `sample` the
-    /// pad's file. Off pads and Sample pads without a file stay silent.
+    /// pad's file. Off pads and Sample pads without a file leave the voice as it is.
     #[allow(clippy::too_many_arguments)]
     pub fn trigger(
         &mut self,
@@ -148,14 +163,10 @@ impl Voice {
         sample: Option<&Arc<AudioData>>,
     ) {
         let rc = recipe(sound);
-        self.on = match rc.kind {
-            Kind::Off => false,
-            Kind::Sample => sample.is_some_and(|a| a.frames() > 0),
-            _ => true,
-        };
-        if !self.on {
+        if !playable(rc.kind, sample) {
             return;
         }
+        self.on = true;
         self.pad = pad;
         self.group = group;
         self.serial = serial;
@@ -235,19 +246,21 @@ impl Voice {
         };
         let len = a.frames();
         let i = self.pos as usize;
-        if i + 1 >= len {
+        if i >= len {
             self.on = false;
             return (0.0, 0.0);
         }
         let frac = (self.pos - i as f64) as f32;
+        // Past the last frame the file reads as silence, so its end glides to zero.
         let read = |ch: &Vec<f32>| {
-            let (Some(s0), Some(s1)) = (ch.get(i), ch.get(i + 1)) else {
-                return 0.0;
-            };
+            let s0 = ch.get(i).copied().unwrap_or(0.0);
+            let s1 = ch.get(i + 1).copied().unwrap_or(0.0);
             s0 + (s1 - s0) * frac
         };
-        let l = a.channels.first().map_or(0.0, read);
-        let r = a.channels.get(1).map_or(l, read);
+        // The last frames fade out, so a file that does not end at zero does not click.
+        let tail = ((len as f64 - self.pos) / END_FADE).min(1.0) as f32;
+        let l = a.channels.first().map_or(0.0, read) * tail;
+        let r = a.channels.get(1).map_or(l, |c| read(c) * tail);
         self.pos += self.rate * f64::from(x.ratio);
         // Shorter than the file: fade to −60 dB at `decay × length`.
         if x.decay < 1.0 {
