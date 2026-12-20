@@ -12,6 +12,7 @@ use musiton_project::generate::{
     self, Context, Contour, GenParams, Generator, Mode, StackRhythm, Voicing, PROGRESSIONS,
     SEED_LENGTHS,
 };
+use musiton_project::note_edit::MIN_NOTE;
 use musiton_project::{ChordMark, Clip, Edit, MidiClip, Note};
 
 use crate::UiAction;
@@ -87,6 +88,8 @@ pub struct Inputs<'a> {
     pub step: i64,
     /// Time signature at the clip.
     pub sig: TimeSig,
+    /// A bar line at or before the clip start (absolute ticks).
+    pub bar_origin: i64,
 }
 
 /// The Generate panel's state (settings live only while Musiton runs).
@@ -171,13 +174,14 @@ impl GeneratePanel {
     /// The range `target` covers in `inp.clip` (`None` when it is empty).
     fn range(&self, inp: &Inputs) -> Option<(i64, i64)> {
         let len = inp.clip.length.0;
-        if let Some(s) = self
+        let frozen = self
             .session
             .as_ref()
-            .filter(|s| s.made.target == self.target)
-        {
-            // The selection changes when notes are regenerated: keep the first span.
-            return Some(s.made.range);
+            .filter(|s| self.target == Target::Selection && s.made.target == Target::Selection);
+        if let Some(s) = frozen {
+            // The selection is cleared when notes are regenerated: keep the first span.
+            let r = (s.made.range.0, s.made.range.1.min(len));
+            return (r.1 - r.0 >= MIN_NOTE).then_some(r);
         }
         let r = match self.target {
             Target::Clip => (0, len),
@@ -188,7 +192,8 @@ impl GeneratePanel {
             }
             Target::Selection => inp.selection?,
         };
-        (r.0 < r.1).then_some(r)
+        // Shorter than a note: Replace would only delete.
+        (r.1 - r.0 >= MIN_NOTE).then_some(r)
     }
 
     /// Draws the panel; returns the edit for a new version, if one was made.
@@ -284,13 +289,15 @@ impl GeneratePanel {
         self.handle(press, inp)
     }
 
-    /// The generator settings (for tests and remote control).
-    pub fn params_mut(&mut self) -> &mut GenParams {
+    /// The generator settings.
+    #[cfg(test)]
+    fn params_mut(&mut self) -> &mut GenParams {
         &mut self.params
     }
 
     /// Chooses the part of the clip to fill.
-    pub fn set_target(&mut self, target: Target) {
+    #[cfg(test)]
+    fn set_target(&mut self, target: Target) {
         self.target = target;
     }
 
@@ -336,6 +343,7 @@ impl GeneratePanel {
             scale,
             chords: inp.chords,
             clip_start: inp.clip.start.0,
+            bar_origin: inp.bar_origin,
             range,
             sig: inp.sig,
         };
@@ -540,6 +548,7 @@ mod tests {
             selection: None,
             step: PPQ / 4,
             sig: TimeSig::default(),
+            bar_origin: 0,
         }
     }
 

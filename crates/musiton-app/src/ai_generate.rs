@@ -134,7 +134,7 @@ fn length_of(s: &str) -> Result<i64, String> {
     let bad = || format!("not a note length: {s:?} (use 1/4, 1/8, 1/16 …)");
     let (n, d) = s.trim().split_once('/').ok_or_else(bad)?;
     let (n, d): (i64, i64) = (n.parse().map_err(|_| bad())?, d.parse().map_err(|_| bad())?);
-    if n <= 0 || !matches!(d, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
+    if !(1..=64).contains(&n) || !matches!(d, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
         return Err(bad());
     }
     Ok(PPQ * 4 * n / d)
@@ -318,18 +318,24 @@ pub fn generate_edit(p: &Project, r: Request) -> Result<(Edit, Value), String> {
         scale: scale_of(r.key.as_deref(), r.scale.as_deref())?,
         chords: &p.chords,
         clip_start: old.start.0,
+        bar_origin: p.meter().bar_start(Tick(old.start.0)).0,
         range: (from, to),
         sig: p.meter().sig_at(Tick(old.start.0)),
     };
     let made = generate::generate(&params, &cx);
     let mut new = old.clone();
     new.notes = generate::merge_into(&old.notes, &made, mode, (from, to));
+    // In "add" mode notes on an old note's key and start were skipped.
+    let count = match mode {
+        Mode::Replace => made.len(),
+        Mode::Add => new.notes.len() - old.notes.len(),
+    };
     Ok((
         Edit::ReplaceClip {
             track: id,
             clip: Clip::Midi(new),
         },
-        json!({"notes": made.len(), "seed": r.seed}),
+        json!({"notes": count, "seed": r.seed}),
     ))
 }
 

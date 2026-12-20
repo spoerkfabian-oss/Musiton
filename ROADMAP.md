@@ -215,7 +215,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] MIDI effects (arpeggiator, chord, scale, velocity, random, note length)
 - [x] Drum rack with choke groups and factory kits
 - [x] A/B morph synth
-- [ ] Note generators
+- [x] Note generators (Rhythm, Euclid, Seed, Stacks, Shape in the piano roll and over MCP)
 - [ ] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
 - [ ] Preset ‹ › stepping and A/B compare for effects; smart samples (tempo / key detection, similar sounds)

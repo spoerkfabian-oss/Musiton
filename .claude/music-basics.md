@@ -6,7 +6,7 @@ Read this before working on a song, template or sound. Owner decisions are in `N
 - Print a song: `cargo run -q -p musiton-app -- --print-song "<template name>"` (or `demo`, or a `.musiton` file). Lines: `bar.beat.sixteenth  notes  length  vel  ×repeats  [chord]`.
 - Templates (short starting points): `crates/musiton-app/src/templates.rs` + `templates/*.rs`. Helpers: `hits(bars, key, vel, steps, len)` (sixteenth steps 0–15 per bar, `STEP` = 240 ticks), `automate`, `automate_volume`, `master_bus`.
 - Full songs are not shipped (owner decision): builders in `crates/musiton-app/examples/songs/` (e.g. `energy_song.rs`, `phonk_song.rs`), written by `cargo run --example make_songs`; their tests render the song and check levels.
-- Running Musiton can be edited live over MCP (`mcp__musiton__*`: get_song, get_catalog, add_track, set_notes, add_effect, set_param, set_mix, play …); every edit is one undo step.
+- Running Musiton can be edited live over MCP (`mcp__musiton__*`: get_song, get_catalog, add_track, set_notes, generate_notes, add_effect, set_param, set_mix, play …); every edit is one undo step.
 - Time: PPQ 960, a 4/4 bar = 3840 ticks. Tempo map with ramps, time-signature changes, chord lane (`ChordMark`).
 
 ## Sound sources (built in)

@@ -15,6 +15,7 @@ fn cx(chords: &[ChordMark], bars: i64) -> Context<'_> {
         scale: scale(0, "Major"),
         chords,
         clip_start: 0,
+        bar_origin: 0,
         range: (0, BAR * bars),
         sig: FOUR_FOUR,
     }
@@ -212,7 +213,7 @@ fn stacks_play_the_progression_and_the_chord_lane() {
 }
 
 #[test]
-fn voice_leading_moves_less_than_root_position() {
+fn voice_leading_keeps_chords_close() {
     let total = |voice_leading| {
         let g = Generator::Stacks(StacksParams {
             voice_leading,
@@ -233,7 +234,9 @@ fn voice_leading_moves_less_than_root_position() {
             .map(|w| movement(&w[0], &w[1]))
             .sum::<u32>()
     };
-    assert!(total(true) < total(false));
+    assert!(total(true) <= total(false));
+    // Three changes, each moving the voices only a few semitones in all.
+    assert!(total(true) <= 3 * 8, "{}", total(true));
 }
 
 #[test]
@@ -242,6 +245,7 @@ fn shapes_follow_their_contour() {
         let g = Generator::Shape(ShapeParams {
             contour,
             tie_repeats: false,
+            jitter: 0.0,
             ..ShapeParams::default()
         });
         let notes = generate(&params(g, 0), &cx(&[], 2));
@@ -250,7 +254,8 @@ fn shapes_follow_their_contour() {
     };
     let rise = pitches(Contour::Rise);
     assert!(rise.windows(2).all(|w| w[0] <= w[1]));
-    assert_eq!((rise[0], *rise.last().unwrap()), (60, 79));
+    assert_eq!(rise[0], 60);
+    assert!(*rise.last().unwrap() >= 69 && rise.iter().all(|p| *p <= 74));
     let fall = pitches(Contour::Fall);
     assert!(fall.windows(2).all(|w| w[0] >= w[1]));
     // Ties merge repeated keys into longer notes.
@@ -259,7 +264,94 @@ fn shapes_follow_their_contour() {
         &cx(&[], 2),
     );
     assert!(tied.len() < pitches(Contour::Arch).len());
-    assert!(tied.windows(2).all(|w| w[0].pitch != w[1].pitch));
+    assert!(
+        tied.iter().all(|n| n.start.0 % PPQ + n.length.0 <= PPQ),
+        "a tie never crosses a beat"
+    );
+}
+
+#[test]
+fn melody_notes_never_overlap_on_the_same_key() {
+    for seed in 0..100 {
+        let notes = generate(
+            &params(Generator::Seed(SeedParams::default()), seed),
+            &cx(&[], 8),
+        );
+        for (i, a) in notes.iter().enumerate() {
+            for b in notes.iter().skip(i + 1).filter(|b| b.pitch == a.pitch) {
+                assert!(
+                    a.start.0 + a.length.0 <= b.start.0,
+                    "seed {seed}: {a:?} {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bars_count_from_the_bar_line_not_from_the_song_start() {
+    // 4/4 bar, then 3/4: the clip starts on the first 3/4 bar line (tick 3840).
+    let c = Context {
+        sig: TimeSig { num: 3, den: 4 },
+        clip_start: BAR,
+        bar_origin: BAR,
+        ..cx(&[], 2)
+    };
+    let notes = generate(&params(Generator::Euclid(EuclidParams::default()), 0), &c);
+    assert!(notes.iter().any(|n| n.pitch == 36 && n.start.0 == 0));
+    // A range starting mid-bar keeps the pattern on the bar grid.
+    let mid = Context {
+        range: (PPQ, 2 * BAR),
+        ..cx(&[], 2)
+    };
+    let kicks: Vec<i64> = generate(&params(Generator::Euclid(EuclidParams::default()), 0), &mid)
+        .iter()
+        .filter(|n| n.pitch == 36)
+        .map(|n| n.start.0)
+        .collect();
+    assert!(kicks.iter().all(|t| t % PPQ == 0) && kicks.first() == Some(&PPQ));
+}
+
+#[test]
+fn the_open_hat_cuts_the_closed_hat() {
+    let mut e = EuclidParams::default();
+    e.voices[3].on = true;
+    let notes = generate(&params(Generator::Euclid(e), 0), &cx(&[], 1));
+    for open in notes.iter().filter(|n| n.pitch == 46) {
+        assert!(!notes.iter().any(|n| n.pitch == 42 && n.start == open.start));
+    }
+    assert_eq!(notes.iter().filter(|n| n.pitch == 46).count(), 4);
+}
+
+#[test]
+fn lane_chords_keep_their_third_and_seventh() {
+    let classes = |root, shape: &str| mark(0, root, shape).pitch_classes();
+    assert_eq!(chord_tones(&classes(0, "maj9"), 3), vec![0, 4, 11]);
+    assert_eq!(chord_tones(&classes(0, "add9"), 3), vec![0, 4, 7]);
+    assert_eq!(chord_tones(&classes(0, "m9"), 3), vec![0, 3, 10]);
+    assert_eq!(chord_tones(&classes(2, "m7"), 4), vec![2, 5, 9, 0]);
+    assert_eq!(chord_tones(&classes(7, "sus4"), 3), vec![7, 0, 2]);
+}
+
+#[test]
+fn progressions_avoid_diminished_chords_and_lead_home_in_minor() {
+    let a_minor = scale(9, "Minor");
+    // ii-V-I in A minor: B dim becomes G (VII), E minor before A minor becomes E major.
+    assert_eq!(degree_chord(a_minor, 1, 4, 3), vec![7, 11, 2]);
+    assert_eq!(degree_chord(a_minor, 4, 0, 3), vec![4, 8, 11]);
+    assert_eq!(
+        degree_chord(a_minor, 4, 5, 3),
+        vec![4, 7, 11],
+        "only before i"
+    );
+    // Pentatonic scales take the chords of their parent scale.
+    let pent = scale(0, "Major pentatonic");
+    assert_eq!(degree_chord(pent, 4, 5, 3), vec![7, 11, 2]);
+    // No rubbing 9th a semitone above the root (E minor 9 in C major takes the 11th).
+    assert_eq!(
+        degree_chord(scale(0, "Major"), 2, 0, 5),
+        vec![4, 7, 11, 2, 9]
+    );
 }
 
 #[test]
@@ -305,6 +397,7 @@ proptest! {
             scale: scale(root, "Minor"),
             chords: &chords,
             clip_start,
+            bar_origin: clip_start - clip_start % 3840,
             range: (from, from + len),
             sig: TimeSig { num, den: 4 },
         };

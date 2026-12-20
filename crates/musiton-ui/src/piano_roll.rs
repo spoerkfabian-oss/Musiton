@@ -233,6 +233,7 @@ impl PianoRoll {
                 selection,
                 step: self.snap.step(sig).unwrap_or(sig.ticks_per_beat() / 4),
                 sig,
+                bar_origin: project.meter().bar_start(clip.start).0,
             };
             if let Some(a) = self.generate.ui(ui, &inputs) {
                 // Indices of the old notes mean nothing in the new ones.
