@@ -39,6 +39,10 @@ fn one() -> f64 {
     1.0
 }
 
+fn yes() -> bool {
+    true
+}
+
 fn velocity() -> u8 {
     100
 }
@@ -259,6 +263,42 @@ pub enum SongEdit {
         clip: u64,
         /// The notes.
         notes: Vec<NoteSpec>,
+    },
+    /// Fill a MIDI clip (or a beat range of it) with generated notes.
+    GenerateNotes {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// Generator name: rhythm, euclid, seed, stacks or shape.
+        generator: String,
+        /// Random seed (same seed = same notes).
+        #[serde(default)]
+        seed: u64,
+        /// "replace" (default) or "add".
+        #[serde(default)]
+        mode: Option<String>,
+        /// Range start in beats from the clip start.
+        #[serde(default)]
+        from_beat: Option<f64>,
+        /// Range end in beats.
+        #[serde(default)]
+        to_beat: Option<f64>,
+        /// Key root ("A", "F#").
+        #[serde(default)]
+        key: Option<String>,
+        /// Scale name ("Minor").
+        #[serde(default)]
+        scale: Option<String>,
+        /// Grid step ("1/16").
+        #[serde(default)]
+        step: Option<String>,
+        /// Follow the chord lane (default true).
+        #[serde(default = "yes")]
+        follow_chords: bool,
+        /// The generator's own settings.
+        #[serde(default)]
+        params: Value,
     },
     /// Delete a clip.
     RemoveClip {
@@ -1094,6 +1134,36 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 json!({}),
             )
         }
+        SongEdit::GenerateNotes {
+            track,
+            clip,
+            generator,
+            seed,
+            mode,
+            from_beat,
+            to_beat,
+            key,
+            scale,
+            step,
+            follow_chords,
+            params,
+        } => crate::ai_generate::generate_edit(
+            p,
+            crate::ai_generate::Request {
+                track,
+                clip,
+                generator,
+                seed,
+                mode,
+                from_beat,
+                to_beat,
+                key,
+                scale,
+                step,
+                follow_chords,
+                params,
+            },
+        )?,
         SongEdit::RemoveClip { track, clip } => (
             Edit::RemoveClip {
                 track: find_track(p, &track)?,
@@ -1745,6 +1815,54 @@ mod tests {
         let (mut edit, out) = edit_for(p, e).unwrap();
         edit.apply(p).unwrap();
         out
+    }
+
+    #[test]
+    fn generated_notes_fill_a_clip_range_in_one_step() {
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Drums", "instrument": "drums"}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        let c = apply(
+            &mut p,
+            json!({"action": "add_clip", "track": t, "bar": 1, "bars": 2,
+                "notes": [{"pitch": "C5", "beat": 6}]}),
+        )["clip"]
+            .as_u64()
+            .unwrap();
+        let out = apply(
+            &mut p,
+            json!({"action": "generate_notes", "track": t, "clip": c, "generator": "euclid",
+                "to_beat": 4}),
+        );
+        let Some(Clip::Midi(m)) = p.track(TrackId(t)).unwrap().clips.first() else {
+            panic!("midi clip")
+        };
+        // Bar 1 has the default beat, bar 2 keeps its note.
+        assert_eq!(out["notes"].as_u64(), Some(m.notes.len() as u64 - 1));
+        assert!(m
+            .notes
+            .iter()
+            .any(|n| n.pitch == 72 && n.start == Tick(6 * PPQ)));
+        assert!(m.notes.iter().all(|n| n.start.0 < 4 * PPQ || n.pitch == 72));
+        assert_eq!(m.notes.iter().filter(|n| n.pitch == 36).count(), 4);
+        let bad = |e: Value| {
+            let e: SongEdit = serde_json::from_value(e).unwrap();
+            edit_for(&mut p.clone(), e).map(|_| ()).unwrap_err()
+        };
+        assert!(
+            bad(json!({"action": "generate_notes", "track": t, "clip": c,
+            "generator": "seed", "from_beat": 9}))
+            .contains("range")
+        );
+        assert!(
+            bad(json!({"action": "generate_notes", "track": t, "clip": c,
+            "generator": "seed", "scale": "Nope"}))
+            .contains("unknown scale")
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod ai_generate;
 mod app_audio;
 mod app_engine;
 mod app_export;
