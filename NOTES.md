@@ -24,7 +24,7 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 
 ## Open issues
 - MIDI effects, known limits: envelope modulators follow the clip notes, not the arp's notes; a live key during playback waits for the next arp step; note length allows one sounding note per key; arp "Random" repeats its pattern after each restart on the free clock; on transport start, chord / scale notes of a held live key are cut. Presets not yet reviewed by the music agents. DAWproject ignores MIDI effects.
-- Drum rack, known limits: "Kick hard" saturates only gently (tanh), so tekk / hardstyle kits lack the distorted kick tail (needs a drive amount in the recipe); no drag and drop from the browser onto a single pad (a dropped file goes onto the first pad that is off); DAWproject and an older Musiton (which turns `drumrack` into a polysynth) do not know the rack.
+- Drum rack, known limits: "Kick hard" saturates only gently (tanh), so tekk / hardstyle kits lack the distorted kick tail (needs a drive amount in the recipe); no drag and drop from the browser onto a single pad (a dropped file goes onto the first pad that is off, else onto the selected pad); a kit keeps pads that have a sample on "Sample"; DAWproject and an older Musiton (which turns `drumrack` into a polysynth) do not know the rack.
 - `MidiTrack::set_param` handles ids 100 / 101 itself (live, capture), so a plugin instrument's own parameters 100 and 101 cannot be set.
 **Needs the owner's PC:**
 - By ear: test tone, demo song, no crackle at 256 samples; the dropout counter (it rises in the cloud without a sound card).

@@ -113,6 +113,7 @@ fn pad_button(
 ) -> Option<PadClick> {
     let key = layout.first_key.saturating_add(pad);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(104.0, 46.0), Sense::click());
+    // Sound option 0 is "Off".
     let off = value(layout.param(pad, 0)) == 0.0;
     let fill = if pad == selected {
         Color32::from_rgb(70, 110, 160)

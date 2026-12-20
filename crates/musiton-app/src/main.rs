@@ -1494,7 +1494,8 @@ impl App {
         }
     }
 
-    /// Drum pads (key, name) of `track` when its instrument is a sampler in drum mode.
+    /// Drum pads (key, name) of `track` when its instrument is a sampler in drum mode or a
+    /// drum rack.
     fn drum_pads(&self, track: musiton_core::ids::TrackId) -> Option<Vec<(u8, String)>> {
         let t = self.doc.project.track(track)?;
         let d = t.devices.first()?;
@@ -1519,11 +1520,12 @@ impl App {
                         )
                     });
                     let name = musiton_ui::device_panel::key_name(key);
-                    let sound = rack
-                        .then(|| rack_sound(d, key))
-                        .flatten()
-                        .filter(|_| sample.is_none());
-                    let label = sound.map(str::to_owned).or(sample);
+                    // A rack pad plays its file only while its sound is "Sample".
+                    let label = if rack {
+                        rack_sound(d, key).map(str::to_owned).or(sample)
+                    } else {
+                        sample
+                    };
                     (key, label.map_or(name.clone(), |s| format!("{name} {s}")))
                 })
                 .collect(),

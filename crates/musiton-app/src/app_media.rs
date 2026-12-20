@@ -37,21 +37,17 @@ impl App {
         let Some(t) = self.doc.project.track(track) else {
             return;
         };
-        // A sample dropped on a drum rack goes onto its first free pad.
+        // A sample dropped on a drum rack goes onto its first pad that is off, else onto
+        // the pad selected in the device panel.
         let rack = t
             .devices
             .first()
             .filter(|d| d.type_id() == musiton_devices::DRUM_RACK);
         let key = match (rack, key) {
-            (Some(d), None) => match rack_free_pad(d) {
-                Some(k) => Some(k),
-                None => {
-                    self.set_status(
-                        "Every drum rack pad plays a sound: right-click a pad → Load sample…",
-                    );
-                    return;
-                }
-            },
+            (Some(d), None) => rack_free_pad(d).or_else(|| {
+                let pad = self.device_panel.selected_pad(d.id).unwrap_or(0);
+                Some(musiton_devices::drum_rack::FIRST_KEY.saturating_add(pad))
+            }),
             _ => key,
         };
         let imported = match musiton_io::file::import_audio(src, dir, self.doc.project.sample_rate)

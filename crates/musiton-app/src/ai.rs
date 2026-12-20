@@ -748,6 +748,12 @@ fn check_rack_zones(zones: &[musiton_project::SampleZone]) -> Result<(), String>
     use musiton_devices::drum_rack::{pad_of, FIRST_KEY, PADS};
     for (i, z) in zones.iter().enumerate() {
         let n = i + 1;
+        if zones
+            .get(..i)
+            .is_some_and(|before| before.iter().any(|b| b.key == z.key))
+        {
+            return Err(format!("zone {n}: pad key {} is given twice", z.key));
+        }
         if pad_of(z.key).is_none() {
             return Err(format!(
                 "zone {n}: drum rack pads are keys {FIRST_KEY}..{} (pad 1 = C2)",
@@ -890,7 +896,8 @@ pub fn set_samples(
     if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
         devices.get_mut(index).map(|d| &mut d.kind)
     {
-        if replace {
+        // A drum rack replaces per pad: its other pads keep their files.
+        if replace && !rack {
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
@@ -2422,6 +2429,7 @@ mod tests {
             json!([{"path": a, "root_key": 60}]),
             json!([{"path": a, "root_key": 38, "hi_key": 40}]),
             json!([{"path": a, "root_key": 38, "tune": 20}]),
+            json!([{"path": a, "root_key": 38}, {"path": b, "root_key": 38}]),
         ] {
             let e = set_samples(&mut p, Some(&song), &track, None, &zones(bad), true);
             assert!(e.is_err(), "should refuse");

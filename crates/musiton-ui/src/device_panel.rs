@@ -259,6 +259,13 @@ pub struct DevicePanel {
     selected_pad: HashMap<DeviceId, u8>,
 }
 
+impl DevicePanel {
+    /// The pad selected in pad instrument `device` (0-based), if one was clicked.
+    pub fn selected_pad(&self, device: DeviceId) -> Option<u8> {
+        self.selected_pad.get(&device).copied()
+    }
+}
+
 /// "S / L / XL" buttons for the picture size of device `id`.
 fn size_picker(ui: &mut Ui, sizes: &mut HashMap<DeviceId, PicSize>, id: DeviceId) {
     let current = sizes.get(&id).copied().unwrap_or_default();
@@ -470,6 +477,18 @@ impl DevicePanel {
                         .map(|s| s.samples().to_vec())
                         .unwrap_or_default();
                 }
+                // Pads with a sample keep playing it under a new kit.
+                if let Some(layout) = ty.pads {
+                    let keys: Vec<u8> = d.samples().iter().map(|z| z.key).collect();
+                    for key in keys {
+                        if let Some(pad) = key
+                            .checked_sub(layout.first_key)
+                            .filter(|p| *p < layout.count)
+                        {
+                            d.set_param(layout.param(pad, 0), Some(layout.sound_sample));
+                        }
+                    }
+                }
                 d
             };
             let count = ty.presets.len();
@@ -639,7 +658,7 @@ impl DevicePanel {
                 }
             });
         }
-        let selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
+        let mut selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
         if let Some(layout) = ty.pads {
             let samples = slot
                 .as_ref()
@@ -682,7 +701,7 @@ impl DevicePanel {
                 }
                 None => {}
             }
-            let selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
+            selected = self.selected_pad.get(&slot_id).copied().unwrap_or(0);
             ui.horizontal(|ui| {
                 ui.label(format!("Pad {}", selected + 1));
                 if ui
