@@ -425,8 +425,7 @@ impl Updater {
             return;
         }
         if !manual {
-            // Leftovers of an update that has been applied.
-            let _ = std::fs::remove_dir_all(work_dir());
+            remove_leftovers(&work_dir(), current_build(), std::time::SystemTime::now());
         }
         let (tx, rx) = channel();
         std::thread::spawn(move || {
@@ -587,6 +586,43 @@ impl Updater {
     }
 }
 
+/// How long an update script may still be waiting (for the password) before its files
+/// count as leftovers.
+const APPLY_GRACE: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Removes leftovers of applied updates from `dir`: downloads of builds up to `current`
+/// (all of them when this copy has no build number). An update that is still being
+/// applied (its script is newer than [`APPLY_GRACE`]) keeps everything, so starting
+/// Musiton while the password dialog waits cannot delete the package it installs.
+fn remove_leftovers(dir: &Path, current: Option<u64>, now: std::time::SystemTime) {
+    let script = dir.join("apply-update.sh");
+    let applying = std::fs::metadata(&script)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| now.duration_since(t).unwrap_or_default() < APPLY_GRACE);
+    if applying {
+        return;
+    }
+    let _ = std::fs::remove_file(&script);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let build = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("build-"))
+            .and_then(|b| b.parse::<u64>().ok());
+        let old = match (build, current) {
+            (Some(b), Some(c)) => b <= c,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,5 +719,25 @@ mod tests {
         assert!(s.contains(&format!("Start-Process -FilePath '{quoted}'")));
         assert!(quoted.contains("it''s"));
         assert!(!s.contains("robocopy"));
+    }
+
+    #[test]
+    fn leftovers_go_but_a_waiting_update_keeps_its_package() {
+        let dir = std::env::temp_dir().join(format!("musiton-leftovers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for b in ["build-5", "build-7", "build-9"] {
+            std::fs::create_dir_all(dir.join(b)).unwrap();
+        }
+        std::fs::write(dir.join("apply-update.sh"), "#!/bin/sh").unwrap();
+        let now = std::time::SystemTime::now();
+        // The script was just written: an update is waiting for the password.
+        remove_leftovers(&dir, Some(7), now);
+        assert!(dir.join("build-5").is_dir() && dir.join("apply-update.sh").is_file());
+        // An hour later it is a leftover: builds up to 7 go, a newer download stays.
+        remove_leftovers(&dir, Some(7), now + APPLY_GRACE * 2);
+        assert!(!dir.join("build-5").exists() && !dir.join("build-7").exists());
+        assert!(dir.join("build-9").is_dir());
+        assert!(!dir.join("apply-update.sh").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

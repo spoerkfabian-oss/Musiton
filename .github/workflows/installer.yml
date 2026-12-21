@@ -6,13 +6,15 @@ on:
   workflow_dispatch:
 
 # A newer push makes the running build obsolete; its release would be outdated anyway.
+# A re-run of an older run gets its own group, so it never cancels a newer build.
 concurrency:
-  group: installer-${{ github.ref }}
+  group: installer-${{ github.ref }}${{ github.run_attempt > 1 && format('-rerun-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
-# Publishing the update release needs write access to the repository's releases.
+# Builds only read the repository. Only the release job may write releases, so build
+# scripts of dependencies never see a token that can publish an update.
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,6 +26,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -162,6 +166,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -196,6 +202,8 @@ jobs:
     needs: [windows, linux]
     if: ${{ !cancelled() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v6
         with:
@@ -229,10 +237,17 @@ jobs:
           # The update window shows the commit's first line.
           notes="$(printf '%s\n' "$NOTES" | head -n 1)"
           [ -n "$notes" ] || notes="Build $n"
+          # Only the highest build number becomes "latest": a re-run of an older run must
+          # not offer users an older build than the one they may already have.
+          newest="$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            sed -n 's/^build-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -n 1)"
+          latest=true
+          if [ -n "$newest" ] && [ "$newest" -gt "$n" ]; then latest=false; fi
           # A re-run of the same run number replaces its release.
           gh release delete "build-$n" --yes --cleanup-tag 2>/dev/null || true
           gh release create "build-$n" all/* --title "Musiton build $n" --notes "$notes" \
-            --target "$GITHUB_SHA" --latest
-          # Keep the five newest builds.
-          gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^build-' | tail -n +6 |
-            while read -r tag; do gh release delete "$tag" --yes --cleanup-tag || echo "::warning::could not delete $tag"; done
+            --target "$GITHUB_SHA" --latest="$latest"
+          # Keep the five highest build numbers.
+          gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            sed -n 's/^build-\([0-9][0-9]*\)$/\1/p' | sort -rn | tail -n +6 |
+            while read -r k; do gh release delete "build-$k" --yes --cleanup-tag || echo "::warning::could not delete build-$k"; done

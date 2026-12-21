@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the Linux packages from release binaries in target/release:
 #   target/packages/musiton_<version>_amd64.deb        (Ubuntu, Zorin, Mint, Debian)
-#   target/packages/musiton-<version>-1.x86_64.rpm     (Fedora, openSUSE)
+#   target/packages/musiton-<version>-1.x86_64.rpm     (Fedora; its package names do not
+#                                                       match openSUSE's)
 #   target/packages/Musiton-linux-x86_64.tar.gz        (portable folder, any distribution)
 # Usage: scripts/make-linux-packages.sh [build number]   (needs dpkg-deb and rpmbuild)
 set -euo pipefail
