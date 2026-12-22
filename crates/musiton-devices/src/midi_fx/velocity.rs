@@ -33,10 +33,19 @@ pub const PARAMS: [ParamInfo; 5] = [
 /// Factory presets.
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
-    ("Soft", &[(id::CURVE, -40.0), (id::OUT_MAX, 100.0)]),
+    (
+        "Soft",
+        &[
+            (id::CURVE, -25.0),
+            (id::OUT_MIN, 10.0),
+            (id::OUT_MAX, 100.0),
+        ],
+    ),
     ("Hard", &[(id::CURVE, 40.0), (id::OUT_MIN, 40.0)]),
     ("Compress", &[(id::OUT_MIN, 60.0), (id::OUT_MAX, 110.0)]),
+    ("Accents", &[(id::CURVE, -60.0), (id::OUT_MIN, 20.0)]),
     ("Fixed 100", &[(id::FIXED, 1.0), (id::FIXED_VALUE, 100.0)]),
+    ("Fixed 127", &[(id::FIXED, 1.0), (id::FIXED_VALUE, 127.0)]),
 ];
 
 /// The velocity effect (keeps no notes: each note-on is changed on its way through).

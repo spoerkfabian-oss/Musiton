@@ -73,17 +73,17 @@ pub const PARAMS: [ParamInfo; 8] = [
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
     (
-        "Up 1/16",
-        &[(id::MODE, 0.0), (id::RATE, 4.0), (id::GATE, 60.0)],
+        "Trance 1/16 2 oct",
+        &[(id::RATE, 4.0), (id::OCTAVES, 2.0), (id::GATE, 80.0)],
+    ),
+    // One held key: low, high, low, high.
+    (
+        "Octave bass 1/8",
+        &[(id::RATE, 2.0), (id::OCTAVES, 2.0), (id::GATE, 50.0)],
     ),
     (
-        "Trance 1/16 2 oct",
-        &[
-            (id::MODE, 0.0),
-            (id::RATE, 4.0),
-            (id::OCTAVES, 2.0),
-            (id::GATE, 80.0),
-        ],
+        "Ostinato 1/8",
+        &[(id::MODE, 5.0), (id::RATE, 2.0), (id::GATE, 55.0)],
     ),
     (
         "Down 1/8T",
@@ -91,19 +91,31 @@ pub const PRESETS: crate::effects::presets::Presets = &[
     ),
     (
         "Random 1/32",
-        &[(id::MODE, 4.0), (id::RATE, 6.0), (id::GATE, 50.0)],
+        &[
+            (id::MODE, 4.0),
+            (id::RATE, 6.0),
+            (id::OCTAVES, 2.0),
+            (id::GATE, 80.0),
+        ],
     ),
+    // 30 % puts the offbeat at 60 % of the pair (50 % would be a full triplet shuffle).
     (
         "Swing up-down",
-        &[(id::MODE, 2.0), (id::RATE, 4.0), (id::SWING, 50.0)],
+        &[(id::MODE, 2.0), (id::RATE, 4.0), (id::SWING, 30.0)],
     ),
     (
         "Chord stabs 1/8",
         &[(id::MODE, 6.0), (id::RATE, 2.0), (id::GATE, 30.0)],
     ),
+    // Over 100 %: the notes overlap, so mono synths slide.
     (
         "Legato as played",
-        &[(id::MODE, 5.0), (id::RATE, 4.0), (id::GATE, 100.0)],
+        &[(id::MODE, 5.0), (id::RATE, 4.0), (id::GATE, 110.0)],
+    ),
+    // Hold a hat or snare key.
+    (
+        "Hat roll 1/32",
+        &[(id::MODE, 6.0), (id::RATE, 6.0), (id::GATE, 50.0)],
     ),
 ];
 

@@ -46,13 +46,23 @@ pub const PARAMS: [ParamInfo; 7] = [
 /// Factory presets.
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
-    ("A minor", &[(id::KEY, 9.0), (id::SCALE, 1.0)]),
+    // C as the root: the white keys play the scale in order.
+    ("C minor", &[(id::SCALE, 1.0)]),
+    ("C harmonic minor", &[(id::SCALE, 2.0)]),
+    ("C phrygian", &[(id::SCALE, 4.0)]),
+    ("C dorian", &[(id::SCALE, 3.0)]),
+    ("C minor pentatonic", &[(id::SCALE, 8.0)]),
     ("C major pentatonic", &[(id::SCALE, 7.0)]),
-    ("A minor pentatonic", &[(id::KEY, 9.0), (id::SCALE, 8.0)]),
-    ("Only in key", &[(id::OUT_OF_SCALE, 3.0)]),
+    ("C minor only", &[(id::SCALE, 1.0), (id::OUT_OF_SCALE, 3.0)]),
+    // E1 to G2: a C4 plays C2.
     (
-        "Bass range",
-        &[(id::LOWEST, 28.0), (id::HIGHEST, 55.0), (id::FOLD, 1.0)],
+        "C minor bass",
+        &[
+            (id::SCALE, 1.0),
+            (id::LOWEST, 28.0),
+            (id::HIGHEST, 43.0),
+            (id::FOLD, 1.0),
+        ],
     ),
 ];
 

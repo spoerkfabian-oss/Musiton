@@ -63,14 +63,37 @@ pub const PARAMS: [ParamInfo; 12] = [
 /// Factory presets.
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
-    ("Major", &[(1, 4.0), (2, 7.0)]),
     ("Minor", &[(1, 3.0), (2, 7.0)]),
+    // Root, fifth, octave, third: clear down to C2, where close thirds get muddy.
+    (
+        "Major wide",
+        &[(1, 7.0), (2, 12.0), (3, 16.0), (id::VELOCITY, 85.0)],
+    ),
+    (
+        "Minor wide",
+        &[(1, 7.0), (2, 12.0), (3, 15.0), (id::VELOCITY, 85.0)],
+    ),
     ("Power", &[(1, 7.0), (2, 12.0)]),
-    ("Sus4", &[(1, 5.0), (2, 7.0)]),
-    ("Maj7", &[(1, 4.0), (2, 7.0), (3, 11.0)]),
-    ("Min7", &[(1, 3.0), (2, 7.0), (3, 10.0)]),
-    ("Scale triads", &[(id::MODE, 1.0)]),
-    ("Scale 7ths", &[(id::MODE, 1.0), (id::TYPE, 1.0)]),
+    // Shift 2 is a fifth by default: off here.
+    ("Octaves", &[(1, 12.0), (2, 0.0), (id::VELOCITY, 85.0)]),
+    (
+        "Maj7",
+        &[(1, 7.0), (2, 11.0), (3, 16.0), (id::VELOCITY, 80.0)],
+    ),
+    (
+        "Min9",
+        &[(1, 3.0), (2, 10.0), (3, 14.0), (id::VELOCITY, 80.0)],
+    ),
+    ("C minor triads", &[(id::MODE, 1.0), (id::SCALE, 1.0)]),
+    (
+        "C minor 7ths",
+        &[
+            (id::MODE, 1.0),
+            (id::SCALE, 1.0),
+            (id::TYPE, 1.0),
+            (id::VELOCITY, 85.0),
+        ],
+    ),
 ];
 
 /// The chord effect.

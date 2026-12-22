@@ -48,9 +48,11 @@ pub const PARAMS: [ParamInfo; 4] = [
 /// Factory presets.
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
-    ("Staccato 1/16", &[(id::MODE, 0.0), (id::LENGTH, 4.0)]),
-    ("Legato 1/4", &[(id::MODE, 0.0), (id::LENGTH, 8.0)]),
-    ("Short 50 ms", &[(id::MODE, 1.0), (id::TIME, 50.0)]),
+    ("Staccato 1/32", &[(id::MODE, 0.0), (id::LENGTH, 2.0)]),
+    ("Stab 1/8", &[(id::MODE, 0.0), (id::LENGTH, 6.0)]),
+    ("Spiccato 120 ms", &[(id::MODE, 1.0), (id::TIME, 120.0)]),
+    // Notes drawn end to end overlap a little, so mono synths slide.
+    ("Legato 120 %", &[(id::MODE, 2.0), (id::STRETCH, 120.0)]),
     ("Stretch 200 %", &[(id::MODE, 2.0), (id::STRETCH, 200.0)]),
 ];
 

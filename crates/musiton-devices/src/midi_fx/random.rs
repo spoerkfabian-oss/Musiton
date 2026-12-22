@@ -44,23 +44,24 @@ pub const PARAMS: [ParamInfo; 6] = [
 /// Factory presets.
 pub const PRESETS: crate::effects::presets::Presets = &[
     ("Init", &[]),
-    ("Humanize", &[(id::VELOCITY, 12.0), (id::DELAY, 12.0)]),
+    // The delay only ever plays later: 8 ms stays tight at 150 BPM (1/16 = 100 ms).
+    ("Humanize", &[(id::VELOCITY, 12.0), (id::DELAY, 8.0)]),
+    // For drums: the kick stays on the beat.
+    ("Velocity only", &[(id::VELOCITY, 20.0)]),
+    // For strings and brass: the notes of a chord spread a little.
+    ("Loose ensemble", &[(id::VELOCITY, 14.0), (id::DELAY, 25.0)]),
     ("Sparse", &[(id::CHANCE, 60.0)]),
-    (
-        "Octave jumps",
-        &[
-            (id::PITCH, 12.0),
-            (id::PITCH_STEP, 2.0),
-            (id::CHANCE, 100.0),
-        ],
-    ),
+    ("Octave jumps", &[(id::PITCH, 12.0), (id::PITCH_STEP, 2.0)]),
+    ("Fifth jumps", &[(id::PITCH, 7.0), (id::PITCH_STEP, 1.0)]),
+    // Up to two octaves, in key.
     (
         "Wild",
         &[
             (id::CHANCE, 80.0),
-            (id::PITCH, 12.0),
+            (id::PITCH, 24.0),
+            (id::PITCH_STEP, 2.0),
             (id::VELOCITY, 40.0),
-            (id::DELAY, 30.0),
+            (id::DELAY, 10.0),
         ],
     ),
 ];

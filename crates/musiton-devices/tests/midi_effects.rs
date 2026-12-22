@@ -174,7 +174,7 @@ fn vels(events: &[Timed]) -> Vec<f32> {
 fn every_midi_effect_has_valid_presets() {
     assert_eq!(MIDI_EFFECTS.len(), 6);
     for t in MIDI_EFFECTS {
-        assert!(t.presets.len() >= 4, "{}", t.type_id);
+        assert!((4..=10).contains(&t.presets.len()), "{}", t.type_id);
         assert_eq!(t.presets[0].0, "Init", "{}", t.type_id);
         let mut names: Vec<&str> = t.presets.iter().map(|p| p.0).collect();
         names.sort_unstable();
@@ -196,6 +196,42 @@ fn every_midi_effect_has_valid_presets() {
         }
     }
     assert_eq!(midi_effect_type("arp").map(|t| t.name), Some("Arpeggiator"));
+}
+
+/// No preset is another one under a different name (as "A minor" was C major).
+#[test]
+fn every_preset_plays_differently() {
+    // Every key from C2 to C6, half a beat each, at changing velocities.
+    let mut events = Vec::new();
+    for (i, key) in (36..=84_u8).enumerate() {
+        let at = i as u64 * 12_000;
+        let mut e = on(at, key);
+        if let EventKind::NoteOn { vel, .. } = &mut e.1 {
+            *vel = [0.3, 0.8, 0.5, 1.0][i % 4];
+        }
+        events.push(e);
+        events.push(off(at + 11_000, key));
+    }
+    // Then a chord held for two beats, not played in pitch order (for the arpeggiator).
+    events.extend([67, 60, 64].map(|key| on(600_000, key)));
+    events.extend([67, 60, 64].map(|key| off(648_000, key)));
+    for t in MIDI_EFFECTS {
+        let played: Vec<_> = t
+            .presets
+            .iter()
+            .map(|(name, v)| {
+                (
+                    name,
+                    render_any(t.type_id, v, &events, &Setup::playing(720_000)),
+                )
+            })
+            .collect();
+        for (i, (a, x)) in played.iter().enumerate() {
+            for (b, y) in &played[..i] {
+                assert!(x != y, "{}: \"{a}\" plays the same as \"{b}\"", t.type_id);
+            }
+        }
+    }
 }
 
 #[test]

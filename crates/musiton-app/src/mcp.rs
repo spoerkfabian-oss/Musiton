@@ -324,7 +324,7 @@ mod tests {
     fn midi_effects_have_tools_and_a_midi_switch() {
         let cmd = command(
             "add_midi_effect",
-            &json!({"track": "Keys", "effect": "arp", "preset": "Up 1/16"}),
+            &json!({"track": "Keys", "effect": "arp", "preset": "Hat roll 1/32"}),
         )
         .unwrap();
         assert_eq!(cmd["edit"]["action"], "add_midi_effect");
