@@ -414,6 +414,8 @@ mod tests {
             value,
             bpm: 120.0,
             time: Some(1.3),
+            beat: Some(2.6),
+            bar: 4.0,
         }
     }
 

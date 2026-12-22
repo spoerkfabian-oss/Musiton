@@ -19,22 +19,36 @@ pub struct Look<'a> {
     pub bpm: f32,
     /// Song position in seconds while playing: moving parts follow it.
     pub time: Option<f64>,
+    /// Song position in beats (quarter notes) since the current time signature began,
+    /// while playing: parts synced to the tempo follow it, also after tempo changes.
+    pub beat: Option<f64>,
+    /// Length of a bar in beats.
+    pub bar: f32,
 }
 
 impl Look<'_> {
-    fn get(&self, name: &str) -> Option<f32> {
+    /// Length in beats of a note value such as "1/8", "1/4 dotted", "1/16 triplet",
+    /// "1 bar" or "4 bars" (bars of the current time signature).
+    pub(crate) fn beats(&self, label: &str) -> Option<f32> {
+        match label.split_once(' ') {
+            Some((n, "bar" | "bars")) => Some(n.parse::<f32>().ok()? * self.bar),
+            _ => beats(label),
+        }
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<f32> {
         self.params
             .iter()
             .find(|p| p.name == name)
             .map(|p| (self.value)(p))
     }
 
-    fn or(&self, name: &str, default: f32) -> f32 {
+    pub(crate) fn or(&self, name: &str, default: f32) -> f32 {
         self.get(name).unwrap_or(default)
     }
 
     /// The chosen option's label of a choice parameter.
-    fn option(&self, name: &str) -> Option<&'static str> {
+    pub(crate) fn option(&self, name: &str) -> Option<&'static str> {
         let p = self.params.iter().find(|p| p.name == name)?;
         let ParamKind::Choice(opts) = p.kind else {
             return None;
@@ -155,6 +169,7 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "transient" => out.push(transient(look)),
         "ducker" => out.push(ducker(look)),
         "chorus" | "flanger" | "phaser" => out.push(lfo(look, "Rate", None)),
+        "tremolo" => out.push(tremolo(look)),
         "autofilter" => {
             out.push(filter(look));
             out.push(lfo(look, "LFO rate", look.option("LFO shape")));
@@ -287,6 +302,51 @@ fn limiter(look: &Look) -> Picture {
     let ceiling = look.or("Ceiling", -0.3);
     let input = look.or("Input gain", 0.0);
     transfer("Limiting", move |level| (level + input).min(ceiling))
+}
+
+/// Volume of both channels over two cycles of the tremolo's LFO.
+fn tremolo(look: &Look) -> Picture {
+    use musiton_core::modulation::LfoShape;
+    let depth = look.or("Depth", 0.5).clamp(0.0, 1.0);
+    let spread = look.or("Spread", 0.0).clamp(0.0, 1.0);
+    let phase = look.or("Phase", 0.0);
+    let name = look.option("Shape").unwrap_or("Sine");
+    let shape = LfoShape::ALL
+        .into_iter()
+        .find(|s| s.name() == name)
+        .unwrap_or_default();
+    let top = match shape {
+        LfoShape::Sine | LfoShape::Triangle => 0.25,
+        _ => 0.0,
+    };
+    let gain = move |x: f32, right: bool| {
+        let at = f64::from(x * 2.0 + phase) + top;
+        let v = match shape {
+            LfoShape::Random if right => shape.value(at) * (1.0 - 2.0 * spread),
+            _ if right => shape.value(at + 0.5 * f64::from(spread)),
+            _ => shape.value(at),
+        };
+        1.0 - depth * 0.5 * (1.0 - v)
+    };
+    // Cycles played so far.
+    let cycles = if look.or("Tempo sync", 1.0) > 0.5 {
+        let period = look.option("Division").and_then(|d| look.beats(d));
+        look.beat
+            .zip(period)
+            .map(|(b, p)| b / f64::from(p.max(1e-3)))
+    } else {
+        look.time.map(|t| t * f64::from(look.or("Rate", 4.0)))
+    };
+    let mut p = Picture::new("Volume");
+    if spread > 0.0 {
+        p = p.curve(Ink::Alt, N * 2, |x| 0.05 + 0.9 * gain(x, true));
+    }
+    let mut p = p.curve(Ink::Main, N * 2, |x| 0.05 + 0.9 * gain(x, false));
+    p.dot = cycles.map(|c| {
+        let x = (c / 2.0).rem_euclid(1.0) as f32;
+        [x, 0.05 + 0.9 * gain(x, false)]
+    });
+    p
 }
 
 /// Waveshaper: input −1 … 1 → output −1 … 1.
@@ -642,6 +702,8 @@ mod tests {
             value,
             bpm: 120.0,
             time: None,
+            beat: None,
+            bar: 4.0,
         }
     }
 

@@ -27,6 +27,7 @@ fn golden_renders() {
         "gate",
         "transient",
         "ducker",
+        "tremolo",
     ] {
         let out = render(name, &[], &input);
         assert!(out.iter().flatten().all(|s| s.is_finite()), "{name}");

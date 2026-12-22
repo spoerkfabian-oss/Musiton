@@ -15,7 +15,9 @@ pub mod phaser;
 pub mod presets;
 pub mod reverb;
 pub mod saturation;
+pub(crate) mod song_clock;
 pub mod transient;
+pub mod tremolo;
 pub mod utility;
 
 use musiton_core::params::ParamInfo;

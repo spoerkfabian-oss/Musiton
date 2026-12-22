@@ -276,7 +276,7 @@ pub fn create_midi_effect(
 }
 
 /// All built-in effects.
-pub const EFFECTS: [EffectType; 14] = [
+pub const EFFECTS: [EffectType; 15] = [
     EffectType {
         type_id: "eq",
         create: || {
@@ -391,6 +391,14 @@ pub const EFFECTS: [EffectType; 14] = [
         params: &effects::ducker::PARAMS,
         sidechain_param: None,
         presets: effects::presets::DUCKER,
+    },
+    EffectType {
+        type_id: "tremolo",
+        create: || (Box::<effects::tremolo::Tremolo>::default(), None),
+        name: "Tremolo / auto pan",
+        params: &effects::tremolo::PARAMS,
+        sidechain_param: None,
+        presets: effects::tremolo::PRESETS,
     },
 ];
 

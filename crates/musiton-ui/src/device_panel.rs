@@ -764,7 +764,7 @@ impl DevicePanel {
         match &slot {
             Some(d) => param_knobs(
                 ui,
-                (&project.tempo, input.playhead, &project.midi_maps),
+                (project, input.playhead),
                 t,
                 d,
                 (ty, &show),
@@ -777,7 +777,7 @@ impl DevicePanel {
                 let mut pending = Vec::new();
                 param_knobs(
                     ui,
-                    (&project.tempo, input.playhead, &project.midi_maps),
+                    (project, input.playhead),
                     t,
                     &d,
                     (ty, &show),
@@ -1028,7 +1028,7 @@ fn rack(
             match ty {
                 Some(ty) => param_knobs(
                     ui,
-                    (&project.tempo, input.playhead, &project.midi_maps),
+                    (project, input.playhead),
                     t,
                     d,
                     (ty, &|_| true),
@@ -1139,7 +1139,7 @@ pub fn automated_value(t: &Track, device: DeviceId, p: &ParamInfo, tick: f64) ->
 /// modulator dropped on them and show how far modulators move them.
 fn param_knobs(
     ui: &mut Ui,
-    (tempo, playhead, midi_maps): (&musiton_core::TempoMap, Option<f64>, &[MidiMap]),
+    (project, playhead): (&Project, Option<f64>),
     t: &Track,
     d: &DeviceSlot,
     (ty, show): (&DeviceType, &dyn Fn(u64) -> bool),
@@ -1147,6 +1147,7 @@ fn param_knobs(
     actions: &mut Vec<UiAction>,
 ) {
     let track = t.id;
+    let (tempo, midi_maps) = (&project.tempo, &project.midi_maps);
     let notes = if playhead.is_some() && !t.modulators.is_empty() {
         t.note_spans()
     } else {
@@ -1183,6 +1184,9 @@ fn param_knobs(
             .unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default))
     };
     let tick = playhead.unwrap_or(0.0);
+    let meter = project
+        .meter()
+        .segment(musiton_core::Tick(tick.floor() as i64));
     let look = |value: &dyn Fn(&ParamInfo) -> f32| {
         crate::device_picture::pictures(&crate::device_picture::Look {
             type_id: ty.type_id,
@@ -1190,6 +1194,8 @@ fn param_knobs(
             value,
             bpm: tempo.bpm_at(tick) as f32,
             time: playhead.map(|tick| tempo.tick_to_seconds(tick)),
+            beat: playhead.map(|tick| (tick - meter.tick as f64) / musiton_core::PPQ as f64),
+            bar: meter.sig.ticks_per_bar() as f32 / musiton_core::PPQ as f32,
         })
     };
     let pictures = look(&current);
