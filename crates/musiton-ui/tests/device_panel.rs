@@ -55,6 +55,16 @@ fn frame(
     p: &Project,
     events: Vec<egui::Event>,
 ) -> (Vec<UiAction>, Vec<String>) {
+    frame_of_song(ctx, panel, (1, p), events)
+}
+
+/// [`frame`] for the song number `song`.
+fn frame_of_song(
+    ctx: &egui::Context,
+    panel: &mut DevicePanel,
+    (song, p): (u64, &Project),
+    events: Vec<egui::Event>,
+) -> (Vec<UiAction>, Vec<String>) {
     let instruments = [ty("synth", "Synth", &[])];
     let midi_effects = [
         ty("arp", "Arpeggiator", &ARP_PARAMS),
@@ -64,6 +74,8 @@ fn frame(
     let spectra = HashMap::new();
     let analyzers = HashMap::new();
     let input = PanelInput {
+        song,
+        history_moves: 0,
         track: Some(TrackId(1)),
         instruments: &instruments,
         effects: &[],
@@ -203,6 +215,8 @@ fn knob_rows_wrap_inside_the_window() {
     p.tracks[0].midi_effects.clear();
     let (none, spectra) = (HashMap::new(), HashMap::new());
     let input = PanelInput {
+        song: 1,
+        history_moves: 0,
         track: Some(TrackId(1)),
         instruments: &instruments,
         effects: &[],
@@ -244,4 +258,57 @@ fn knob_rows_wrap_inside_the_window() {
         }
         assert_eq!(found, 24, "every knob is drawn at {width}");
     }
+}
+
+#[test]
+fn an_effect_switches_between_two_settings() {
+    let mut p = song();
+    let ctx = egui::Context::default();
+    let mut panel = DevicePanel::default();
+    // Tabs to the first control labelled `label` and presses it.
+    let mut push = |p: &Project, label: &str| {
+        for _ in 0..400 {
+            let (_, focused) = frame(&ctx, &mut panel, p, key(egui::Key::Tab));
+            if focused.iter().any(|l| l == label) {
+                let mut actions = frame(&ctx, &mut panel, p, key(egui::Key::Space)).0;
+                actions.extend(frame(&ctx, &mut panel, p, vec![]).0);
+                return actions;
+            }
+        }
+        panic!("no control labelled {label:?}");
+    };
+    assert!(push(&p, "A/B").is_empty(), "starting changes nothing");
+    // B gets another rate than A.
+    p.tracks[0].midi_effects[0].set_param(0, Some(0.0));
+    let fx = new_midi_effects(push(&p, "A"));
+    assert_eq!(fx[0].param(0), None, "A is as it was");
+    p.tracks[0].midi_effects = fx;
+    let fx = new_midi_effects(push(&p, "B"));
+    assert_eq!(fx[0].param(0), Some(0.0));
+    assert_eq!(fx[1].param(0), None, "the other effect stays");
+}
+
+#[test]
+fn another_song_forgets_the_compared_settings() {
+    let p = song();
+    let ctx = egui::Context::default();
+    let mut panel = DevicePanel::default();
+    let mut labels = |song: u64, press: Option<&str>| {
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let (_, focused) = frame_of_song(&ctx, &mut panel, (song, &p), key(egui::Key::Tab));
+            if press.is_some_and(|l| focused.iter().any(|f| f == l)) {
+                frame_of_song(&ctx, &mut panel, (song, &p), key(egui::Key::Space));
+                return seen;
+            }
+            seen.extend(focused);
+        }
+        seen
+    };
+    labels(1, Some("A/B"));
+    assert!(labels(1, None).iter().any(|l| l == "="), "comparing");
+    assert!(
+        !labels(2, None).iter().any(|l| l == "="),
+        "not in the next song"
+    );
 }

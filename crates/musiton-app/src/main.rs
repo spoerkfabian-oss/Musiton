@@ -1629,6 +1629,8 @@ impl App {
                 let plugin_view = |id| plugin_set.view(id);
                 let chains = self.chain_choices();
                 let input = musiton_ui::device_panel::PanelInput {
+                    song: self.doc.serial,
+                    history_moves: self.doc.history_moves,
                     track: self.arrange.selected,
                     instruments: &types,
                     effects: &effects,

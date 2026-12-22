@@ -61,7 +61,7 @@ impl Chain {
     }
 }
 
-use crate::effects::{bitcrusher, reverb, transient};
+use crate::effects::{bitcrusher, reverb, transient, utility};
 use Step::{Params, Preset};
 
 const EDM: &[&str] = &["edm", "house", "hyperpop"];
@@ -269,6 +269,8 @@ pub const CHAINS: &[Chain] = &[
             Preset("tremolo", "Trance gate 1/16"),
             Preset("delay", "1/8 dotted"),
             Preset("reverb", "Plate"),
+            // The low cut and the gaps take away about 8 dB.
+            Params("utility", &[(utility::id::GAIN, 7.0)]),
         ],
     },
     Chain {
@@ -290,6 +292,7 @@ pub const CHAINS: &[Chain] = &[
             Preset("chorus", "Light"),
             Preset("delay", "1/16 bounce"),
             Preset("reverb", "Plate"),
+            Params("utility", &[(utility::id::GAIN, 4.0)]),
         ],
     },
     Chain {

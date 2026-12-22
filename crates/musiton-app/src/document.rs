@@ -18,7 +18,14 @@ pub struct Document {
     autosaved: Option<Project>,
     /// Bumped on every project change (triggers engine graph rebuilds).
     pub revision: u64,
+    /// Counts undo, redo and jumps in the history.
+    pub history_moves: u64,
+    /// Tells this document from every other one opened since the program started.
+    pub serial: u64,
 }
+
+/// Number of documents made so far.
+static DOCUMENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Default for Document {
     fn default() -> Self {
@@ -36,6 +43,8 @@ impl Document {
             settings_dirty: false,
             last_autosave: Instant::now(),
             revision: 0,
+            history_moves: 0,
+            serial: DOCUMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
 
@@ -105,12 +114,14 @@ impl Document {
     /// Undo; returns the label of what was undone.
     pub fn undo(&mut self) -> Result<Option<&'static str>, EditError> {
         self.revision += 1;
+        self.history_moves += 1;
         self.undo.undo(&mut self.project)
     }
 
     /// Redo; returns the label of what was redone.
     pub fn redo(&mut self) -> Result<Option<&'static str>, EditError> {
         self.revision += 1;
+        self.history_moves += 1;
         self.undo.redo(&mut self.project)
     }
 
@@ -122,6 +133,7 @@ impl Document {
     /// Undoes or redoes until `steps` edits of the history are applied.
     pub fn jump_to(&mut self, steps: usize) -> Result<(), EditError> {
         self.revision += 1;
+        self.history_moves += 1;
         self.undo.jump_to(&mut self.project, steps)
     }
 

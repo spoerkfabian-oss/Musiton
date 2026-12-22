@@ -103,6 +103,10 @@ pub struct ChainChoice {
 
 /// Inputs for [`DevicePanel::ui`].
 pub struct PanelInput<'a> {
+    /// Changes when another song is opened (device ids start again in every song).
+    pub song: u64,
+    /// Changes with every undo and redo.
+    pub history_moves: u64,
     /// The selected track.
     pub track: Option<TrackId>,
     /// Instrument types.
@@ -257,6 +261,8 @@ fn instrument_menu(
 /// Panel state.
 #[derive(Debug, Default)]
 pub struct DevicePanel {
+    /// The song everything below belongs to.
+    song: u64,
     preset_name: String,
     /// Picture size per device.
     sizes: HashMap<DeviceId, PicSize>,
@@ -266,6 +272,8 @@ pub struct DevicePanel {
     preset_at: HashMap<DeviceId, usize>,
     /// The preset last chosen per effect (for ‹ › stepping).
     fx_preset_at: HashMap<DeviceId, usize>,
+    /// The A/B settings per effect.
+    compare: HashMap<DeviceId, crate::compare::Compare>,
     /// The selected pad per pad instrument (0-based).
     selected_pad: HashMap<DeviceId, u8>,
     /// The layer shown per A/B instrument (0 = A).
@@ -382,6 +390,13 @@ pub fn knob(
 impl DevicePanel {
     /// Draws the device chain of the selected track.
     pub fn ui(&mut self, ui: &mut Ui, project: &Project, input: &PanelInput) -> Vec<UiAction> {
+        if self.song != input.song {
+            // Another song reuses the device ids for other devices.
+            *self = Self {
+                song: input.song,
+                ..Self::default()
+            };
+        }
         let mut actions = Vec::new();
         let Some(t) = input
             .track
@@ -399,7 +414,12 @@ impl DevicePanel {
                 t,
                 input,
                 Rack::Midi,
-                (&mut self.sizes, &mut self.fx_preset_at, &mut self.analyzers),
+                (
+                    &mut self.sizes,
+                    &mut self.fx_preset_at,
+                    &mut self.analyzers,
+                    &mut self.compare,
+                ),
                 &mut actions,
             );
             ui.separator();
@@ -414,7 +434,12 @@ impl DevicePanel {
             t,
             input,
             Rack::Audio,
-            (&mut self.sizes, &mut self.fx_preset_at, &mut self.analyzers),
+            (
+                &mut self.sizes,
+                &mut self.fx_preset_at,
+                &mut self.analyzers,
+                &mut self.compare,
+            ),
             &mut actions,
         );
         ui.separator();
@@ -836,10 +861,11 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at, analyzers): (
+    (sizes, preset_at, analyzers, compare): (
         &mut PerDevice<PicSize>,
         &mut PerDevice<usize>,
         &mut PerDevice<AnalyzerState>,
+        &mut PerDevice<crate::compare::Compare>,
     ),
     actions: &mut Vec<UiAction>,
 ) {
@@ -1008,6 +1034,29 @@ fn rack(
                 ui.separator();
                 if let Some(ty) = ty.filter(|ty| !ty.presets.is_empty()) {
                     if let Some(values) = effect_preset_picker(ui, ty, d.id, preset_at) {
+                        let mut c = chain.clone();
+                        if let Some(x) = c.get_mut(i) {
+                            if let DeviceKind::Builtin { params, .. } = &mut x.kind {
+                                *params = values;
+                            }
+                        }
+                        actions.push(set_chain(c));
+                    }
+                    ui.separator();
+                }
+                if let DeviceKind::Builtin { params, .. } = &d.kind {
+                    let mut preset = preset_at.get(&d.id).copied();
+                    let new = compare.entry(d.id).or_default().ui(
+                        ui,
+                        params,
+                        &mut preset,
+                        input.history_moves,
+                    );
+                    match preset {
+                        Some(at) => preset_at.insert(d.id, at),
+                        None => preset_at.remove(&d.id),
+                    };
+                    if let Some(values) = new {
                         let mut c = chain.clone();
                         if let Some(x) = c.get_mut(i) {
                             if let DeviceKind::Builtin { params, .. } = &mut x.kind {

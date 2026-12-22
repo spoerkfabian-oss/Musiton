@@ -6,6 +6,7 @@ pub mod arrange;
 pub mod chord_lane;
 pub mod clip_view;
 mod color_fx_picture;
+mod compare;
 pub mod device_panel;
 pub mod device_picture;
 pub mod drum_rack;

@@ -218,7 +218,8 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Note generators (Rhythm, Euclid, Seed, Stacks, Shape in the piano roll and over MCP)
 - [x] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
-- [ ] Preset ‹ › stepping and A/B compare for effects; smart samples (tempo / key detection, similar sounds)
+- [x] Preset ‹ › stepping and A/B compare for effects
+- [ ] Smart samples (tempo / key detection, similar sounds)
 
 ## Phase 22 — Features from other DAWs (owner decisions 2026-12-16)
 Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026, Bitwig 6, Logic 12, Cubase 16 and the open DAWs Nota and LYNX SHARE (ideas only, no code). In this order:
