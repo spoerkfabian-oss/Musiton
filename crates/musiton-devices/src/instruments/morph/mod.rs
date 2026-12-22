@@ -5,7 +5,7 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::{ParamInfo, ParamKind};
-use musiton_engine::midi_fx::EventBuf;
+use musiton_engine::midi_fx::{EventBuf, NOTE_OFF_RESERVE};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::wavetable::{self, id as wt, Wavetable};
@@ -120,6 +120,9 @@ pub struct Morph {
     values: [f32; COUNT],
     /// What the inner synth was last given.
     sent: [f32; LAYER],
+    /// Inner settings (bit = index) that did not fit into a block's events: sent again
+    /// at the start of the next block.
+    pending: u32,
     buf: EventBuf,
 }
 
@@ -130,9 +133,10 @@ impl Default for Morph {
             inner: Wavetable::default(),
             values,
             sent: wavetable::PARAMS.map(|p| p.default),
+            pending: 0,
             buf: EventBuf::default(),
         };
-        m.send_changed(None, 0..LAYER);
+        m.apply_changed(0..LAYER);
         m
     }
 }
@@ -155,30 +159,42 @@ impl Morph {
         })
     }
 
-    /// Gives the inner synth every changed setting in `range`: as events at `offset` when
-    /// given (inside a block), else directly.
-    fn send_changed(&mut self, offset: Option<u32>, range: std::ops::Range<usize>) {
+    /// Gives the inner synth every changed setting in `range` directly.
+    fn apply_changed(&mut self, range: std::ops::Range<usize>) {
+        for inner in range {
+            let v = blend(&self.values, inner);
+            if let Some(sent) = self.sent.get_mut(inner) {
+                if *sent != v {
+                    self.inner.set_param(ParamId(inner as u64), v);
+                    *sent = v;
+                }
+            }
+        }
+    }
+
+    /// Queues every changed setting in `range` as the inner synth's event at `offset`,
+    /// keeping `keep` slots of the buffer free (for the block's notes). A setting that
+    /// does not fit is marked pending and sent at the start of the next block.
+    fn queue_changed(&mut self, offset: u32, keep: usize, range: std::ops::Range<usize>) {
         for inner in range {
             let v = blend(&self.values, inner);
             let Some(sent) = self.sent.get_mut(inner) else {
                 continue;
             };
+            let bit = 1_u32.checked_shl(inner as u32).unwrap_or(0);
             if *sent == v {
+                self.pending &= !bit;
                 continue;
             }
-            let pid = ParamId(inner as u64);
-            match offset {
-                // A full buffer drops the event; `sent` keeps the old value so
-                // the next change retries it.
-                Some(o) => {
-                    if self.buf.push_at(o, EventKind::Param { id: pid, val: v }) {
-                        *sent = v;
-                    }
-                }
-                None => {
-                    self.inner.set_param(pid, v);
-                    *sent = v;
-                }
+            let kind = EventKind::Param {
+                id: ParamId(inner as u64),
+                val: v,
+            };
+            if self.buf.free() > keep && self.buf.push_at(offset, kind) {
+                *sent = v;
+                self.pending &= !bit;
+            } else {
+                self.pending |= bit;
             }
         }
     }
@@ -198,24 +214,29 @@ impl AudioNode for Morph {
     }
 
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
-        if !events
-            .iter()
-            .any(|e| matches!(e.kind, EventKind::Param { .. }))
-        {
+        let is_param = |e: &Event| matches!(e.kind, EventKind::Param { .. });
+        if self.pending == 0 && !events.iter().any(is_param) {
             self.inner.process(ctx, io, events);
             return;
         }
-        // Layer and Morph changes become the inner synth's own changes at the same offset.
+        // Layer and Morph changes become the inner synth's own changes at the same
+        // offset. The block's notes always fit: settings leave room for them (and for
+        // the note-offs a full buffer keeps free); one that does not fit waits a block.
         self.buf.clear();
+        let mut notes = events.iter().filter(|e| !is_param(e)).count();
+        if self.pending != 0 {
+            self.queue_changed(0, notes + NOTE_OFF_RESERVE, 0..LAYER);
+        }
         for e in events {
             match e.kind {
                 EventKind::Param { id, val } => {
                     if let Some(range) = self.store(id.0, val) {
-                        self.send_changed(Some(e.offset), range);
+                        self.queue_changed(e.offset, notes + NOTE_OFF_RESERVE, range);
                     }
                 }
                 _ => {
                     self.buf.push(*e);
+                    notes = notes.saturating_sub(1);
                 }
             }
         }
@@ -232,7 +253,7 @@ impl AudioNode for Morph {
 
     fn set_param(&mut self, id: ParamId, value: f32) {
         if let Some(range) = self.store(id.0, value) {
-            self.send_changed(None, range);
+            self.apply_changed(range);
         }
     }
 }

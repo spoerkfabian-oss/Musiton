@@ -893,8 +893,19 @@ fn voicings(classes: &[u8], center: u8) -> Vec<Vec<u8>> {
             }
         }
     }
-    if out.is_empty() && in_range(&close) {
-        out.push(close.iter().map(|p| *p as u8).collect());
+    // A center near either end of the keyboard: the close voicing moved by whole octaves
+    // until it fits, so no chord is left out.
+    if out.is_empty() {
+        let mut v = close;
+        while v.first().is_some_and(|l| *l < 0) {
+            v.iter_mut().for_each(|p| *p += 12);
+        }
+        while v.last().is_some_and(|h| *h > 127) && v.first().is_some_and(|l| *l >= 12) {
+            v.iter_mut().for_each(|p| *p -= 12);
+        }
+        if in_range(&v) {
+            out.push(v.iter().map(|p| *p as u8).collect());
+        }
     }
     out
 }
@@ -990,7 +1001,10 @@ fn stacks(s: &StacksParams, seed: u64, follow: bool, cx: &Context) -> Vec<Note> 
             }
         }
     }
-    if segments.is_empty() {
+    // The progression plays where the chord lane has no chord yet: the whole range, or up
+    // to the lane's first chord in it.
+    let until = segments.first().map_or(to, |s| s.0);
+    if until > from {
         let degrees = PROGRESSIONS
             .get(s.progression)
             .map_or(PROGRESSIONS[0].1, |p| p.1);
@@ -1000,12 +1014,14 @@ fn stacks(s: &StacksParams, seed: u64, follow: bool, cx: &Context) -> Vec<Note> 
             usize::from(*degrees.get(k.rem_euclid(n) as usize).unwrap_or(&0))
         };
         // Chords change on bar lines, counted from the bar before the clip.
+        let mut fill = Vec::new();
         let mut t = from;
-        while t < to && segments.len() < MAX_NOTES {
+        while t < until && fill.len() < MAX_NOTES {
             let k = cx.pos(t).div_euclid(len);
-            segments.push((t, degree_chord(cx.scale, at(k), at(k + 1), size)));
+            fill.push((t, degree_chord(cx.scale, at(k), at(k + 1), size)));
             t = (k + 1) * len - (cx.clip_start - cx.bar_origin);
         }
+        segments.splice(0..0, fill);
     }
     let mut rng = Rng::new(seed, 4);
     let center = i32::from(s.center);

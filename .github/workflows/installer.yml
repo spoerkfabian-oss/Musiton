@@ -228,6 +228,8 @@ jobs:
           if-no-files-found: error
       - name: Publish update (GitHub release)
         if: github.ref == 'refs/heads/main'
+        # Turns on pipefail: without the list of releases nothing is published.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

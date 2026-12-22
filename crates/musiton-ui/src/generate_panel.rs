@@ -446,7 +446,7 @@ impl GeneratePanel {
                         }
                     })
                     .response
-                    .on_hover_text("Used when the chord lane is empty or Chords is off");
+                    .on_hover_text("Used where the chord lane has no chord yet, or everywhere when Chords is off");
                 ui.add(
                     egui::DragValue::new(&mut s.bars_per_chord)
                         .range(1..=4)

@@ -179,26 +179,55 @@ fn every_instrument_is_independent_of_the_block_size() {
     );
 }
 
-/// Switching the wavetable's table while a note sounds fades instead of clicking.
-#[test]
-fn a_table_change_does_not_click() {
+/// The wavetable synth playing note 45 with the table changes `changes` (sample, table).
+fn table_changes(changes: &[(usize, f32)]) -> Vec<f32> {
     use musiton_devices::wavetable::id;
     let t = musiton_devices::instrument_type("wavetable").unwrap();
-    let switch = |to: f32| {
-        let mut ev = vec![note(0, 45, true)];
+    let mut ev = vec![note(0, 45, true)];
+    for &(at, to) in changes {
         let kind = EventKind::Param {
             id: musiton_core::ids::ParamId(id::TABLE),
             val: to,
         };
-        ev.push((10_003, Event { offset: 0, kind }));
-        play(t, &[(id::CUTOFF, 20_000.0)], &ev, 20_000)
-    };
-    let steady = switch(0.0);
-    let jumped = switch(4.0);
-    let calm = max_step(&steady[0][5_000..20_000]).max(max_step(&switch(4.0)[0][12_000..20_000]));
-    let at = max_step(&jumped[0][9_900..10_400]);
-    assert!(
-        at <= calm * 1.5 + 0.02,
-        "table change clicks ({at} vs {calm})"
-    );
+        ev.push((at, Event { offset: 0, kind }));
+    }
+    let [left, _] = play(t, &[(id::CUTOFF, 20_000.0)], &ev, 20_000);
+    left
+}
+
+/// The largest sample step of a held note on table 0 (sine) and on table 1 (square):
+/// whatever a crossfade between them plays, it is a blend of these two.
+fn table_calm() -> f32 {
+    let on = |table| max_step(&table_changes(&[(0, table)])[5_000..20_000]);
+    on(0.0).max(on(1.0))
+}
+
+/// Switching the wavetable's table while a note sounds fades instead of clicking. Sine
+/// and square, not a busy table: the "Digital" table's own steps are as big as a click.
+/// Without the fade this jumps about 0.039 (calm: about 0.019).
+#[test]
+fn a_table_change_does_not_click() {
+    let calm = table_calm();
+    let at = max_step(&table_changes(&[(10_003, 1.0)])[9_900..10_400]);
+    assert!(at <= calm * 1.2, "table change clicks ({at} vs {calm})");
+}
+
+/// Switching back to the old table while the fade still runs turns the fade around from
+/// where it is instead of jumping back to the full old table.
+#[test]
+fn a_table_switched_back_during_its_fade_does_not_click() {
+    let calm = table_calm();
+    let one = max_step(&table_changes(&[(10_003, 1.0)])[9_900..10_400]);
+    for back in [10_123, 10_200] {
+        let x = table_changes(&[(10_003, 1.0), (back, 0.0)]);
+        let at = max_step(&x[9_900..10_600]);
+        assert!(
+            at <= calm * 1.2 && at <= one * 1.2,
+            "switch back at {back} clicks ({at} vs {one} for one change)"
+        );
+    }
+    // And on to a third table during the fade.
+    let x = table_changes(&[(10_003, 1.0), (10_123, 3.0)]);
+    let at = max_step(&x[9_900..10_600]);
+    assert!(at <= calm * 1.2, "third table clicks ({at} vs {calm})");
 }

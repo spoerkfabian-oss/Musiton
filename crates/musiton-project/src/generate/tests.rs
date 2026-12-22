@@ -433,3 +433,44 @@ fn melodies_start_on_the_bar_grid() {
         );
     }
 }
+
+#[test]
+fn stacks_fill_the_bars_before_the_first_lane_chord_from_the_progression() {
+    let g = Generator::Stacks(StacksParams::default());
+    let chords = [mark(2, 2, "m")];
+    let notes = generate(&params(g, 0), &cx(&chords, 4));
+    let root_at = |b: i64| {
+        let chord: Vec<u8> = notes
+            .iter()
+            .filter(|n| n.start.0 == b * BAR)
+            .map(|n| n.pitch % 12)
+            .collect();
+        assert_eq!(chord.len(), 3, "bar {b}");
+        ChordMark::detect(Tick(0), &chord).unwrap().root
+    };
+    // Bars 1–2 from I-V-vi-IV (C, G), bars 3–4 the lane's D minor.
+    assert_eq!(root_at(0), 0);
+    assert_eq!(root_at(1), 7);
+    assert_eq!(root_at(2), 2);
+    assert!(notes.iter().filter(|n| n.start.0 >= 2 * BAR).all(|n| {
+        let pc = n.pitch % 12;
+        [2, 5, 9].contains(&pc)
+    }));
+}
+
+#[test]
+fn stacks_keep_every_chord_at_either_end_of_the_keyboard() {
+    for center in [0u8, 5, 120, 127] {
+        let g = Generator::Stacks(StacksParams {
+            center,
+            ..StacksParams::default()
+        });
+        let c = Context {
+            scale: scale(7, "Major"),
+            ..cx(&[], 4)
+        };
+        let notes = generate(&params(g, 0), &c);
+        assert_eq!(notes.len(), 12, "center {center}");
+        assert!(notes.iter().all(|n| n.pitch <= 127));
+    }
+}

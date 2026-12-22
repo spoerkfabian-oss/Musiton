@@ -4,7 +4,7 @@
 use egui::{Color32, Sense, Stroke, Ui};
 use musiton_core::ids::AssetId;
 use musiton_core::params::{ParamInfo, ParamKind};
-use musiton_project::{key_name, SampleZone};
+use musiton_project::{key_name, DeviceKind, DeviceSlot, SampleZone};
 
 /// Where a pad instrument keeps its pads.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,6 +30,24 @@ impl PadLayout {
     /// Id of `field` of `pad`.
     pub fn param(&self, pad: u8, field: u64) -> u64 {
         u64::from(pad) * self.fields + field
+    }
+
+    /// Puts the pad files `samples` of the old rack onto `kit` (a rack with a newly chosen
+    /// kit): pads with a sample keep playing it (their sound becomes Sample), the other
+    /// pads take the kit's sounds. Used by the device panel and the MCP `set_instrument`.
+    pub fn keep_sample_pads(&self, kit: &mut DeviceSlot, samples: &[SampleZone]) {
+        if let DeviceKind::Builtin { samples: own, .. } = &mut kit.kind {
+            *own = samples.to_vec();
+        }
+        for zone in samples {
+            if let Some(pad) = zone
+                .key
+                .checked_sub(self.first_key)
+                .filter(|p| *p < self.count)
+            {
+                kit.set_param(self.param(pad, 0), Some(self.sound_sample));
+            }
+        }
     }
 }
 
@@ -195,6 +213,30 @@ mod tests {
         assert_eq!(LAYOUT.pad_of_param(95), Some(15));
         assert_eq!(LAYOUT.pad_of_param(96), None);
         assert_eq!(LAYOUT.param(2, 5), 17);
+    }
+
+    #[test]
+    fn a_kit_keeps_the_pads_that_have_a_sample() {
+        let zone = |key| SampleZone {
+            key,
+            asset: AssetId(u64::from(key)),
+            root_key: None,
+            lo_key: None,
+            hi_key: None,
+            lo_vel: None,
+            hi_vel: None,
+            tune: 0.0,
+        };
+        // The kit sets pads 1–3 to synth sounds (values 2–4); pad 2 has a file.
+        let mut kit = DeviceSlot::builtin(musiton_core::ids::DeviceId(1), "drumrack");
+        for pad in 0..3 {
+            kit.set_param(LAYOUT.param(pad, 0), Some(f32::from(pad) + 2.0));
+        }
+        LAYOUT.keep_sample_pads(&mut kit, &[zone(37)]);
+        assert_eq!(kit.samples(), &[zone(37)]);
+        assert_eq!(kit.param(LAYOUT.param(1, 0)), Some(LAYOUT.sound_sample));
+        assert_eq!(kit.param(LAYOUT.param(0, 0)), Some(2.0));
+        assert_eq!(kit.param(LAYOUT.param(2, 0)), Some(4.0));
     }
 
     #[test]

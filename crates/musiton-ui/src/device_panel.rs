@@ -472,27 +472,17 @@ impl DevicePanel {
             // A new instrument slot with preset `values` (the samples stay).
             let with_preset = |values: &Vec<(u64, f32)>| {
                 let mut d = DeviceSlot::builtin(slot_id, ty.type_id);
+                let old = slot.as_ref().map_or(&[][..], |s| s.samples());
                 if let DeviceKind::Builtin {
                     params, samples, ..
                 } = &mut d.kind
                 {
                     *params = values.clone();
-                    *samples = slot
-                        .as_ref()
-                        .map(|s| s.samples().to_vec())
-                        .unwrap_or_default();
+                    *samples = old.to_vec();
                 }
                 // Pads with a sample keep playing it under a new kit.
                 if let Some(layout) = ty.pads {
-                    let keys: Vec<u8> = d.samples().iter().map(|z| z.key).collect();
-                    for key in keys {
-                        if let Some(pad) = key
-                            .checked_sub(layout.first_key)
-                            .filter(|p| *p < layout.count)
-                        {
-                            d.set_param(layout.param(pad, 0), Some(layout.sound_sample));
-                        }
-                    }
+                    layout.keep_sample_pads(&mut d, old);
                 }
                 d
             };

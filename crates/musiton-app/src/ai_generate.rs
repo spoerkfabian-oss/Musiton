@@ -99,12 +99,15 @@ impl<'a> Fields<'a> {
         Ok(())
     }
 
+    /// Index of the name in `names`: the exact spelling first (progressions such as
+    /// "I-vi-IV-V" and "i-VI-iv-V" differ only in case), else ignoring case.
     fn name(&mut self, key: &'static str, names: &[&str], into: &mut usize) -> Result<(), String> {
         if let Some(v) = self.get(key) {
             let s = v.as_str().ok_or_else(|| format!("{key} must be a name"))?;
             *into = names
                 .iter()
-                .position(|n| n.eq_ignore_ascii_case(s))
+                .position(|n| *n == s)
+                .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(s)))
                 .ok_or_else(|| format!("unknown {key} {s:?}; use one of {}", names.join(", ")))?;
         }
         Ok(())
@@ -374,6 +377,18 @@ mod tests {
             panic!()
         };
         assert_eq!(s.lengths, [false, true, false, true]);
+    }
+
+    #[test]
+    fn every_progression_name_picks_its_own_progression() {
+        for (i, (name, _)) in PROGRESSIONS.iter().enumerate() {
+            let Generator::Stacks(s) =
+                generator_of("stacks", &json!({ "progression": name })).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(s.progression, i, "{name}");
+        }
     }
 
     #[test]

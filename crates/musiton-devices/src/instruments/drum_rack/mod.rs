@@ -23,10 +23,14 @@ use pieces::{Inputs, Voice};
 
 /// Output headroom.
 const HEADROOM: f32 = 0.5;
-/// Voices per pad: the sounding hit and up to two fading out (fast rolls).
+/// Voices per pad: the sounding hit and up to two fading out (fast rolls; a still faster
+/// roll hands the oldest hit to the fast-fading tail).
 const PER_PAD: usize = 3;
 /// Fade of a choked hit (seconds).
 const CHOKE_FADE: f32 = 0.005;
+/// Time constant of the fade of a hit whose slot a newer hit takes while it still
+/// sounds (very fast rolls; seconds).
+const STEAL_FADE: f32 = 0.001;
 
 /// The drum rack node (no inputs, stereo out).
 #[derive(Debug)]
@@ -36,6 +40,11 @@ pub struct DrumRack {
     sample_rate: f32,
     noise: Noise,
     voices: [Voice; PADS * PER_PAD],
+    /// Each voice's last output (left, right; after level and pan).
+    last: [[f32; 2]; PADS * PER_PAD],
+    /// What voices taken over by a newer hit were playing, fading out fast: a hit that
+    /// ends in the middle of its sound would click.
+    tail: [f32; 2],
     /// The sample of each pad (key − 36).
     samples: [Option<Arc<AudioData>>; PADS],
     serial: u64,
@@ -57,6 +66,8 @@ impl DrumRack {
             sample_rate: 48_000.0,
             noise: Noise::default(),
             voices: std::array::from_fn(|_| Voice::default()),
+            last: [[0.0; 2]; PADS * PER_PAD],
+            tail: [0.0; 2],
             samples: pads,
             serial: 0,
         }
@@ -92,9 +103,24 @@ impl DrumRack {
         for v in slots.iter_mut().filter(|v| v.is_on()) {
             v.choke();
         }
-        let Some(slot) = slots.iter_mut().min_by_key(|v| (v.is_on(), v.serial)) else {
+        let Some(i) = slots
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, v)| (v.is_on(), v.serial))
+            .map(|(i, _)| base + i)
+        else {
             return;
         };
+        let (Some(slot), Some(last)) = (self.voices.get_mut(i), self.last.get_mut(i)) else {
+            return;
+        };
+        // All slots still sound: the oldest hit hands what it plays to the tail.
+        if slot.is_on() {
+            for (t, x) in self.tail.iter_mut().zip(last.iter_mut()) {
+                *t += *x;
+                *x = 0.0;
+            }
+        }
         self.serial += 1;
         slot.trigger(
             pad,
@@ -112,11 +138,18 @@ impl DrumRack {
         let gain = self.controllers.gain();
         let sr = self.sample_rate;
         let fade_step = 1.0 / (CHOKE_FADE * sr);
+        let tail_keep = (-1.0 / (STEAL_FADE * sr).max(1.0)).exp();
         for i in from..to {
             self.p.tick();
             let noise = self.noise.next_sample();
-            let (mut l, mut r) = (0.0, 0.0);
-            for v in self.voices.iter_mut().filter(|v| v.is_on()) {
+            let [mut l, mut r] = self.tail;
+            for t in &mut self.tail {
+                *t = if t.abs() < 1e-6 { 0.0 } else { *t * tail_keep };
+            }
+            for (v, last) in self.voices.iter_mut().zip(self.last.iter_mut()) {
+                if !v.is_on() {
+                    continue;
+                }
                 let pad = v.pad;
                 let p = &self.p;
                 let x = Inputs {
@@ -130,8 +163,12 @@ impl DrumRack {
                 let (a, b) = v.next(&x, sample);
                 let level = p.get(id::pad(pad, id::LEVEL));
                 let pan = p.get(id::pad(pad, id::PAN));
-                l += a * level * (1.0 - pan.max(0.0));
-                r += b * level * (1.0 + pan.min(0.0));
+                *last = [
+                    a * level * (1.0 - pan.max(0.0)),
+                    b * level * (1.0 + pan.min(0.0)),
+                ];
+                l += last[0];
+                r += last[1];
             }
             let k = HEADROOM * self.p.get(id::VOLUME) * gain;
             for (ch, y) in [l, r].into_iter().enumerate() {
@@ -186,6 +223,8 @@ impl AudioNode for DrumRack {
         for v in &mut self.voices {
             *v = Voice::default();
         }
+        self.last = [[0.0; 2]; PADS * PER_PAD];
+        self.tail = [0.0; 2];
         self.noise = Noise::default();
         self.controllers = Controllers::default();
         self.serial = 0;

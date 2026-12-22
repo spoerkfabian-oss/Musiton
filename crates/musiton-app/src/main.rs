@@ -375,7 +375,7 @@ fn rack_sound(d: &musiton_project::DeviceSlot, key: u8) -> Option<&'static str> 
         .flatten()
 }
 
-/// Where the drum rack keeps its pads, for the device panel.
+/// Where the drum rack keeps its pads, for the device panel and the MCP `set_instrument`.
 fn drum_rack_layout() -> musiton_ui::drum_rack::PadLayout {
     use musiton_devices::drum_rack::{id, sound, FIRST_KEY, PADS};
     musiton_ui::drum_rack::PadLayout {

@@ -203,11 +203,24 @@ fn kits_are_about_equally_loud() {
 
 #[test]
 fn a_fast_roll_and_a_sample_end_do_not_click() {
-    let mut r = rack(&[], &[]);
-    let out = render(&mut r, &[hit(0, 41), hit(60, 41), hit(120, 41)], 2_400);
-    let mut one = rack(&[], &[]);
-    let single = render(&mut one, &[hit(0, 41)], 2_400);
-    assert!(max_step(&out) <= max_step(&single) * 1.5, "roll clicks");
+    let roll = |hits: u32, gap: u32| {
+        let mut r = rack(&[], &[]);
+        let events: Vec<Event> = (0..hits).map(|n| hit(n * gap, 41)).collect();
+        max_step(&render(&mut r, &events, 2_400))
+    };
+    let single = roll(1, 0);
+    let three = roll(3, 60);
+    assert!(three <= single * 1.5, "roll clicks ({three} vs {single})");
+    // Six hits inside one re-hit fade: more than the pad has voices, so newer hits take
+    // over voices that still sound. No bigger step than three overlapping hits (whose
+    // attacks add up a little), not a click of a cut-off voice.
+    for gap in [60, 40, 20] {
+        let (three, six) = (roll(3, gap), roll(6, gap));
+        assert!(
+            six <= three * 1.2,
+            "six hits {gap} samples apart click ({six} vs {three} for three)"
+        );
+    }
 
     let dc = Arc::new(AudioData {
         sample_rate: 48_000,

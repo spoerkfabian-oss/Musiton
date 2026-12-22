@@ -3,6 +3,11 @@ use musiton_core::{MeterSegment, TempoMap};
 
 fn render(node: &mut dyn AudioNode, events: &[Event], frames: usize) -> Vec<f32> {
     node.prepare(48_000.0, frames);
+    block(node, events, frames)
+}
+
+/// Processes one block without preparing; returns both channels one after the other.
+fn block(node: &mut dyn AudioNode, events: &[Event], frames: usize) -> Vec<f32> {
     let tempo = TempoMap::default();
     let mut outs = vec![vec![0.0; frames]; 2];
     let ctx = ProcessContext {
@@ -125,4 +130,63 @@ fn a_morph_event_inside_a_block_changes_the_sound_there() {
     let y = render(&mut b, &events, 9_600);
     assert_eq!(x[..4_800], y[..4_800]);
     assert_ne!(x[5_000..9_600], y[5_000..9_600]);
+}
+
+/// `rounds` changes of every parameter spread over a 256-frame block (the last round sets
+/// `last`), then `notes` at its end.
+fn flood(rounds: usize, last: &[f32; COUNT], notes: &[EventKind]) -> Vec<Event> {
+    let total = rounds * COUNT;
+    let mut out: Vec<Event> = (0..total)
+        .map(|k| {
+            let (round, i) = (k / COUNT, k % COUNT);
+            let p = PARAMS[i];
+            let val = if round + 1 == rounds {
+                last[i]
+            } else {
+                p.min + (p.max - p.min) * ((round * 5 + i) % 11) as f32 / 10.0
+            };
+            Event {
+                offset: (k * 250 / total) as u32,
+                kind: EventKind::Param { id: p.id, val },
+            }
+        })
+        .collect();
+    out.extend(notes.iter().map(|&kind| Event { offset: 255, kind }));
+    out
+}
+
+#[test]
+fn a_flood_of_changes_loses_no_setting_and_no_note() {
+    let mut m = Morph::default();
+    m.prepare(48_000.0, 256);
+    let mut last = PARAMS.map(|p| p.default);
+    last[id::MORPH as usize] = 0.6;
+    let keys = [48_u8, 55, 60];
+    let ons = keys.map(|key| EventKind::NoteOn {
+        ch: 0,
+        key,
+        vel: 0.8,
+    });
+    let offs = keys.map(|key| EventKind::NoteOff { ch: 0, key });
+    let applied = |m: &Morph| (0..LAYER).all(|i| m.sent[i] == blend(&m.values, i));
+
+    // More changes than the inner synth's event buffer holds, then a chord.
+    block(&mut m, &flood(24, &last, &ons), 256);
+    assert_ne!(m.pending, 0, "the flood overflows the buffer");
+    let x = block(&mut m, &[], 256);
+    assert_eq!(m.pending, 0);
+    assert!(
+        applied(&m),
+        "every setting reaches the inner synth a block later"
+    );
+    assert!(x.iter().any(|s| s.abs() > 1e-4), "the chord plays");
+
+    // Another flood that ends the chord: the note-offs get through too.
+    block(&mut m, &flood(24, &last, &offs), 256);
+    for _ in 0..300 {
+        block(&mut m, &[], 256);
+    }
+    assert!(applied(&m));
+    let x = block(&mut m, &[], 256);
+    assert!(x.iter().all(|s| s.abs() < 1e-5), "the chord ended");
 }

@@ -300,10 +300,9 @@ pub struct Wavetable {
     counter: u32,
     /// Seeds each note's drift.
     notes: u32,
-    /// The table heard now, the one it fades from and the samples of fade left.
-    shown_table: usize,
-    fade_from: usize,
-    fade_left: u32,
+    /// Share of each table in the sound: all on one table, except while a table change
+    /// fades (a change during a fade starts from the blend heard then, so nothing jumps).
+    table_mix: [f32; TABLES.len()],
 }
 
 impl Default for Wavetable {
@@ -316,19 +315,41 @@ impl Default for Wavetable {
             lfo: 0.0,
             counter: 0,
             notes: 0,
-            shown_table: 0,
-            fade_from: 0,
-            fade_left: 0,
+            table_mix: one_table(0),
         }
     }
 }
 
-impl Wavetable {
-    /// Samples of a table crossfade.
-    fn fade_len(&self) -> u32 {
-        (TABLE_FADE * self.sample_rate) as u32
-    }
+/// A table mix with all of table `table`.
+fn one_table(table: usize) -> [f32; TABLES.len()] {
+    std::array::from_fn(|t| if t == table { 1.0 } else { 0.0 })
+}
 
+/// Moves `mix` one sample towards all of `table`: the other tables lose `step` of their
+/// share together (keeping their ratio), so a full change takes `1 / step` samples and a
+/// change back during a fade only undoes what has faded so far.
+fn fade_tables(mix: &mut [f32; TABLES.len()], table: usize, step: f32) {
+    let Some(&now) = mix.get(table) else {
+        return;
+    };
+    if now >= 1.0 {
+        return;
+    }
+    let rest = 1.0 - now;
+    // The last step ends exactly on one table: a tiny rounding rest would keep the synth
+    // reading two tables for good.
+    if rest <= step * 1.001 {
+        *mix = one_table(table);
+        return;
+    }
+    let left = rest - step;
+    let keep = left / rest;
+    for (t, w) in mix.iter_mut().enumerate() {
+        *w = if t == table { 1.0 - left } else { *w * keep };
+    }
+}
+
+impl Wavetable {
     fn note_on(&mut self, key: u8, vel: f32) {
         let sens = self.p.target(id::VELOCITY);
         let drift = self.p.target(id::DRIFT) > 0.0;
@@ -364,14 +385,9 @@ impl Wavetable {
             v.amp.set(amp[0], amp[1], amp[2], amp[3], sr);
             v.modenv.set(modenv[0], modenv[1], modenv[2], modenv[3], sr);
         }
+        // A new table fades in over a few milliseconds instead of jumping (a click).
         let table = self.p.index(id::TABLE).min(TABLES.len() - 1);
-        if table != self.shown_table {
-            // A new table fades in over a few milliseconds instead of jumping (a click).
-            self.fade_from = self.shown_table;
-            self.shown_table = table;
-            self.fade_left = self.fade_len();
-        }
-        let fade_len = self.fade_len().max(1) as f32;
+        let fade_step = 1.0 / (TABLE_FADE * sr).max(1.0);
         let unison = self.p.index(id::UNISON).clamp(1, MAX_UNISON);
         let gain = self.voices.controllers.gain();
         let vibrato = self.voices.controllers.mod_wheel * 0.3;
@@ -394,10 +410,18 @@ impl Wavetable {
             let retarget = self.counter.is_multiple_of(Drift::<MAX_UNISON>::STEP);
             let update = self.counter.is_multiple_of(FILTER_UPDATE);
             self.counter = self.counter.wrapping_add(1);
-            // Share of the old table while a table change fades (0 = none).
-            let old = self.fade_left as f32 / fade_len;
-            self.fade_left = self.fade_left.saturating_sub(1);
-            let from_table = self.fade_from;
+            // The tables heard in this sample and their shares (usually just one).
+            let mut mix = [(0, 0.0); TABLES.len()];
+            let mut heard = 0;
+            for (t, &w) in self.table_mix.iter().enumerate() {
+                if w > 0.0 {
+                    if let Some(slot) = mix.get_mut(heard) {
+                        *slot = (t, w);
+                        heard += 1;
+                    }
+                }
+            }
+            fade_tables(&mut self.table_mix, table, fade_step);
             let (mut l, mut r) = (0.0, 0.0);
             for v in self.voices.active() {
                 let a = v.amp.next_value() * v.vel;
@@ -426,15 +450,13 @@ impl Wavetable {
                     let max_h = 0.5 / inc.max(1e-6);
                     let mip = ((MAX_HARMONIC as f32 / max_h).log2().ceil().max(0.0) as usize)
                         .min(MIPS - 1);
-                    let x0 = tables.read(Tables::offset(table, f0, mip), *ph);
-                    let x1 = tables.read(Tables::offset(table, f0 + 1, mip), *ph);
-                    let mut x = (x0 + (x1 - x0) * ff) * norm;
-                    if old > 0.0 {
-                        let y0 = tables.read(Tables::offset(from_table, f0, mip), *ph);
-                        let y1 = tables.read(Tables::offset(from_table, f0 + 1, mip), *ph);
-                        let y = (y0 + (y1 - y0) * ff) * norm;
-                        x += (y - x) * old;
+                    let mut x = 0.0;
+                    for &(t, w) in mix.iter().take(heard) {
+                        let x0 = tables.read(Tables::offset(t, f0, mip), *ph);
+                        let x1 = tables.read(Tables::offset(t, f0 + 1, mip), *ph);
+                        x += (x0 + (x1 - x0) * ff) * w;
                     }
+                    x *= norm;
                     *ph = (*ph + inc).fract();
                     let pan = spread * width;
                     sl += x * (1.0 - pan.max(0.0));
@@ -477,8 +499,7 @@ impl AudioNode for Wavetable {
         self.voices.prepare(VOICES);
         self.tables = Some(tables());
         // A preset's table is there from the start, not faded in from table 0.
-        self.shown_table = self.p.index(id::TABLE).min(TABLES.len() - 1);
-        self.fade_left = 0;
+        self.table_mix = one_table(self.p.index(id::TABLE).min(TABLES.len() - 1));
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
@@ -670,3 +691,33 @@ pub const PRESETS: &[(&str, &[(u64, f32)])] = &[
         ],
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reversed_table_fade_ends_on_exactly_one_table() {
+        for rate in [
+            32_000.0_f32,
+            44_100.0,
+            48_000.0,
+            88_200.0,
+            96_000.0,
+            176_400.0,
+        ] {
+            let step = 1.0 / (TABLE_FADE * rate);
+            let len = (TABLE_FADE * rate) as usize;
+            for back in 1..len {
+                let mut mix = one_table(0);
+                for _ in 0..back {
+                    fade_tables(&mut mix, 1, step);
+                }
+                for _ in 0..len + 2 {
+                    fade_tables(&mut mix, 0, step);
+                }
+                assert_eq!(mix, one_table(0), "{rate} Hz, back after {back} samples");
+            }
+        }
+    }
+}

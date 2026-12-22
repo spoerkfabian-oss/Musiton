@@ -1438,6 +1438,11 @@ fn set_instrument_edit(
     if t.kind != TrackKind::Instrument {
         return Err(format!("{} is not an instrument track", t.name));
     }
+    // A drum rack that stays one keeps its pad files under the new kit, as in the panel.
+    let rack = |d: &DeviceSlot| d.type_id() == musiton_devices::DRUM_RACK;
+    if let Some(old) = t.devices.first().filter(|d| rack(d) && rack(&slot)) {
+        crate::drum_rack_layout().keep_sample_pads(&mut slot, old.samples());
+    }
     let mut devices = t.devices.clone();
     match devices.first_mut() {
         Some(first) => *first = slot,
@@ -1815,6 +1820,58 @@ mod tests {
         let (mut edit, out) = edit_for(p, e).unwrap();
         edit.apply(p).unwrap();
         out
+    }
+
+    #[test]
+    fn a_new_kit_keeps_the_drum_rack_pads_that_have_a_sample() {
+        use musiton_devices::drum_rack::{id, sound};
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Beat", "instrument": "drumrack"}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        // Pad 2 (key 37) plays a file.
+        let zone = musiton_project::SampleZone {
+            key: 37,
+            asset: musiton_core::ids::AssetId(9),
+            root_key: None,
+            lo_key: None,
+            hi_key: None,
+            lo_vel: None,
+            hi_vel: None,
+            tune: 0.0,
+        };
+        let rack = &mut p.track_mut(TrackId(t)).unwrap().devices[0];
+        if let musiton_project::DeviceKind::Builtin { samples, .. } = &mut rack.kind {
+            samples.push(zone);
+        }
+        rack.set_param(id::pad(1, id::SOUND), Some(f32::from(sound::SAMPLE)));
+        apply(
+            &mut p,
+            json!({"action": "set_instrument", "track": t, "instrument": "drumrack",
+                "preset": "808 kit"}),
+        );
+        let kit = musiton_devices::instrument_type(musiton_devices::DRUM_RACK)
+            .and_then(|ty| ty.presets.iter().find(|(n, _)| *n == "808 kit"))
+            .map(|(_, values)| *values)
+            .unwrap();
+        let kit_value = |param: u64| kit.iter().find(|(i, _)| *i == param).map(|(_, v)| *v);
+        let d = &p.track(TrackId(t)).unwrap().devices[0];
+        assert_eq!(d.samples(), &[zone]);
+        assert_eq!(
+            d.param(id::pad(1, id::SOUND)),
+            Some(f32::from(sound::SAMPLE))
+        );
+        let kick = id::pad(0, id::SOUND);
+        assert_eq!(d.param(kick), kit_value(kick));
+        // Another instrument type starts without the rack's files.
+        apply(
+            &mut p,
+            json!({"action": "set_instrument", "track": t, "instrument": "polysynth"}),
+        );
+        assert!(p.track(TrackId(t)).unwrap().devices[0].samples().is_empty());
     }
 
     #[test]
