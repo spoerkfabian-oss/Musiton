@@ -49,6 +49,30 @@ impl DelayLine {
         a + (b - a) * frac
     }
 
+    /// Like [`Self::read`] with cubic (Catmull-Rom) interpolation: a moving delay keeps
+    /// the highs (≥ 2; exact at whole delays).
+    #[inline]
+    pub fn read_cubic(&self, delay: f32) -> f32 {
+        let len = self.buf.len();
+        if len < 5 {
+            return 0.0;
+        }
+        let d = delay.clamp(2.0, (len - 2) as f32);
+        let whole = d as usize;
+        let t = d - whole as f32;
+        // The neighbours from the newer to the older side of the wanted point.
+        let at = |back: usize| {
+            let i = self.write + len - back;
+            let i = if i >= len { i - len } else { i };
+            self.buf.get(i).copied().unwrap_or(0.0)
+        };
+        let (y0, y1, y2, y3) = (at(whole - 1), at(whole), at(whole + 1), at(whole + 2));
+        let a = 0.5 * (3.0 * (y1 - y2) + y3 - y0);
+        let b = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+        let c = 0.5 * (y2 - y0);
+        ((a * t + b) * t + c) * t + y1
+    }
+
     /// Clears the content.
     pub fn clear(&mut self) {
         self.buf.fill(0.0);
@@ -79,5 +103,24 @@ mod tests {
             d.push(i as f32);
         }
         assert_eq!(d.read(100.0), 200.0);
+    }
+
+    #[test]
+    fn cubic_reads_are_exact_on_samples_and_precise_between_them() {
+        assert_eq!(DelayLine::default().read_cubic(10.0), 0.0);
+        let mut d = DelayLine::new(100);
+        // 6 kHz at 48 kHz.
+        let wave = |i: f32| (i * std::f32::consts::FRAC_PI_4).sin();
+        for i in 0..250 {
+            d.push(wave(i as f32));
+        }
+        assert_eq!(d.read_cubic(2.0), wave(248.0));
+        assert_eq!(d.read_cubic(100.0), wave(150.0));
+        for k in 0..40 {
+            let back = 5.0 + 0.37 * k as f32;
+            let (exact, cubic) = (wave(250.0 - back), d.read_cubic(back));
+            assert!((cubic - exact).abs() < 0.03, "{back}: {cubic} vs {exact}");
+            assert!((cubic - exact).abs() <= (d.read(back) - exact).abs() + 1e-3);
+        }
     }
 }

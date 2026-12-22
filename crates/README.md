@@ -5,9 +5,9 @@ The Cargo workspace crates. Each one is a Rust library except `musiton-app`, whi
 | Crate | Role |
 |---|---|
 | `musiton-core` | Shared basics: ticks/samples and the tempo map, time signature, ID types, dB/pan units, audio buffers and waveform peaks, parameter descriptions. |
-| `musiton-dsp` | Pure signal processing: oscillators, filters, envelopes, delay lines, smoothing, FFT, resampling. No threads, no I/O. |
+| `musiton-dsp` | Pure signal processing: oscillators, filters, band splitting, envelopes, delay lines, smoothing, FFT, resampling. No threads, no I/O. |
 | `musiton-engine` | The real-time audio engine: node graph, transport, metronome, mixer strips, clip and MIDI playback, automation and modulation, command ring and GC thread. |
-| `musiton-devices` | Built-in instruments in `instruments/` (polysynth, sampler, SFZ player, FM, wavetable, acid bass, organ, electric piano, plucked strings, string ensemble, drum synth, mallets) and effects in `effects/` (EQ, compressor, delay, reverb, limiter, saturation, utility, chorus, flanger, phaser, auto filter, gate, transient shaper, ducker), with one registry in `lib.rs`; genre environments in `genres.rs`. |
+| `musiton-devices` | Built-in instruments in `instruments/` (polysynth, sampler, SFZ player, FM, wavetable, acid bass, organ, electric piano, plucked strings, string ensemble, drum synth, mallets) and effects in `effects/` (EQ, compressor, delay, reverb, limiter, saturation, utility, chorus, flanger, phaser, auto filter, gate, transient shaper, ducker, tremolo / auto pan, bit crusher, multiband dynamics, vintage, beat repeat, analyzer), with one registry in `lib.rs`; genre environments in `genres.rs`. |
 | `musiton-io` | Audio and MIDI devices, reading/converting audio files, the recording disk thread, WAV/FLAC export (MP3/OGG through FFmpeg), video through FFmpeg. |
 | `musiton-project` | The project model saved to `.musiton` files, loading/saving with migrations, and undo/redo (`Edit`). |
 | `musiton-ui` | The editing views drawn with egui: arrangement, piano roll, mixer, device panel, shortcut list. |

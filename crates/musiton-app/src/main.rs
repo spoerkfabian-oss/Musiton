@@ -4,6 +4,7 @@
 
 mod ai;
 mod ai_generate;
+mod app_analyzer;
 mod app_audio;
 mod app_engine;
 mod app_export;
@@ -657,7 +658,7 @@ impl App {
         let freqs = eq::display_freqs(200);
         t.devices
             .iter()
-            .filter(|d| d.type_id() != "eq")
+            .filter(|d| !matches!(d.type_id(), "eq" | app_analyzer::ANALYZER))
             .filter_map(|d| {
                 let a = self.graph.info.analyzers.get(&d.id)?;
                 Some((d.id, eq::spectrum(a, &freqs, sr)))
@@ -1622,6 +1623,7 @@ impl App {
                 let midi_effects = midi_effect_types(&self.user_presets);
                 let eq_views = self.eq_views();
                 let spectra = self.spectra();
+                let analyzers = self.analyzer_frames();
                 let plugin_choices = plugin_choices(&self.plugins.installed.cache.plugins);
                 let plugin_set = &self.plugins.set;
                 let plugin_view = |id| plugin_set.view(id);
@@ -1635,6 +1637,7 @@ impl App {
                     asset_name: &name,
                     eq_views: &eq_views,
                     spectra: &spectra,
+                    analyzers: &analyzers,
                     playhead: self.playhead().0,
                     plugins: &plugin_choices,
                     plugin_view: &plugin_view,

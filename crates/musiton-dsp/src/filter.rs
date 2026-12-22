@@ -1,6 +1,8 @@
 //! State-variable filter (topology-preserving, Cytomic/Simper style): stable under fast
 //! cutoff modulation.
 
+use crate::no_denormal;
+
 /// Filter response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FilterMode {
@@ -98,14 +100,37 @@ impl Svf {
         self.a3 = self.g * self.a2;
     }
 
-    /// Filters one sample.
+    /// Takes over the cutoff and resonance of `other` (the state stays).
+    pub fn set_like(&mut self, other: &Self) {
+        *self = Self {
+            ic1: self.ic1,
+            ic2: self.ic2,
+            ..*other
+        };
+    }
+
+    /// Band-pass and low-pass output for one sample.
     #[inline]
-    pub fn process(&mut self, x: f32, mode: FilterMode) -> f32 {
+    fn step(&mut self, x: f32) -> (f32, f32) {
         let v3 = x - self.ic2;
         let v1 = self.a1 * self.ic1 + self.a2 * v3;
         let v2 = self.ic2 + self.a2 * self.ic1 + self.a3 * v3;
-        self.ic1 = 2.0 * v1 - self.ic1;
-        self.ic2 = 2.0 * v2 - self.ic2;
+        self.ic1 = no_denormal(2.0 * v1 - self.ic1);
+        self.ic2 = no_denormal(2.0 * v2 - self.ic2);
+        (v1, v2)
+    }
+
+    /// Low-pass and all-pass output for one sample.
+    #[inline]
+    pub fn low_and_all_pass(&mut self, x: f32) -> (f32, f32) {
+        let (band, low) = self.step(x);
+        (low, x - 2.0 * self.k * band)
+    }
+
+    /// Filters one sample.
+    #[inline]
+    pub fn process(&mut self, x: f32, mode: FilterMode) -> f32 {
+        let (v1, v2) = self.step(x);
         match mode {
             FilterMode::LowPass => v2,
             FilterMode::BandPass => v1,
@@ -124,6 +149,22 @@ impl Svf {
 mod tests {
     use super::*;
     use crate::testutil::{db, magnitude};
+
+    #[test]
+    fn a_filter_comes_to_rest_at_exactly_zero() {
+        for hz in [40.0, 1_000.0, 12_000.0] {
+            let mut f = Svf::default();
+            f.set(hz, 0.3, 48_000.0);
+            for n in 0..4_800 {
+                f.process((n as f32 * 0.05).sin(), FilterMode::LowPass);
+            }
+            // One and a half seconds of silence: no denormal rest that slows the CPU down.
+            for _ in 0..72_000 {
+                f.process(0.0, FilterMode::LowPass);
+            }
+            assert_eq!((f.ic1, f.ic2), (0.0, 0.0), "{hz} Hz");
+        }
+    }
 
     fn response(mode: FilterMode, cutoff: f32, hz: f32) -> f64 {
         let mut f = Svf::default();

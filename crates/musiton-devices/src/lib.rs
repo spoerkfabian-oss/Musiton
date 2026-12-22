@@ -276,7 +276,7 @@ pub fn create_midi_effect(
 }
 
 /// All built-in effects.
-pub const EFFECTS: [EffectType; 15] = [
+pub const EFFECTS: [EffectType; 20] = [
     EffectType {
         type_id: "eq",
         create: || {
@@ -400,6 +400,50 @@ pub const EFFECTS: [EffectType; 15] = [
         sidechain_param: None,
         presets: effects::tremolo::PRESETS,
     },
+    EffectType {
+        type_id: "bitcrusher",
+        create: || (Box::<effects::bitcrusher::BitCrusher>::default(), None),
+        name: "Bit crusher",
+        params: &effects::bitcrusher::PARAMS,
+        sidechain_param: None,
+        presets: effects::bitcrusher::PRESETS,
+    },
+    EffectType {
+        type_id: "multiband",
+        create: || (Box::<effects::multiband::Multiband>::default(), None),
+        name: "Multiband dynamics",
+        params: &effects::multiband::PARAMS,
+        sidechain_param: Some(effects::multiband::id::SIDECHAIN),
+        presets: effects::multiband::PRESETS,
+    },
+    EffectType {
+        type_id: "vintage",
+        create: || (Box::<effects::vintage::Vintage>::default(), None),
+        name: "Vintage",
+        params: &effects::vintage::PARAMS,
+        sidechain_param: None,
+        presets: effects::vintage::PRESETS,
+    },
+    EffectType {
+        type_id: "beatrepeat",
+        create: || (Box::<effects::beatrepeat::BeatRepeat>::default(), None),
+        name: "Beat repeat",
+        params: &effects::beatrepeat::PARAMS,
+        sidechain_param: None,
+        presets: effects::beatrepeat::PRESETS,
+    },
+    EffectType {
+        type_id: "analyzer",
+        create: || {
+            let a = musiton_engine::nodes::Analyzer::stereo(effects::analyzer::HISTORY);
+            let fx = effects::analyzer::AnalyzerFx::new(a.clone());
+            (Box::new(fx), Some(a))
+        },
+        name: "Analyzer",
+        params: &effects::analyzer::PARAMS,
+        sidechain_param: None,
+        presets: effects::analyzer::PRESETS,
+    },
 ];
 
 /// Looks up an effect type.
@@ -407,8 +451,8 @@ pub fn effect_type(type_id: &str) -> Option<&'static EffectType> {
     EFFECTS.iter().find(|t| t.type_id == type_id)
 }
 
-/// Creates an effect (off the audio thread). The EQ also returns the analyzer its output
-/// feeds (for the spectrum display). Unknown types give a utility.
+/// Creates an effect (off the audio thread). Effects with a display of their own (EQ,
+/// analyzer) also return the analyzer they feed. Unknown types give a utility.
 pub fn create_effect(
     type_id: &str,
     params: &[(u64, f32)],
@@ -489,6 +533,7 @@ pub fn create_instrument(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use musiton_engine::node::{AudioIo, ProcessContext};
 
     #[test]
     fn every_registered_device_is_created_by_its_entry() {
@@ -512,7 +557,27 @@ mod tests {
         for t in EFFECTS {
             let (mut n, analyzer) = (t.create)();
             n.prepare(48_000.0, 64);
-            assert_eq!(analyzer.is_some(), t.type_id == "eq", "{}", t.type_id);
+            // An effect that returns an analyzer of its own also feeds it.
+            if let Some(a) = analyzer {
+                let ins = vec![vec![0.5; 64]; n.num_inputs()];
+                let mut outs = vec![vec![0.0; 64]; n.num_outputs()];
+                let tempo = musiton_core::TempoMap::default();
+                let ctx = ProcessContext {
+                    sample_rate: 48_000.0,
+                    frames: 64,
+                    playing: false,
+                    sample_pos: 0,
+                    tempo: &tempo,
+                    meter: Default::default(),
+                    metronome: false,
+                    inputs: &[],
+                    recording: false,
+                    punch: None,
+                    live_midi: &[],
+                };
+                n.process(&ctx, &mut AudioIo::new(&ins, &mut outs, 64), &[]);
+                assert!(a.latest(64).iter().all(|x| *x != 0.0), "{}", t.type_id);
+            }
         }
         let all = ids.len();
         ids.sort_unstable();
@@ -540,7 +605,7 @@ mod tests {
             }
             let (n, a) = create_effect(t.type_id, &[]);
             assert_eq!(n.num_outputs(), 2);
-            assert_eq!(a.is_some(), t.type_id == "eq");
+            assert_eq!(a.is_some(), (t.create)().1.is_some(), "{}", t.type_id);
         }
         for t in MIDI_EFFECTS {
             for (i, p) in t.params.iter().enumerate() {

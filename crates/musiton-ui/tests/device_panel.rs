@@ -62,6 +62,7 @@ fn frame(
     ];
     let none = HashMap::new();
     let spectra = HashMap::new();
+    let analyzers = HashMap::new();
     let input = PanelInput {
         track: Some(TrackId(1)),
         instruments: &instruments,
@@ -71,6 +72,7 @@ fn frame(
         asset_name: &|_| String::new(),
         eq_views: &none,
         spectra: &spectra,
+        analyzers: &analyzers,
         playhead: None,
         plugins: &[],
         plugin_view: &|_| None,
@@ -180,4 +182,66 @@ fn midi_effects_are_bypassed_reordered_removed_and_added() {
     let fx = new_midi_effects(press(&p, &["+ Add MIDI effect"], "Arpeggiator", 0));
     assert_eq!(fx.len(), 3);
     assert_eq!(fx[2].type_id(), "arp");
+}
+
+/// Many knobs wrap into rows: none ends up beyond the window's right edge.
+#[test]
+fn knob_rows_wrap_inside_the_window() {
+    const NAMES: [&str; 24] = [
+        "K0", "K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8", "K9", "K10", "K11", "K12", "K13",
+        "K14", "K15", "K16", "K17", "K18", "K19", "K20", "K21", "K22", "K23",
+    ];
+    let params: Vec<ParamInfo> = (0..24)
+        .map(|i| match i {
+            5 | 11 | 17 => ParamInfo::choice(i, NAMES[i as usize], &["One", "Two"], 0),
+            8 | 20 => ParamInfo::toggle(i, NAMES[i as usize], false),
+            _ => ParamInfo::new(i, NAMES[i as usize], 0.0, 1.0, 0.5),
+        })
+        .collect();
+    let instruments = [ty("synth", "Synth", params.leak())];
+    let mut p = song();
+    p.tracks[0].midi_effects.clear();
+    let (none, spectra) = (HashMap::new(), HashMap::new());
+    let input = PanelInput {
+        track: Some(TrackId(1)),
+        instruments: &instruments,
+        effects: &[],
+        midi_effects: &[],
+        chains: &[],
+        asset_name: &|_| String::new(),
+        eq_views: &none,
+        spectra: &spectra,
+        analyzers: &HashMap::new(),
+        playhead: None,
+        plugins: &[],
+        plugin_view: &|_| None,
+    };
+    let ctx = egui::Context::default();
+    let mut panel = DevicePanel::default();
+    for width in [700.0, 1_000.0, 1_280.0] {
+        let mut found = 0;
+        for _ in 0..3 {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 900.0))),
+                ..RawInput::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                egui::CentralPanel::default_margins().show(ui, |ui| {
+                    panel.ui(ui, &p, &input);
+                });
+            });
+            out.textures_delta.clear();
+            found = 0;
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    if NAMES.contains(&t.galley.text()) {
+                        found += 1;
+                        let right = t.pos.x + t.galley.size().x;
+                        assert!(right <= width, "{} at {right} of {width}", t.galley.text());
+                    }
+                }
+            }
+        }
+        assert_eq!(found, 24, "every knob is drawn at {width}");
+    }
 }

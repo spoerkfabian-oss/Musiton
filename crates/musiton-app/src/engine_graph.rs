@@ -767,16 +767,17 @@ pub fn build(
             // How late the effect's main input is (for lining up its sidechain).
             let before = chain;
             chain += effect.latency();
-            // Built-in effects without a display of their own show their output's spectrum.
+            // Built-in effects that do not feed an analyzer themselves show their output's
+            // spectrum.
+            let mut slot = FxSlot::new(effect, d.bypass);
             let analyzer = match analyzer {
-                None if !d.is_plugin() => Some(Analyzer::new()),
+                None if !d.is_plugin() => {
+                    let tap = Analyzer::new();
+                    slot = slot.with_tap(tap.clone());
+                    Some(tap)
+                }
                 a => a,
             };
-            let tap_own = !d.is_plugin() && d.type_id() != "eq";
-            let mut slot = FxSlot::new(effect, d.bypass);
-            if let Some(a) = analyzer.as_ref().filter(|_| tap_own) {
-                slot = slot.with_tap(a.clone());
-            }
             let node = b.add(Box::new(slot));
             stereo(&mut b, last, 0, node)?;
             if let (Some(src), true) = (d.sidechain, takes_sidechain) {

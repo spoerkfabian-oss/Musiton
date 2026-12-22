@@ -3,7 +3,10 @@
 // Per-channel loops over fixed `[_; 2]` arrays read more clearly with an index.
 #![allow(clippy::needless_range_loop)]
 
+pub mod analyzer;
 pub mod autofilter;
+pub mod beatrepeat;
+pub mod bitcrusher;
 pub mod compressor;
 pub mod delay;
 pub mod ducker;
@@ -11,14 +14,17 @@ pub mod eq;
 pub mod gate;
 pub mod limiter;
 pub mod modulation;
+pub mod multiband;
 pub mod phaser;
 pub mod presets;
 pub mod reverb;
 pub mod saturation;
 pub(crate) mod song_clock;
+pub(crate) mod tone;
 pub mod transient;
 pub mod tremolo;
 pub mod utility;
+pub mod vintage;
 
 use musiton_core::params::ParamInfo;
 

@@ -1,6 +1,7 @@
 //! Pure DSP building blocks for Musiton (no threads, no I/O, no allocation in hot paths).
 
 pub mod biquad;
+pub mod crossover;
 pub mod delay;
 pub mod env;
 pub mod fft;
@@ -12,6 +13,18 @@ pub mod resample;
 pub mod shaper;
 pub mod smooth;
 pub mod stretch;
+
+/// `x`, or exactly 0 far below anything audible (−400 dB). A filter state that dies away in
+/// silence would otherwise end in denormal numbers, which many CPUs compute up to 100 times
+/// slower.
+#[inline]
+pub(crate) fn no_denormal(x: f32) -> f32 {
+    if x.abs() < 1e-20 {
+        0.0
+    } else {
+        x
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod testutil {

@@ -61,6 +61,7 @@ impl Chain {
     }
 }
 
+use crate::effects::{bitcrusher, reverb, transient};
 use Step::{Params, Preset};
 
 const EDM: &[&str] = &["edm", "house", "hyperpop"];
@@ -231,6 +232,93 @@ pub const CHAINS: &[Chain] = &[
             Preset("saturation", "Tape glue"),
             Preset("delay", "1/8 dotted"),
             Preset("reverb", "Vocal plate"),
+        ],
+    },
+    // The compressor comes before the tape, so it does not pump the hiss.
+    Chain {
+        name: "Lo-fi beat",
+        genres: &["trap", "phonk"],
+        about: "Sampler grain, glue and a worn cassette",
+        steps: &[
+            Preset("bitcrusher", "12-bit sampler"),
+            Preset("compressor", "Glue bus"),
+            Preset("vintage", "Lo-fi beat"),
+        ],
+    },
+    // Crusher and tape flatten the hits: the transient shaper brings them back.
+    Chain {
+        name: "Phonk drums",
+        genres: &["phonk"],
+        about: "Crushed, taped and still punchy",
+        steps: &[
+            Preset("eq", "Rumble cut 30"),
+            Preset("bitcrusher", "Phonk grit"),
+            Preset("vintage", "Phonk tape"),
+            Params(
+                "transient",
+                &[(transient::id::ATTACK, 0.4), (transient::id::SUSTAIN, -0.1)],
+            ),
+        ],
+    },
+    Chain {
+        name: "Trance gate pad",
+        genres: &["edm", "hardstyle", "techno", "hyperpop"],
+        about: "A pad chopped in 1/16, with echoes in the gaps",
+        steps: &[
+            Preset("eq", "Pad clean"),
+            Preset("tremolo", "Trance gate 1/16"),
+            Preset("delay", "1/8 dotted"),
+            Preset("reverb", "Plate"),
+        ],
+    },
+    Chain {
+        name: "Hyperpop lead",
+        genres: &["hyperpop", "edm"],
+        about: "Digital edge, squashed and wide",
+        steps: &[
+            Preset("eq", "Low cut 100"),
+            Params(
+                "bitcrusher",
+                &[
+                    (bitcrusher::id::BITS, 8.0),
+                    (bitcrusher::id::RATE, 16_000.0),
+                    (bitcrusher::id::TONE, 12_000.0),
+                    (bitcrusher::id::MIX, 0.35),
+                ],
+            ),
+            Preset("multiband", "Full squash"),
+            Preset("chorus", "Light"),
+            Preset("delay", "1/16 bounce"),
+            Preset("reverb", "Plate"),
+        ],
+    },
+    Chain {
+        name: "Drum fills",
+        genres: &["techno", "tekk", "hardstyle", "house", "trap", "hyperpop"],
+        about: "A stutter fill every four bars, then punch and glue",
+        steps: &[
+            Preset("beatrepeat", "Fill every 4 bars"),
+            Preset("compressor", "Punchy drums"),
+            Preset("saturation", "Tape glue"),
+        ],
+    },
+    Chain {
+        name: "Orchestra bus",
+        genres: &["orchestral"],
+        about: "Gentle glue and a hall around everything",
+        steps: &[
+            Preset("eq", "Rumble cut 30"),
+            Preset("multiband", "Soft glue"),
+            Params(
+                "reverb",
+                &[
+                    (reverb::id::DECAY, 2.8),
+                    (reverb::id::SIZE, 1.4),
+                    (reverb::id::DAMPING, 5_500.0),
+                    (reverb::id::PREDELAY, 0.025),
+                    (reverb::id::MIX, 0.12),
+                ],
+            ),
         ],
     },
 ];

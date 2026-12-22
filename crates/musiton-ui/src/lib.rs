@@ -1,9 +1,11 @@
 //! egui widgets for Musiton. This crate never talks to the audio engine: widgets return
 //! [`UiAction`]s that the app applies (edits go through the undo stack).
 
+pub mod analyzer_view;
 pub mod arrange;
 pub mod chord_lane;
 pub mod clip_view;
+mod color_fx_picture;
 pub mod device_panel;
 pub mod device_picture;
 pub mod drum_rack;
@@ -16,6 +18,7 @@ pub mod pads;
 pub mod piano_roll;
 pub mod shortcuts;
 pub mod step_seq;
+pub(crate) mod tempo_fx_picture;
 pub mod view;
 
 use musiton_core::Tick;

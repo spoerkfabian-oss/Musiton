@@ -10,8 +10,12 @@ use musiton_project::{
     AutoMode, DeviceKind, DeviceSlot, Edit, MidiMap, ParamTarget, Project, Track, TrackKind,
 };
 
+use crate::analyzer_view::{AnalyzerFrame, AnalyzerState};
 use crate::device_picture::{Extras, PicSize};
 use crate::UiAction;
+
+/// Something the panel remembers for each device.
+type PerDevice<T> = HashMap<DeviceId, T>;
 
 /// Lowest pad key in drum mode (C2).
 pub const FIRST_PAD: u8 = 36;
@@ -115,6 +119,8 @@ pub struct PanelInput<'a> {
     pub eq_views: &'a HashMap<DeviceId, EqView>,
     /// Live output spectrum per effect (dB at 200 log-spaced frequencies, 20 Hz … 20 kHz).
     pub spectra: &'a HashMap<DeviceId, Vec<f32>>,
+    /// What each analyzer effect displays.
+    pub analyzers: &'a HashMap<DeviceId, AnalyzerFrame>,
     /// Song position in ticks while playing (knobs then show automated values).
     pub playhead: Option<f64>,
     /// Installed plugins that can be added.
@@ -254,6 +260,8 @@ pub struct DevicePanel {
     preset_name: String,
     /// Picture size per device.
     sizes: HashMap<DeviceId, PicSize>,
+    /// Averages and held peaks per analyzer effect.
+    analyzers: HashMap<DeviceId, AnalyzerState>,
     /// The preset last chosen per instrument (for ‹ › stepping).
     preset_at: HashMap<DeviceId, usize>,
     /// The preset last chosen per effect (for ‹ › stepping).
@@ -285,16 +293,21 @@ fn size_picker(ui: &mut Ui, sizes: &mut HashMap<DeviceId, PicSize>, id: DeviceId
     }
 }
 
+/// Room a knob takes.
+const KNOB_SIZE: egui::Vec2 = egui::vec2(64.0, 70.0);
+
 /// Draws a knob for `info`; returns the response and whether the value changed.
-/// An `automated` knob is drawn green and shows the value automation sets.
+/// An `automated` knob is drawn green and shows the value automation sets. In a wrapping
+/// row it moves to the next line when it does not fit.
 pub fn knob(
     ui: &mut Ui,
+    id: egui::Id,
     info: &ParamInfo,
     value: &mut f32,
     automated: bool,
 ) -> (egui::Response, bool) {
-    let size = egui::vec2(64.0, 70.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (_, rect) = ui.allocate_space(KNOB_SIZE);
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
     let mut changed = false;
     if resp.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
@@ -386,7 +399,7 @@ impl DevicePanel {
                 t,
                 input,
                 Rack::Midi,
-                (&mut self.sizes, &mut self.fx_preset_at),
+                (&mut self.sizes, &mut self.fx_preset_at, &mut self.analyzers),
                 &mut actions,
             );
             ui.separator();
@@ -401,7 +414,7 @@ impl DevicePanel {
             t,
             input,
             Rack::Audio,
-            (&mut self.sizes, &mut self.fx_preset_at),
+            (&mut self.sizes, &mut self.fx_preset_at, &mut self.analyzers),
             &mut actions,
         );
         ui.separator();
@@ -823,9 +836,10 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at): (
-        &mut HashMap<DeviceId, PicSize>,
-        &mut HashMap<DeviceId, usize>,
+    (sizes, preset_at, analyzers): (
+        &mut PerDevice<PicSize>,
+        &mut PerDevice<usize>,
+        &mut PerDevice<AnalyzerState>,
     ),
     actions: &mut Vec<UiAction>,
 ) {
@@ -1025,13 +1039,18 @@ fn rack(
             if let Some(view) = input.eq_views.get(&d.id) {
                 eq_display(ui, view);
             }
+            let frame = input.analyzers.get(&d.id);
+            if let Some(frame) = frame {
+                let size = sizes.get(&d.id).copied().unwrap_or_default();
+                crate::analyzer_view::show(ui, analyzers.entry(d.id).or_default(), frame, size);
+            }
             match ty {
                 Some(ty) => param_knobs(
                     ui,
                     (project, input.playhead),
                     t,
                     d,
-                    (ty, &|_| true),
+                    (ty, &|id| frame.is_none_or(|f| f.knobs.contains(&id))),
                     (
                         sizes.get(&d.id).copied().unwrap_or_default(),
                         input.spectra.get(&d.id).map(Vec::as_slice),
@@ -1113,8 +1132,8 @@ fn sidechain_picker(
         })
         .response
         .on_hover_text(
-            "The compressor reacts to this track's signal (before its fader) instead of its own \
-             input — e.g. duck the bass with the kick",
+            "The effect reacts to this track's signal (before its fader) instead of its own \
+             input — e.g. a compressor ducks the bass with the kick",
         );
     *src != before
 }
@@ -1222,80 +1241,86 @@ fn param_knobs(
     if let Some(n) = ty.layers {
         shown.sort_by_key(|p| crate::layers::layer_of_param(p.id.0, n).is_some());
     }
-    ui.horizontal_wrapped(|ui| {
-        for p in shown {
-            let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
-            let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
-            let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
-            let target = ParamTarget::Device {
-                device: d.id,
-                param: p.id.0,
-            };
-            if matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)) {
-                // Steps are not modulated.
-            } else {
-                let depth: Vec<(usize, f32)> = t
-                    .modulators
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, m)| Some((i, m.amount(target)?)))
-                    .collect();
-                if !depth.is_empty() {
-                    let base = p.to_normalized(v);
-                    let live = playhead.map(|tick| {
-                        let moved: f32 = depth
-                            .iter()
-                            .filter_map(|&(i, a)| {
-                                Some(t.modulators.get(i)?.value_at(tick, tempo, &notes, true) * a)
-                            })
-                            .sum();
-                        (base + moved).clamp(0.0, 1.0)
-                    });
-                    let span: f32 = depth.iter().map(|(_, a)| *a).sum();
-                    mod_ring(ui, resp.rect, base, span, live);
-                }
-                if resp.dnd_hover_payload::<ModDrag>().is_some() {
-                    ui.painter().rect_stroke(
-                        resp.rect,
-                        4.0,
-                        Stroke::new(2.0, MOD_COLOR),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                if let Some(drag) = resp.dnd_release_payload::<ModDrag>() {
-                    if drag.track == track {
-                        let mut mods = t.modulators.clone();
-                        if let Some(m) = mods.get_mut(drag.index) {
-                            if m.amount(target).is_none() {
-                                m.targets.push(musiton_project::ModTarget {
-                                    target,
-                                    amount: 0.25,
-                                });
-                                actions.push(UiAction::Edit {
-                                    edit: Edit::SetModulators {
-                                        track,
-                                        modulators: mods,
-                                    },
-                                    merge: false,
-                                });
+    let width = crate::device_picture::visible_width(ui).max(KNOB_SIZE.x);
+    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for p in shown {
+                let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
+                let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
+                let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
+                let target = ParamTarget::Device {
+                    device: d.id,
+                    param: p.id.0,
+                };
+                if matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)) {
+                    // Steps are not modulated.
+                } else {
+                    let depth: Vec<(usize, f32)> = t
+                        .modulators
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, m)| Some((i, m.amount(target)?)))
+                        .collect();
+                    if !depth.is_empty() {
+                        let base = p.to_normalized(v);
+                        let live = playhead.map(|tick| {
+                            let moved: f32 = depth
+                                .iter()
+                                .filter_map(|&(i, a)| {
+                                    Some(
+                                        t.modulators.get(i)?.value_at(tick, tempo, &notes, true)
+                                            * a,
+                                    )
+                                })
+                                .sum();
+                            (base + moved).clamp(0.0, 1.0)
+                        });
+                        let span: f32 = depth.iter().map(|(_, a)| *a).sum();
+                        mod_ring(ui, resp.rect, base, span, live);
+                    }
+                    if resp.dnd_hover_payload::<ModDrag>().is_some() {
+                        ui.painter().rect_stroke(
+                            resp.rect,
+                            4.0,
+                            Stroke::new(2.0, MOD_COLOR),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                    if let Some(drag) = resp.dnd_release_payload::<ModDrag>() {
+                        if drag.track == track {
+                            let mut mods = t.modulators.clone();
+                            if let Some(m) = mods.get_mut(drag.index) {
+                                if m.amount(target).is_none() {
+                                    m.targets.push(musiton_project::ModTarget {
+                                        target,
+                                        amount: 0.25,
+                                    });
+                                    actions.push(UiAction::Edit {
+                                        edit: Edit::SetModulators {
+                                            track,
+                                            modulators: mods,
+                                        },
+                                        merge: false,
+                                    });
+                                }
                             }
                         }
                     }
                 }
+                if changed {
+                    actions.push(UiAction::Edit {
+                        edit: Edit::SetDeviceParam {
+                            track,
+                            device: d.id,
+                            param: p.id.0,
+                            value: (v != p.default).then_some(v),
+                        },
+                        merge,
+                    });
+                }
+                midi_link(ui, &resp, midi_maps, (track, d, p), actions);
             }
-            if changed {
-                actions.push(UiAction::Edit {
-                    edit: Edit::SetDeviceParam {
-                        track,
-                        device: d.id,
-                        param: p.id.0,
-                        value: (v != p.default).then_some(v),
-                    },
-                    merge,
-                });
-            }
-            midi_link(ui, &resp, midi_maps, (track, d, p), actions);
-        }
+        });
     });
 }
 
@@ -1621,6 +1646,10 @@ fn param_widget(
         ParamKind::Choice(opts) => {
             let mut idx = v.round() as usize;
             let before = idx;
+            // A block of widgets does not wrap by itself like a single one does.
+            if ui.available_size_before_wrap().x < 90.0 {
+                ui.end_row();
+            }
             let r = ui
                 .vertical(|ui| {
                     ui.small(p.name);
@@ -1638,9 +1667,13 @@ fn param_widget(
             (idx != before, false, r)
         }
         _ => {
-            let (r, c) = ui
-                .push_id((device, p.id), |ui| knob(ui, p, v, automated))
-                .inner;
+            let (r, c) = knob(
+                ui,
+                egui::Id::unique(("knob", device, p.id)),
+                p,
+                v,
+                automated,
+            );
             let merge = r.dragged() && !r.drag_started();
             (c, merge, r)
         }

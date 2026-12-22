@@ -90,6 +90,13 @@ pub struct Picture {
     pub freq_axis: bool,
 }
 
+/// Width from the cursor to the edge of what is visible. A header row wider than the window
+/// widens everything below it, so `available_width` alone can reach beyond the window.
+pub(crate) fn visible_width(ui: &Ui) -> f32 {
+    let visible = ui.clip_rect().right() - ui.cursor().left() - 16.0;
+    ui.available_width().min(visible)
+}
+
 /// How big a device's pictures are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PicSize {
@@ -130,9 +137,9 @@ impl Picture {
 }
 
 /// Points per curve.
-const N: usize = 96;
+pub(crate) const N: usize = 96;
 
-fn db_to_gain(db: f32) -> f32 {
+pub(crate) fn db_to_gain(db: f32) -> f32 {
     10.0_f32.powf(db / 20.0)
 }
 
@@ -158,7 +165,8 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
     }
     let mut out = Vec::new();
     match look.type_id {
-        "eq" => {} // The EQ has its own curve over the spectrum.
+        "eq" => {}       // The EQ has its own curve over the spectrum.
+        "analyzer" => {} // It has a view of its own (`analyzer_view`).
         "compressor" => out.push(compressor(look)),
         "gate" => out.push(gate(look)),
         "limiter" => out.push(limiter(look)),
@@ -170,6 +178,10 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "ducker" => out.push(ducker(look)),
         "chorus" | "flanger" | "phaser" => out.push(lfo(look, "Rate", None)),
         "tremolo" => out.push(tremolo(look)),
+        "bitcrusher" => out.push(crate::color_fx_picture::bitcrusher(look)),
+        "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
+        "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
+        "beatrepeat" => out.push(crate::tempo_fx_picture::beat_repeat(look)),
         "autofilter" => {
             out.push(filter(look));
             out.push(lfo(look, "LFO rate", look.option("LFO shape")));
@@ -580,7 +592,7 @@ pub fn show(ui: &mut Ui, pictures: &[Picture], extras: &Extras) {
         PicSize::S => egui::vec2(200.0, 64.0),
         PicSize::L => egui::vec2(320.0, 120.0),
         PicSize::XL => egui::vec2(
-            ((ui.available_width() - 8.0 * (n - 1.0)) / n).max(320.0),
+            ((visible_width(ui) - 8.0 * (n - 1.0)) / n).max(320.0),
             200.0,
         ),
     };

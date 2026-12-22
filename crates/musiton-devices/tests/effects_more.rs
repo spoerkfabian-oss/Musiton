@@ -5,7 +5,8 @@ mod common;
 
 use common::*;
 use musiton_devices::create_effect;
-use musiton_devices::effects::{autofilter, gate, phaser, transient};
+use musiton_devices::effects::{autofilter, beatrepeat, gate, phaser, transient};
+use musiton_engine::node::AudioNode;
 
 fn render(type_id: &str, params: &[(u64, f32)], input: &[Vec<f32>; 2]) -> [Vec<f32>; 2] {
     let mut fx = create_effect(type_id, params).0;
@@ -28,11 +29,27 @@ fn golden_renders() {
         "transient",
         "ducker",
         "tremolo",
+        "bitcrusher",
+        "multiband",
+        "vintage",
     ] {
         let out = render(name, &[], &input);
         assert!(out.iter().flatten().all(|s| s.is_finite()), "{name}");
         assert_golden(name, &out);
     }
+}
+
+/// The default beat repeat waits for beat 4; this one repeats inside the test signal.
+#[test]
+fn golden_beat_repeat() {
+    let p = [
+        (beatrepeat::id::EVERY, 0.0),
+        (beatrepeat::id::LENGTH, 0.0),
+        (beatrepeat::id::GRID, 3.0),
+    ];
+    let out = render("beatrepeat", &p, &test_signal());
+    assert!(out.iter().flatten().all(|s| s.is_finite()));
+    assert_golden("beatrepeat", &out);
 }
 
 #[test]
@@ -97,4 +114,28 @@ fn transient_shaper_attack_boosts_hits() {
     // Later, steady parts stay about the same.
     let steady = |x: &[Vec<f32>; 2]| rms(&x[0][6_000..9_000]);
     assert!((steady(&punchy) / steady(&plain) - 1.0).abs() < 0.3);
+}
+
+#[test]
+fn the_analyzer_passes_every_sample_through_untouched() {
+    let input = test_signal();
+    let mut slot = musiton_engine::nodes::FxSlot::new(create_effect("analyzer", &[]).0, false);
+    assert_eq!(slot.latency(), 0);
+    assert_eq!(run(&mut slot, &input, 61, &[], &mut |_, _| {}), input);
+}
+
+/// It sleeps only after its display has nothing but silence left.
+#[test]
+fn a_sleeping_analyzer_shows_silence() {
+    let (fx, analyzer) = create_effect("analyzer", &[]);
+    let analyzer = analyzer.expect("its own analyzer");
+    let mut slot = musiton_engine::nodes::FxSlot::new(fx, false);
+    let n = 3 * SR as usize;
+    let mut x = vec![0.0; n];
+    x[..4_800].fill(0.5);
+    run(&mut slot, &[x.clone(), x], 256, &[], &mut |_, _| {});
+    assert!(slot.is_asleep());
+    let ([l, r], written) = analyzer.latest_stereo(usize::MAX);
+    assert!(written < n, "it did sleep");
+    assert!(l.iter().chain(&r).all(|x| *x == 0.0));
 }

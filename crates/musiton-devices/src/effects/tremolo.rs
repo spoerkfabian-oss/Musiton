@@ -105,7 +105,15 @@ pub const PRESETS: super::presets::Presets = &[
     ),
     (
         "Hat movement",
-        &[(id::DEPTH, 0.35), (id::DIVISION, 1.0), (id::SPREAD, 1.0)],
+        &[(id::DEPTH, 0.5), (id::DIVISION, 6.0), (id::SPREAD, 1.0)],
+    ),
+    (
+        "Gate 1/8 triplet",
+        &[(id::DEPTH, 1.0), (id::DIVISION, 9.0), (id::SHAPE, 4.0)],
+    ),
+    (
+        "Slow drift pan",
+        &[(id::DEPTH, 0.6), (id::DIVISION, 12.0), (id::SPREAD, 1.0)],
     ),
 ];
 
@@ -241,7 +249,7 @@ impl AudioNode for Tremolo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::{MeterSegment, TempoMap, TempoPoint, Tick};
+    use musiton_core::{MeterSegment, TempoMap, TempoPoint, Tick, TimeSig};
 
     /// The gain of both channels from song position `from` on (constant input 1).
     fn gains(
@@ -266,6 +274,18 @@ mod tests {
         frames: usize,
         block: usize,
     ) -> [Vec<f32>; 2] {
+        run_in(t, tempo, 4, from, frames, block)
+    }
+
+    /// [`run`] in `num`/4 time.
+    fn run_in(
+        t: &mut Tremolo,
+        tempo: &TempoMap,
+        num: u8,
+        from: u64,
+        frames: usize,
+        block: usize,
+    ) -> [Vec<f32>; 2] {
         let mut out = [Vec::new(), Vec::new()];
         while out[0].len() < frames {
             let n = block.min(frames - out[0].len());
@@ -277,7 +297,7 @@ mod tests {
                 playing: true,
                 sample_pos: from + out[0].len() as u64,
                 tempo,
-                meter: MeterSegment::default(),
+                meter: MeterSegment::constant(TimeSig::new(num, 4)),
                 metronome: false,
                 inputs: &[],
                 recording: false,
@@ -309,6 +329,17 @@ mod tests {
         // Depth 0 leaves the sound alone.
         let [flat, _] = gains(&[(id::DEPTH, 0.0)], &tempo, 0, 4_800, 256);
         assert!(flat.iter().all(|g| *g == 1.0));
+    }
+
+    #[test]
+    fn a_bar_follows_the_time_signature() {
+        let mut t = Tremolo::default();
+        t.set_param(ParamId(id::DEPTH), 1.0);
+        t.set_param(ParamId(id::DIVISION), 0.0);
+        t.prepare(48_000.0, 256);
+        // 3/4 at 120 BPM: a bar is 72 000 samples.
+        let [l, _] = run_in(&mut t, &TempoMap::constant(120.0), 3, 0, 100_000, 256);
+        assert!(l[36_000] < 0.01 && l[72_000] > 0.99);
     }
 
     #[test]

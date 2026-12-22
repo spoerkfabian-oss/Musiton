@@ -324,7 +324,8 @@ pub enum SongEdit {
         /// A bus track, or "master".
         output: TrackRef,
     },
-    /// Choose the track a compressor's or gate's sidechain listens to.
+    /// Choose the track that the sidechain of an effect (compressor, gate, multiband)
+    /// listens to.
     SetSidechain {
         /// The track.
         track: TrackRef,
@@ -1685,7 +1686,7 @@ fn set_sidechain_edit(
         && musiton_devices::effect_type(d.type_id()).is_some_and(|ty| ty.sidechain_param.is_some());
     if !takes_sidechain {
         return Err(format!(
-            "device {device} ({}) has no sidechain input; compressor and gate do",
+            "device {device} ({}) has no sidechain input; compressor, gate and multiband do",
             d.type_id()
         ));
     }

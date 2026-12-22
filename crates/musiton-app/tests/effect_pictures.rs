@@ -5,7 +5,7 @@ use musiton_core::params::ParamInfo;
 use musiton_ui::device_picture::{pictures, Look};
 
 /// Effects that draw a view of their own instead.
-const OWN_VIEW: [&str; 1] = ["eq"];
+const OWN_VIEW: [&str; 2] = ["eq", "analyzer"];
 
 #[test]
 fn every_effect_draws_inside_its_picture() {

@@ -27,6 +27,11 @@ impl Curve {
             _ => Self::Soft,
         }
     }
+
+    /// The curve itself: output for input `x`, without anti-aliasing.
+    pub fn value(self, x: f32) -> f32 {
+        f(self, f64::from(x)) as f32
+    }
 }
 
 /// Bias of the asymmetric curve.
@@ -95,7 +100,7 @@ impl Shaper {
         self.f1 = fx;
         // DC blocker (≈ 7 Hz at 48 kHz).
         let y = y as f32;
-        let out = y - self.dc_x + 0.999 * self.dc_y;
+        let out = crate::no_denormal(y - self.dc_x + 0.999 * self.dc_y);
         self.dc_x = y;
         self.dc_y = out;
         out
@@ -122,6 +127,18 @@ impl Default for Shaper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dc_blocker_comes_to_rest_at_exactly_zero() {
+        let mut s = Shaper::default();
+        for n in 0..4_800 {
+            s.process((n as f32 * 0.05).sin() + 0.2, Curve::Asym);
+        }
+        for _ in 0..96_000 {
+            s.process(0.0, Curve::Asym);
+        }
+        assert_eq!(s.dc_y, 0.0);
+    }
 
     fn sine_through(curve: Curve, drive: f32, hz: f32) -> Vec<f32> {
         let mut s = Shaper::default();
