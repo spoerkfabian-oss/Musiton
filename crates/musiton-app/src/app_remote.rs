@@ -134,6 +134,12 @@ impl App {
                 self.apply_actions(vec![UiAction::Locate(tick)]);
                 Some(json!({"ok": true}))
             }
+            C::AnalyzeSample { path } => self.remote_analyze(reply, path),
+            C::FindSimilarSamples {
+                path,
+                folder,
+                limit,
+            } => self.remote_find_similar(reply, path, folder, limit.unwrap_or(10).clamp(1, 100)),
             C::Screenshot { path } => self.remote_screenshot(ctx, reply, path),
             C::Log { lines } => {
                 Some(json!({"ok": true, "log": remote::log_tail(lines.unwrap_or(50))}))
@@ -294,6 +300,59 @@ impl App {
             Ok(()) => None,
             Err(e) => fail(e),
         }
+    }
+
+    /// [`remote::Command::AnalyzeSample`], answered by a thread of its own.
+    fn remote_analyze(
+        &mut self,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+        path: std::path::PathBuf,
+    ) -> Option<serde_json::Value> {
+        let listener = self.samples.listener();
+        let reply = reply.clone();
+        std::thread::spawn(move || {
+            let answer = match listener.hear(&path) {
+                Some(a) => {
+                    let mut answer = sample_json(&a);
+                    answer["ok"] = json!(true);
+                    answer
+                }
+                None => json!({"ok": false,
+                    "error": format!("{} cannot be read as audio", path.display())}),
+            };
+            let _ = reply.send(answer);
+        });
+        None
+    }
+
+    /// [`remote::Command::FindSimilarSamples`], answered by a thread of its own.
+    fn remote_find_similar(
+        &mut self,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+        path: std::path::PathBuf,
+        folder: Option<std::path::PathBuf>,
+        limit: usize,
+    ) -> Option<serde_json::Value> {
+        let folders = match folder {
+            Some(f) if f.is_dir() => vec![f],
+            Some(f) => return fail(format!("{} is not a folder", f.display())),
+            None => {
+                let sounds = Settings::data_dir().map(|d| sound_packs::root(&d));
+                let song = self.doc.dir().map(std::path::Path::to_path_buf);
+                let places = self.settings.browser_places.iter().cloned();
+                sounds
+                    .into_iter()
+                    .chain(places)
+                    .chain(browser::song_sounds(song.as_deref()))
+                    .collect()
+            }
+        };
+        let listener = self.samples.listener();
+        let reply = reply.clone();
+        std::thread::spawn(move || {
+            let _ = reply.send(find_similar(&listener, &path, &folders, limit));
+        });
+        None
     }
 
     /// [`remote::Command::Save`].
@@ -700,6 +759,74 @@ pub(crate) struct RemoteState {
     pub(crate) injector: crate::remote::Injector,
 }
 
+/// How long a search for similar samples listens to files it does not know yet.
+const SEARCH_TIME: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Tempo, key and note of a sample for the assistant.
+fn sample_json(a: &musiton_dsp::analysis::Analysis) -> serde_json::Value {
+    use musiton_app::sample_index::key_text;
+    use musiton_dsp::analysis::Source;
+    let source = |s: Source| match s {
+        Source::Heard => "heard",
+        Source::Name => "name",
+    };
+    let mut out = json!({"is_loop": a.is_loop});
+    if let Some((bpm, s)) = a.tempo {
+        out["tempo"] = json!(bpm);
+        out["tempo_source"] = json!(source(s));
+    }
+    if let Some((key, s)) = a.key {
+        out["key"] = json!(key_text(key));
+        out["key_source"] = json!(source(s));
+    }
+    if let Some(n) = a.note {
+        out["note"] = json!(musiton_project::key_name(n.key));
+        out["note_key"] = json!(n.key);
+        out["cents"] = json!(n.cents.round());
+    }
+    out
+}
+
+/// The files in `folders` most like `path`.
+fn find_similar(
+    listener: &musiton_app::sample_index::Listener,
+    path: &std::path::Path,
+    folders: &[std::path::PathBuf],
+    limit: usize,
+) -> serde_json::Value {
+    use musiton_app::sample_index::{audio_files, rank};
+    let Some(to) = listener.hear(path) else {
+        return json!({"ok": false,
+            "error": format!("{} cannot be read as audio", path.display())});
+    };
+    let (files, all) = audio_files(folders, browser::SEARCH_LIMIT);
+    let start = std::time::Instant::now();
+    let mut heard = Vec::new();
+    let mut compared = 0;
+    for f in &files {
+        if start.elapsed() > SEARCH_TIME || listener.recording() {
+            break;
+        }
+        compared += 1;
+        if let Some(a) = listener.hear(f).filter(|_| f != path) {
+            heard.push((f, a));
+        }
+    }
+    let near = rank(&to, heard.iter().map(|(f, a)| (*f, &**a)), limit);
+    let results: Vec<_> = near
+        .iter()
+        .map(|(f, distance)| {
+            let known = heard.iter().find(|(h, _)| *h == f);
+            let mut one = known.map_or(json!({}), |(_, a)| sample_json(a));
+            one["path"] = json!(f.display().to_string());
+            one["distance"] = json!((distance * 100.0).round() / 100.0);
+            one
+        })
+        .collect();
+    json!({"ok": true, "similar": results, "compared": compared, "files": files.len(),
+        "complete": all && compared == files.len()})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -763,5 +890,32 @@ mod tests {
         assert!(a["warning"].as_str().unwrap().contains("silent"));
         let a = render(Vec::new()).answer(&Err("Export cancelled.".into()));
         assert_eq!(a["ok"], false);
+    }
+
+    #[test]
+    fn the_assistant_gets_the_nearest_samples_first() {
+        let dir = std::env::temp_dir().join(format!("musiton-similar-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for hz in [110.0_f32, 116.0, 1_500.0] {
+            let wave = (0..24_000)
+                .map(|i| (std::f32::consts::TAU * hz * i as f32 / 48_000.0).sin() * 0.5)
+                .collect();
+            let audio = musiton_core::audio::AudioData {
+                sample_rate: 48_000,
+                channels: vec![wave],
+            };
+            musiton_io::file::write_wav(&audio, &dir.join(format!("{hz}.wav"))).unwrap();
+        }
+        let index = SampleIndex::new(None);
+        let folders = [dir.clone()];
+        let a = find_similar(&index.listener(), &dir.join("110.wav"), &folders, 5);
+        assert_eq!((&a["ok"], &a["complete"]), (&json!(true), &json!(true)));
+        let similar = a["similar"].as_array().unwrap();
+        assert_eq!(similar.len(), 2);
+        assert!(similar[0]["path"].as_str().unwrap().ends_with("116.wav"));
+        assert_eq!(similar[0]["note"], "A#2");
+        let a = find_similar(&index.listener(), &dir.join("no.wav"), &folders, 5);
+        assert_eq!(a["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

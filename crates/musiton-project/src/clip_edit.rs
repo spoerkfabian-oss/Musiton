@@ -225,9 +225,24 @@ pub fn split(
     Some((left, right))
 }
 
+/// The file tempo to warp a loop of `file` BPM with in a song of `song` BPM: doubled or halved
+/// when the loop would otherwise be stretched to more than one and a half times or less than
+/// two thirds of its length (half and double tempo cannot be told apart by ear).
+pub fn loop_tempo(file: f64, song: f64) -> f64 {
+    if (1.0 / 1.5..=1.5).contains(&(file / song)) {
+        return file;
+    }
+    let far = |b: f64| (b / song).ln().abs();
+    [0.25, 0.5, 1.0, 2.0, 4.0]
+        .map(|k| file * k)
+        .into_iter()
+        .min_by(|a, b| far(*a).total_cmp(&far(*b)))
+        .unwrap_or(file)
+}
+
 /// `a` with warp switched on at file tempo `bpm` (or off with `None`), keeping the audio
-/// it covers: switching on starts at the song tempo at the clip (no audible change), and
-/// a new file tempo scales the clip's length so it still ends at the same audio.
+/// it covers: at the song tempo at the clip switching on changes nothing audible, and
+/// another file tempo scales the clip's length so it still ends at the same audio.
 pub fn with_warp(a: &AudioClip, bpm: Option<f64>, tempo: &TempoMap, sample_rate: f64) -> AudioClip {
     let mut c = a.clone();
     let end = Tick(a.start.0 + a.length.0);
@@ -332,6 +347,15 @@ mod tests {
             Clip::Audio(a) => a,
             Clip::Midi(_) => panic!("not audio"),
         }
+    }
+
+    #[test]
+    fn a_loop_is_never_stretched_to_half_speed() {
+        assert_eq!(loop_tempo(70.0, 150.0), 140.0);
+        assert_eq!(loop_tempo(174.0, 90.0), 87.0);
+        assert_eq!(loop_tempo(160.0, 112.0), 160.0);
+        // An 85 BPM loop heard as 170 in a song of 85.
+        assert_eq!(loop_tempo(170.0, 85.0), 85.0);
     }
 
     #[test]

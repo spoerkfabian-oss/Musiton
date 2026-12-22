@@ -63,9 +63,17 @@ impl App {
             return;
         };
         let mut devices = t.devices.clone();
+        let has_notes = t
+            .clips
+            .iter()
+            .any(|c| matches!(c, musiton_project::Clip::Midi(m) if !m.notes.is_empty()));
         let new_id = musiton_core::ids::DeviceId(p.alloc_id());
         let asset = musiton_core::ids::AssetId(p.alloc_id());
         place_sample(&mut devices, key, asset, new_id);
+        let name = musiton_app::sample_index::file_name(src);
+        let note = musiton_app::sample_index::note_of(&imported.audio, &name);
+        let root = tune_sampler(&mut devices, note, has_notes);
+        let sampler = devices.first().map(|d| d.id);
         let edits = vec![
             musiton_project::Edit::AddAsset(Some(musiton_project::Asset {
                 id: asset,
@@ -75,7 +83,34 @@ impl App {
         ];
         self.assets.insert(asset, imported.audio);
         match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
-            Ok(()) => self.set_status(format!("Loaded {}", src.display())),
+            Ok(()) => match (root, note, sampler) {
+                (RootKey::Set, Some(n), _) => self.set_status(format!(
+                    "Loaded {}: root key {}",
+                    src.display(),
+                    musiton_app::sample_index::note_text(n)
+                )),
+                (RootKey::Offer, Some(n), Some(device)) => {
+                    self.set_status(format!("Loaded {}", src.display()));
+                    let name = musiton_project::key_name(n.key);
+                    self.win.notices.info(
+                        format!(
+                            "The sample's note is {}. With this root key the track's notes sound \
+                             at their own pitch.",
+                            musiton_app::sample_index::note_text(n)
+                        ),
+                        Some((
+                            &format!("Set root key {name}"),
+                            notices::NoticeAction::SetRootKey {
+                                song: self.doc.serial,
+                                device,
+                                asset,
+                                key: n.key,
+                            },
+                        )),
+                    );
+                }
+                _ => self.set_status(format!("Loaded {}", src.display())),
+            },
             Err(e) => self.set_status(format!("Loading the sample failed: {e}")),
         }
     }
@@ -515,9 +550,11 @@ impl App {
             source,
             target,
             result,
+            heard,
         } in self.jobs.importer.finished()
         {
-            if video_view::is_extracted(&source) {
+            let from_video = video_view::is_extracted(&source);
+            if from_video {
                 let _ = std::fs::remove_file(&source);
             }
             let imported = match result {
@@ -576,8 +613,114 @@ impl App {
             });
             self.assets.insert(asset, imported.audio);
             match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
-                Ok(()) => self.set_status(format!("Imported {}", source.display())),
+                Ok(()) => {
+                    self.set_status(format!("Imported {}", source.display()));
+                    if let Some(heard) = heard.filter(|_| !from_video) {
+                        self.offer_warp(clip_id, target.at, &heard);
+                    }
+                }
                 Err(e) => self.set_status(format!("Import failed: {e}")),
+            }
+        }
+    }
+
+    /// Offers to make an imported loop follow the song tempo, when its own is another one.
+    fn offer_warp(
+        &mut self,
+        clip: musiton_core::ids::ClipId,
+        at: musiton_core::Tick,
+        heard: &musiton_dsp::analysis::Analysis,
+    ) {
+        use musiton_app::sample_index::{key_text, tempo_text};
+        let Some((own, _)) = heard.tempo else {
+            return;
+        };
+        let song = self.doc.project.tempo.bpm_at(at.0 as f64);
+        let bpm = musiton_project::clip_edit::loop_tempo(own, song);
+        if (bpm / song - 1.0).abs() < SAME_TEMPO {
+            return;
+        }
+        let key = heard
+            .key
+            .map_or(String::new(), |(k, _)| format!(" · {}", key_text(k)));
+        let text = format!(
+            "The loop has {} BPM{key}, the song {} BPM.",
+            tempo_text(own),
+            tempo_text(song)
+        );
+        let serial = self.doc.serial;
+        self.win.notices.offer_warp(serial, clip, bpm, text);
+    }
+
+    /// Makes audio clips, given with the tempo of their files, follow the song tempo (one
+    /// undo step).
+    pub(crate) fn warp_to_tempo(&mut self, clips: &[(musiton_core::ids::ClipId, f64)]) {
+        let edits = warp_edits(&self.doc.project, clips);
+        if edits.is_empty() {
+            return; // Deleted in the meantime.
+        }
+        let edit = musiton_project::Edit::Batch(edits);
+        if let Err(e) = self.doc.perform(edit, false) {
+            self.set_status(format!("Warping failed: {e}"));
+        }
+    }
+
+    /// Sets the root key of the sampler `device`, if it still plays the sample `asset`.
+    pub(crate) fn set_root_key(
+        &mut self,
+        device: musiton_core::ids::DeviceId,
+        asset: musiton_core::ids::AssetId,
+        key: u8,
+    ) {
+        let found = self.doc.project.tracks.iter().find(|t| {
+            t.devices
+                .iter()
+                .any(|d| d.id == device && plays_sample(d, asset))
+        });
+        let Some(t) = found else {
+            return; // Deleted in the meantime.
+        };
+        let (track, mut devices) = (t.id, t.devices.clone());
+        for d in devices.iter_mut().filter(|d| d.id == device) {
+            d.set_param(musiton_devices::sampler::id::ROOT, Some(f32::from(key)));
+        }
+        let edit = musiton_project::Edit::SetDevices { track, devices };
+        if let Err(e) = self.doc.perform(edit, false) {
+            self.set_status(format!("Setting the root key failed: {e}"));
+        }
+    }
+
+    /// Collects what was heard in sample files and in the song's own audio.
+    pub(crate) fn poll_samples(&mut self, ctx: &egui::Context) {
+        let recording = self.takes_busy();
+        let playing = self.playhead().1;
+        if self.samples.poll(recording, playing) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        let state = (self.doc.serial, self.doc.revision, self.samples.revision());
+        if self.file_tempos.of == Some(state) {
+            return;
+        }
+        let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        self.file_tempos.of = Some(state);
+        self.file_tempos.known.clear();
+        let p = &self.doc.project;
+        // Only files used by clips: a kit's samples have no tempo.
+        let used: std::collections::HashSet<_> = p
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(|c| match c {
+                musiton_project::Clip::Audio(a) => Some(a.asset),
+                musiton_project::Clip::Midi(_) => None,
+            })
+            .collect();
+        for a in p.assets.iter().filter(|a| used.contains(&a.id)) {
+            let heard = self.samples.look(&dir.join(&a.file));
+            if let Some((bpm, _)) = heard.and_then(|h| h.tempo) {
+                self.file_tempos.known.insert(a.id, bpm);
             }
         }
     }
@@ -603,6 +746,94 @@ pub(crate) struct MediaJobs {
     /// A DAWproject import running in the background: the new song file, or why it failed.
     pub(crate) dawproject_import:
         Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+}
+
+/// A loop this near to the song tempo needs no warping.
+const SAME_TEMPO: f64 = 0.001;
+
+/// Tempos of the song's audio files.
+#[derive(Default)]
+pub(crate) struct FileTempos {
+    /// The song (serial, revision) and sample results the tempos were made from.
+    of: Option<(u64, u64, u64)>,
+    /// Tempo by audio file, where it is clear.
+    pub(crate) known: std::collections::HashMap<musiton_core::ids::AssetId, f64>,
+}
+
+/// Whether the sampler `d` has the sample `asset`.
+fn plays_sample(d: &musiton_project::DeviceSlot, asset: musiton_core::ids::AssetId) -> bool {
+    matches!(&d.kind, musiton_project::DeviceKind::Builtin { samples, .. }
+        if samples.iter().any(|z| z.asset == asset))
+}
+
+/// The edits that make those of `clips` that still exist follow the song tempo.
+fn warp_edits(
+    p: &musiton_project::Project,
+    clips: &[(musiton_core::ids::ClipId, f64)],
+) -> Vec<musiton_project::Edit> {
+    let rate = f64::from(p.sample_rate);
+    let mut edits = Vec::new();
+    for t in &p.tracks {
+        for c in &t.clips {
+            let musiton_project::Clip::Audio(a) = c else {
+                continue;
+            };
+            let Some((_, bpm)) = clips.iter().find(|(id, _)| *id == a.id) else {
+                continue;
+            };
+            let warped = musiton_project::clip_edit::with_warp(a, Some(*bpm), &p.tempo, rate);
+            edits.push(musiton_project::Edit::ReplaceClip {
+                track: t.id,
+                clip: musiton_project::Clip::Audio(warped),
+            });
+        }
+    }
+    edits
+}
+
+/// What [`tune_sampler`] did with a sample's note.
+#[derive(Debug, PartialEq)]
+enum RootKey {
+    /// Nothing to do (a pad, a sound without a note, or already right).
+    Keep,
+    /// The root key is the sample's note now.
+    Set,
+    /// The track has notes: another root key would transpose them, so the user decides.
+    Offer,
+}
+
+/// Makes the note of a sample just loaded the root key of the plain sampler it is in, so
+/// that its keys play their own pitch.
+fn tune_sampler(
+    devices: &mut [musiton_project::DeviceSlot],
+    note: Option<musiton_dsp::analysis::Note>,
+    has_notes: bool,
+) -> RootKey {
+    use musiton_devices::sampler::{id, PARAMS};
+    let Some(d) = devices.first_mut() else {
+        return RootKey::Keep;
+    };
+    let default = |i: u64| PARAMS.get(i as usize).map_or(0.0, |p| p.default);
+    let value = |d: &musiton_project::DeviceSlot, i| d.param(i).unwrap_or(default(i));
+    if d.type_id() != musiton_devices::SAMPLER || value(d, id::DRUM) >= 0.5 {
+        return RootKey::Keep;
+    }
+    let root = note.map_or(default(id::ROOT), |n| f32::from(n.key));
+    if value(d, id::ROOT).round() == root {
+        return RootKey::Keep;
+    }
+    if has_notes {
+        return match note {
+            Some(_) => RootKey::Offer,
+            None => RootKey::Keep,
+        };
+    }
+    // Without a note back to the default, so that an earlier sample's root does not stay.
+    d.set_param(id::ROOT, note.map(|_| root));
+    match note {
+        Some(_) => RootKey::Set,
+        None => RootKey::Keep,
+    }
 }
 
 /// The key of the first drum rack pad that is off and has no sample.
@@ -688,5 +919,80 @@ mod tests {
         // A key outside the pads turns the track into a sampler, as before.
         place_sample(&mut devices, None, AssetId(7), DeviceId(9));
         assert_eq!(devices[0].type_id(), musiton_devices::SAMPLER);
+    }
+
+    #[test]
+    fn the_note_of_a_sample_becomes_the_root_key_unless_the_track_has_notes() {
+        use musiton_devices::sampler::id;
+        let id0 = musiton_core::ids::DeviceId(1);
+        let sampler = || {
+            vec![musiton_project::DeviceSlot::builtin(
+                id0,
+                musiton_devices::SAMPLER,
+            )]
+        };
+        let f1 = Some(musiton_dsp::analysis::Note {
+            key: 29,
+            cents: 3.0,
+        });
+        let mut d = sampler();
+        assert_eq!(tune_sampler(&mut d, f1, false), RootKey::Set);
+        assert_eq!(d[0].param(id::ROOT), Some(29.0));
+        assert_eq!(tune_sampler(&mut d, f1, true), RootKey::Keep);
+        // The next sample has no note: the last root key must not stay.
+        assert_eq!(tune_sampler(&mut d, None, false), RootKey::Keep);
+        assert_eq!(d[0].param(id::ROOT), None);
+        // With notes on the track only an offer.
+        assert_eq!(tune_sampler(&mut d, f1, true), RootKey::Offer);
+        assert_eq!(d[0].param(id::ROOT), None);
+        // Drum mode and other instruments stay as they are.
+        d[0].set_param(id::DRUM, Some(1.0));
+        assert_eq!(tune_sampler(&mut d, f1, false), RootKey::Keep);
+        let mut rack = vec![musiton_project::DeviceSlot::builtin(
+            id0,
+            musiton_devices::DRUM_RACK,
+        )];
+        assert_eq!(tune_sampler(&mut rack, f1, false), RootKey::Keep);
+        assert_eq!(rack[0].param(id::ROOT), None);
+    }
+
+    #[test]
+    fn only_clips_that_still_exist_are_warped() {
+        use musiton_core::ids::{AssetId, ClipId, TrackId};
+        let mut p = musiton_project::Project::default();
+        let song = p.tempo.bpm_at(0.0);
+        let clip = musiton_project::AudioClip {
+            id: ClipId(5),
+            asset: AssetId(1),
+            length: musiton_core::Tick(3_840),
+            ..musiton_project::AudioClip::default()
+        };
+        p.tracks.push(musiton_project::Track {
+            id: TrackId(2),
+            clips: vec![musiton_project::Clip::Audio(clip)],
+            ..musiton_project::Track::default()
+        });
+        let edits = warp_edits(&p, &[(ClipId(5), song * 1.25), (ClipId(6), 90.0)]);
+        let [musiton_project::Edit::ReplaceClip {
+            clip: musiton_project::Clip::Audio(a),
+            ..
+        }] = edits.as_slice()
+        else {
+            panic!("{edits:?}");
+        };
+        assert_eq!(a.warp.map(|w| w.bpm), Some(song * 1.25));
+        // The same audio is longer in beats.
+        assert!((a.length.0 - 4_800).abs() <= 1, "{}", a.length.0);
+        assert!(warp_edits(&p, &[(ClipId(6), 90.0)]).is_empty());
+    }
+
+    #[test]
+    fn a_root_key_offer_belongs_to_its_sample() {
+        use musiton_core::ids::{AssetId, DeviceId};
+        let mut devices = Vec::new();
+        place_sample(&mut devices, None, AssetId(1), DeviceId(9));
+        assert!(plays_sample(&devices[0], AssetId(1)));
+        place_sample(&mut devices, None, AssetId(2), DeviceId(10));
+        assert!(!plays_sample(&devices[0], AssetId(1)));
     }
 }

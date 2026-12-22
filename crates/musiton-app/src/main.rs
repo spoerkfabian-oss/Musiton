@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use musiton_app::sample_index::SampleIndex;
 use musiton_app::{
     assets, engine_graph, export, library, mcp, midi_record, settings, templates, warp,
 };
@@ -279,6 +280,10 @@ struct App {
     assets: AssetStore,
     /// Media work running in the background.
     jobs: app_media::MediaJobs,
+    /// Tempo, key, note and sound of sample files.
+    samples: SampleIndex,
+    /// Tempo of the song's audio files, where it is clear.
+    file_tempos: app_media::FileTempos,
     /// MIDI input and controller learning.
     midi: app_midi::MidiState,
     /// Takes being recorded or finished.
@@ -536,6 +541,10 @@ impl App {
             pads: pads::Launcher::new(),
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
+            samples: SampleIndex::new(
+                Settings::data_dir().map(|d| d.join("analysis").join("samples.json")),
+            ),
+            file_tempos: app_media::FileTempos::default(),
             midi: app_midi::MidiState::default(),
             rec: app_engine::Recording::default(),
             auto_targets: None,
@@ -1091,7 +1100,7 @@ impl App {
         match sound_packs::install(&data) {
             Ok(_) => {
                 self.sound_packs_ok = Some(true);
-                self.browser.show_sounds();
+                self.browser.show_sounds(&mut self.samples);
             }
             Err(e) => self.error = Some(format!("Could not make the sound packs: {e}")),
         }
@@ -1734,6 +1743,7 @@ impl App {
                 peaks: self.assets.peaks(),
                 auto_targets,
                 levels: &levels,
+                file_tempo: &self.file_tempos.known,
             };
             actions = self.arrange.ui(ui, &mut self.doc.project, &input);
         });
@@ -1819,8 +1829,12 @@ impl App {
             library: data.as_ref().map(|d| d.join("Library")),
             project: self.doc.dir().map(Path::to_path_buf),
             places: &self.settings.browser_places,
+            all_sounds: data
+                .as_ref()
+                .filter(|_| *sounds_ok)
+                .map(|d| sound_packs::root(d)),
         };
-        match self.browser.ui(ui, &input) {
+        match self.browser.ui(ui, &input, &mut self.samples) {
             Some(BrowserAction::PlacesChanged(places)) => {
                 self.settings.browser_places = places;
                 self.save_settings();
@@ -1865,6 +1879,7 @@ impl App {
     /// Collects finished background work and rebuilds the sound graph and automation when needed.
     fn poll_background(&mut self, ctx: &egui::Context) {
         self.finish_imports();
+        self.poll_samples(ctx);
         self.poll_preview();
         self.update_conversion();
         self.midi_controls();
@@ -1907,12 +1922,25 @@ impl App {
 
     /// Notices, dialogs and tool windows.
     fn windows_ui(&mut self, ctx: &egui::Context) {
-        if let Some(notices::NoticeAction::ShowInFolder(path)) = self.win.notices.show(ctx) {
-            if let Err(e) = notices::show_in_folder(&path) {
-                self.win
-                    .notices
-                    .error(format!("Could not open the folder: {e}"));
+        match self.win.notices.show(ctx) {
+            Some(notices::NoticeAction::ShowInFolder(path)) => {
+                if let Err(e) = notices::show_in_folder(&path) {
+                    self.win
+                        .notices
+                        .error(format!("Could not open the folder: {e}"));
+                }
             }
+            // A card can outlive its song.
+            Some(notices::NoticeAction::WarpClips { song, clips }) if song == self.doc.serial => {
+                self.warp_to_tempo(&clips);
+            }
+            Some(notices::NoticeAction::SetRootKey {
+                song,
+                device,
+                asset,
+                key,
+            }) if song == self.doc.serial => self.set_root_key(device, asset, key),
+            Some(_) | None => {}
         }
         let (picked, hide_changed) = self.win.start.show(
             ctx,

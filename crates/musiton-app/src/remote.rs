@@ -108,6 +108,23 @@ pub enum Command {
         #[serde(default)]
         overwrite: bool,
     },
+    /// Tempo, key or note of an audio file.
+    AnalyzeSample {
+        /// The audio file.
+        path: PathBuf,
+    },
+    /// The files that sound most like another one.
+    FindSimilarSamples {
+        /// The audio file to compare with.
+        path: PathBuf,
+        /// Search only in this folder (default: Musiton's sounds, the browser's places and
+        /// the song's folder).
+        #[serde(default)]
+        folder: Option<PathBuf>,
+        /// Most results (default 10).
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     /// Start playback.
     Play,
     /// Stop playback.
@@ -623,7 +640,7 @@ mod tests {
             "tracks": ["Bass"], "generator": "euclid", "from_bar": 1, "chain": "Vocal", "midi": true,
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}]});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 37);
+        assert_eq!(names.len(), 39);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

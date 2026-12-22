@@ -1,5 +1,6 @@
 //! Pure DSP building blocks for Musiton (no threads, no I/O, no allocation in hot paths).
 
+pub mod analysis;
 pub mod biquad;
 pub mod crossover;
 pub mod delay;

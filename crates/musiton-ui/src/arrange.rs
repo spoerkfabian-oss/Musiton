@@ -73,6 +73,8 @@ pub struct ArrangeInput<'a> {
     pub auto_targets: &'a HashMap<TrackId, Vec<AutoTarget>>,
     /// Current RMS level (linear, left/right) per track, for the header meters.
     pub levels: &'a HashMap<TrackId, [f32; 2]>,
+    /// Tempo (BPM) of audio files, where it is clear.
+    pub file_tempo: &'a HashMap<AssetId, f64>,
 }
 
 /// An automatable parameter: (target, display name, scale).
@@ -1541,9 +1543,9 @@ impl Arrange {
                     }
                 });
                 let mut warped = a.warp.is_some();
-                let mut bpm = a
-                    .warp
-                    .map_or_else(|| input.project.tempo.bpm_at(a.start.0 as f64), |w| w.bpm);
+                let song_bpm = input.project.tempo.bpm_at(a.start.0 as f64);
+                let file_bpm = input.arrange.file_tempo.get(&a.asset).copied();
+                let mut bpm = warp_start(a, file_bpm, song_bpm);
                 ui.horizontal(|ui| {
                     let toggled = ui
                         .checkbox(&mut warped, "Warp to tempo")
@@ -1560,7 +1562,15 @@ impl Arrange {
                             .max_decimals(2)
                             .suffix(" BPM"),
                     );
-                    if toggled || r.changed() {
+                    let mut octave = false;
+                    for (text, factor) in [("÷2", 0.5), ("×2", 2.0)] {
+                        let r = ui.add_enabled(warped, egui::Button::new(text).small());
+                        if r.on_hover_text("Half or double the file's tempo").clicked() {
+                            bpm = (bpm * factor).clamp(20.0, 999.0);
+                            octave = true;
+                        }
+                    }
+                    if toggled || octave || r.changed() {
                         if let Some(t) = track_id {
                             let c = clip_edit::with_warp(
                                 a,
@@ -1653,6 +1663,15 @@ fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
             .filter(|p| !p.as_os_str().is_empty())
             .collect()
     })
+}
+
+/// The file tempo the clip menu shows: the clip's own, else that of its file, else the
+/// song's (then warping changes nothing until another tempo is set).
+fn warp_start(a: &AudioClip, file: Option<f64>, song: f64) -> f64 {
+    a.warp.map_or_else(
+        || file.map_or(song, |f| clip_edit::loop_tempo(f, song)),
+        |w| w.bpm,
+    )
 }
 
 /// First start and last end of `clips` in ticks.
@@ -2669,6 +2688,17 @@ mod tests {
             .iter()
             .map(|t| (t.id.0, t.parent.map(|x| x.0)))
             .collect()
+    }
+
+    #[test]
+    fn warping_starts_at_the_tempo_of_the_file() {
+        let mut a = AudioClip::default();
+        assert_eq!(warp_start(&a, None, 120.0), 120.0);
+        assert_eq!(warp_start(&a, Some(140.0), 120.0), 140.0);
+        // Heard an octave too fast: ticking the box must not change a loop that fits.
+        assert_eq!(warp_start(&a, Some(170.0), 85.0), 85.0);
+        a.warp = Some(musiton_project::Warp { bpm: 99.0 });
+        assert_eq!(warp_start(&a, Some(140.0), 120.0), 99.0);
     }
 
     #[test]

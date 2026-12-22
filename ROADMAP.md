@@ -18,9 +18,9 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 18b — Realistic sound | done except a free choir and an ear check of drift on FM / e-piano / organ / pluck |
 | 18c — Genre kits | done except the choir and CC0 sample packs per genre |
 | 19 — Bigger features | modulators done; the rest planned |
-| 20 — Ideas from LYNX, Nota, OpenDaw | in progress (owner decisions 2026-11-30) |
+| 20 — Ideas from LYNX, Nota, OpenDaw | done (2026-12-22) |
 | 21 — MusiRaw | first version built (2026-11-30) |
-| 22 — Features from other DAWs (2026) | planned (owner decisions 2026-12-16) |
+| 22 — Features from other DAWs (2026) | next (owner decisions 2026-12-16) |
 
 Work order from here (owner, 2026-11-30, 2026-12-16): phase 20 in the order of its list, then phase 22, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 
@@ -219,7 +219,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Effects: bit crusher, vintage (tape / vinyl), beat repeat, analyzer, tremolo / auto pan, multiband dynamics (vocoder dropped, owner decision)
 - [x] MIDI learn (right-click a knob → Link to MIDI controller); [x] version history (File → Versions…)
 - [x] Preset ‹ › stepping and A/B compare for effects
-- [ ] Smart samples (tempo / key detection, similar sounds)
+- [x] Smart samples (tempo / key detection, similar sounds)
 
 ## Phase 22 — Features from other DAWs (owner decisions 2026-12-16)
 Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026, Bitwig 6, Logic 12, Cubase 16 and the open DAWs Nota and LYNX SHARE (ideas only, no code). In this order:

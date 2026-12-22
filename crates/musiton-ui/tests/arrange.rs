@@ -41,12 +41,14 @@ fn frame(
             let peaks = Default::default();
             let targets = Default::default();
             let levels = Default::default();
+            let tempos = Default::default();
             let input = ArrangeInput {
                 playhead: Some(1234.0),
                 playing: true,
                 peaks: &peaks,
                 auto_targets: &targets,
                 levels: &levels,
+                file_tempo: &tempos,
             };
             actions = arrange.ui(ui, p, &input);
         });
@@ -72,12 +74,14 @@ fn fifty_tracks_render_well_within_a_60fps_frame() {
                 let peaks = Default::default();
                 let targets = Default::default();
                 let levels = p.tracks.iter().map(|t| (t.id, [0.3, 0.2])).collect();
+                let tempos = Default::default();
                 let input = ArrangeInput {
                     playhead: Some(1234.0),
                     playing: true,
                     peaks: &peaks,
                     auto_targets: &targets,
                     levels: &levels,
+                    file_tempo: &tempos,
                 };
                 arrange.ui(ui, &mut p, &input);
             });

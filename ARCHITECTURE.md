@@ -41,7 +41,8 @@ musiton/
 │  │                        # AudioData/Peaks, ParamInfo. No dependency on other Musiton crates.
 │  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad + ladder filters, ADSR,
 │  │                        # delay line, smoothing, FFT, mipmap resampling, WSOLA time-stretch, anti-aliased
-│  │                        # waveshaper (ADAA), 2× oversampling, loudness (LUFS). No threads, no I/O.
+│  │                        # waveshaper (ADAA), 2× oversampling, loudness (LUFS), sample analysis
+│  │                        # (`analysis/`: tempo, key, note, similarity). No threads, no I/O.
 │  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph (levels), transport,
 │  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
 │  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
@@ -78,7 +79,8 @@ musiton/
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
 │                           # threads (`assets.rs`: `SfzLoader`), self-update from GitHub
 │                           # releases (`update.rs`), browser with categories, folder tree, search,
-│                           # preview and device drag and drop (`browser.rs`), start window (`start.rs`),
+│                           # preview and device drag and drop (`browser.rs`), index of what was heard
+│                           # in sample files (`sample_index.rs`), start window (`start.rs`),
 │                           # installer config;
 │                           # `musiton --scan <file>` is the out-of-process plugin scanner
 ├─ packaging/claude-plugin/ # Claude plugin (plugin.json + .mcp.json) that starts musiton-mcp.exe
@@ -137,6 +139,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | MIDI input (midir callback) | pushes raw MIDI bytes | ring to the audio thread |
 | Video | follows the playhead: keeps one `ffmpeg` process streaming frames while playing, decodes single frames while stopped | `mpsc` channels to/from the UI; pipe from `ffmpeg` |
 | Plugin sandbox (subprocess, optional per plugin) | `musiton --plugin-host …` runs one plugin; its audio thread serves blocks from shared memory, its main thread handles control messages and the editor | shared memory file (audio, events; one block pipelined) + length-prefixed JSON on stdin/stdout |
+| Sample analysis (`musiton-samples`) | one thread listens to the files the browser shows (newest first) and those of a similarity search; waits while recording, works at most half of the time during playback (`sample_index.rs`) | channel to the UI; results by path, size and time in `analysis/samples.json` in the data folder (at most 50,000, at most one write per 30 s) |
 | Scanner (subprocess) | `musiton --scan <file>` loads one plugin file and prints its plugins; killed after 20 s | JSON on stdout → `plugins.json` cache in the data folder |
 | AI control | With the setting "Allow an AI assistant to edit the song" (or `--remote-control`) the control port is open. `musiton --mcp` is a separate process speaking MCP (JSON-RPC 2.0 lines on stdin/stdout); each tool call becomes one control-port command (`song`, `catalog`, `edit` with an `ai::SongEdit`, `undo`, `play` …). `ai.rs` turns song edits into one undo `Edit` each (`ai_generate.rs` reads `generate_notes` settings) | JSON lines over the control port |
 | Plugin self-test | `musiton --check-plugins <report.txt>` checks every installed plugin, each in its own `musiton --check-plugin …` process (load, sound, settings round trip, editor, sandbox); for remote checks where nobody can listen | plain-text report file |

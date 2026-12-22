@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use musiton_core::ids::{AssetId, ClipId, DeviceId};
 
 /// How long an information card stays.
 const SHOWN: Duration = Duration::from_secs(7);
+/// The same with a button: time to decide.
+const SHOWN_WITH_BUTTON: Duration = Duration::from_secs(20);
 /// Most cards on screen; older ones make room.
 const MAX_CARDS: usize = 4;
 
@@ -17,6 +20,24 @@ const MAX_CARDS: usize = 4;
 pub enum NoticeAction {
     /// Show this file (or folder) in the system's file manager.
     ShowInFolder(PathBuf),
+    /// Make clips follow the song tempo.
+    WarpClips {
+        /// The song the clips are in (`Document::serial`).
+        song: u64,
+        /// The clips with the tempo of their files.
+        clips: Vec<(ClipId, f64)>,
+    },
+    /// Set the root key of a sampler.
+    SetRootKey {
+        /// The song the sampler is in (`Document::serial`).
+        song: u64,
+        /// The sampler.
+        device: DeviceId,
+        /// The sample it must still have.
+        asset: AssetId,
+        /// The MIDI key.
+        key: u8,
+    },
 }
 
 /// One card.
@@ -26,6 +47,15 @@ struct Card {
     error: bool,
     button: Option<(String, NoticeAction)>,
     since: Instant,
+}
+
+impl Card {
+    fn shown(&self) -> Duration {
+        match self.button {
+            Some(_) => SHOWN_WITH_BUTTON,
+            None => SHOWN,
+        }
+    }
 }
 
 /// The cards on screen.
@@ -40,6 +70,29 @@ impl Notices {
         self.push(text.into(), false, button);
     }
 
+    /// Offers to make an imported loop follow the song tempo. Several loops dropped at once
+    /// share one card.
+    pub fn offer_warp(&mut self, song: u64, clip: ClipId, bpm: f64, text: String) {
+        let open = self.cards.iter_mut().find_map(|c| match &mut c.button {
+            Some((label, NoticeAction::WarpClips { song: s, clips })) if *s == song => {
+                Some((&mut c.text, &mut c.since, label, clips))
+            }
+            _ => None,
+        });
+        if let Some((shown, since, label, clips)) = open {
+            clips.push((clip, bpm));
+            *shown = format!("{} loops have another tempo than the song.", clips.len());
+            *label = "Warp all to tempo".into();
+            *since = Instant::now();
+            return;
+        }
+        let clips = vec![(clip, bpm)];
+        self.info(
+            text,
+            Some(("Warp to tempo", NoticeAction::WarpClips { song, clips })),
+        );
+    }
+
     /// Shows an error card that stays until closed.
     pub fn error(&mut self, text: impl Into<String>) {
         self.push(text.into(), true, None);
@@ -47,7 +100,9 @@ impl Notices {
 
     fn push(&mut self, text: String, error: bool, button: Option<(&str, NoticeAction)>) {
         if self.cards.len() >= MAX_CARDS {
-            self.cards.remove(0);
+            // Errors are to be read: they go last.
+            let oldest = self.cards.iter().position(|c| !c.error).unwrap_or(0);
+            self.cards.remove(oldest);
         }
         self.cards.push(Card {
             text,
@@ -61,7 +116,7 @@ impl Notices {
     pub fn show(&mut self, ctx: &egui::Context) -> Option<NoticeAction> {
         let now = Instant::now();
         self.cards
-            .retain(|c| c.error || now.duration_since(c.since) < SHOWN);
+            .retain(|c| c.error || now.duration_since(c.since) < c.shown());
         if self.cards.is_empty() {
             return None;
         }
@@ -144,5 +199,23 @@ mod tests {
         assert_eq!(n.cards.len(), MAX_CARDS);
         assert_eq!(n.cards.last().map(|c| c.error), Some(true));
         assert_eq!(n.cards.first().map(|c| c.text.as_str()), Some("card 3"));
+        for i in 6..12 {
+            n.info(format!("card {i}"), None);
+        }
+        assert!(n.cards.iter().any(|c| c.error), "an unread error made room");
+    }
+
+    #[test]
+    fn loops_dropped_together_share_a_card() {
+        let mut n = Notices::default();
+        for i in 0..6 {
+            n.offer_warp(1, ClipId(i), 140.0, format!("loop {i}"));
+        }
+        n.offer_warp(2, ClipId(9), 90.0, "another song".into());
+        assert_eq!(n.cards.len(), 2);
+        let Some((_, NoticeAction::WarpClips { song, clips })) = &n.cards[0].button else {
+            panic!("no offer");
+        };
+        assert_eq!((*song, clips.len()), (1, 6));
     }
 }

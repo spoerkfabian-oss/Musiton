@@ -60,17 +60,56 @@ fn hann(x: &[f32], twiddles: &[(f32, f32)]) -> Vec<f32> {
 /// Magnitudes (linear) of the first half of the spectrum of `x` (length = power of two),
 /// Hann-windowed and normalized so a full-scale sine reads ≈ 1.
 pub fn magnitude_spectrum(x: &[f32]) -> Vec<f32> {
-    let n = x.len();
-    if n < 2 || !n.is_power_of_two() {
+    if x.len() < 2 || !x.len().is_power_of_two() {
         return Vec::new();
     }
-    let turns = twiddles(n);
-    let mut re = hann(x, &turns);
-    let mut im = vec![0.0_f32; n];
-    fft(&mut re, &mut im, &turns);
-    (0..n / 2)
-        .map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt() * 4.0 / n as f32)
-        .collect()
+    let mut plan = Spectrum::new(x.len());
+    plan.magnitudes(x);
+    plan.out
+}
+
+/// [`magnitude_spectrum`] for many blocks of one length: keeps its tables and buffers.
+#[derive(Debug, Clone)]
+pub struct Spectrum {
+    turns: Vec<(f32, f32)>,
+    re: Vec<f32>,
+    im: Vec<f32>,
+    out: Vec<f32>,
+}
+
+impl Spectrum {
+    /// For blocks of `n` samples (rounded up to a power of two, at least 2).
+    pub fn new(n: usize) -> Self {
+        let n = n.max(2).next_power_of_two();
+        Self {
+            turns: twiddles(n),
+            re: vec![0.0; n],
+            im: vec![0.0; n],
+            out: vec![0.0; n / 2],
+        }
+    }
+
+    /// Block length.
+    pub fn block(&self) -> usize {
+        self.re.len()
+    }
+
+    /// The magnitudes of `x`; a shorter block is filled up with silence.
+    pub fn magnitudes(&mut self, x: &[f32]) -> &[f32] {
+        let n = self.re.len();
+        let cos = self.turns.iter().map(|t| t.0);
+        let cos = cos.clone().chain(cos.map(|c| -c));
+        let padded = x.iter().copied().chain(std::iter::repeat(0.0));
+        for ((re, s), c) in self.re.iter_mut().zip(padded).zip(cos) {
+            *re = s * (0.5 - 0.5 * c);
+        }
+        self.im.fill(0.0);
+        fft(&mut self.re, &mut self.im, &self.turns);
+        for ((out, re), im) in self.out.iter_mut().zip(&self.re).zip(&self.im) {
+            *out = (re * re + im * im).sqrt() * 4.0 / n as f32;
+        }
+        &self.out
+    }
 }
 
 /// Like [`magnitude_spectrum`] for a stereo signal, at the cost of one FFT: the average

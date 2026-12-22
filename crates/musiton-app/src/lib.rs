@@ -10,6 +10,7 @@ pub mod export;
 pub mod library;
 pub mod mcp;
 pub mod midi_record;
+pub mod sample_index;
 pub mod settings;
 pub mod templates;
 pub mod warp;

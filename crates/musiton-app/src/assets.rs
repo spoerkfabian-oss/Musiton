@@ -188,6 +188,8 @@ pub struct ImportDone {
     pub target: ImportTarget,
     /// The result.
     pub result: Result<Imported, String>,
+    /// What the audio is (tempo, key).
+    pub heard: Option<musiton_dsp::analysis::Analysis>,
 }
 
 /// Runs imports on worker threads so the UI never blocks.
@@ -220,10 +222,15 @@ impl Importer {
             .name("musiton-import".into())
             .spawn(move || {
                 let result = import_audio(&source, &project_dir, rate).map_err(|e| e.to_string());
+                let heard = result.as_ref().ok().map(|i| {
+                    let name = crate::sample_index::file_name(&source);
+                    crate::sample_index::listen(&i.audio, true, &name)
+                });
                 let _ = tx.send(ImportDone {
                     source,
                     target,
                     result,
+                    heard,
                 });
             });
         if let Err(e) = spawned {

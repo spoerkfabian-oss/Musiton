@@ -41,6 +41,15 @@ pub fn is_audio_file(path: &Path) -> bool {
 
 /// Decodes a whole audio file into memory.
 pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
+    decode(path, None).map(|(audio, _)| audio)
+}
+
+/// Decodes only the first `seconds` of a file; also says whether that is all of it.
+pub fn decode_start(path: &Path, seconds: f64) -> Result<(AudioData, bool), AudioFileError> {
+    decode(path, Some(seconds))
+}
+
+fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioFileError> {
     let file = File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -71,7 +80,14 @@ pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
 
     let mut out = AudioData::default();
     let mut interleaved: Vec<f32> = Vec::new();
+    let mut limit = usize::MAX;
     loop {
+        if out.frames() > limit {
+            for c in &mut out.channels {
+                c.truncate(limit);
+            }
+            return Ok((out, false));
+        }
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
@@ -92,6 +108,9 @@ pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
         if out.channels.is_empty() {
             out.sample_rate = spec.rate();
             out.channels = vec![Vec::new(); ch];
+            if let Some(s) = seconds {
+                limit = (s * f64::from(spec.rate())) as usize;
+            }
         }
         interleaved.resize(buf.samples_interleaved(), 0.0);
         buf.copy_to_slice_interleaved(&mut interleaved);
@@ -104,7 +123,7 @@ pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
     if out.frames() == 0 {
         return Err(AudioFileError::Decode("file contains no audio".into()));
     }
-    Ok(out)
+    Ok((out, true))
 }
 
 /// Converts `audio` to `target_rate` (high-quality FFT resampler). No-op if equal.
@@ -283,6 +302,21 @@ mod tests {
             import_audio(&src, &project, 48_000).unwrap().rel_path,
             "audio/tone-2.wav"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_start_of_a_file_can_be_decoded() {
+        let dir = tmp("start");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.wav");
+        write_wav(&sine(48_000, 1.0, 440.0), &path).unwrap();
+        let all = decode_file(&path).unwrap();
+        let (start, whole) = decode_start(&path, 0.25).unwrap();
+        assert_eq!((start.frames(), whole), (12_000, false));
+        assert_eq!(start.channels[0], all.channels[0][..12_000]);
+        let (rest, whole) = decode_start(&path, 5.0).unwrap();
+        assert_eq!((rest.frames(), whole), (48_000, true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
