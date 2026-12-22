@@ -102,7 +102,13 @@ fn peaks(strength: &[f32]) -> Vec<f32> {
                 && strength[a..i].iter().all(|o| *o < v)
                 && strength[i + 1..b].iter().all(|o| *o <= v)
         })
-        .map(|i| i as f32 / RATE)
+        .map(|i| {
+            // Between the steps: the top of a parabola through the three values.
+            let at = |j: Option<usize>| j.and_then(|j| strength.get(j)).copied().unwrap_or(0.0);
+            let (a, b, c) = (at(i.checked_sub(1)), strength[i], at(Some(i + 1)));
+            let shift = 0.5 * (a - c) / (a - 2.0 * b + c).min(-1e-9);
+            (i as f32 + shift.clamp(-0.5, 0.5)).max(0.0) / RATE
+        })
         .collect()
 }
 

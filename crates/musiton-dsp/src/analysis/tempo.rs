@@ -27,7 +27,8 @@ pub fn detect(onsets: &Onsets, seconds: Option<f64>, hint: &Hint) -> Option<(f64
         .flat_map(|s| LENGTHS.map(|beats| 60.0 * beats / s))
         .filter(|bpm| (RANGE.0 * 0.99..=RANGE.1 * 1.01).contains(bpm))
         .collect();
-    let by_rhythm = Rhythm::of(&onsets.strength).and_then(|r| r.tempo(&lengths, &hint.numbers));
+    let by_rhythm =
+        Rhythm::of(&onsets.strength).and_then(|r| r.tempo(&onsets.times, &lengths, &hint.numbers));
     if by_rhythm.is_some() {
         return by_rhythm;
     }
@@ -37,7 +38,7 @@ pub fn detect(onsets: &Onsets, seconds: Option<f64>, hint: &Hint) -> Option<(f64
     slowest_first
         .into_iter()
         .find(|bpm| on_grid(&onsets.times, 15.0 / bpm))
-        .map(|bpm| (fold(whole(bpm, bpm)), Source::Heard))
+        .map(|bpm| (exact(&onsets.times, bpm, bpm), Source::Heard))
 }
 
 /// Whether the hits (seconds) are on a grid of `step` seconds. By chance every third hit
@@ -50,6 +51,82 @@ fn on_grid(times: &[f32], step: f64) -> bool {
     };
     let hits = times.iter().filter(|t| on(t)).count();
     times.len() >= 6 && hits * 100 >= times.len() * 95
+}
+
+/// The tempo measured from the distances of the hits, near `bpm`, and how exact it is
+/// (relative): the best line through the hits on their sixteenths.
+fn measure(times: &[f32], bpm: f64) -> Option<(f64, f64)> {
+    let step = 15.0 / bpm;
+    let mut hits: Vec<(f64, f64)> = Vec::new();
+    // Hits are found a few milliseconds early, except one at the very start of the file.
+    let times: Vec<f64> = times.iter().map(|t| f64::from(*t)).collect();
+    let times = times.strip_prefix(&[0.0]).unwrap_or(&times);
+    for &t in times {
+        // Counted from the hit before, so that a small error does not add up.
+        let (k, last) = hits.last().copied().unwrap_or((0.0, t));
+        let steps = (t - last) / step;
+        if (steps - steps.round()).abs() < 0.2 {
+            hits.push((k + steps.round(), t));
+        }
+    }
+    if hits.len() < 5 || hits.len() * 4 < times.len() * 3 {
+        return None;
+    }
+    let n = hits.len() as f64;
+    let mk = hits.iter().map(|h| h.0).sum::<f64>() / n;
+    let mt = hits.iter().map(|h| h.1).sum::<f64>() / n;
+    let kk: f64 = hits.iter().map(|h| (h.0 - mk).powi(2)).sum();
+    if kk <= 0.0 {
+        return None;
+    }
+    let step = hits.iter().map(|h| (h.0 - mk) * (h.1 - mt)).sum::<f64>() / kk;
+    let off = |h: &(f64, f64)| (h.1 - mt - (h.0 - mk) * step).powi(2);
+    let off: f64 = hits.iter().map(off).sum();
+    // No onset is found more exactly than 2 ms.
+    let spread = (off / (n - 2.0)).sqrt().max(0.002);
+    Some((15.0 / step, spread / kk.sqrt() / step))
+}
+
+/// The exact tempo, in the usual range, of a loop of about `bpm` whose length says `length`:
+/// files are often a little longer or shorter than their loop, then the distances of the
+/// hits decide.
+fn exact(times: &[f32], bpm: f64, length: f64) -> f64 {
+    // Rounded as it is shown: half of 137.5 is no half number any more.
+    let octave = fold(length) / length;
+    let measured = measure(times, bpm).map(|(heard, error)| (heard * octave, error));
+    let length = length * octave;
+    let by_length = whole(length, bpm * octave);
+    let half = (length * 2.0).round() / 2.0;
+    let cut = (length / half - 1.0).abs() < 1e-4;
+    let Some((heard, error)) = measured else {
+        return if cut { half } else { by_length };
+    };
+    let off = |b: f64| (heard / b - 1.0).abs();
+    // A file cut exactly is only wrong when the hits clearly say so.
+    if cut && off(half) < (3.0 * error).max(0.01) {
+        return half;
+    }
+    // Too far off is no measurement of this tempo.
+    if error > 0.004 || off(length) > 0.03 {
+        return by_length;
+    }
+    let clear = (2.0 * error).max(0.003);
+    if by_length.fract() == 0.0 && off(by_length) < clear {
+        return by_length;
+    }
+    // Half numbers only when the measurement can tell them from whole ones.
+    let near = if 2.0 * error * heard < 0.25 {
+        (heard * 2.0).round() / 2.0
+    } else {
+        heard.round()
+    };
+    if off(near) < clear {
+        near
+    } else if off(length) < (3.0 * error).max(0.002) {
+        by_length
+    } else {
+        (heard * 100.0).round() / 100.0
+    }
 }
 
 /// `bpm` doubled or halved into the usual range.
@@ -65,17 +142,15 @@ fn fold(mut bpm: f64) -> f64 {
 
 /// The tempo of a loop whose length says `bpm`, when its rhythm says `heard`. Files are
 /// often a little longer than their loop (then `bpm` is too low), and loops are made at
-/// whole tempos: takes the whole number both allow. Half numbers count when they fit
-/// exactly.
+/// whole tempos: takes the whole number both allow.
 fn whole(bpm: f64, heard: f64) -> f64 {
-    let half = (bpm * 2.0).round() / 2.0;
-    if (bpm / half - 1.0).abs() < 1e-4 {
-        return half;
-    }
     let whole = heard.round();
     let longer = whole / bpm - 1.0;
     if (heard / whole - 1.0).abs() < 0.004 && (-0.003..0.012).contains(&longer) {
         whole
+    } else if (bpm / bpm.round() - 1.0).abs() < 0.0015 {
+        // A few milliseconds more or less are no tempo of their own.
+        bpm.round()
     } else {
         (bpm * 100.0).round() / 100.0
     }
@@ -91,7 +166,7 @@ struct Rhythm {
 impl Rhythm {
     /// The tempo when the rhythm is clear and the length of the file, a number in its name
     /// or a long regular rhythm confirm it.
-    fn tempo(&self, lengths: &[f64], numbers: &[f64]) -> Option<(f64, Source)> {
+    fn tempo(&self, times: &[f32], lengths: &[f64], numbers: &[f64]) -> Option<(f64, Source)> {
         let (best, score) = self.best()?;
         // A number in the name that the length or the rhythm agrees with.
         for &n in numbers {
@@ -106,7 +181,7 @@ impl Rhythm {
             return None;
         }
         // The length that makes a whole number of bars at the tempo heard is the exact one.
-        let exact = lengths
+        let fitting = lengths
             .iter()
             .copied()
             .filter(|l| {
@@ -116,12 +191,12 @@ impl Rhythm {
             })
             .max_by(|a, b| self.score(*a).total_cmp(&self.score(*b)));
         let long = self.seconds > 8.0;
-        let bpm = match exact {
+        let bpm = match fitting {
             Some(l) => {
                 // The octave of the rhythm that belongs to the length.
                 let heard = [0.5, 1.0, 2.0].map(|k| best * k);
                 let near = |a: &f64, b: &f64| (a / l - 1.0).abs().total_cmp(&(b / l - 1.0).abs());
-                whole(l, heard.into_iter().min_by(near).unwrap_or(l))
+                exact(times, heard.into_iter().min_by(near).unwrap_or(l), l)
             }
             None if long && score > VERY_CLEAR => whole(best, best),
             None => return None,
@@ -266,6 +341,52 @@ mod tests {
         let part = &x[10_000..x.len() - 17_000];
         assert_eq!(tempo_of(part, true, "a.wav"), Some(128.0));
         assert_eq!(tempo_of(part, false, "a.wav"), Some(128.0));
+    }
+
+    #[test]
+    fn a_file_a_little_longer_or_shorter_than_its_loop_gives_the_tempo_of_the_hits() {
+        let (mut exact, mut all) = (0, 0);
+        for bpm in [96.0, 123.0, 140.0, 174.0] {
+            for style in 0..3 {
+                let x = drums(bpm, 1, style, 0.0);
+                for length in [0.988, 0.994, 1.007, 1.013] {
+                    let mut x = x.clone();
+                    x.resize((x.len() as f64 * length) as usize, 0.0);
+                    let Some(t) = tempo_of(&x, true, "a.wav") else {
+                        continue;
+                    };
+                    let off = [0.5, 1.0, 2.0].map(|k| (t / (bpm * k) - 1.0).abs());
+                    let off = off.into_iter().fold(1.0, f64::min);
+                    assert!(off < 0.015, "{bpm} style {style} length {length}: {t}");
+                    all += 1;
+                    exact += usize::from(off < 0.004);
+                }
+            }
+        }
+        // Single bars have few hits: not every one can be measured.
+        assert!(all >= 30 && exact * 100 >= 80 * all, "{exact} of {all}");
+    }
+
+    #[test]
+    fn exactly_cut_loops_keep_half_tempos_and_padding_does_not_move_whole_ones() {
+        for bpm in [97.5, 137.5, 172.5] {
+            for style in 0..3 {
+                for bars in [2, 4] {
+                    let x = drums(bpm, bars, style, 0.0);
+                    assert_eq!(tempo_of(&x, true, "a.wav"), Some(bpm), "{style} {bars}");
+                }
+            }
+        }
+        for (bpm, style, swing, more) in [
+            (150.0, 0, 0.1, 480),
+            (140.0, 0, 0.3, 480),
+            (150.0, 2, 0.15, 60),
+            (174.0, 2, 0.15, 60),
+        ] {
+            let mut x = drums(bpm, 1, style, swing);
+            x.resize(x.len() + more, 0.0);
+            assert_eq!(tempo_of(&x, true, "a.wav"), Some(bpm), "{style} {swing}");
+        }
     }
 
     #[test]

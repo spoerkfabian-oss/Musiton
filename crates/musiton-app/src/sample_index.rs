@@ -15,7 +15,7 @@ use musiton_project::{key_name, NOTE_NAMES};
 use serde::{Deserialize, Serialize};
 
 /// Number of the analysis; results of another one are thrown away.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Most results remembered in the file.
 const MAX_REMEMBERED: usize = 50_000;
 /// Only the start of a file is read (seconds).

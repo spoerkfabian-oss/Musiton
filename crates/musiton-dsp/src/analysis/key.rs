@@ -28,7 +28,7 @@ const RANGE: (f32, f32) = (80.0, 2_000.0);
 /// Least share of the sound that must be in clear notes (drum loops stay below 0.04).
 const MIN_TONAL: f32 = 0.05;
 /// How well the notes must fit the best key, and how much worse the next one must be.
-const FIT: f32 = 0.6;
+const FIT: f32 = 0.77;
 const MARGIN: f32 = 0.05;
 /// When a key fits this much better than its relative, the bass is not asked.
 const TWIN_MARGIN: f32 = 0.35;
@@ -260,6 +260,17 @@ mod tests {
         };
         let x = progression(key, [0, 3, 4, 0], 0.3);
         assert_eq!(detect(&x, SR), Some(key));
+    }
+
+    #[test]
+    fn a_few_notes_that_fit_no_key_well_have_none() {
+        for notes in [[40, 47, 45, 51], [40, 47, 44, 50], [48, 55, 57, 63]] {
+            let mut x = vec![0.0; 200_000];
+            for n in notes {
+                put(&mut x, 0.0, &tone(n as f32, 4.0), 0.4);
+            }
+            assert_eq!(detect(&x, SR), None, "{notes:?}");
+        }
     }
 
     #[test]
