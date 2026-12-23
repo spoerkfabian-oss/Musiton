@@ -71,6 +71,22 @@ pub struct Download {
 /// The plugins on offer (release files and licences checked on GitHub, 2026-11-30; how the
 /// Linux files are named and packed, 2026-12-23).
 pub const DOWNLOADS: &[Download] = &[
+    // The owner's own synth. Its release file names never change (agreed 2026-12-23).
+    Download {
+        id: "soundify",
+        name: "Soundify",
+        maker: "Soundify",
+        instrument: true,
+        description: "Wavetable synthesizer: two oscillators with warp modes and up to 16 voices of unison each, sub and noise",
+        licence: "GPL-3.0",
+        repo: "spoerkfabian-oss/Soundify",
+        tag: None,
+        asset: &["plugins", "windows-x64"],
+        only: &[],
+        installer_only: false,
+        linux_only: false,
+        data: None,
+    },
     Download {
         id: "surge-xt",
         name: "Surge XT",
@@ -408,17 +424,13 @@ pub fn offered(system: System) -> impl Iterator<Item = &'static Download> {
 /// Archive endings Musiton unpacks on Linux, the preferred ones first.
 const LINUX_ARCHIVES: [&str; 5] = [".zip", ".tar.gz", ".tgz", ".tar.xz", ".deb"];
 
-/// The release file for `d` on `system` among `assets` (name, download URL), never one for
+/// The release file for `d` on `system` among `assets`, never one for
 /// another processor. Windows: a zip whose name holds every word of `d.asset`. Linux: an
 /// archive whose name says Linux in one of the usual ways (makers rarely change these).
-pub fn pick_asset<'a>(
-    assets: &'a [(String, String)],
-    d: &Download,
-    system: System,
-) -> Option<&'a (String, String)> {
+pub fn pick_asset<'a>(assets: &'a [Asset], d: &Download, system: System) -> Option<&'a Asset> {
     let find = |ending: &str| {
-        assets.iter().find(|(name, _)| {
-            let n = name.to_lowercase();
+        assets.iter().find(|a| {
+            let n = a.name.to_lowercase();
             let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
             n.ends_with(ending)
                 && !is_32_bit(&n)
@@ -589,12 +601,12 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The newest release of `repo`: (tag, [(file name, download URL)]).
+/// The newest release of `repo`: its tag and its files.
 fn latest_release(
     agent: &ureq::Agent,
     repo: &str,
     tag: Option<&str>,
-) -> anyhow::Result<(String, Vec<(String, String)>)> {
+) -> anyhow::Result<(String, Vec<Asset>)> {
     let url = match tag {
         Some(t) => format!("https://api.github.com/repos/{repo}/releases/tags/{t}"),
         None => format!("https://api.github.com/repos/{repo}/releases/latest"),
@@ -604,32 +616,20 @@ fn latest_release(
     anyhow::ensure!(status == 200, "GitHub answered {status} for {repo}");
     let v: Value = serde_json::from_reader(resp.body_mut().as_reader())?;
     let tag = v["tag_name"].as_str().unwrap_or("").to_owned();
-    let assets = v["assets"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| {
-                    Some((
-                        x["name"].as_str()?.to_owned(),
-                        x["browser_download_url"].as_str()?.to_owned(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let assets = update::parse_assets(&v).unwrap_or_default();
     Ok((tag, assets))
 }
 
 /// Downloads and installs `d` (worker thread).
 fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> anyhow::Result<()> {
     let (tag, assets) = latest_release(agent, d.repo, d.tag)?;
-    let (name, url) = pick_asset(&assets, d, HERE).ok_or_else(|| {
+    let Asset { name, url, sha256 } = pick_asset(&assets, d, HERE).ok_or_else(|| {
         anyhow::anyhow!(
             "no {} download in release {tag} ({})",
             HERE.name(),
             assets
                 .iter()
-                .map(|a| a.0.as_str())
+                .map(|a| a.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         )
@@ -639,18 +639,39 @@ fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> any
     std::fs::create_dir_all(&work)?;
     let part = work.join(format!("{}.part", d.id));
     library::download(agent, url, &part, job)?;
+    update::verify(&part, sha256.as_deref())?;
     let unpacked = work.join(d.id);
     let _ = std::fs::remove_dir_all(&unpacked);
     let result = unpack(&part, name, &unpacked, job);
     // A damaged file must not be continued by the next try.
     let _ = std::fs::remove_file(&part);
     result?;
-    let target = base.join(d.id);
-    let _ = std::fs::remove_dir_all(&target);
-    let found = collect_plugins(&unpacked, &target, d, HERE)?;
+    let new = work.join(format!("{}-new", d.id));
+    let _ = std::fs::remove_dir_all(&new);
+    let found = collect_plugins(&unpacked, &new, d, HERE)?;
     let _ = std::fs::remove_dir_all(&unpacked);
     anyhow::ensure!(found > 0, "{name} holds no 64-bit VST3 or CLAP plugin");
-    std::fs::write(target.join(".complete"), format!("{tag}\n{url}\n"))?;
+    std::fs::write(new.join(".complete"), format!("{tag}\n{url}\n"))?;
+    let old = work.join(format!("{}-old", d.id));
+    let _ = std::fs::remove_dir_all(&old);
+    exchange(&new, &base.join(d.id), &old)
+        .map_err(|e| anyhow::anyhow!("the plugin is in use; restart Musiton and try again ({e})"))
+}
+
+/// Puts the folder `new` in the place of `target`, whose contents go to `old` (and are then
+/// deleted). If that fails (Windows keeps the files of a loaded plugin), `target` stays.
+fn exchange(new: &Path, target: &Path, old: &Path) -> std::io::Result<()> {
+    let had_one = target.exists();
+    if had_one {
+        std::fs::rename(target, old)?;
+    }
+    if let Err(e) = std::fs::rename(new, target) {
+        if had_one {
+            let _ = std::fs::rename(old, target);
+        }
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(old);
     Ok(())
 }
 
@@ -820,6 +841,14 @@ impl Dialog {
             }
             _ if done => {
                 ui.weak("Installed");
+                if ui
+                    .small_button("Update")
+                    .on_hover_text("Gets the newest version")
+                    .clicked()
+                {
+                    self.start(d, dir);
+                    return;
+                }
                 if ui.small_button("Remove").clicked() {
                     let _ = std::fs::remove_dir_all(root(dir).join(d.id));
                     if let Ok(mut r) = self.rescan.lock() {
@@ -867,9 +896,57 @@ mod tests {
         data: Some(("share/t", "TData")),
     };
 
+    fn asset(name: &str) -> Asset {
+        Asset {
+            name: name.to_owned(),
+            url: format!("https://x/{name}"),
+            sha256: None,
+        }
+    }
+
+    /// The files of Soundify's release build-10.
+    #[test]
+    fn soundify_gives_its_plugins_not_its_app() {
+        let d = DOWNLOADS.iter().find(|d| d.id == "soundify").unwrap();
+        let assets = [
+            "SHA256SUMS",
+            "Soundify-amd64.deb",
+            "Soundify-linux-x86_64.tar.gz",
+            "Soundify-plugins-linux-x86_64.zip",
+            "Soundify-plugins-windows-x64.zip",
+            "Soundify-setup.exe",
+        ]
+        .map(asset);
+        let pick = |system| pick_asset(&assets, d, system).map(|a| a.name.as_str());
+        assert_eq!(
+            pick(System::Windows),
+            Some("Soundify-plugins-windows-x64.zip")
+        );
+        assert_eq!(
+            pick(System::Linux),
+            Some("Soundify-plugins-linux-x86_64.zip")
+        );
+    }
+
+    #[test]
+    fn an_update_takes_the_place_of_the_old_version() {
+        let dir = Folder::new("pd-exchange");
+        let [new, target, old] = ["new", "target", "old"].map(|n| dir.0.join(n));
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("a"), b"1").unwrap();
+        exchange(&new, &target, &old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("b"), b"2").unwrap();
+        exchange(&new, &target, &old).unwrap();
+        assert!(target.join("b").exists() && !target.join("a").exists() && !old.exists());
+        // Nothing to put there: the old version stays.
+        assert!(exchange(&new, &target, &old).is_err());
+        assert!(target.join("b").exists());
+    }
+
     #[test]
     fn the_windows_64_bit_zip_is_picked() {
-        let a = |n: &str| (n.to_owned(), format!("https://x/{n}"));
+        let a = asset;
         let assets = vec![
             a("T-1.0-mac.zip"),
             a("T-1.0-win32.zip"),
@@ -877,7 +954,7 @@ mod tests {
             a("T-1.0-win64.zip"),
         ];
         assert_eq!(
-            pick_asset(&assets, &TEST, System::Windows).map(|x| x.0.as_str()),
+            pick_asset(&assets, &TEST, System::Windows).map(|x| x.name.as_str()),
             Some("T-1.0-win64.zip")
         );
         assert!(is_32_bit("plugins/x86/a.vst3") && !is_32_bit("x86_64/a.vst3"));
@@ -912,11 +989,8 @@ mod tests {
     #[test]
     fn the_linux_build_is_picked_from_every_makers_names() {
         let pick = |names: &[&str]| {
-            let assets: Vec<_> = names
-                .iter()
-                .map(|n| ((*n).to_owned(), String::new()))
-                .collect();
-            pick_asset(&assets, &TEST, System::Linux).map(|x| x.0.clone())
+            let assets: Vec<_> = names.iter().map(|n| asset(n)).collect();
+            pick_asset(&assets, &TEST, System::Linux).map(|x| x.name.clone())
         };
         for (names, want) in [
             (

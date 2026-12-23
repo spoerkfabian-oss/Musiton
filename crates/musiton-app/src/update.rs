@@ -68,25 +68,26 @@ pub fn parse_release(json: &str) -> Option<Release> {
         .strip_prefix("build-")?
         .parse()
         .ok()?;
-    let assets = v["assets"]
-        .as_array()?
-        .iter()
-        .filter_map(|a| {
-            Some(Asset {
-                name: a["name"].as_str()?.to_owned(),
-                url: a["browser_download_url"].as_str()?.to_owned(),
-                sha256: a["digest"]
-                    .as_str()
-                    .and_then(|d| d.strip_prefix("sha256:"))
-                    .map(str::to_ascii_lowercase),
-            })
-        })
-        .collect();
     Some(Release {
         build,
         notes: v["body"].as_str().unwrap_or_default().trim().to_owned(),
-        assets,
+        assets: parse_assets(&v)?,
     })
+}
+
+/// The files in the GitHub API answer for a release.
+pub(crate) fn parse_assets(release: &serde_json::Value) -> Option<Vec<Asset>> {
+    let assets = release["assets"].as_array()?.iter().filter_map(|a| {
+        Some(Asset {
+            name: a["name"].as_str()?.to_owned(),
+            url: a["browser_download_url"].as_str()?.to_owned(),
+            sha256: a["digest"]
+                .as_str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .map(str::to_ascii_lowercase),
+        })
+    });
+    Some(assets.collect())
 }
 
 /// How this copy of Musiton was installed.
@@ -250,7 +251,7 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
 
 /// Checks a downloaded file against the SHA-256 GitHub published for it; a damaged or
 /// replaced download is deleted (the next try starts from scratch).
-fn verify(file: &Path, sha256: Option<&str>) -> anyhow::Result<()> {
+pub(crate) fn verify(file: &Path, sha256: Option<&str>) -> anyhow::Result<()> {
     use sha2::{Digest, Sha256};
     let Some(expected) = sha256 else {
         return Ok(());
