@@ -9,7 +9,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{advance_phase, handle_event, note_hz, split_block, Params, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -219,6 +219,20 @@ impl EPiano {
 }
 
 impl AudioNode for EPiano {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.tremolo = advance_phase(
+            self.tremolo,
+            self.p.target(id::TREMOLO_RATE),
+            ctx.frames,
+            self.sample_rate,
+        );
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

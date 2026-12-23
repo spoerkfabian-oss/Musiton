@@ -98,15 +98,19 @@ impl GraphBuilder {
             return Err(GraphError::NoOutput);
         }
         let n = self.nodes.len();
-        let mut indegree = vec![0usize; n];
+        // Edges by source and by destination: big songs have thousands.
+        let mut from: Vec<Vec<&Edge>> = vec![Vec::new(); n];
+        let mut into: Vec<Vec<&Edge>> = vec![Vec::new(); n];
         for e in &self.edges {
-            indegree[e.dst] += 1;
+            from[e.src].push(e);
+            into[e.dst].push(e);
         }
+        let mut indegree: Vec<usize> = into.iter().map(Vec::len).collect();
         let mut ready: Vec<usize> = (0..n).filter(|&i| indegree[i] == 0).rev().collect();
         let mut order = Vec::with_capacity(n);
         while let Some(i) = ready.pop() {
             order.push(i);
-            for e in self.edges.iter().filter(|e| e.src == i) {
+            for e in &from[i] {
                 indegree[e.dst] -= 1;
                 if indegree[e.dst] == 0 {
                     ready.push(e.dst);
@@ -120,7 +124,7 @@ impl GraphBuilder {
         // other and may run at the same time.
         let mut level = vec![0usize; n];
         for &i in &order {
-            for e in self.edges.iter().filter(|e| e.src == i) {
+            for e in &from[i] {
                 level[e.dst] = level[e.dst].max(level[i] + 1);
             }
         }
@@ -146,10 +150,8 @@ impl GraphBuilder {
                 continue;
             };
             node.prepare(sample_rate, max_block);
-            let feeds = self
-                .edges
+            let feeds = into[node_i]
                 .iter()
-                .filter(|e| e.dst == node_i)
                 .map(|e| Feed {
                     src: slot_of[e.src],
                     src_ch: e.src_ch,

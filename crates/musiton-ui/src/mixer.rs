@@ -40,6 +40,8 @@ struct MeterState {
 #[derive(Debug, Default)]
 pub struct Mixer {
     meters: HashMap<Option<TrackId>, MeterState>,
+    /// Size of each strip when it was last drawn.
+    sizes: HashMap<Option<TrackId>, egui::Vec2>,
     /// Channels of the audio input device (0 = no input).
     pub input_channels: usize,
     /// Song position in ticks; volume/pan controls then show automated values.
@@ -69,13 +71,38 @@ impl Mixer {
                         .iter()
                         .filter(|t| t.kind != TrackKind::Folder)
                     {
-                        self.strip(ui, project, Some(t), &mut actions);
+                        self.strip_if_visible(ui, project, Some(t), &mut actions);
                         ui.separator();
                     }
-                    self.strip(ui, project, None, &mut actions);
+                    self.strip_if_visible(ui, project, None, &mut actions);
                 });
             });
         actions
+    }
+
+    /// Draws a strip, or only keeps its place while it is scrolled out of view (big
+    /// songs have hundreds).
+    fn strip_if_visible(
+        &mut self,
+        ui: &mut Ui,
+        project: &Project,
+        track: Option<&Track>,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let id = track.map(|t| t.id);
+        let from = ui.cursor().min;
+        if let Some(size) = self.sizes.get(&id) {
+            if !ui.is_rect_visible(egui::Rect::from_min_size(from, *size)) {
+                ui.allocate_space(*size);
+                return;
+            }
+        }
+        let size = ui
+            .scope(|ui| self.strip(ui, project, track, actions))
+            .response
+            .rect
+            .size();
+        self.sizes.insert(id, size);
     }
 
     fn strip(

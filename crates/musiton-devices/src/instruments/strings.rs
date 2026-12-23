@@ -13,7 +13,9 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::{sin_turns, BlepOsc, Noise, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Voice, Voices};
+use crate::voices::{
+    advance_phase, handle_event, note_hz, split_block, Drift, Params, Voice, Voices,
+};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -264,6 +266,17 @@ impl Strings {
 }
 
 impl AudioNode for Strings {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.slow = advance_phase(self.slow, 0.6, ctx.frames, self.sample_rate);
+        self.fast = advance_phase(self.fast, 5.8, ctx.frames, self.sample_rate);
+        self.counter = self.counter.wrapping_add(ctx.frames as u32);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

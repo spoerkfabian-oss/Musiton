@@ -613,6 +613,14 @@ impl SfzPlayer {
 }
 
 impl AudioNode for SfzPlayer {
+    fn is_idle(&self) -> bool {
+        !self.voices.iter().any(|v| v.playing)
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.now += ctx.frames as u64;
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

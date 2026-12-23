@@ -2185,6 +2185,10 @@ impl eframe::App for App {
             app.finish_export(ctx);
             app.serve_remote(ctx);
             app.update_power(ctx);
+            musiton_plugin_host::pump();
+            if let Some(soon) = app.plugins.set.next_poll() {
+                ctx.request_repaint_after(soon);
+            }
         });
     }
 

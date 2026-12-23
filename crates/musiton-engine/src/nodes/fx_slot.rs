@@ -13,9 +13,9 @@ pub const FX_BYPASS: ParamId = ParamId(200);
 /// Bypass cross-fade time.
 const BYPASS_MS: f32 = 10.0;
 /// Below this level (−120 dB) a signal counts as silence.
-const SILENCE: f32 = 1e-6;
+pub(crate) const SILENCE: f32 = 1e-6;
 /// How long input and output must stay silent before a sleeping effect stops.
-const SLEEP_AFTER_SECS: f32 = 0.5;
+pub(crate) const SLEEP_AFTER_SECS: f32 = 0.5;
 
 /// Wraps an effect: inputs/outputs are the effect's; the first two outputs fade to the
 /// first two inputs when bypassed. A fully bypassed effect is not processed. The bypassed
@@ -98,6 +98,7 @@ impl FxSlot {
             for out in io.outputs() {
                 out.fill(0.0);
             }
+            self.inner.skip(ctx);
             return;
         }
         self.asleep = false;
@@ -148,7 +149,8 @@ impl AudioNode for FxSlot {
         }
         let active = self.mix.is_ramping() || self.mix.target() != 0.0;
         let len = self.dry[0].len();
-        if !active && len == 0 {
+        // While the effect sleeps, the delayed copy has been silent for longer than it lasts.
+        if !active && (len == 0 || (self.asleep && self.quiet >= len)) {
             self.feed_tap(io);
             return;
         }

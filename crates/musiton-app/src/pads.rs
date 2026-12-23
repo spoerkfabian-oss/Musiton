@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick};
 use musiton_engine::nodes::{MidiNote, RecMidi};
-use musiton_project::{Clip, Edit, Note, Pad, Project, PAD_COUNT};
+use musiton_project::{Clip, Edit, Note, Pad, Project};
 use musiton_ui::pads::PadState;
 
 /// Loops queued ahead of the playhead.
@@ -120,7 +120,7 @@ impl Launcher {
 
     /// What each pad shows at song position `now`.
     pub fn states(&self, project: &Project, now: f64) -> Vec<PadState> {
-        (0..PAD_COUNT)
+        (0..musiton_project::pads_shown(&project.pads))
             .map(|i| {
                 if let Some(c) = self.capture.as_ref().filter(|c| c.pad == i) {
                     let span = (c.end - c.start).max(1) as f64;
@@ -272,9 +272,7 @@ impl Launcher {
             if playing && now >= c.end as f64 {
                 // A finished recording becomes the pad and plays on at once.
                 if let Some(pad) = pad_from(project, &c, to_tick) {
-                    let mut pads = project.pads.clone();
-                    pads.resize(PAD_COUNT, None);
-                    pads[c.pad] = Some(pad);
+                    let pads = musiton_project::with_pad(&project.pads, c.pad, Some(pad));
                     out.push(Request::Edit(Box::new(Edit::SetPads(pads))));
                     self.launch(c.pad, c.track, c.end, c.end);
                 }
@@ -496,7 +494,7 @@ mod tests {
             length: Tick(240),
             channel: 0,
         };
-        p.pads = vec![None; PAD_COUNT];
+        p.pads = vec![None; 16];
         p.pads[0] = Some(Pad {
             name: "Groove".into(),
             track: TrackId(1),

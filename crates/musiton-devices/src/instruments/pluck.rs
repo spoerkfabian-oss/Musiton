@@ -256,6 +256,14 @@ impl Pluck {
 }
 
 impl AudioNode for Pluck {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, _ctx: &ProcessContext) {
+        self.p.arrive();
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

@@ -3,6 +3,7 @@
 use musiton_core::ids::ParamId;
 use musiton_core::Tick;
 
+use super::fx_slot::{SILENCE, SLEEP_AFTER_SECS};
 use crate::midi_fx::{
     Clock, EventBuf, MidiEffect, NoteLedger, MIDI_FX_BYPASS, MIDI_FX_PARAM_BASE,
     MIDI_FX_PARAM_STRIDE,
@@ -101,6 +102,45 @@ pub struct MidiTrack {
     /// MIDI effects between the notes and the instrument (`None`: no effects, the events
     /// go straight to the instrument).
     midi_fx: Option<Box<MidiFxChain>>,
+    rest: Rest,
+}
+
+/// Lets an instrument sleep while it has nothing to play (see [`AudioNode::is_idle`]): in
+/// big songs most tracks are silent at any moment, and they should cost next to nothing.
+#[derive(Default)]
+struct Rest {
+    /// Samples of silence so far without anything to play.
+    quiet: usize,
+    /// Silence after which the instrument sleeps.
+    after: usize,
+    asleep: bool,
+}
+
+impl Rest {
+    fn run(
+        &mut self,
+        instrument: &mut dyn AudioNode,
+        ctx: &ProcessContext,
+        io: &mut AudioIo,
+        events: &[Event],
+    ) {
+        if self.asleep && events.is_empty() {
+            for out in io.outputs() {
+                out.fill(0.0);
+            }
+            instrument.skip(ctx);
+            return;
+        }
+        self.asleep = false;
+        instrument.process(ctx, io, events);
+        let silent = |x: &[f32]| x.iter().all(|v| v.abs() < SILENCE);
+        if instrument.is_idle() && (0..io.num_outputs()).all(|ch| silent(io.output(ch))) {
+            self.quiet += io.frames();
+            self.asleep = self.quiet >= self.after;
+        } else {
+            self.quiet = 0;
+        }
+    }
 }
 
 /// One MIDI effect of a [`MidiTrack`]'s chain.
@@ -280,6 +320,7 @@ impl MidiTrack {
             sounding: [0; 128],
             release_clip_notes: false,
             midi_fx: None,
+            rest: Rest::default(),
         }
     }
 
@@ -409,6 +450,10 @@ impl AudioNode for MidiTrack {
             }
         }
         self.instrument.prepare(sample_rate, max_block);
+        self.rest = Rest {
+            after: (SLEEP_AFTER_SECS * sample_rate) as usize,
+            ..Rest::default()
+        };
     }
 
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
@@ -528,10 +573,12 @@ impl AudioNode for MidiTrack {
         // note retriggers, a chased pedal survives a jump); otherwise the order of arrival.
         sort_events(&mut self.events);
         match self.midi_fx.as_deref_mut() {
-            None => self.instrument.process(ctx, io, &self.events),
+            None => self
+                .rest
+                .run(self.instrument.as_mut(), ctx, io, &self.events),
             Some(chain) => {
                 let events = chain.run(ctx, &self.events);
-                self.instrument.process(ctx, io, events);
+                self.rest.run(self.instrument.as_mut(), ctx, io, events);
             }
         }
     }
@@ -542,6 +589,8 @@ impl AudioNode for MidiTrack {
             chain.forget();
         }
         self.instrument.reset();
+        self.rest.quiet = 0;
+        self.rest.asleep = false;
     }
 
     fn params(&self) -> &[ParamInfo] {

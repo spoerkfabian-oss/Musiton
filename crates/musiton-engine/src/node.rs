@@ -191,8 +191,8 @@ pub trait AudioNode: Send {
         0
     }
     /// Whether an effect may stop processing once its input and output have been silent
-    /// for a while (see `FxSlot`). Only for effects without free-running state (LFOs,
-    /// tempo-synced movement): they start again with the next sound, as if they had run.
+    /// for a while (see `FxSlot`). It starts again with the next sound, as if it had run:
+    /// free-running state (an LFO) must move on in [`AudioNode::skip`].
     fn sleeps_in_silence(&self) -> bool {
         false
     }
@@ -202,6 +202,16 @@ pub trait AudioNode: Send {
     fn tail_frames(&self) -> usize {
         0
     }
+    /// Whether an instrument has nothing left to play: no key held, no voice sounding.
+    /// Tails after the voices (a chorus, a filter) may still ring. `MidiTrack` stops
+    /// processing an idle instrument once it is silent too, until the next note.
+    fn is_idle(&self) -> bool {
+        false
+    }
+    /// Called instead of `process` while the node sleeps: moves free-running state (LFO
+    /// phases, counters) on by the block and lets gliding settings arrive, so that waking
+    /// up sounds as if the node had run all along. Outputs are not written.
+    fn skip(&mut self, _ctx: &ProcessContext) {}
     /// Parameters this node exposes.
     fn params(&self) -> &[ParamInfo] {
         &[]

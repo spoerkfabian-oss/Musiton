@@ -394,6 +394,27 @@ impl Drums {
 }
 
 impl AudioNode for Drums {
+    fn is_idle(&self) -> bool {
+        ![
+            &self.kick,
+            &self.snare,
+            &self.clap,
+            &self.hat,
+            &self.crash,
+            &self.rim,
+            &self.cowbell,
+        ]
+        .into_iter()
+        .chain(&self.toms)
+        .any(|h| h.active())
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.counter = self.counter.wrapping_add(ctx.frames as u32);
+        self.noise.skip(ctx.frames);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

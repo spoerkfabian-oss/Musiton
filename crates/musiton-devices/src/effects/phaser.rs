@@ -6,7 +6,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::Params;
+use crate::voices::{advance_phase, Params};
 
 /// Most all-pass stages.
 const MAX_STAGES: usize = 12;
@@ -70,6 +70,21 @@ impl Default for Phaser {
 }
 
 impl AudioNode for Phaser {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.lfo = advance_phase(
+            self.lfo,
+            self.p.target(id::RATE),
+            ctx.frames,
+            self.sample_rate,
+        );
+        self.counter = self.counter.wrapping_add(ctx.frames);
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

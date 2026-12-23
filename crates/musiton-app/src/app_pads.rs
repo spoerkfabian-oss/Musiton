@@ -1,7 +1,7 @@
 //! Looper pads: their panel, and following the transport while they play.
 
 use super::*;
-use musiton_project::{Clip, Pad, TrackKind, PAD_COUNT};
+use musiton_project::{Clip, Pad, TrackKind};
 use musiton_ui::pads::{PadAction, PadsInput};
 
 impl App {
@@ -48,11 +48,7 @@ impl App {
     fn pad_action(&mut self, action: PadAction, now: f64, playing: bool) {
         let project = &self.doc.project;
         let set_pad = |i: usize, pad: Option<Pad>| {
-            let mut pads = project.pads.clone();
-            pads.resize(PAD_COUNT, None);
-            if let Some(slot) = pads.get_mut(i) {
-                *slot = pad;
-            }
+            let pads = musiton_project::with_pad(&project.pads, i, pad);
             pads::Request::Edit(Box::new(musiton_project::Edit::SetPads(pads)))
         };
         let requests = match action {

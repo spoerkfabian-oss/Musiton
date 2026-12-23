@@ -1306,3 +1306,30 @@ fn a_song_without_a_key_is_saved_as_before() {
     let back: Project = ron::from_str(&text).unwrap();
     assert_eq!(back.keys, p.keys);
 }
+
+#[test]
+fn files_written_at_the_same_time_stay_whole() {
+    let dir = std::env::temp_dir().join(format!("musiton-atomic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("song.musiton");
+    std::thread::scope(|s| {
+        for t in 0..4_u8 {
+            let path = &path;
+            s.spawn(move || {
+                let bytes = vec![b'a' + t; 50_000];
+                for _ in 0..10 {
+                    // Windows may refuse a rename that meets another one; the file must
+                    // still be whole.
+                    let written = musiton_project::write_atomic(path, &bytes);
+                    assert!(written.is_ok() || cfg!(windows), "{written:?}");
+                }
+            });
+        }
+    });
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(bytes.len(), 50_000);
+    assert!(bytes.iter().all(|b| *b == bytes[0]), "two writes got mixed");
+    let files = std::fs::read_dir(&dir).unwrap().count();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(files, 1, "no temp files are left");
+}

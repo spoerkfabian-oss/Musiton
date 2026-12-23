@@ -1,13 +1,12 @@
 //! A native top-level window that holds a plugin's own editor.
 //!
-//! Only Windows is supported: the window is a plain Win32 window on the UI thread, whose
-//! messages are dispatched by the app's event loop like those of its main window. On
-//! other systems no editor windows are opened (plugins show generic controls instead).
+//! On Windows it is a plain Win32 window on the UI thread, whose messages are dispatched by
+//! the app's event loop like those of its main window. On Linux it is an X11 window (plugins
+//! only know X11; on a Wayland desktop it is shown through XWayland) with a connection of its
+//! own, whose events [`pump_messages`] handles. On other systems no editor windows are opened
+//! (plugins show generic controls instead).
 
 use std::ffi::c_void;
-
-/// Whether this system can show plugin editors.
-pub(crate) const SUPPORTED: bool = cfg!(windows);
 
 #[cfg(windows)]
 mod imp {
@@ -23,6 +22,11 @@ mod imp {
         WINDOW_STYLE, WM_CLOSE, WM_SIZE, WNDCLASSEXW, WS_CAPTION, WS_MINIMIZEBOX, WS_OVERLAPPED,
         WS_SYSMENU, WS_THICKFRAME,
     };
+
+    /// Whether this system can show plugin editors.
+    pub(crate) fn supported() -> bool {
+        true
+    }
 
     /// Handles waiting window messages of this thread (the sandbox has no other loop).
     pub(crate) fn pump_messages() {
@@ -156,6 +160,11 @@ mod imp {
             }
         }
 
+        /// Whether the open window could be made fixed in size (here a new one is needed).
+        pub(crate) fn make_fixed(&mut self) -> bool {
+            false
+        }
+
         pub(crate) fn set_client_size(&self, width: i32, height: i32) {
             set_client_size(self.hwnd, width, height, self.resizable);
         }
@@ -210,9 +219,18 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "window_x11.rs"]
+mod imp;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use std::ffi::c_void;
+
+    /// Whether this system can show plugin editors.
+    pub(crate) fn supported() -> bool {
+        false
+    }
 
     /// Nothing to do without native editor windows.
     pub(crate) fn pump_messages() {}
@@ -233,6 +251,9 @@ mod imp {
             std::ptr::null_mut()
         }
         pub(crate) fn show(&self) {}
+        pub(crate) fn make_fixed(&mut self) -> bool {
+            false
+        }
         pub(crate) fn set_client_size(&self, _width: i32, _height: i32) {}
         pub(crate) fn closed(&self) -> bool {
             true
@@ -243,7 +264,7 @@ mod imp {
     }
 }
 
-pub(crate) use imp::{pump_messages, Window};
+pub(crate) use imp::{pump_messages, supported, Window};
 
 /// A raw window handle (for the plugin APIs).
 pub(crate) type Handle = *mut c_void;

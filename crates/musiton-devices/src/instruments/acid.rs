@@ -212,6 +212,18 @@ impl Acid {
 }
 
 impl AudioNode for Acid {
+    fn is_idle(&self) -> bool {
+        !self.gate && self.amp < 1e-7
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.pitch = self.target;
+        let decay = self.p.target(id::DECAY) * self.sample_rate;
+        self.fenv *= (-4.6 * ctx.frames as f32 / decay).exp();
+        self.counter = self.counter.wrapping_add(ctx.frames as u32);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }
