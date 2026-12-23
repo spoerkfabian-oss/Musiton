@@ -2852,6 +2852,8 @@ mod tests {
             edit("chop_notes", json!({"from_beat": 3})),
             edit("stretch_notes", json!({"factor": 10})),
             edit("stretch_notes", json!({"factor": 0})),
+            edit("stretch_notes", json!({"factor": 1})),
+            edit("chop_notes", json!({"step": "1/1"})),
         ] {
             let e: SongEdit = serde_json::from_value(bad.clone()).unwrap();
             assert!(edit_for(&mut p, e).is_err(), "{bad}");

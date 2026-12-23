@@ -63,20 +63,53 @@ pub fn stroke_cells(
     }
 }
 
+/// The times at which one key sounds, for quick questions.
+#[derive(Default)]
+struct Sounding {
+    /// (Start, latest end of this and all earlier ones), by start.
+    old: Vec<(i64, i64)>,
+    new: Vec<(i64, i64)>,
+}
+
+impl Sounding {
+    fn sort(&mut self) {
+        self.old.sort_unstable();
+        let mut latest = i64::MIN;
+        for (_, end) in &mut self.old {
+            latest = latest.max(*end);
+            *end = latest;
+        }
+    }
+
+    fn during(&self, start: i64, end: i64) -> bool {
+        let before = self.old.partition_point(|(s, _)| *s < end);
+        let old = before.checked_sub(1).and_then(|i| self.old.get(i));
+        old.is_some_and(|(_, e)| *e > start) || self.new.iter().any(|(s, e)| *s < end && *e > start)
+    }
+}
+
 /// Appends those of `new` that start inside the clip, cut at its end, unless the same key
 /// sounds there already; returns their indices.
 pub fn add_free(notes: &mut Vec<Note>, new: &[Note], clip_len: i64) -> Vec<usize> {
+    let mut keys: Vec<Sounding> = (0..=u8::MAX).map(|_| Sounding::default()).collect();
+    for n in notes.iter() {
+        if let Some(k) = keys.get_mut(usize::from(n.pitch)) {
+            k.old.push((n.start.0, n.start.0 + n.length.0));
+        }
+    }
+    keys.iter_mut().for_each(Sounding::sort);
     let base = notes.len();
     for n in new {
         let start = n.start.0;
+        let Some(key) = keys.get_mut(usize::from(n.pitch)) else {
+            continue;
+        };
         if !(0..clip_len).contains(&start) {
             continue;
         }
         let end = (start + n.length.0).min(clip_len).max(start + 1);
-        let taken = notes
-            .iter()
-            .any(|o| o.pitch == n.pitch && o.start.0 < end && o.start.0 + o.length.0 > start);
-        if !taken {
+        if !key.during(start, end) {
+            key.new.push((start, end));
             notes.push(Note {
                 length: Tick(end - start),
                 ..*n
@@ -220,6 +253,16 @@ mod tests {
         let added = add_free(&mut notes, &new, 1_920);
         assert_eq!(added, [1, 2, 3]);
         assert_eq!(spans(&notes[1..]), [(240, 240), (480, 240), (1_800, 120)]);
+    }
+
+    #[test]
+    fn a_long_note_under_short_ones_still_takes_its_key() {
+        // The long one starts first and ends last.
+        let mut notes = vec![n(960, 10, 60), n(0, 1_900, 60), n(480, 10, 60)];
+        assert!(add_free(&mut notes, &[n(1_200, 240, 60)], 1_920).is_empty());
+        // New notes do not lie on each other either.
+        let new = [n(0, 240, 61), n(120, 240, 61), n(240, 240, 61)];
+        assert_eq!(add_free(&mut notes, &new, 1_920), [3, 4]);
     }
 
     #[test]

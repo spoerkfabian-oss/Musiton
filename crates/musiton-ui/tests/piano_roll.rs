@@ -244,3 +244,159 @@ fn chop_cuts_all_notes_with_its_key() {
     );
     assert!(m.notes.iter().all(|n| n.velocity == 77));
 }
+
+/// The notes of the clip edit in `actions`, if there is one.
+fn edited(actions: Vec<UiAction>) -> Option<MidiClip> {
+    actions.into_iter().find_map(|a| match a {
+        UiAction::Edit {
+            edit:
+                Edit::ReplaceClip {
+                    clip: Clip::Midi(m),
+                    ..
+                },
+            ..
+        } => Some(m),
+        _ => None,
+    })
+}
+
+fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.notes = new
+            .iter()
+            .map(|&(start, length, pitch)| musiton_project::Note {
+                pitch,
+                velocity: 100,
+                start: Tick(start),
+                length: Tick(length),
+                channel: 0,
+            })
+            .collect();
+    }
+}
+
+#[test]
+fn a_line_keeps_its_start_while_the_view_scrolls_and_its_end_when_the_finger_lifts() {
+    let p = project();
+    let (ctx, mut roll) = opened(&p);
+    press(&ctx, &mut roll, &p, egui::Key::N);
+    let (a, b) = (Pos2::new(300.0, 500.0), Pos2::new(600.0, 500.0));
+    let level = drag(&ctx, &mut roll, &p, LEFT, (a, b)).expect("no line");
+    let first = notes(&level)[0];
+    let moved = egui::Event::PointerMoved;
+    frame(&ctx, &mut roll, &p, vec![moved(a), button(a, LEFT, true)]);
+    frame(&ctx, &mut roll, &p, vec![moved(b)]);
+    // Three rows up with the wheel.
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 36.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(&ctx, &mut roll, &p, vec![wheel]);
+    for _ in 0..30 {
+        frame(&ctx, &mut roll, &p, vec![moved(b)]);
+    }
+    // A touch ends with the button and the position gone in one frame.
+    let up = vec![button(b, LEFT, false), egui::Event::PointerGone];
+    let line = edited(frame(&ctx, &mut roll, &p, up)).expect("no line");
+    let got = notes(&line);
+    assert_eq!(got[0], first, "the start stays");
+    assert_eq!(
+        got.len(),
+        level.notes.len(),
+        "the end is where the finger was"
+    );
+    assert!(got[got.len() - 1].2 > first.2, "scrolled up: {got:?}");
+}
+
+#[test]
+fn a_single_click_with_line_stays_in_the_key_and_a_right_drag_draws_nothing() {
+    let mut p = project();
+    let key = musiton_core::scale::KeyMark {
+        tick: Tick(0),
+        root: 0,
+        scale: 0,
+    };
+    p.keys = vec![key].into();
+    let (ctx, mut roll) = opened(&p);
+    press(&ctx, &mut roll, &p, egui::Key::N);
+    // Twelve rows are every key once.
+    for row in 0..12 {
+        let at = Pos2::new(400.0, 400.0 + 12.0 * row as f32);
+        let clicked = drag(&ctx, &mut roll, &p, LEFT, (at, at)).expect("no note");
+        assert_eq!(clicked.notes.len(), 1);
+        assert!(key.scale().unwrap().contains(clicked.notes[0].pitch));
+    }
+    let row = (Pos2::new(200.0, 400.0), Pos2::new(500.0, 400.0));
+    let right = egui::PointerButton::Secondary;
+    assert!(drag(&ctx, &mut roll, &p, right, row).is_none());
+}
+
+#[test]
+fn after_undoing_a_cut_the_old_selection_is_gone() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    let before = [(0, PPQ, 60), (PPQ, PPQ, 62)];
+    set_notes(&mut p, &before);
+    frame(&ctx, &mut roll, &p, vec![]);
+    let cut = edited(press(&ctx, &mut roll, &p, egui::Key::C)).expect("nothing cut");
+    assert_eq!(cut.notes.len(), 8);
+    p.tracks[0].clips[0] = Clip::Midi(cut);
+    // The pieces are selected: cutting on finds nothing long enough.
+    assert!(press(&ctx, &mut roll, &p, egui::Key::C).is_empty());
+    set_notes(&mut p, &before);
+    let again = edited(press(&ctx, &mut roll, &p, egui::Key::C)).expect("nothing cut");
+    assert_eq!(again.notes.len(), 8, "both notes, not a leftover selection");
+}
+
+#[test]
+fn alt_dragging_a_note_end_stretches_the_phrase() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    // Find the row of C4 by drawing there.
+    let at = Pos2::new(400.0, 400.0);
+    let row = drag(&ctx, &mut roll, &p, LEFT, (at, at))
+        .expect("no note")
+        .notes[0]
+        .pitch;
+    set_notes(&mut p, &[(0, 960, row), (960, 960, row)]);
+    let all = |pressed| egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let state = |alt| egui::Modifiers {
+        alt,
+        ..egui::Modifiers::NONE
+    };
+    let mut run = |mut events: Vec<egui::Event>, modifiers| {
+        let mut actions = Vec::new();
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 900.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default_margins().show(ui, |ui| actions = roll.ui(ui, &p));
+        });
+        out.textures_delta.clear();
+        actions
+    };
+    let moved = egui::Event::PointerMoved;
+    run(vec![moved(at)], state(false));
+    run(vec![all(true), all(false)], egui::Modifiers::COMMAND);
+    // The grid starts right of the keyboard; 0.12 px per tick: two beats are 230 px.
+    let left = 8.0 + 44.0;
+    let end = Pos2::new(left + 1_920.0 * 0.12 - 2.0, 400.0);
+    let to = end - egui::vec2(960.0 * 0.12, 0.0);
+    run(vec![moved(end), button(end, LEFT, true)], state(true));
+    run(vec![moved(end - egui::vec2(20.0, 0.0))], state(true));
+    run(vec![moved(to)], state(true));
+    let clip = edited(run(vec![button(to, LEFT, false)], state(true))).expect("no stretch");
+    assert_eq!(notes(&clip), [(0, 480, row), (480, 480, row)]);
+}

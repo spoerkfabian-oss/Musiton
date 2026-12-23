@@ -44,6 +44,9 @@ fn change_notes(
     }
     let mut clip = old.clone();
     clip.notes = change(old, &idx)?;
+    if clip.notes == old.notes {
+        return Err("that changes nothing".into());
+    }
     let count = clip.notes.len();
     Ok((
         Edit::ReplaceClip {
@@ -71,7 +74,11 @@ pub fn chop_edit(
             format!("unknown rhythm {name:?}; use one of {}", all.join(", "))
         })?;
     change_notes(p, part, |clip, idx| {
-        Ok(chop(&clip.notes, idx, step, parts).0)
+        let (notes, _) = chop(&clip.notes, idx, step, parts);
+        if notes.len() == clip.notes.len() {
+            return Err("nothing to cut: the notes are not longer than the first piece".into());
+        }
+        Ok(notes)
     })
 }
 
