@@ -1404,31 +1404,55 @@ fn param_knobs(
     }
     // Boxes go in rows that fit the window; a box wider than the window wraps its knobs.
     let spacing = ui.spacing().item_spacing.x;
-    let step = KNOB_SIZE.x + spacing;
     let frame = 2.0 * ui.spacing().window_margin.leftf() + 8.0;
-    let per_row = ((width - frame) / step).floor().max(1.0) as usize;
-    let box_width = |n: usize| n.min(per_row) as f32 * step + frame;
-    let mut rows: Vec<Vec<(&str, Vec<&ParamInfo>)>> = Vec::new();
+    let inner = (width - frame).max(KNOB_SIZE.x);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    // How wide each control is drawn (a knob, a menu of choices, a named switch).
+    let control = |p: &ParamInfo| match p.kind {
+        ParamKind::Choice(_) => 96.0,
+        ParamKind::Toggle => {
+            let text =
+                ui.fonts_mut(|f| f.layout_no_wrap(p.name.to_owned(), font.clone(), Color32::WHITE));
+            text.size().x + 28.0
+        }
+        _ => KNOB_SIZE.x,
+    };
+    let mut rows: Vec<Vec<KnobBox>> = Vec::new();
     let mut used = f32::INFINITY;
-    for g in groups {
-        let w = box_width(g.1.len()) + spacing;
+    for (name, params) in groups {
+        // The box's own rows of controls, and its width.
+        let mut lines: Vec<Vec<&ParamInfo>> = Vec::new();
+        let (mut line_used, mut box_inner) = (f32::INFINITY, 0.0_f32);
+        for p in params {
+            let w = control(p) + spacing;
+            if line_used + w > inner {
+                lines.push(Vec::new());
+                line_used = 0.0;
+            }
+            line_used += w;
+            box_inner = box_inner.max(line_used);
+            if let Some(line) = lines.last_mut() {
+                line.push(p);
+            }
+        }
+        let w = box_inner + frame + spacing;
         if used + w > width {
             rows.push(Vec::new());
             used = 0.0;
         }
         used += w;
         if let Some(row) = rows.last_mut() {
-            row.push(g);
+            row.push((name, lines));
         }
     }
     ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
         for row in rows {
             ui.horizontal_top(|ui| {
-                for (name, params) in row {
+                for (name, lines) in row {
                     ui.group(|ui| {
                         ui.vertical(|ui| {
                             ui.label(egui::RichText::new(name).small().strong());
-                            for knobs in params.chunks(per_row) {
+                            for knobs in lines {
                                 ui.horizontal(|ui| {
                                     for p in knobs {
                                         one(ui, p);
@@ -1442,6 +1466,9 @@ fn param_knobs(
         }
     });
 }
+
+/// A titled box of knobs: its title and its rows of controls.
+type KnobBox<'a> = (&'static str, Vec<Vec<&'a ParamInfo>>);
 
 /// The knobs in titled boxes, in the order their first knob comes; knobs without a group
 /// go in a last box "More". One entry means: draw them without boxes.

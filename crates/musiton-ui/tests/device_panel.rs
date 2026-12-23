@@ -213,6 +213,8 @@ fn knob_rows_wrap(grouped: bool) {
     let params: Vec<ParamInfo> = (0..24)
         .map(|i| match i {
             5 | 11 | 17 => ParamInfo::choice(i, NAMES[i as usize], &["One", "Two"], 0),
+            // Menus are wider than knobs: a box full of them still fits.
+            1..=4 if grouped => ParamInfo::choice(i, NAMES[i as usize], &["One", "Two"], 0),
             8 | 20 => ParamInfo::toggle(i, NAMES[i as usize], false),
             _ => ParamInfo::new(i, NAMES[i as usize], 0.0, 1.0, 0.5),
         })
