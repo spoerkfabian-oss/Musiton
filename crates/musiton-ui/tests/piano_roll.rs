@@ -487,7 +487,10 @@ fn the_click_that_closes_the_right_click_menu_draws_nothing() {
     let away = Pos2::new(300.0, 400.0);
     assert!(edited(click_at(&ctx, &mut roll, &p, away, LEFT)).is_none());
     let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
-    assert!(!texts.iter().any(|(t, _)| t == "Quantize"), "the menu stayed");
+    assert!(
+        !texts.iter().any(|(t, _)| t == "Quantize"),
+        "the menu stayed"
+    );
     // The next click draws again.
     assert!(edited(click_at(&ctx, &mut roll, &p, away, LEFT)).is_some());
 }

@@ -16,12 +16,16 @@ use crate::UiAction;
 pub const FADER_MIN_DB: f32 = -60.0;
 /// Highest fader position in dB.
 pub const FADER_MAX_DB: f32 = 6.0;
-/// Height reserved for output routing and sends.
-const ROUTING_HEIGHT: f32 = 136.0;
+/// Most height for output routing and sends (more sends scroll).
+const ROUTING_MAX: f32 = 136.0;
+/// Height of one row of routing controls.
+const ROUTING_ROW: f32 = 24.0;
 /// Width of one strip.
 const STRIP_WIDTH: f32 = 96.0;
-/// Height of fader and meter.
-const FADER_HEIGHT: f32 = 160.0;
+/// Smallest height of fader and meter (a lower panel scrolls).
+const FADER_MIN_HEIGHT: f32 = 100.0;
+/// Height of everything in a strip but the routing area and the fader.
+const STRIP_REST: f32 = 128.0;
 /// Peak display falls this many dB per second.
 const PEAK_FALL_DB_PER_S: f32 = 20.0;
 
@@ -60,6 +64,17 @@ impl Mixer {
             }
         }
         let mut actions = Vec::new();
+        // All strips line up: the routing area fits the strip that needs the most rows, and
+        // the faders take the rest of the panel's height.
+        let routing = project
+            .tracks
+            .iter()
+            .filter(|t| t.kind != TrackKind::Folder)
+            .map(|t| routing_rows(project, t))
+            .fold(1.0, f32::max);
+        let routing = (routing * ROUTING_ROW).min(ROUTING_MAX);
+        let fader = (ui.available_height() - routing - STRIP_REST).max(FADER_MIN_HEIGHT);
+        let size = Sizes { routing, fader };
         egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -69,10 +84,10 @@ impl Mixer {
                         .iter()
                         .filter(|t| t.kind != TrackKind::Folder)
                     {
-                        self.strip(ui, project, Some(t), &mut actions);
+                        self.strip(ui, project, Some(t), size, &mut actions);
                         ui.separator();
                     }
-                    self.strip(ui, project, None, &mut actions);
+                    self.strip(ui, project, None, size, &mut actions);
                 });
             });
         actions
@@ -83,6 +98,7 @@ impl Mixer {
         ui: &mut Ui,
         project: &Project,
         track: Option<&Track>,
+        size: Sizes,
         actions: &mut Vec<UiAction>,
     ) {
         let id = track.map(|t| t.id);
@@ -132,7 +148,7 @@ impl Mixer {
 
             // Fixed-height routing area so all faders line up.
             let (area, _) =
-                ui.allocate_exact_size(egui::vec2(STRIP_WIDTH, ROUTING_HEIGHT), Sense::hover());
+                ui.allocate_exact_size(egui::vec2(STRIP_WIDTH, size.routing), Sense::hover());
             // A child that does not allocate in the strip again (the area is already taken).
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             {
@@ -144,40 +160,77 @@ impl Mixer {
                     }
                     egui::ScrollArea::vertical()
                         .id_salt(("sends", t.id))
-                        .max_height(ROUTING_HEIGHT - 24.0)
+                        .max_height(size.routing - ROUTING_ROW)
                         .show(ui, |ui| {
                             self.sends(ui, project, t, &mut edited, &mut changed, &mut merge);
                         });
                 }
             }
 
-            // Pan.
-            let r = ui.add_enabled(
-                !pan_locked,
-                egui::Slider::new(&mut edited.pan, -1.0..=1.0).show_value(false),
-            );
-            let r = if pan_locked {
-                r.on_disabled_hover_text(
-                    "Pan follows its automation lane (Read). Click \"Auto\" below to switch it off.",
-                )
-            } else if auto_pan.is_some() {
-                r.on_hover_text("Automated – moving it records into the lane")
-            } else {
-                r
-            };
-            if r.double_clicked() {
-                edited.pan = 0.0;
-            }
-            if r.changed() || r.double_clicked() {
-                pan_moved = true;
-                changed = true;
-                merge = r.dragged() && !r.drag_started();
-            }
-            ui.small(pan_text(edited.pan));
+            // Pan knob, with mute and solo beside it.
+            ui.horizontal(|ui| {
+                let r = ui
+                    .add_enabled_ui(!pan_locked, |ui| {
+                        let id = ui.scope_id().with(("pan", id));
+                        crate::device_panel::knob(
+                            ui,
+                            id,
+                            &PAN_PARAM,
+                            &mut edited.pan,
+                            auto_pan.is_some(),
+                        )
+                    })
+                    .inner;
+                let (r, moved) = r;
+                let r = if pan_locked {
+                    r.on_disabled_hover_text(
+                        "Pan follows its automation lane (Read). Click \"Auto\" below to switch \
+                         it off.",
+                    )
+                } else if auto_pan.is_some() {
+                    r.on_hover_text("Automated – moving it records into the lane")
+                } else {
+                    r.on_hover_text(format!(
+                        "Pan {} (drag up/down, double-click: center)",
+                        pan_text(edited.pan)
+                    ))
+                };
+                if moved {
+                    pan_moved = true;
+                    changed = true;
+                    merge = r.dragged() && !r.drag_started();
+                }
+                ui.vertical(|ui| {
+                    if crate::toggle_chip(ui, edited.mute, "M", crate::MUTE_COLOR)
+                        .on_hover_text("Mute")
+                        .clicked()
+                    {
+                        edited.mute = !edited.mute;
+                        changed = true;
+                    }
+                    if track.is_some()
+                        && crate::toggle_chip(ui, edited.solo, "S", crate::SOLO_COLOR)
+                            .on_hover_text("Solo")
+                            .clicked()
+                    {
+                        edited.solo = !edited.solo;
+                        changed = true;
+                    }
+                    if track.is_some_and(|t| t.kind == TrackKind::Bus)
+                        && ui
+                            .selectable_label(edited.solo_safe, "safe")
+                            .on_hover_text("Solo safe: keeps playing when other tracks are soloed")
+                            .clicked()
+                    {
+                        edited.solo_safe = !edited.solo_safe;
+                        changed = true;
+                    }
+                });
+            });
 
             // Fader + meter.
             ui.horizontal(|ui| {
-                ui.spacing_mut().slider_width = FADER_HEIGHT;
+                ui.spacing_mut().slider_width = size.fader;
                 let r = ui.add_enabled(
                     !gain_locked,
                     egui::Slider::new(&mut edited.gain_db, FADER_MIN_DB..=FADER_MAX_DB)
@@ -203,7 +256,7 @@ impl Mixer {
                     merge = r.dragged() && !r.drag_started();
                 }
                 let m = self.meters.entry(id).or_default();
-                if meter(ui, m) {
+                if meter(ui, m, size.fader) {
                     m.clipped = false;
                 }
             });
@@ -232,41 +285,11 @@ impl Mixer {
                         }
                     }
                     actions.push(UiAction::Edit {
-                        edit: musiton_project::Edit::SetAutomation {
-                            track: t.id,
-                            lanes,
-                        },
+                        edit: musiton_project::Edit::SetAutomation { track: t.id, lanes },
                         merge: false,
                     });
                 }
             }
-
-            ui.horizontal(|ui| {
-                if crate::toggle_chip(ui, edited.mute, "M", crate::MUTE_COLOR)
-                    .on_hover_text("Mute")
-                    .clicked()
-                {
-                    edited.mute = !edited.mute;
-                    changed = true;
-                }
-                if track.is_some()
-                    && crate::toggle_chip(ui, edited.solo, "S", crate::SOLO_COLOR)
-                        .on_hover_text("Solo")
-                        .clicked()
-                {
-                    edited.solo = !edited.solo;
-                    changed = true;
-                }
-                if track.is_some_and(|t| t.kind == TrackKind::Bus)
-                    && ui
-                        .selectable_label(edited.solo_safe, "safe")
-                        .on_hover_text("Solo safe: keeps playing when other tracks are soloed")
-                        .clicked()
-                {
-                    edited.solo_safe = !edited.solo_safe;
-                    changed = true;
-                }
-            });
         });
         if changed {
             // Automated values that were only displayed keep their static setting.
@@ -441,9 +464,27 @@ impl Mixer {
     }
 }
 
+/// Heights shared by all strips in one frame.
+#[derive(Debug, Clone, Copy)]
+struct Sizes {
+    routing: f32,
+    fader: f32,
+}
+
+/// Rows of routing controls `t` shows: output, input (audio tracks), two per send and
+/// "+ Send" while a bus is left to send to.
+fn routing_rows(project: &Project, t: &Track) -> f32 {
+    let input = usize::from(t.kind == TrackKind::Audio);
+    let free = project
+        .valid_bus_targets(t.id)
+        .into_iter()
+        .any(|b| !t.strip.sends.iter().any(|s| s.target == b));
+    (1 + input + 2 * t.strip.sends.len() + usize::from(free)) as f32
+}
+
 /// Draws a stereo meter; returns `true` when the clip indicator was clicked.
-fn meter(ui: &mut Ui, m: &MeterState) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, FADER_HEIGHT), Sense::click());
+fn meter(ui: &mut Ui, m: &MeterState, height: f32) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, height), Sense::click());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 1.0, Color32::from_gray(20));
     let y = |db: f32| {
