@@ -2998,7 +2998,7 @@ mod header_tests {
             kind: TrackKind::Instrument,
             ..Track::default()
         };
-        assert_eq!(header_kind(&t, &names), "No instrument");
+        assert_eq!(header_kind(&t, &names), "Polysynth", "the engine's default");
         t.devices
             .push(DeviceSlot::builtin(DeviceId(1), "polysynth"));
         assert_eq!(header_kind(&t, &names), "Polysynth");
