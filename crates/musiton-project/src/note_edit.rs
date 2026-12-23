@@ -112,6 +112,8 @@ pub fn arpeggiate(
             continue;
         };
         let start = first.start.0;
+        // The chord's syllable is sung once, on the first note of the run.
+        let sung = chord.iter().rev().map(|n| n.lyric).find(|l| !l.is_empty());
         let mut t = start;
         let mut k = 0;
         while t < start + len {
@@ -119,6 +121,7 @@ pub fn arpeggiate(
                 out.push(Note {
                     start: Tick(t),
                     length: Tick(step.min(start + len - t).max(MIN_NOTE)),
+                    lyric: sung.filter(|_| t == start).unwrap_or_default(),
                     ..**n
                 });
             }

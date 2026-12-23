@@ -176,6 +176,7 @@ impl App {
                                     "midi": matches!(c, musiton_project::Clip::Midi(_)),
                                     // Clips with the same number are linked.
                                     "link": c.link().filter(|l| links.contains(l)),
+                                    "lyrics": ai::lyrics_json(c),
                                 })
                             })
                             .collect();
@@ -198,7 +199,10 @@ impl App {
                             "devices": devices, "clips": clips})
                     })
                     .collect();
-                Some(json!({"ok": true, "text": print_song::describe(p), "tracks": tracks}))
+                Some(
+                    json!({"ok": true, "text": print_song::describe(p), "tracks": tracks,
+                    "song_notes": p.notepad}),
+                )
             }
             C::Catalog => {
                 let mut catalog = ai::catalog();

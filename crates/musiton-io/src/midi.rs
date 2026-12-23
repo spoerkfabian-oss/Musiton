@@ -379,7 +379,7 @@ mod tests {
                     channel: 1,
                 }],
                 cc: Vec::new(),
-                lyrics: Default::default(),
+                lyrics: vec![(3840, "Bäm".into())],
             },
         ];
         write_smf(&path, 97.0, &tracks).unwrap();

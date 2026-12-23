@@ -42,6 +42,7 @@ mod relink;
 mod remote;
 mod session;
 mod settings_dialog;
+mod song_notes;
 mod sound_packs;
 mod start;
 mod transport;
@@ -1376,6 +1377,7 @@ impl App {
             C::Demo => self.open_demo(),
             C::Template(i) => self.request(Pending::Template(i)),
             C::Shortcuts => self.win.shortcuts = true,
+            C::SongNotes => self.win.song_notes.open = true,
             C::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -2083,6 +2085,7 @@ impl App {
             .show(ctx, musiton_ui::shortcuts::shortcuts_table);
 
         self.history_window(ctx);
+        self.song_notes_window(ctx);
         self.update_measurement();
         match self.win.audio_dialog.show(ctx) {
             Some(audio_dialog::DialogAction::Apply(new)) => self.apply_audio_settings(new),

@@ -8,6 +8,8 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use musiton_core::Tick;
+
 use crate::Note;
 
 /// Most bytes of a syllable (UTF-8).
@@ -175,10 +177,45 @@ pub fn set(notes: &mut [Note], idx: &[usize], text: &str) -> usize {
     syllables.len().saturating_sub(order.len())
 }
 
+/// How far (ticks) a syllable of a MIDI file may be from the start of its note.
+const NEAR: i64 = 30;
+
+/// Puts the lyric events of a MIDI file (position, text) under the notes. Two ways to write
+/// words are common: a hyphen after a syllable whose word goes on, or a space after each
+/// word; a carriage return ends a line.
+pub fn from_midi(notes: &mut [Note], events: &[(i64, String)]) {
+    let all: Vec<usize> = (0..notes.len()).collect();
+    let mut order = sung(notes, &all).into_iter().peekable();
+    let spaced = events.iter().any(|(_, t)| t.ends_with(' '));
+    for (k, (tick, raw)) in events.iter().enumerate() {
+        let start = |i: usize| notes.get(i).map_or(i64::MAX, |n| n.start.0);
+        while order.next_if(|&i| start(i) < tick - NEAR).is_some() {}
+        let Some(i) = order.next_if(|&i| start(i) <= tick + NEAR) else {
+            continue;
+        };
+        let mut s = Syllable::new(raw.trim());
+        let line_ends = raw.contains(['\r', '\n']);
+        let word_ends = !spaced || line_ends || raw.ends_with(' ') || k + 1 == events.len();
+        if !s.is_empty() && !word_ends && !s.as_str().ends_with('-') {
+            s = Syllable::new(&format!("{}-", s.as_str()));
+        } else if !s.is_empty() && line_ends {
+            s = ended(&s);
+        }
+        if let Some(n) = notes.get_mut(i) {
+            n.lyric = s;
+        }
+    }
+}
+
+/// The syllable of `n` as an event of a MIDI file; its clip starts at `at`.
+pub fn to_midi(n: &Note, at: Tick) -> Option<(i64, String)> {
+    let text = Some(n.lyric.as_str()).filter(|t| !t.is_empty())?;
+    Some((at.0 + n.start.0, text.replace('\n', "\r")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use musiton_core::Tick;
 
     fn notes(starts: &[(i64, u8)]) -> Vec<Note> {
         let note = |&(start, pitch): &(i64, u8)| Note {
@@ -237,6 +274,20 @@ mod tests {
         assert_eq!(shown(&n), ["yes", "", "oh", ""]);
         set(&mut n, &[0], "no");
         assert_eq!(shown(&n), ["no", "", "oh", ""]);
+    }
+
+    #[test]
+    fn midi_files_keep_lyrics_and_both_ways_to_write_words_are_read() {
+        let mut n = notes(&[(0, 60), (100, 60), (200, 67)]);
+        set(&mut n, &[0, 1, 2], "Twin-kle\nstar");
+        let events: Vec<_> = n.iter().filter_map(|n| to_midi(n, Tick(0))).collect();
+        assert_eq!(events[1], (100, "kle\r".to_owned()));
+        let mut back = notes(&[(0, 60), (100, 60), (200, 67)]);
+        from_midi(&mut back, &events);
+        assert_eq!(back, n);
+        let spaced = [(0, "Twin"), (110, "kle "), (150, "lost "), (200, "star")];
+        from_midi(&mut back, &spaced.map(|(t, s)| (t, s.to_owned())));
+        assert_eq!(shown(&back), ["Twin-", "kle", "star"]);
     }
 
     #[test]

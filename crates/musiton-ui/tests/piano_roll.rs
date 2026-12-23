@@ -496,3 +496,49 @@ fn the_click_that_closes_the_right_click_menu_draws_nothing() {
     // The next click draws again.
     assert!(edited(click_at(&ctx, &mut roll, &p, away, LEFT)).is_some());
 }
+
+#[test]
+fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
+    let mut p = project();
+    let note = |k: i64| musiton_project::Note {
+        pitch: 60,
+        velocity: 100,
+        start: Tick(k * PPQ),
+        length: Tick(PPQ),
+        channel: 0,
+        lyric: Default::default(),
+    };
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.notes = vec![note(0), note(1)];
+    }
+    let (ctx, mut roll) = opened(&p);
+    roll.show_lyrics();
+    frame(&ctx, &mut roll, &p, vec![]);
+    let field = Pos2::new(400.0, 75.0);
+    let mut undo = musiton_project::UndoStack::default();
+    let mut steps = vec![
+        vec![egui::Event::PointerMoved(field), button(field, LEFT, true)],
+        vec![button(field, LEFT, false)],
+    ];
+    steps.extend(
+        "la-la oh"
+            .chars()
+            .map(|c| vec![egui::Event::Text(c.into())]),
+    );
+    for events in steps {
+        for a in frame(&ctx, &mut roll, &p, events) {
+            if let UiAction::Edit { edit, merge } = a {
+                undo.perform(&mut p, edit, merge).unwrap();
+            }
+        }
+    }
+    let shown = |p: &Project| match &p.tracks[0].clips[0] {
+        Clip::Midi(m) => (m.notes.iter())
+            .map(|n| n.lyric.shown().to_owned())
+            .collect::<Vec<_>>(),
+        Clip::Audio(_) => Vec::new(),
+    };
+    assert_eq!(shown(&p), ["la-", "la"]);
+    undo.undo(&mut p).unwrap();
+    assert_eq!(shown(&p), ["", ""]);
+}

@@ -12,6 +12,7 @@ use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
+use musiton_project::lyrics;
 use musiton_project::note_edit::{self, ArpOrder};
 use musiton_project::note_tools::{self, Cells, RHYTHMS};
 use musiton_project::snap::Snap;
@@ -152,8 +153,26 @@ pub struct PianoRoll {
     rhythm: usize,
     /// The note generators' panel.
     generate: GeneratePanel,
+    /// The lyrics' text field.
+    lyrics: LyricsField,
     /// A press on the notes is closing the right-click menu (ignored until released).
     dismissing: bool,
+}
+
+/// The text field for the lyrics of the selected notes (or all).
+#[derive(Debug, Default)]
+struct LyricsField {
+    open: bool,
+    text: String,
+    /// The clip and selection the text belongs to.
+    of: Option<(ClipId, Vec<usize>)>,
+    /// What the notes had after the last change here. While that is so, the text stays as
+    /// typed, with the words that found no note.
+    written: String,
+    /// Being typed in: further changes join the undo step of the first one.
+    typing: bool,
+    /// Syllables that found no note.
+    left_over: usize,
 }
 
 /// Which scale the piano roll shows.
@@ -205,6 +224,7 @@ impl Default for PianoRoll {
             committed: None,
             rhythm: 0,
             generate: GeneratePanel::default(),
+            lyrics: LyricsField::default(),
             dismissing: false,
         }
     }
@@ -290,6 +310,11 @@ impl PianoRoll {
             }
         }
         self.toolbar(ui, track, &clip, sig, &mut actions);
+        if self.lyrics.open {
+            egui::Panel::top("pr_lyrics")
+                .resizable(false)
+                .show(ui, |ui| self.lyrics_ui(ui, track, &clip, &mut actions));
+        }
         if self.generate.open {
             let selection = self.sel().iter().filter_map(|&i| clip.notes.get(i)).fold(
                 None,
@@ -549,6 +574,18 @@ impl PianoRoll {
         self.shape_menus(ui, track, clip, sig, actions);
         ui.separator();
         if ui
+            .button(if self.lyrics.open {
+                "Hide lyrics"
+            } else {
+                "Lyrics…"
+            })
+            .on_hover_text("Write words under the notes, one syllable per note")
+            .clicked()
+        {
+            self.lyrics.open = !self.lyrics.open;
+            ui.close();
+        }
+        if ui
             .button(if self.generate.open {
                 "Hide generators"
             } else {
@@ -762,6 +799,81 @@ impl PianoRoll {
             },
             merge: false,
         }
+    }
+
+    /// Opens the lyrics field.
+    pub fn show_lyrics(&mut self) {
+        self.lyrics.open = true;
+    }
+
+    /// The field with the lyrics of the selected notes (or all). Every change goes under the
+    /// notes at once.
+    fn lyrics_ui(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let idx = self.sel_or_all(clip);
+        let of = Some((clip.id, self.sel()));
+        let field = &mut self.lyrics;
+        let now = lyrics::text(&clip.notes, &idx);
+        if field.of != of || field.written != now {
+            field.text.clone_from(&now);
+            field.written = now;
+            field.of = of;
+            field.left_over = 0;
+            field.typing = false;
+        }
+        ui.horizontal(|ui| {
+            ui.label(if self.selected.is_empty() {
+                "Lyrics"
+            } else {
+                "Lyrics of the selected notes"
+            });
+            ui.weak("Space = next note   - = same word goes on   _ = hold the last syllable");
+            if field.left_over > 0 {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    match field.left_over {
+                        1 => "1 syllable has no note".to_owned(),
+                        n => format!("{n} syllables have no note"),
+                    },
+                );
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    field.open = false;
+                }
+            });
+        });
+        let resp = egui::ScrollArea::vertical()
+            .max_height(60.0)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut field.text)
+                        .id_salt("pr_lyrics_text")
+                        .hint_text("Twin-kle twin-kle lit-tle star")
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
+        if resp.changed() {
+            let mut notes = clip.notes.clone();
+            field.left_over = lyrics::set(&mut notes, &idx, &field.text);
+            if notes != clip.notes {
+                field.written = lyrics::text(&notes, &idx);
+                let mut action = Self::commit(track, clip, notes);
+                if let UiAction::Edit { merge, .. } = &mut action {
+                    *merge = field.typing;
+                }
+                actions.push(action);
+                field.typing = true;
+            }
+        }
+        field.typing &= resp.has_focus();
     }
 
     fn quantize(
@@ -1088,6 +1200,18 @@ impl PianoRoll {
                     Stroke::new(1.5, Color32::WHITE),
                     egui::StrokeKind::Inside,
                 );
+            }
+        }
+        for n in notes.iter().filter(|n| !n.lyric.is_empty()) {
+            let r = self.note_rect(grid, n);
+            if r.intersects(grid) {
+                let font = egui::FontId::proportional(11.0);
+                let text = painter.layout_no_wrap(n.lyric.shown().to_owned(), font, Color32::WHITE);
+                let at = Pos2::new(r.left() + 1.0, r.bottom());
+                // Readable on the notes and lines below.
+                let back = Rect::from_min_size(at, text.size()).expand2(egui::vec2(1.0, 0.0));
+                painter.rect_filled(back, 2.0, Color32::from_black_alpha(170));
+                painter.galley(at, text, Color32::WHITE);
             }
         }
         if let Some(Drag {
