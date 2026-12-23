@@ -56,6 +56,8 @@ pub struct UiSettings {
     pub count_in_bars: u8,
     /// Keep the computer on full power while a song plays (Linux).
     pub full_power: bool,
+    /// The browser on the left is hidden (more room for the song).
+    pub hide_browser: bool,
 }
 
 impl Default for UiSettings {
@@ -70,6 +72,7 @@ impl Default for UiSettings {
             controller_knobs: None,
             count_in_bars: 0,
             full_power: true,
+            hide_browser: false,
         }
     }
 }
@@ -207,6 +210,7 @@ mod tests {
                 controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
                 count_in_bars: 1,
                 full_power: false,
+                hide_browser: true,
             },
         };
         s.save_to(&path).unwrap();

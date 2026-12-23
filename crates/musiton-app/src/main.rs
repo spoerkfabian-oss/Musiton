@@ -277,6 +277,8 @@ struct App {
     /// User presets per device type: (name, values).
     user_presets: presets::PresetMap,
     bottom_tab: BottomTab,
+    /// The lower area (editor, device, mixer …) takes the whole height.
+    editor_max: bool,
     /// Looper pads while the song plays.
     pads: pads::Launcher,
     assets: AssetStore,
@@ -540,6 +542,7 @@ impl App {
             device_panel: musiton_ui::device_panel::DevicePanel::default(),
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
+            editor_max: false,
             pads: pads::Launcher::new(),
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
@@ -1607,6 +1610,33 @@ impl App {
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Mixer, "Mixer");
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Pads, "Pads")
                 .on_hover_text("Looper pads: start and stop loops live, record into them");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let max = self.editor_max;
+                if ui
+                    .button(if max { "Show song" } else { "Full height" })
+                    .on_hover_text(if max {
+                        "Show the song's tracks above again"
+                    } else {
+                        "Give this area the whole height (the tracks are hidden)"
+                    })
+                    .clicked()
+                {
+                    self.editor_max = !max;
+                }
+                let hidden = self.settings.ui.hide_browser;
+                if ui
+                    .button(if hidden {
+                        "Show browser"
+                    } else {
+                        "Hide browser"
+                    })
+                    .on_hover_text("The browser on the left (sounds, instruments, effects, files)")
+                    .clicked()
+                {
+                    self.settings.ui.hide_browser = !hidden;
+                    self.save_settings();
+                }
+            });
         });
         ui.separator();
         match self.bottom_tab {
@@ -1713,6 +1743,21 @@ impl App {
         self.transport_panel(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         let mut bottom_actions = Vec::new();
+        if self.editor_max {
+            if !self.settings.ui.hide_browser {
+                egui::Panel::left("browser")
+                    .resizable(true)
+                    .default_size(300.0)
+                    .min_size(120.0)
+                    .show(ui, |ui| self.browser_panel(ui));
+            }
+            egui::CentralPanel::default_margins().show(ui, |ui| {
+                bottom_actions = self.bottom_panel(ui);
+            });
+            self.apply_actions(bottom_actions);
+            self.after_frame(&ctx);
+            return;
+        }
         egui::Panel::bottom("bottom")
             .resizable(true)
             .default_size(340.0)
@@ -1727,11 +1772,13 @@ impl App {
                 bottom_actions = self.bottom_panel(&mut child);
                 ui.allocate_rect(rect, egui::Sense::hover());
             });
-        egui::Panel::left("browser")
-            .resizable(true)
-            .default_size(300.0)
-            .min_size(120.0)
-            .show(ui, |ui| self.browser_panel(ui));
+        if !self.settings.ui.hide_browser {
+            egui::Panel::left("browser")
+                .resizable(true)
+                .default_size(300.0)
+                .min_size(120.0)
+                .show(ui, |ui| self.browser_panel(ui));
+        }
         let (playhead, playing) = self.playhead();
         let mut actions = Vec::new();
         self.refresh_auto_targets();
@@ -1758,20 +1805,25 @@ impl App {
         self.auto_targets = Some(auto_targets);
         self.apply_actions(actions);
         self.apply_actions(bottom_actions);
-        self.poll_background(&ctx);
+        self.after_frame(&ctx);
+    }
+
+    /// The work after drawing a frame: background jobs, engine sync, autosave, title.
+    fn after_frame(&mut self, ctx: &egui::Context) {
+        self.poll_background(ctx);
         if let Some((_, engine)) = &self.output {
             if engine.backlog().0 > 0 {
                 // Waiting commands go out with the next frame: keep frames coming.
                 ctx.request_repaint_after(Duration::from_millis(10));
             }
         }
-        self.windows_ui(&ctx);
+        self.windows_ui(ctx);
 
         if let Some((_, engine)) = &mut self.output {
             self.sync.sync(&self.doc.project, engine);
         }
         self.autosave();
-        self.update_title(&ctx);
+        self.update_title(ctx);
     }
 
     /// Handles a close request and, unless a question is open, the command search and shortcuts.
