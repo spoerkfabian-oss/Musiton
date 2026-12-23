@@ -1,6 +1,6 @@
 //! The engine: UI-side handle and audio-side processor.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use musiton_core::scale::{Scale, SongKeys};
@@ -62,11 +62,12 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
     let (urgent_tx, urgent_rx) = rtrb::RingBuffer::<Fenced>::new(crate::queue::URGENT_CAPACITY);
     let (bulk_tx, bulk_rx) = rtrb::RingBuffer::<Fenced>::new(crate::queue::BULK_CAPACITY);
     let (trash_tx, trash_rx) = rtrb::RingBuffer::<Garbage>::new(GARBAGE_CAPACITY);
-    spawn_gc(trash_rx);
+    let trash = spawn_gc(trash_rx);
     let shared = EngineShared::new();
     let max_block = max_block.max(1);
     let handle = EngineHandle {
         queue: CommandQueue::new(urgent_tx, bulk_tx),
+        trash,
         shared: shared.clone(),
         sample_rate,
         max_block,
@@ -116,26 +117,46 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
     (handle, engine)
 }
 
-fn spawn_gc(mut trash: rtrb::Consumer<Garbage>) {
+/// Starts the thread that frees what the audio thread is done with. Gives the ring back if
+/// the system refuses the thread: the [`EngineHandle`] then empties it.
+fn spawn_gc(trash: rtrb::Consumer<Garbage>) -> Option<rtrb::Consumer<Garbage>> {
+    let slot = Arc::new(Mutex::new(Some(trash)));
+    let take = |slot: &Mutex<Option<_>>| slot.lock().ok().and_then(|mut s| s.take());
+    let for_thread = slot.clone();
     let spawned = std::thread::Builder::new()
         .name("musiton-gc".into())
-        .spawn(move || loop {
-            while let Ok(garbage) = trash.pop() {
-                drop(garbage);
+        .spawn(move || {
+            let Some(mut trash) = take(&for_thread) else {
+                return;
+            };
+            loop {
+                empty(&mut trash);
+                if trash.is_abandoned() {
+                    break;
+                }
+                std::thread::sleep(GC_INTERVAL);
             }
-            if trash.is_abandoned() {
-                break;
-            }
-            std::thread::sleep(GC_INTERVAL);
         });
-    if let Err(e) = spawned {
-        tracing::error!("could not start GC thread: {e}");
+    match spawned {
+        Ok(_) => None,
+        Err(e) => {
+            tracing::error!("could not start GC thread: {e}");
+            take(&slot)
+        }
+    }
+}
+
+fn empty(trash: &mut rtrb::Consumer<Garbage>) {
+    while let Ok(garbage) = trash.pop() {
+        drop(garbage);
     }
 }
 
 /// UI-thread side: sends commands, reads status.
 pub struct EngineHandle {
     queue: CommandQueue,
+    /// What the audio thread is done with, if there is no thread to free it.
+    trash: Option<rtrb::Consumer<Garbage>>,
     shared: Arc<EngineShared>,
     sample_rate: f32,
     max_block: usize,
@@ -153,6 +174,9 @@ impl EngineHandle {
     /// (the app does every frame).
     pub fn flush(&mut self) {
         self.queue.flush();
+        if let Some(trash) = &mut self.trash {
+            empty(trash);
+        }
     }
 
     /// Commands not yet taken by the engine: (waiting on this side, in the engine's
@@ -876,4 +900,21 @@ pub fn render_offline(
         engine.process(buf, channels);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_gc_thread_the_handle_frees_what_the_engine_is_done_with() {
+        let (mut handle, _engine) = create(48_000.0, 256);
+        let (mut tx, rx) = rtrb::RingBuffer::<Garbage>::new(4);
+        handle.trash = Some(rx);
+        let used = Arc::new(());
+        tx.push(Box::new(used.clone())).unwrap();
+        assert_eq!(Arc::strong_count(&used), 2);
+        handle.flush();
+        assert_eq!(Arc::strong_count(&used), 1);
+    }
 }

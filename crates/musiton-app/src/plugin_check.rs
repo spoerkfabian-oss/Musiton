@@ -31,7 +31,10 @@ pub fn check_all(report: &Path) -> anyhow::Result<()> {
     let exe = std::env::current_exe()?;
     let mut text = String::new();
     let write = |text: &str| std::fs::write(report, text);
-    let files = find_plugin_files(&musiton_plugin_host::default_dirs());
+    let mut dirs = musiton_plugin_host::default_dirs();
+    // Those installed through Options → Plugin downloads.
+    dirs.extend(crate::settings::Settings::data_dir().map(|d| crate::plugin_downloads::root(&d)));
+    let files = find_plugin_files(&dirs);
     let _ = writeln!(text, "Musiton plugin check: {} plugin files", files.len());
     write(&text)?;
     for file in files {
@@ -185,11 +188,16 @@ fn run_checks(
             Ok(()) => {
                 for _ in 0..30 {
                     plugin.poll_editor();
+                    musiton_plugin_host::pump();
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 let open = plugin.editor_open();
                 plugin.close_editor();
                 out(format!("{} editor opened and closed", ok(open)));
+            }
+            // VST3 plugins only say so when they are asked for it.
+            Err(e) if e.to_string().ends_with("the plugin has no editor") => {
+                out("ok   no editor of its own".to_owned());
             }
             Err(e) => out(format!("FAIL editor: {e}")),
         }

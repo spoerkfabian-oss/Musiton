@@ -81,9 +81,18 @@ impl Module {
         };
         // SAFETY: loading a plugin runs its initializers; the plugin is trusted to the
         // extent that the user installed it (and scanning happens in a separate process).
-        let library =
-            unsafe { libloading::Library::new(&binary) }.map_err(|e| fail(e.to_string()))?;
-        Self::enter(&library).map_err(fail)?;
+        let library = unsafe { libloading::Library::new(&binary) }
+            .map_err(|e| fail(crate::full_reason(&e)))?;
+        #[cfg(not(windows))]
+        let (library, handle) = {
+            let raw = libloading::os::unix::Library::from(library).into_raw();
+            // SAFETY: the handle just taken out of the library, put back in once.
+            let library = unsafe { libloading::os::unix::Library::from_raw(raw) };
+            (libloading::Library::from(library), raw)
+        };
+        #[cfg(windows)]
+        let handle = std::ptr::null_mut();
+        Self::enter(&library, handle).map_err(fail)?;
         type GetFactory = unsafe extern "system" fn() -> *mut IPluginFactory;
         // SAFETY: `GetPluginFactory` has this signature in every VST3 module.
         let get: libloading::Symbol<GetFactory> =
@@ -100,7 +109,7 @@ impl Module {
     }
 
     #[cfg(windows)]
-    fn enter(library: &libloading::Library) -> Result<(), String> {
+    fn enter(library: &libloading::Library, _handle: *mut std::ffi::c_void) -> Result<(), String> {
         type Init = unsafe extern "system" fn() -> bool;
         // SAFETY: `InitDll` is optional; when present it takes no arguments.
         if let Ok(init) = unsafe { library.get::<Init>(b"InitDll\0") } {
@@ -113,13 +122,13 @@ impl Module {
     }
 
     #[cfg(not(windows))]
-    fn enter(library: &libloading::Library) -> Result<(), String> {
+    fn enter(library: &libloading::Library, handle: *mut std::ffi::c_void) -> Result<(), String> {
         type Entry = unsafe extern "system" fn(*mut std::ffi::c_void) -> bool;
         // SAFETY: Linux VST3 modules export `ModuleEntry(void* handle)`.
         let entry = unsafe { library.get::<Entry>(b"ModuleEntry\0") }.map_err(|e| e.to_string())?;
-        // SAFETY: called once, right after loading. Plugins only use the handle to find
-        // their own files; null is accepted by the SDK's implementation.
-        if unsafe { entry(std::ptr::null_mut()) } {
+        // SAFETY: called once, right after loading, with the library's own handle (plugins
+        // find their pictures and other files through it).
+        if unsafe { entry(handle) } {
             Ok(())
         } else {
             Err("ModuleEntry failed".into())

@@ -1,9 +1,9 @@
 //! Plugin downloads (Options → Plugin downloads…): free open-source VST3 / CLAP plugins
-//! installed with one click. Each entry names its GitHub repository and which release file
-//! holds the Windows build; Musiton asks GitHub for the newest release, downloads that zip,
-//! keeps only the 64-bit VST3 and CLAP plugins (and the licence files) in
-//! `<data dir>/Plugins/<id>/` and scans them. Plugins that are only offered as an installer
-//! program open their download page instead.
+//! installed with one click. Each entry names its GitHub repository; Musiton asks GitHub for
+//! the newest release, downloads the build for this system (a zip on Windows; a zip, tar
+//! archive or Debian package on Linux), keeps only the 64-bit VST3 and CLAP plugins (and the
+//! licence files) in `<data dir>/Plugins/<id>/` and scans them. Plugins that are only offered
+//! as an installer program open their download page instead.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -12,6 +12,31 @@ use eframe::egui;
 use serde_json::Value;
 
 use crate::library::{self, Job, Status};
+
+/// The systems plugins are downloaded for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum System {
+    /// Windows, 64-bit.
+    Windows,
+    /// Linux, 64-bit (x86).
+    Linux,
+}
+
+/// The system Musiton runs on.
+pub const HERE: System = if cfg!(windows) {
+    System::Windows
+} else {
+    System::Linux
+};
+
+impl System {
+    fn name(self) -> &'static str {
+        match self {
+            System::Windows => "Windows",
+            System::Linux => "Linux",
+        }
+    }
+}
 
 /// One downloadable plugin.
 pub struct Download {
@@ -33,15 +58,79 @@ pub struct Download {
     pub tag: Option<&'static str>,
     /// Words the Windows release file's name contains (lower case, all of them).
     pub asset: &'static [&'static str],
-    /// Only plugins whose file name contains this are kept (e.g. one of several).
-    pub only: Option<&'static str>,
-    /// The release has no zip, only an installer program: open the download page.
+    /// Only plugins whose file name contains one of these are kept (empty: all).
+    pub only: &'static [&'static str],
+    /// The Windows release has no zip, only an installer program: open the download page.
     pub installer_only: bool,
+    /// Offered on Linux only: Musiton for Windows already comes with it.
+    pub linux_only: bool,
+    /// A folder of the release the plugin needs next to it: (end of its path, new name).
+    pub data: Option<(&'static str, &'static str)>,
 }
 
-/// The plugins on offer (release files and licences checked on GitHub, 2026-11-30). Plugins
-/// shipped with Musiton (Surge XT, Dexed, Cardinal, Dragonfly Reverb) are not listed.
+/// The plugins on offer (release files and licences checked on GitHub, 2026-11-30; how the
+/// Linux files are named and packed, 2026-12-23).
 pub const DOWNLOADS: &[Download] = &[
+    Download {
+        id: "surge-xt",
+        name: "Surge XT",
+        maker: "Surge Synth Team",
+        instrument: true,
+        description: "A large hybrid synthesizer with thousands of sounds, and its effects as a plugin of their own",
+        licence: "GPL-3.0",
+        repo: "surge-synthesizer/releases-xt",
+        tag: None,
+        asset: &["win64"],
+        only: &[],
+        installer_only: false,
+        linux_only: true,
+        data: Some(("share/surge-xt", "SurgeXTData")),
+    },
+    Download {
+        id: "dexed",
+        name: "Dexed",
+        maker: "Digital Suburban",
+        instrument: true,
+        description: "FM synthesizer modelled on the Yamaha DX7; loads its sound banks",
+        licence: "GPL-3.0",
+        repo: "asb2m10/dexed",
+        tag: None,
+        asset: &["win64"],
+        only: &[],
+        installer_only: false,
+        linux_only: true,
+        data: None,
+    },
+    Download {
+        id: "cardinal",
+        name: "Cardinal",
+        maker: "DISTRHO",
+        instrument: true,
+        description: "A modular synthesizer: patch hundreds of modules with cables, as an instrument or an effect",
+        licence: "GPL-3.0",
+        repo: "DISTRHO/Cardinal",
+        tag: None,
+        asset: &["win64"],
+        only: &["CardinalSynth", "CardinalFX"],
+        installer_only: false,
+        linux_only: true,
+        data: None,
+    },
+    Download {
+        id: "dragonfly-reverb",
+        name: "Dragonfly Reverb",
+        maker: "Michael Willis",
+        instrument: false,
+        description: "Four reverbs: hall, room, plate and early reflections",
+        licence: "GPL-3.0",
+        repo: "michaelwillis/dragonfly-reverb",
+        tag: None,
+        asset: &["win64"],
+        only: &[".vst3"],
+        installer_only: false,
+        linux_only: true,
+        data: None,
+    },
     Download {
         id: "ripplerx",
         name: "RipplerX",
@@ -52,8 +141,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "tiagolr/ripplerx",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "sfizz",
@@ -65,8 +156,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "sfztools/sfizz",
         tag: None,
         asset: &["win64"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "gate12",
@@ -78,8 +171,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "tiagolr/gate12",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "filtr",
@@ -91,8 +186,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "tiagolr/filtr",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "time12",
@@ -104,8 +201,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "tiagolr/time12",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "reevr",
@@ -117,8 +216,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "tiagolr/reevr",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "fire",
@@ -130,8 +231,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "jerryuhoo/Fire",
         tag: None,
         asset: &["windows"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "wolf-shaper",
@@ -143,8 +246,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "wolf-plugins/wolf-shaper",
         tag: None,
         asset: &["windows", "x64"],
-        only: None,
+        only: &[],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "spectral-compressor",
@@ -156,8 +261,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Spectral Compressor"),
+        only: &["Spectral Compressor"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "diopser",
@@ -169,8 +276,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Diopser"),
+        only: &["Diopser"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "crisp",
@@ -182,8 +291,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Crisp"),
+        only: &["Crisp"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "buffr-glitch",
@@ -195,8 +306,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Buffr Glitch"),
+        only: &["Buffr Glitch"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "soft-vacuum",
@@ -208,8 +321,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Soft Vacuum"),
+        only: &["Soft Vacuum"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "safety-limiter",
@@ -221,8 +336,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Safety Limiter"),
+        only: &["Safety Limiter"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "loudness-war-winner",
@@ -234,8 +351,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Loudness War Winner"),
+        only: &["Loudness War Winner"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "puberty-simulator",
@@ -247,8 +366,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "robbert-vdh/nih-plug",
         tag: Some("latest-builds"),
         asset: &["windows"],
-        only: Some("Puberty Simulator"),
+        only: &["Puberty Simulator"],
         installer_only: false,
+        linux_only: false,
+        data: None,
     },
     Download {
         id: "chow-tape",
@@ -260,8 +381,10 @@ pub const DOWNLOADS: &[Download] = &[
         repo: "jatinchowdhury18/AnalogTapeModel",
         tag: None,
         asset: &["win"],
-        only: None,
+        only: &[],
         installer_only: true,
+        linux_only: false,
+        data: None,
     },
 ];
 
@@ -275,16 +398,43 @@ pub fn installed(data_dir: &Path, d: &Download) -> bool {
     root(data_dir).join(d.id).join(".complete").exists()
 }
 
-/// The release file for `d` among `assets` (name, download URL): a zip whose name holds
-/// every word of `d.asset`, not a 32-bit build.
+/// The plugins offered on `system`.
+pub fn offered(system: System) -> impl Iterator<Item = &'static Download> {
+    DOWNLOADS
+        .iter()
+        .filter(move |d| system == System::Linux || !d.linux_only)
+}
+
+/// Archive endings Musiton unpacks on Linux, the preferred ones first.
+const LINUX_ARCHIVES: [&str; 5] = [".zip", ".tar.gz", ".tgz", ".tar.xz", ".deb"];
+
+/// The release file for `d` on `system` among `assets` (name, download URL), never one for
+/// another processor. Windows: a zip whose name holds every word of `d.asset`. Linux: an
+/// archive whose name says Linux in one of the usual ways (makers rarely change these).
 pub fn pick_asset<'a>(
     assets: &'a [(String, String)],
     d: &Download,
+    system: System,
 ) -> Option<&'a (String, String)> {
-    assets.iter().find(|(name, _)| {
-        let n = name.to_lowercase();
-        n.ends_with(".zip") && d.asset.iter().all(|w| n.contains(w)) && !is_32_bit(&n)
-    })
+    let find = |ending: &str| {
+        assets.iter().find(|(name, _)| {
+            let n = name.to_lowercase();
+            let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+            n.ends_with(ending)
+                && !is_32_bit(&n)
+                && match system {
+                    System::Windows => d.asset.iter().all(|w| n.contains(w)),
+                    System::Linux => {
+                        (has(&["linux", "lnx", "ubuntu"]) || ending == ".deb")
+                            && !has(&["arm", "aarch", "riscv", "i386", "i686", "debug", "source"])
+                    }
+                }
+        })
+    };
+    match system {
+        System::Windows => find(".zip"),
+        System::Linux => LINUX_ARCHIVES.iter().find_map(|e| find(e)),
+    }
 }
 
 fn is_32_bit(name: &str) -> bool {
@@ -295,34 +445,126 @@ fn is_32_bit(name: &str) -> bool {
         && !n.contains("64")
 }
 
-/// Copies the 64-bit VST3 bundles / files and CLAP files under `src` (never looking inside
-/// a bundle) and its licence files into `dst`. Returns how many plugins were copied.
-pub fn collect_plugins(src: &Path, dst: &Path, only: Option<&str>) -> std::io::Result<usize> {
+/// Unpacks the release file `archive`, called `name`, into `target`.
+fn unpack(archive: &Path, name: &str, target: &Path, job: &Job) -> anyhow::Result<()> {
+    let n = name.to_lowercase();
+    if n.ends_with(".zip") {
+        library::unpack(archive, target, job)?;
+        return Ok(());
+    }
+    job.set(Status::Unpacking(0, 0));
+    std::fs::create_dir_all(target)?;
+    if !n.ends_with(".deb") {
+        return untar(archive, target);
+    }
+    // Debian and Ubuntu have the program for their packages; elsewhere a package is an
+    // archive of archives, and the files are in the one called "data.tar.…".
+    let unpacked = std::process::Command::new("dpkg-deb")
+        .arg("-x")
+        .args([archive, target])
+        .output();
+    if unpacked.is_ok_and(|o| o.status.success()) {
+        return Ok(());
+    }
+    let data = target.join(".data.tar");
+    extract_deb_data(archive, &data)?;
+    let result = untar(&data, target);
+    let _ = std::fs::remove_file(&data);
+    result
+}
+
+/// Unpacks a tar archive with the system's `tar`, which finds out the compression itself,
+/// and keeps everything inside `target`.
+fn untar(archive: &Path, target: &Path) -> anyhow::Result<()> {
+    let out = std::process::Command::new("tar")
+        .args(["--no-same-owner", "--no-same-permissions", "-C"])
+        .arg(target)
+        .arg("-xf")
+        .arg(archive)
+        .output()
+        .map_err(|e| anyhow::anyhow!("the program tar could not be started: {e}"))?;
+    anyhow::ensure!(
+        out.status.success(),
+        "the archive could not be unpacked: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(())
+}
+
+/// Copies the `data.tar.…` member of the Debian package `deb` to `to`. The package is an
+/// `ar` archive: 60-byte headers (name in bytes 0–15, size in 48–57), members at even places.
+fn extract_deb_data(deb: &Path, to: &Path) -> anyhow::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(deb)?;
+    let mut magic = [0_u8; 8];
+    f.read_exact(&mut magic)?;
+    anyhow::ensure!(&magic == b"!<arch>\n", "not a Debian package");
+    let mut header = [0_u8; 60];
+    while f.read_exact(&mut header).is_ok() {
+        let text = |a: usize, b: usize| {
+            String::from_utf8_lossy(header.get(a..b).unwrap_or_default())
+                .trim()
+                .to_owned()
+        };
+        let size: u64 = text(48, 58).parse()?;
+        if text(0, 16).starts_with("data.tar") {
+            std::io::copy(&mut f.take(size), &mut std::fs::File::create(to)?)?;
+            return Ok(());
+        }
+        f.seek(SeekFrom::Current(i64::try_from(size + size % 2)?))?;
+    }
+    anyhow::bail!("the Debian package holds no files")
+}
+
+/// Copies the 64-bit VST3 bundles / files and CLAP files for `system` under `src` (never
+/// looking inside a bundle), the licence files and the data folder of `d` into `dst`.
+/// Returns how many plugins were copied.
+pub fn collect_plugins(
+    src: &Path,
+    dst: &Path,
+    d: &Download,
+    system: System,
+) -> std::io::Result<usize> {
     std::fs::create_dir_all(dst)?;
     let mut found = 0;
     let mut stack = vec![src.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(&dir)?.flatten() {
+            // Links in packages point to places of an installed system.
+            if e.file_type().is_ok_and(|t| t.is_symlink()) {
+                continue;
+            }
             let p = e.path();
             let name = p
                 .file_name()
                 .map(|n| n.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            let rel = p
-                .strip_prefix(src)
-                .unwrap_or(&p)
-                .to_string_lossy()
-                .to_lowercase();
-            let plugin = name.ends_with(".vst3") || (name.ends_with(".clap") && p.is_file());
+            let relative = p.strip_prefix(src).unwrap_or(&p);
+            let rel = relative.to_string_lossy().to_lowercase();
+            let plugin = if name.ends_with(".vst3") {
+                // On Linux a VST3 is always a folder with the program for each processor.
+                system == System::Windows || p.join("Contents/x86_64-linux").is_dir()
+            } else {
+                name.ends_with(".clap") && p.is_file()
+            };
             if plugin {
-                let wanted = only.is_none_or(|o| name.contains(&o.to_lowercase()));
+                let wanted =
+                    d.only.is_empty() || d.only.iter().any(|o| name.contains(&o.to_lowercase()));
                 if wanted && !is_32_bit(&rel) {
                     copy_all(&p, &dst.join(p.file_name().unwrap_or_default()))?;
                     found += 1;
                 }
+            } else if let Some((_, to)) = d
+                .data
+                .filter(|(from, _)| p.is_dir() && relative.ends_with(from))
+            {
+                copy_all(&p, &dst.join(to))?;
             } else if p.is_dir() {
                 stack.push(p);
-            } else if name.starts_with("licen") || name.starts_with("copying") || name == "gpl.txt"
+            } else if name.starts_with("licen")
+                || name.starts_with("copying")
+                || name.starts_with("copyright")
+                || name == "gpl.txt"
             {
                 let lic = dst.join("licenses");
                 std::fs::create_dir_all(&lic)?;
@@ -337,7 +579,9 @@ fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)?.flatten() {
-            copy_all(&e.path(), &to.join(e.file_name()))?;
+            if !e.file_type().is_ok_and(|t| t.is_symlink()) {
+                copy_all(&e.path(), &to.join(e.file_name()))?;
+            }
         }
         Ok(())
     } else {
@@ -379,9 +623,10 @@ fn latest_release(
 /// Downloads and installs `d` (worker thread).
 fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> anyhow::Result<()> {
     let (tag, assets) = latest_release(agent, d.repo, d.tag)?;
-    let (name, url) = pick_asset(&assets, d).ok_or_else(|| {
+    let (name, url) = pick_asset(&assets, d, HERE).ok_or_else(|| {
         anyhow::anyhow!(
-            "no Windows zip in release {tag} ({})",
+            "no {} download in release {tag} ({})",
+            HERE.name(),
             assets
                 .iter()
                 .map(|a| a.0.as_str())
@@ -392,16 +637,18 @@ fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> any
     let base = root(data_dir);
     let work = base.join(".download");
     std::fs::create_dir_all(&work)?;
-    let part = work.join(format!("{}.zip.part", d.id));
+    let part = work.join(format!("{}.part", d.id));
     library::download(agent, url, &part, job)?;
     let unpacked = work.join(d.id);
     let _ = std::fs::remove_dir_all(&unpacked);
-    library::unpack(&part, &unpacked, job)?;
+    let result = unpack(&part, name, &unpacked, job);
+    // A damaged file must not be continued by the next try.
+    let _ = std::fs::remove_file(&part);
+    result?;
     let target = base.join(d.id);
     let _ = std::fs::remove_dir_all(&target);
-    let found = collect_plugins(&unpacked, &target, d.only)?;
+    let found = collect_plugins(&unpacked, &target, d, HERE)?;
     let _ = std::fs::remove_dir_all(&unpacked);
-    let _ = std::fs::remove_file(&part);
     anyhow::ensure!(found > 0, "{name} holds no 64-bit VST3 or CLAP plugin");
     std::fs::write(target.join(".complete"), format!("{tag}\n{url}\n"))?;
     Ok(())
@@ -470,10 +717,11 @@ impl Dialog {
                     ui.label("No data folder.");
                     return;
                 };
-                ui.label(
-                    "Free open-source plugins (VST3 / CLAP). One click downloads the newest \
-                     Windows release from the maker's GitHub page and adds it to Musiton.",
-                );
+                ui.label(format!(
+                    "Free open-source plugins (VST3 / CLAP). One click downloads the newest {} \
+                     release from the maker's GitHub page and adds it to Musiton.",
+                    HERE.name()
+                ));
                 ui.horizontal(|ui| {
                     for (f, label) in [
                         (Filter::All, "All"),
@@ -493,7 +741,7 @@ impl Dialog {
                 ui.separator();
                 let search = self.search.to_lowercase();
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for d in DOWNLOADS {
+                    for d in offered(HERE) {
                         let done = installed(data_dir, d);
                         let shown = match self.filter {
                             Filter::All => true,
@@ -527,9 +775,6 @@ impl Dialog {
                             );
                         });
                         ui.separator();
-                    }
-                    if DOWNLOADS.is_empty() {
-                        ui.weak("No plugins listed yet.");
                     }
                 });
             });
@@ -571,6 +816,7 @@ impl Dialog {
                 }
                 ui.colored_label(egui::Color32::from_rgb(230, 90, 80), "failed")
                     .on_hover_text(e);
+                download_page(ui, d);
             }
             _ if done => {
                 ui.weak("Installed");
@@ -581,12 +827,9 @@ impl Dialog {
                     }
                 }
             }
-            _ if d.installer_only => {
-                ui.hyperlink_to(
-                    "Download page",
-                    format!("https://github.com/{}/releases/latest", d.repo),
-                )
-                .on_hover_text("This plugin comes with its own installer program");
+            _ if d.installer_only && HERE == System::Windows => {
+                download_page(ui, d)
+                    .on_hover_text("This plugin comes with its own installer program");
             }
             _ => {
                 if ui.button("Install").clicked() {
@@ -595,6 +838,13 @@ impl Dialog {
             }
         }
     }
+}
+
+fn download_page(ui: &mut egui::Ui, d: &Download) -> egui::Response {
+    ui.hyperlink_to(
+        "Download page",
+        format!("https://github.com/{}/releases/latest", d.repo),
+    )
 }
 
 #[cfg(test)]
@@ -611,8 +861,10 @@ mod tests {
         repo: "a/b",
         tag: None,
         asset: &["win", "64"],
-        only: Some("synth"),
+        only: &["synth"],
         installer_only: false,
+        linux_only: false,
+        data: Some(("share/t", "TData")),
     };
 
     #[test]
@@ -625,7 +877,7 @@ mod tests {
             a("T-1.0-win64.zip"),
         ];
         assert_eq!(
-            pick_asset(&assets, &TEST).map(|x| x.0.as_str()),
+            pick_asset(&assets, &TEST, System::Windows).map(|x| x.0.as_str()),
             Some("T-1.0-win64.zip")
         );
         assert!(is_32_bit("plugins/x86/a.vst3") && !is_32_bit("x86_64/a.vst3"));
@@ -645,7 +897,7 @@ mod tests {
         std::fs::write(src.join("win64/MyFx.clap"), b"x").unwrap();
         std::fs::write(src.join("win64/MySynth.clap"), b"x").unwrap();
         std::fs::write(src.join("LICENSE"), b"GPL").unwrap();
-        let n = collect_plugins(&src, &dst, TEST.only).unwrap();
+        let n = collect_plugins(&src, &dst, &TEST, System::Windows).unwrap();
         assert_eq!(n, 2, "the VST3 bundle and the 64-bit CLAP of the synth");
         assert!(dst
             .join("MySynth.vst3/Contents/x86_64-win/MySynth.vst3")
@@ -654,5 +906,148 @@ mod tests {
         assert!(dst.join("licenses/LICENSE").exists());
         let _ = std::fs::remove_dir_all(&src);
         let _ = std::fs::remove_dir_all(&dst);
+    }
+
+    /// File names as the makers' build scripts produce them (read on 2026-12-23).
+    #[test]
+    fn the_linux_build_is_picked_from_every_makers_names() {
+        let pick = |names: &[&str]| {
+            let assets: Vec<_> = names
+                .iter()
+                .map(|n| ((*n).to_owned(), String::new()))
+                .collect();
+            pick_asset(&assets, &TEST, System::Linux).map(|x| x.0.clone())
+        };
+        for (names, want) in [
+            (
+                &[
+                    "ripplerx-win-v1.zip",
+                    "ripplerx-macos-v1.zip",
+                    "ripplerx-linux-v1.zip",
+                ][..],
+                "ripplerx-linux-v1.zip",
+            ),
+            (
+                &["Fire-2.1.1-Windows.zip", "Fire-2.1.1-Linux.zip"],
+                "Fire-2.1.1-Linux.zip",
+            ),
+            (
+                &["dexed-1.1.1-win.exe", "dexed-1.1.1-lnx.zip"],
+                "dexed-1.1.1-lnx.zip",
+            ),
+            (
+                &[
+                    "DragonflyReverb-3.2.10-linux-arm64.tar.xz",
+                    "DragonflyReverb-3.2.10-linux-i686.tar.xz",
+                    "DragonflyReverb-3.2.10-linux-riscv64.tar.xz",
+                    "DragonflyReverb-3.2.10-linux-x86_64.tar.xz",
+                    "DragonflyReverb-3.2.10-win64.zip",
+                ],
+                "DragonflyReverb-3.2.10-linux-x86_64.tar.xz",
+            ),
+            (
+                &[
+                    "surge-xt-linux-arm64-1.3.4.tar.gz",
+                    "surge-xt-linux-x64-1.3.4.deb",
+                    "surge-xt-linux-x64-1.3.4.tar.gz",
+                    "surge-xt-win64-1.3.4-pluginsonly.zip",
+                ],
+                "surge-xt-linux-x64-1.3.4.tar.gz",
+            ),
+            (
+                &[
+                    "Cardinal-linux-x86_64-debug-26.02.tar.xz",
+                    "Cardinal-linux-aarch64-26.02.tar.gz",
+                    "Cardinal-linux-x86_64-26.02.tar.gz",
+                ],
+                "Cardinal-linux-x86_64-26.02.tar.gz",
+            ),
+        ] {
+            assert_eq!(pick(names).as_deref(), Some(want));
+        }
+        assert_eq!(pick(&["T-win64.zip", "T-mac.dmg", "T-source.tar.gz"]), None);
+    }
+
+    #[test]
+    fn plugins_that_come_with_the_windows_version_are_offered_on_linux_only() {
+        assert!(offered(System::Linux).any(|d| d.id == "surge-xt"));
+        assert!(!offered(System::Windows).any(|d| d.id == "surge-xt"));
+        assert!(offered(System::Windows).any(|d| d.id == "ripplerx"));
+    }
+
+    /// A folder for one test, removed at its end.
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("musiton-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Unpacks a tar archive and a Debian package made here, as on a Linux computer.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_archives_give_the_linux_plugin_and_its_data() {
+        let dir = Folder::new("pd-linux");
+        let files = dir.0.join("files");
+        for f in [
+            "usr/lib/vst3/MySynth.vst3/Contents/x86_64-linux/MySynth.so",
+            "usr/lib/vst3/WindowsSynth.vst3/Contents/x86_64-win/WindowsSynth.vst3",
+            "usr/lib/clap/MySynth.clap",
+            "usr/share/t/patches/one.fxp",
+            "usr/share/doc/t/copyright",
+        ] {
+            let p = files.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, f).unwrap();
+        }
+        std::os::unix::fs::symlink("/", files.join("usr/lib/root")).unwrap();
+        let tar = dir.0.join("t.tar.gz");
+        let made = std::process::Command::new("tar")
+            .arg("-C")
+            .arg(&files)
+            .arg("-czf")
+            .arg(&tar)
+            .arg(".")
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // A Debian package: an `ar` archive with an odd-sized member before the files.
+        let data = std::fs::read(&tar).unwrap();
+        let mut deb = b"!<arch>\n".to_vec();
+        for (name, bytes) in [("debian-binary", &b"2.0"[..]), ("data.tar.gz", &data)] {
+            deb.extend(format!("{name:<16}{:<32}{:<10}`\n", "0", bytes.len()).bytes());
+            deb.extend(bytes);
+            deb.extend((bytes.len() % 2 == 1).then_some(b'\n'));
+        }
+        let package = dir.0.join("t.deb");
+        std::fs::write(&package, deb).unwrap();
+        let inner = dir.0.join("data.tar");
+        extract_deb_data(&package, &inner).unwrap();
+        assert_eq!(std::fs::read(&inner).unwrap(), data);
+
+        for (archive, name) in [(&tar, "T-linux.tar.gz"), (&package, "T-linux.deb")] {
+            let (out, dst) = (dir.0.join(name), dir.0.join(format!("{name}-dst")));
+            unpack(archive, name, &out, &Job::new()).unwrap();
+            assert_eq!(
+                collect_plugins(&out, &dst, &TEST, System::Linux).unwrap(),
+                2
+            );
+            let has = |f: &str| dst.join(f).is_file();
+            assert!(has("MySynth.vst3/Contents/x86_64-linux/MySynth.so"));
+            assert!(has("MySynth.clap") && has("TData/patches/one.fxp"));
+            assert!(has("licenses/copyright") && !dst.join("WindowsSynth.vst3").exists());
+        }
+        let broken = dir.0.join("broken.tar.gz");
+        std::fs::write(&broken, b"not an archive").unwrap();
+        let out = dir.0.join("broken");
+        assert!(unpack(&broken, "T-linux.tar.gz", &out, &Job::new()).is_err());
     }
 }

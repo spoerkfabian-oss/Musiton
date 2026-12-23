@@ -17,6 +17,7 @@ use musiton_dsp::shaper::{Curve, Shaper};
 use musiton_dsp::smooth::LinearRamp;
 
 use crate::controllers::{Change, Controllers};
+use crate::voices::advance_phase;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 /// Number of voices.
@@ -1003,6 +1004,34 @@ impl Polysynth {
 }
 
 impl AudioNode for Polysynth {
+    fn is_idle(&self) -> bool {
+        !self.voices.iter().any(|v| v.amp.is_active())
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        let rate = self.v(id::LFO_RATE);
+        self.lfo_phase = advance_phase(self.lfo_phase, rate, ctx.frames, self.sample_rate);
+        self.counter += ctx.frames as u64;
+        self.volume
+            .set_target(self.v(id::VOLUME) * self.controllers.gain());
+        self.cutoff.set_target(self.v(id::CUTOFF));
+        self.resonance.set_target(self.v(id::RESONANCE));
+        self.drive.set_target(self.v(id::DRIVE));
+        let levels = [id::OSC1_LEVEL, id::OSC2_LEVEL, id::NOISE].map(|p| self.v(p));
+        for (ramp, level) in self.levels.iter_mut().zip(levels) {
+            ramp.set_target(level);
+            ramp.finish();
+        }
+        for ramp in [
+            &mut self.volume,
+            &mut self.cutoff,
+            &mut self.resonance,
+            &mut self.drive,
+        ] {
+            ramp.finish();
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

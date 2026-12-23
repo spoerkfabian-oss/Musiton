@@ -4,10 +4,12 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use clack_extensions::audio_ports::{AudioPortInfoBuffer, PluginAudioPorts};
-use clack_extensions::gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui, Window};
+use clack_extensions::gui::{
+    GuiApiType, GuiConfiguration, GuiSize, HostGui, HostGuiImpl, PluginGui, Window,
+};
 use clack_extensions::latency::PluginLatency;
 use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 use clack_extensions::state::PluginState;
@@ -26,6 +28,18 @@ use musiton_engine::node::{AudioIo, Event, EventKind, ProcessContext};
 use crate::plugin::{Controller, Edit, ParamChange, Plugin, PluginParam, Processor};
 use crate::{PluginError, PluginFormat, PluginInfo};
 
+#[cfg(target_os = "linux")]
+use crate::clap_callbacks::Callbacks;
+#[cfg(not(target_os = "linux"))]
+type Callbacks = ();
+
+/// The kind of window editors are put into.
+const WINDOW_API: GuiApiType<'static> = if cfg!(target_os = "linux") {
+    GuiApiType::X11
+} else {
+    GuiApiType::WIN32
+};
+
 /// Loads the CLAP file at `path`.
 pub(crate) fn load(path: &Path) -> Result<PluginEntry, PluginError> {
     if !path.is_file() {
@@ -35,7 +49,7 @@ pub(crate) fn load(path: &Path) -> Result<PluginEntry, PluginError> {
     // scanning happens in a separate process.
     unsafe { PluginEntry::load(path) }.map_err(|e| PluginError::Load {
         path: path.to_owned(),
-        reason: e.to_string(),
+        reason: crate::full_reason(&e),
     })
 }
 
@@ -72,6 +86,8 @@ pub(crate) fn scan(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
 pub(crate) struct ClapShared {
     restart: AtomicBool,
     callback: AtomicBool,
+    /// Size the editor asked for (width in the upper half); 0 = none.
+    resize: AtomicU64,
 }
 
 impl<'a> SharedHandler<'a> for ClapShared {
@@ -84,13 +100,40 @@ impl<'a> SharedHandler<'a> for ClapShared {
     }
 }
 
+/// Many plugins open their editor only when the host has this part.
+impl HostGuiImpl for ClapShared {
+    fn resize_hints_changed(&self) {}
+    fn request_resize(&self, new_size: GuiSize) -> Result<(), HostError> {
+        // Applied by the next `editor_size_request`.
+        let size = u64::from(new_size.width) << 32 | u64::from(new_size.height);
+        self.resize.store(size, Ordering::Relaxed);
+        Ok(())
+    }
+    fn request_show(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn request_hide(&self) -> Result<(), HostError> {
+        Ok(())
+    }
+    fn closed(&self, _was_destroyed: bool) {}
+}
+
 /// Musiton as a CLAP host.
 pub(crate) struct ClapHost;
 
 impl HostHandlers for ClapHost {
     type Shared<'a> = ClapShared;
-    type MainThread<'a> = ();
+    type MainThread<'a> = Callbacks;
     type AudioProcessor<'a> = ();
+
+    fn declare_extensions(builder: &mut HostExtensions<Self>, _shared: &Self::Shared<'_>) {
+        builder.register::<HostGui>();
+        // Windows plugins have timers of their own; Linux plugins need the host's.
+        #[cfg(target_os = "linux")]
+        builder
+            .register::<clack_extensions::timer::HostTimer>()
+            .register::<clack_extensions::posix_fd::HostPosixFd>();
+    }
 }
 
 /// Parameter ranges (CLAP values are plain; Musiton works with 0..1).
@@ -115,7 +158,10 @@ impl Range {
 }
 
 /// Events a block can carry to the plugin.
-const MAX_EVENTS: usize = 512;
+/// A track sends up to 1024 events per block, and a note is two CLAP events.
+const MAX_EVENTS: usize = 4096;
+/// Room for parameter changes among them (the rest is for the notes).
+const MAX_CHANGES: u32 = 1024;
 
 /// Loads plugin `id` from the CLAP file at `path`.
 pub(crate) fn instantiate(
@@ -138,8 +184,9 @@ pub(crate) fn instantiate(
         |_| ClapShared {
             restart: AtomicBool::new(false),
             callback: AtomicBool::new(false),
+            resize: AtomicU64::new(0),
         },
-        |_| (),
+        |_| Callbacks::default(),
         &entry,
         &cid,
         &info,
@@ -286,8 +333,8 @@ struct ClapProcessor {
 
 impl ClapProcessor {
     fn push<E: AsRef<UnknownEvent>>(&mut self, e: &E) {
-        // Stay well below the reserved size, so pushing never reallocates.
-        if (self.events.len() as usize) < MAX_EVENTS / 2 {
+        // Never beyond the reserved size, so pushing never reallocates.
+        if (self.events.len() as usize) < MAX_EVENTS {
             self.events.push(e);
         }
     }
@@ -310,6 +357,9 @@ impl Processor for ClapProcessor {
         self.events.clear();
         self.out_events.clear();
         for &(id, offset, v) in params {
+            if self.events.len() >= MAX_CHANGES {
+                break;
+            }
             if let Ok(i) = self.ranges.binary_search_by_key(&id, |r| r.id) {
                 let plain = self.ranges[i].plain(v);
                 if let Some(cid) = ClapId::from_raw(id) {
@@ -594,7 +644,7 @@ impl Controller for ClapController {
             g.is_api_supported(
                 &handle,
                 GuiConfiguration {
-                    api_type: GuiApiType::WIN32,
+                    api_type: WINDOW_API,
                     is_floating: false,
                 },
             )
@@ -615,14 +665,20 @@ impl Controller for ClapController {
         gui.create(
             &handle,
             GuiConfiguration {
-                api_type: GuiApiType::WIN32,
+                api_type: WINDOW_API,
                 is_floating: false,
             },
         )
         .map_err(|_| failed("the editor could not be created"))?;
         // SAFETY: `parent` is the live native window that holds the editor until
         // `detach_editor` is called.
-        let attached = unsafe { gui.set_parent(&handle, Window::from_win32_hwnd(parent)) };
+        let attached = unsafe {
+            #[cfg(target_os = "linux")]
+            let window = Window::from_x11_handle(parent as usize as std::ffi::c_ulong);
+            #[cfg(not(target_os = "linux"))]
+            let window = Window::from_win32_hwnd(parent);
+            gui.set_parent(&handle, window)
+        };
         if attached.is_err() {
             gui.destroy(&handle);
             return Err(failed("the editor could not be opened"));
@@ -652,13 +708,27 @@ impl Controller for ClapController {
         let mut instance = self.instance.borrow_mut();
         let handle = instance.plugin_handle();
         let gui = handle.get_extension::<PluginGui>()?;
-        let now = gui
-            .get_size(&handle)
-            .map(|s| (s.width as i32, s.height as i32))?;
+        let asked = instance.access_shared_handler(|s| s.resize.swap(0, Ordering::Relaxed));
+        let now = if asked == 0 {
+            gui.get_size(&instance.plugin_handle())
+                .map(|s| (s.width as i32, s.height as i32))?
+        } else {
+            ((asked >> 32) as i32, (asked & 0xFFFF_FFFF) as i32)
+        };
         (now != known).then(|| {
             self.editor_size.set(Some(now));
             now
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn idle(&self) {
+        crate::clap_callbacks::serve(&mut self.instance.borrow_mut());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wants_idle(&self) -> bool {
+        self.instance.borrow().access_handler(Callbacks::in_use)
     }
 
     fn editor_resized(&self, width: i32, height: i32) {

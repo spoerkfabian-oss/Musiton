@@ -3,7 +3,7 @@
 
 use egui::{Color32, Sense, Stroke, Ui};
 use musiton_core::ids::{ClipId, TrackId};
-use musiton_project::{Pad, Project, PAD_COUNT};
+use musiton_project::{pads_shown, Pad, Project, PAD_COLUMNS};
 
 /// What a pad shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -107,57 +107,61 @@ pub fn pads_ui(ui: &mut Ui, project: &Project, input: &PadsInput) -> Vec<PadActi
         ((ui.available_width() - 30.0) / 4.0).clamp(90.0, 170.0),
         ((ui.available_height() - 30.0) / 4.0).clamp(40.0, 70.0),
     );
-    egui::Grid::new("looper-pads")
-        .spacing([6.0, 6.0])
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
         .show(ui, |ui| {
-            for i in 0..PAD_COUNT {
-                let pad = project.pads.get(i).and_then(Option::as_ref);
-                let state = input.states.get(i).copied().unwrap_or(PadState::Empty);
-                let resp = pad_button(ui, size, i, pad, state, &track_name);
-                if resp.clicked() {
-                    match (state, pad) {
-                        (PadState::Armed | PadState::Recording(_), _) => {
-                            out.push(PadAction::CancelRecord);
-                        }
-                        (_, Some(_)) => out.push(PadAction::Press(i)),
-                        (_, None) => {
-                            if input.track.is_some() {
-                                out.push(PadAction::Record(i));
+            egui::Grid::new("looper-pads")
+                .spacing([6.0, 6.0])
+                .show(ui, |ui| {
+                    for i in 0..pads_shown(&project.pads) {
+                        let pad = project.pads.get(i).and_then(Option::as_ref);
+                        let state = input.states.get(i).copied().unwrap_or(PadState::Empty);
+                        let resp = pad_button(ui, size, i, pad, state, &track_name);
+                        if resp.clicked() {
+                            match (state, pad) {
+                                (PadState::Armed | PadState::Recording(_), _) => {
+                                    out.push(PadAction::CancelRecord);
+                                }
+                                (_, Some(_)) => out.push(PadAction::Press(i)),
+                                (_, None) => {
+                                    if input.track.is_some() {
+                                        out.push(PadAction::Record(i));
+                                    }
+                                }
                             }
                         }
-                    }
-                }
-                resp.context_menu(|ui| {
-                    let rec = ui.add_enabled(
-                        input.track.is_some(),
-                        egui::Button::new(match input.track {
-                            Some(t) => format!("Record from \"{}\"", track_name(t)),
-                            None => "Record (select an instrument track)".to_owned(),
-                        }),
-                    );
-                    if rec.clicked() {
-                        out.push(PadAction::Record(i));
-                        ui.close();
-                    }
-                    if let Some((track, clip)) = input.clip {
-                        if ui.button("Take the selected clip").clicked() {
-                            out.push(PadAction::TakeClip {
-                                pad: i,
-                                track,
-                                clip,
-                            });
-                            ui.close();
+                        resp.context_menu(|ui| {
+                            let rec = ui.add_enabled(
+                                input.track.is_some(),
+                                egui::Button::new(match input.track {
+                                    Some(t) => format!("Record from \"{}\"", track_name(t)),
+                                    None => "Record (select an instrument track)".to_owned(),
+                                }),
+                            );
+                            if rec.clicked() {
+                                out.push(PadAction::Record(i));
+                                ui.close();
+                            }
+                            if let Some((track, clip)) = input.clip {
+                                if ui.button("Take the selected clip").clicked() {
+                                    out.push(PadAction::TakeClip {
+                                        pad: i,
+                                        track,
+                                        clip,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                            if pad.is_some() && ui.button("Clear").clicked() {
+                                out.push(PadAction::Clear(i));
+                                ui.close();
+                            }
+                        });
+                        if i % PAD_COLUMNS == PAD_COLUMNS - 1 {
+                            ui.end_row();
                         }
                     }
-                    if pad.is_some() && ui.button("Clear").clicked() {
-                        out.push(PadAction::Clear(i));
-                        ui.close();
-                    }
                 });
-                if i % 4 == 3 {
-                    ui.end_row();
-                }
-            }
         });
     out
 }

@@ -30,7 +30,9 @@ use crate::{PluginError, PluginFormat};
 pub const HOST_ARG: &str = "--plugin-host";
 
 /// Events per block that fit into the shared memory.
-const MAX_EVENTS: usize = 512;
+const MAX_EVENTS: usize = 2048;
+/// Places among them only note-offs may take, so notes that started can always end.
+const NOTE_OFF_RESERVE: usize = 256;
 /// Audio channels exchanged per direction (main + sidechain in, stereo out).
 const IN_CHANNELS: usize = 4;
 const OUT_CHANNELS: usize = 2;
@@ -471,9 +473,27 @@ impl SandboxProcessor {
     }
 
     fn stash(&mut self, e: WireEvent) {
-        if self.pending.len() < self.pending.capacity() {
-            self.pending.push(e);
-        }
+        stash(&mut self.pending, e);
+    }
+}
+
+/// Kinds of [`WireEvent`] that end notes.
+fn ends_notes(e: &WireEvent) -> bool {
+    matches!(e.kind, 1 | 3)
+}
+
+/// Keeps `e` for the child. When a late child lets the list fill up, new notes and values
+/// are dropped first; if even a note-off does not fit, all notes are ended instead.
+fn stash(pending: &mut Vec<WireEvent>, e: WireEvent) {
+    let room = if ends_notes(&e) { 0 } else { NOTE_OFF_RESERVE };
+    if pending.len() + room < MAX_EVENTS {
+        pending.push(e);
+    } else if ends_notes(&e) {
+        pending.retain(|p| p.kind == 4);
+        pending.push(WireEvent {
+            kind: 3,
+            ..WireEvent::default()
+        });
     }
 }
 
@@ -495,7 +515,11 @@ impl Processor for SandboxProcessor {
         self.push_fifo(self.prev_frames, got);
         self.awaiting = None;
 
-        // 2. This block's input and events.
+        // 2. This block's input and events. Events held back from earlier blocks happen at
+        // the start of this one (their old offsets would put them after newer events).
+        for e in &mut self.pending {
+            e.offset = 0;
+        }
         for &(id, offset, value) in params {
             self.stash(WireEvent {
                 offset: offset.max(0) as u32,
@@ -538,7 +562,6 @@ impl Processor for SandboxProcessor {
             let h = self.shm.header_mut();
             for (dst, src) in h.events.iter_mut().zip(&self.pending) {
                 *dst = *src;
-                // Events held back from earlier blocks happen at the start of this one.
                 dst.offset = dst.offset.min(frames.saturating_sub(1) as u32);
             }
             h.n_events = n as u64;
@@ -929,7 +952,10 @@ pub fn run_host(args: &[String]) -> i32 {
             let _ = send(&mut out, &Numbered { seq: 0, body: msg });
         }
         plugin.poll_editor();
+        // Windows has no other message loop in this process; Linux plugins also need theirs.
+        #[cfg(not(target_os = "linux"))]
         crate::window::pump_messages();
+        crate::pump();
     }
     quit.store(true, Ordering::Relaxed);
     if let Ok(handle) = audio {
@@ -1137,5 +1163,28 @@ mod tests {
         let b: Numbered<Request> = receive(&mut input).unwrap();
         assert_eq!(b.seq, 8);
         assert!(matches!(b.body, Request::SetParam { id: 3, .. }));
+    }
+
+    #[test]
+    fn a_full_event_list_never_leaves_a_note_hanging() {
+        let event = |kind, b| WireEvent {
+            kind,
+            b,
+            ..WireEvent::default()
+        };
+        let mut pending = Vec::with_capacity(MAX_EVENTS);
+        stash(&mut pending, event(4, 1));
+        for key in 0..2 * MAX_EVENTS as u32 {
+            stash(&mut pending, event(0, key));
+        }
+        assert_eq!(pending.len(), MAX_EVENTS - NOTE_OFF_RESERVE);
+        for key in 0..NOTE_OFF_RESERVE as u32 {
+            stash(&mut pending, event(1, key));
+        }
+        assert_eq!(pending.len(), MAX_EVENTS, "note-offs use the reserve");
+        stash(&mut pending, event(1, 7));
+        let kinds: Vec<_> = pending.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [4, 3], "the knob value stays, every note is ended");
+        assert_eq!(pending.capacity(), MAX_EVENTS);
     }
 }

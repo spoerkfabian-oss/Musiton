@@ -12,7 +12,9 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Voice, Voices};
+use crate::voices::{
+    advance_phase, handle_event, note_hz, split_block, Drift, Params, Voice, Voices,
+};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -485,6 +487,24 @@ impl Wavetable {
 }
 
 impl AudioNode for Wavetable {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.lfo = advance_phase(
+            self.lfo,
+            self.p.target(id::LFO_RATE),
+            ctx.frames,
+            self.sample_rate,
+        );
+        self.counter = self.counter.wrapping_add(ctx.frames as u32);
+        let table = self.p.index(id::TABLE).min(TABLES.len() - 1);
+        let step = ctx.frames as f32 / (TABLE_FADE * self.sample_rate).max(1.0);
+        fade_tables(&mut self.table_mix, table, step);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

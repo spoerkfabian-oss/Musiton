@@ -30,8 +30,8 @@ use vst3::Steinberg::Vst::{
     SymbolicSampleSizes_::kSample32,
 };
 use vst3::Steinberg::{
-    kPlatformTypeHWND, kResultOk, FUnknown, IBStream, IPlugFrame, IPlugView, IPlugViewTrait,
-    IPluginBase, IPluginBaseTrait, IPluginFactoryTrait, ViewRect, TUID,
+    kResultOk, FUnknown, IBStream, IPlugFrame, IPlugView, IPlugViewTrait, IPluginBase,
+    IPluginBaseTrait, IPluginFactoryTrait, ViewRect, TUID,
 };
 use vst3::{ComPtr, ComWrapper, Interface};
 
@@ -44,7 +44,7 @@ use crate::vst3_module::Module;
 use crate::{PluginError, PluginFormat};
 
 /// Events a block can carry to the plugin.
-const MAX_EVENTS: usize = 1024;
+const MAX_EVENTS: usize = 4096;
 
 /// The class id written as 32 hex digits, back as a TUID.
 pub(crate) fn tuid_from_hex(hex: &str) -> Option<TUID> {
@@ -105,6 +105,9 @@ impl Drop for Core {
             }
             self.component.terminate();
         }
+        // Whatever the plugin left registered must go before its library is unloaded.
+        #[cfg(target_os = "linux")]
+        self._host.run_loop.clear();
         // Fields are dropped in declaration order after this: the plugin's objects are
         // released first and `_module` (declared last) unloads the library afterwards.
     }
@@ -123,7 +126,7 @@ pub(crate) fn load(
         .ok_or_else(|| failed("no factory"))?
         .clone();
     let cid = tuid_from_hex(id).ok_or_else(|| failed("bad plugin id"))?;
-    let host = ComWrapper::new(HostApplication);
+    let host = ComWrapper::new(HostApplication::default());
     let host_ptr = host
         .as_com_ref::<vst3::Steinberg::Vst::IHostApplication>()
         .ok_or_else(|| failed("host"))?
@@ -624,6 +627,12 @@ impl Processor for Vst3Processor {
     }
 }
 
+/// The kind of window editors are put into.
+#[cfg(not(target_os = "linux"))]
+use vst3::Steinberg::kPlatformTypeHWND as PLATFORM;
+#[cfg(target_os = "linux")]
+use vst3::Steinberg::kPlatformTypeX11EmbedWindowID as PLATFORM;
+
 /// The UI-thread half.
 struct Vst3Controller {
     core: Arc<Core>,
@@ -764,13 +773,13 @@ impl Controller for Vst3Controller {
         // SAFETY: plain calls on the view, with our frame (kept alive by `self`) and the
         // native window handle of the editor window.
         unsafe {
-            if view.isPlatformTypeSupported(kPlatformTypeHWND) != kResultOk {
+            if view.isPlatformTypeSupported(PLATFORM) != kResultOk {
                 return Err(failed("the editor does not support this system's windows"));
             }
             if let Some(f) = self.frame.as_com_ref::<IPlugFrame>() {
                 view.setFrame(f.as_ptr());
             }
-            if view.attached(parent, kPlatformTypeHWND) != kResultOk {
+            if view.attached(parent, PLATFORM) != kResultOk {
                 view.setFrame(std::ptr::null_mut());
                 return Err(failed("the editor could not be opened"));
             }
@@ -796,6 +805,8 @@ impl Controller for Vst3Controller {
                 view.setFrame(std::ptr::null_mut());
             }
         }
+        #[cfg(target_os = "linux")]
+        self.frame.run_loop.clear();
         self.frame.request.set(None);
     }
 
@@ -812,6 +823,11 @@ impl Controller for Vst3Controller {
             unsafe { view.onSize(&mut rect) };
         }
         Some((w, h))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wants_idle(&self) -> bool {
+        crate::run_loop::in_use()
     }
 
     fn editor_resized(&self, width: i32, height: i32) {

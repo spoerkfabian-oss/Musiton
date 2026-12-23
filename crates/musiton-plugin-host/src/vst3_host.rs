@@ -46,10 +46,68 @@ fn is<I: Interface>(id: &TUID) -> bool {
 }
 
 /// The host application: name and factory for messages.
-pub(crate) struct HostApplication;
+#[derive(Default)]
+pub(crate) struct HostApplication {
+    /// Newer plugins look for the run loop here, before they have a window.
+    #[cfg(target_os = "linux")]
+    pub(crate) run_loop: crate::run_loop::RunLoop,
+}
 
 impl Class for HostApplication {
+    #[cfg(not(target_os = "linux"))]
     type Interfaces = (IHostApplication,);
+    #[cfg(target_os = "linux")]
+    type Interfaces = (IHostApplication, vst3::Steinberg::Linux::IRunLoop);
+}
+
+/// `IRunLoop` for a host object with a `run_loop` field.
+#[cfg(target_os = "linux")]
+macro_rules! serve_run_loop {
+    ($class:ty) => {
+        impl vst3::Steinberg::Linux::IRunLoopTrait for $class {
+            unsafe fn registerEventHandler(
+                &self,
+                handler: *mut vst3::Steinberg::Linux::IEventHandler,
+                fd: vst3::Steinberg::Linux::FileDescriptor,
+            ) -> tresult {
+                // SAFETY: the plugin passes one of its objects (or null).
+                result(unsafe { self.run_loop.add_descriptor(handler, fd) })
+            }
+            unsafe fn unregisterEventHandler(
+                &self,
+                handler: *mut vst3::Steinberg::Linux::IEventHandler,
+            ) -> tresult {
+                result(self.run_loop.remove_descriptor(handler))
+            }
+            unsafe fn registerTimer(
+                &self,
+                handler: *mut vst3::Steinberg::Linux::ITimerHandler,
+                milliseconds: vst3::Steinberg::Linux::TimerInterval,
+            ) -> tresult {
+                // SAFETY: the plugin passes one of its objects (or null).
+                result(unsafe { self.run_loop.add_timer(handler, milliseconds) })
+            }
+            unsafe fn unregisterTimer(
+                &self,
+                handler: *mut vst3::Steinberg::Linux::ITimerHandler,
+            ) -> tresult {
+                result(self.run_loop.remove_timer(handler))
+            }
+        }
+    };
+}
+#[cfg(target_os = "linux")]
+serve_run_loop!(HostApplication);
+#[cfg(target_os = "linux")]
+serve_run_loop!(PlugFrame);
+
+#[cfg(target_os = "linux")]
+fn result(ok: bool) -> tresult {
+    if ok {
+        kResultOk
+    } else {
+        kInvalidArgument
+    }
 }
 
 impl IHostApplicationTrait for HostApplication {
@@ -634,10 +692,15 @@ impl IMessageTrait for Message {
 #[derive(Default)]
 pub(crate) struct PlugFrame {
     pub(crate) request: Cell<Option<(i32, i32)>>,
+    #[cfg(target_os = "linux")]
+    pub(crate) run_loop: crate::run_loop::RunLoop,
 }
 
 impl Class for PlugFrame {
+    #[cfg(not(target_os = "linux"))]
     type Interfaces = (IPlugFrame,);
+    #[cfg(target_os = "linux")]
+    type Interfaces = (IPlugFrame, vst3::Steinberg::Linux::IRunLoop);
 }
 
 impl IPlugFrameTrait for PlugFrame {

@@ -79,6 +79,13 @@ pub(crate) trait Controller {
     fn editor_size_request(&self) -> Option<(i32, i32)>;
     /// The user resized the editor's window to this inner size.
     fn editor_resized(&self, width: i32, height: i32);
+    /// Called every frame: serves what the plugin registered with the host (CLAP timers
+    /// and file descriptors).
+    fn idle(&self) {}
+    /// Whether the plugin waits for calls from [`Controller::idle`].
+    fn wants_idle(&self) -> bool {
+        false
+    }
     /// For plugins whose editor lives elsewhere (the sandbox): opens it there.
     fn external_editor(&self, _title: &str) -> Option<Result<(), PluginError>> {
         None
@@ -240,9 +247,10 @@ impl Plugin {
         self.controller.set_state(state)
     }
 
-    /// Whether the plugin's own editor can be shown (Windows only).
+    /// Whether the plugin's own editor can be shown (Windows, and Linux with X11 or
+    /// XWayland).
     pub fn has_editor(&self) -> bool {
-        crate::window::SUPPORTED && self.controller.has_editor()
+        crate::window::supported() && self.controller.has_editor()
     }
 
     /// Whether its editor window is open.
@@ -263,11 +271,11 @@ impl Plugin {
         if !self.has_editor() {
             return Err(PluginError::Failed("this plugin has no editor here".into()));
         }
-        let window = crate::window::Window::new(title, 640, 480, true)
+        let mut window = crate::window::Window::new(title, 640, 480, true)
             .ok_or_else(|| PluginError::Failed("the editor window could not be created".into()))?;
         let ((w, h), resizable) = self.controller.attach_editor(window.handle())?;
-        // Recreate fixed-size editors without a sizing border.
-        let window = if resizable {
+        // Recreate fixed-size editors without a sizing border where that is needed.
+        let window = if resizable || window.make_fixed() {
             window
         } else {
             // The plugin leaves the window before it is destroyed (end of this block).
@@ -285,6 +293,22 @@ impl Plugin {
         Ok(())
     }
 
+    /// How soon [`Plugin::poll_editor`] and [`crate::pump`] should be called again: often
+    /// while the editor is open, now and then for timers in the background. `None`: with
+    /// the next frame, whenever that is (Windows calls plugins through the app's own event
+    /// loop).
+    pub fn next_poll(&self) -> Option<std::time::Duration> {
+        if cfg!(windows) {
+            None
+        } else if self.editor.is_some() {
+            Some(std::time::Duration::from_millis(16))
+        } else if self.controller.wants_idle() {
+            Some(std::time::Duration::from_millis(100))
+        } else {
+            None
+        }
+    }
+
     /// Closes the editor window, if open.
     pub fn close_editor(&mut self) {
         // The plugin leaves the window before it is destroyed (end of this block).
@@ -296,6 +320,7 @@ impl Plugin {
     /// Keeps the editor window in step with the plugin: closes it when the user closed
     /// it, and passes size changes both ways. Call once per frame (UI thread).
     pub fn poll_editor(&mut self) {
+        self.controller.idle();
         let Some(w) = &self.editor else {
             return;
         };

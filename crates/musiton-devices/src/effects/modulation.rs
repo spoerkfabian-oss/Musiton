@@ -8,7 +8,7 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::Params;
+use crate::voices::{advance_phase, Params};
 
 /// Longest delay any of the two effects reads (seconds).
 const MAX_DELAY: f32 = 0.05;
@@ -114,6 +114,16 @@ impl Modulation {
 }
 
 impl AudioNode for Modulation {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.delay = self.p.target(2);
+        self.lfo = advance_phase(self.lfo, self.p.target(0), ctx.frames, self.sample_rate);
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

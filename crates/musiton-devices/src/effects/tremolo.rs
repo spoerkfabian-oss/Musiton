@@ -162,7 +162,33 @@ impl Default for Tremolo {
     }
 }
 
+impl Tremolo {
+    /// The free LFO takes its phase from the song position where playback starts (so an
+    /// export sounds like playback), then runs on: rate changes never jump.
+    fn follow(&mut self, ctx: &ProcessContext) {
+        if ctx.playing && !self.was_playing {
+            let seconds = ctx.sample_pos as f64 / f64::from(self.sample_rate);
+            self.free = (seconds * f64::from(self.p.target(id::RATE))).rem_euclid(1.0e6);
+        }
+        self.was_playing = ctx.playing;
+    }
+}
+
 impl AudioNode for Tremolo {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.follow(ctx);
+        self.clock.block(ctx, ctx.frames);
+        self.free +=
+            f64::from(self.p.target(id::RATE)) * ctx.frames as f64 / f64::from(self.sample_rate);
+        // Starts at the right volume instead of gliding there.
+        self.gain = None;
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }
@@ -180,13 +206,7 @@ impl AudioNode for Tremolo {
     fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
         let n = io.frames();
         let sr = f64::from(self.sample_rate);
-        // The free LFO takes its phase from the song position where playback starts (so an
-        // export sounds like playback), then runs on: rate changes never jump.
-        if ctx.playing && !self.was_playing {
-            let seconds = ctx.sample_pos as f64 / sr;
-            self.free = (seconds * f64::from(self.p.target(id::RATE))).rem_euclid(1.0e6);
-        }
-        self.was_playing = ctx.playing;
+        self.follow(ctx);
         let mut beats = self.clock.block(ctx, n);
         let bar = f64::from(ctx.meter.sig.num.max(1)) * 4.0 / f64::from(ctx.meter.sig.den.max(1));
         let period = match LENGTHS.get(self.p.index(id::DIVISION)) {

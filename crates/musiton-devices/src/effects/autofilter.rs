@@ -7,7 +7,7 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::Params;
+use crate::voices::{advance_phase, Params};
 
 /// Filter coefficients are recomputed every this many samples.
 const UPDATE: usize = 4;
@@ -107,6 +107,28 @@ impl AutoFilter {
 }
 
 impl AudioNode for AutoFilter {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        let turns = self.p.target(id::RATE) * ctx.frames as f32 / self.sample_rate;
+        // The random shape draws two new values each time the LFO starts over.
+        for _ in 0..(self.lfo + turns) as usize {
+            self.random = [self.next_random(), self.next_random()];
+        }
+        self.lfo = advance_phase(
+            self.lfo,
+            self.p.target(id::RATE),
+            ctx.frames,
+            self.sample_rate,
+        );
+        self.env *= (-(ctx.frames as f32) / (0.12 * self.sample_rate)).exp();
+        self.cutoff = self.p.target(id::CUTOFF).log2();
+        self.counter = self.counter.wrapping_add(ctx.frames);
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }

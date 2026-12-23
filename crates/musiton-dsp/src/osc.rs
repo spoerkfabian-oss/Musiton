@@ -191,6 +191,13 @@ impl Noise {
         self.state = x;
         (x as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
+
+    /// Goes on by `n` samples without computing them.
+    pub fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            self.next_sample();
+        }
+    }
 }
 
 #[cfg(test)]
