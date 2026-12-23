@@ -48,6 +48,25 @@ pub const SHAPES: [(&[u8], &str); 28] = [
     (&[0, 2, 7, 10], "7sus2"),
 ];
 
+/// The keys of the chord `shape` (a suffix from [`SHAPES`]) on the key `root`, lowest first:
+/// ninths, elevenths and thirteenths lie an octave up. Keys above 127 are left out.
+pub fn stacked(root: u8, shape: &str) -> Vec<u8> {
+    let intervals = SHAPES.iter().find(|(_, s)| *s == shape).map(|(i, _)| *i);
+    let tones = crate::generate::chord_tones(intervals.unwrap_or(&[0]), usize::MAX);
+    let mut keys: Vec<u8> = Vec::with_capacity(tones.len());
+    for t in tones {
+        let mut key = u16::from(root) + u16::from(t % 12);
+        while keys.last().is_some_and(|k| u16::from(*k) >= key) {
+            key += 12;
+        }
+        match u8::try_from(key) {
+            Ok(k) if k <= 127 => keys.push(k),
+            _ => break,
+        }
+    }
+    keys
+}
+
 /// A chord symbol on the chord lane; it lasts until the next one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChordMark {
@@ -148,6 +167,23 @@ pub fn chord_at(marks: &[ChordMark], tick: Tick) -> Option<&ChordMark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_shape_is_stacked_from_its_root_up() {
+        assert_eq!(stacked(60, ""), [60, 64, 67]);
+        assert_eq!(stacked(60, "9"), [60, 64, 67, 70, 74]);
+        assert_eq!(stacked(57, "m7"), [57, 60, 64, 67]);
+        assert_eq!(stacked(60, "13"), [60, 64, 67, 70, 74, 81]);
+        assert_eq!(stacked(60, "sus2"), [60, 62, 67]);
+        assert_eq!(stacked(122, "7"), [122, 126]);
+        for (intervals, shape) in SHAPES {
+            let keys = stacked(48, shape);
+            assert!(keys.windows(2).all(|w| w[0] < w[1]), "{shape}: {keys:?}");
+            let mut classes: Vec<u8> = keys.iter().map(|k| k % 12).collect();
+            classes.sort_unstable();
+            assert_eq!(classes, intervals, "{shape}");
+        }
+    }
 
     #[test]
     fn chords_are_named_from_keys() {

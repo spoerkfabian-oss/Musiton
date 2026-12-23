@@ -75,7 +75,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     (
         "Piano roll: Shift/Ctrl+drag on empty space",
-        "Select notes in a rectangle (also in the Draw tool)",
+        "Select notes in a rectangle (also in the drawing tools)",
     ),
     ("Piano roll: Q", "Quantize notes to the grid"),
     (
@@ -87,6 +87,18 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Transpose selected notes by an octave",
     ),
     ("Piano roll: click (Draw tool)", "Add a note"),
+    (
+        "Piano roll: D / P / N / E",
+        "Tool: Draw, Paint, Line, Select",
+    ),
+    (
+        "Piano roll: C",
+        "Chop the selected notes (or all) into the last rhythm",
+    ),
+    (
+        "Piano roll: Alt+drag note end",
+        "Stretch the selected notes as one phrase",
+    ),
     ("Piano roll: right-click note", "Delete note"),
     ("Takes row: drag", "Use this take for the range (comping)"),
     ("Takes row: click a piece", "Use this take for that piece"),

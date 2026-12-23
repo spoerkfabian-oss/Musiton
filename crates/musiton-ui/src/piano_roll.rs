@@ -1,18 +1,19 @@
 //! Piano roll editor for one MIDI clip.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use egui::{Color32, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui};
 use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
-use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
+use musiton_project::{stacked, CcEvent, Clip, Edit, MidiClip, Note, Project, SHAPES};
 
 use crate::generate_panel::{GeneratePanel, Inputs};
 use crate::view::TimelineView;
 use crate::UiAction;
-use musiton_core::scale::{Scale, SongKeys, KEY_NAMES, SCALES};
+use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
 use musiton_project::note_edit::{self, ArpOrder};
+use musiton_project::note_tools::{self, Cells, RHYTHMS};
 use musiton_project::snap::Snap;
 
 const KEYBOARD_WIDTH: f32 = 44.0;
@@ -22,12 +23,29 @@ const EDGE: f32 = 6.0;
 /// Ticks between the notes of a strummed chord (a 1/128 note).
 const STRUM_GAP: i64 = 30;
 
-fn chord_label(size: usize) -> &'static str {
-    match size {
-        3 => "Triads",
-        4 => "7th chords",
-        5 => "9th chords",
-        _ => "Notes",
+/// What a click with a drawing tool adds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stamp {
+    Note,
+    /// This many notes in thirds of the scale.
+    Scale(usize),
+    /// A chord of its own (index in `SHAPES`), whatever the scale.
+    Shape(usize),
+}
+
+impl Stamp {
+    fn label(self) -> String {
+        match self {
+            Stamp::Note => "Notes".into(),
+            Stamp::Scale(3) => "Scale triads".into(),
+            Stamp::Scale(4) => "Scale 7ths".into(),
+            Stamp::Scale(_) => "Scale 9ths".into(),
+            Stamp::Shape(i) => match SHAPES.get(i).map(|(_, s)| *s) {
+                Some("") | None => "Major".into(),
+                Some("m") => "Minor".into(),
+                Some(s) => s.to_owned(),
+            },
+        }
     }
 }
 
@@ -37,16 +55,33 @@ pub enum Tool {
     /// Click to add notes, drag to set their length.
     #[default]
     Draw,
+    /// Drag to fill every grid cell the mouse passes.
+    Paint,
+    /// Drag a straight line that is filled with notes of the scale.
+    Line,
     /// Click to select, drag on empty space for a selection rectangle.
     Select,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum DragKind {
-    Move { grabbed: usize },
-    Resize { grabbed: usize },
+    Move {
+        grabbed: usize,
+    },
+    Resize {
+        grabbed: usize,
+    },
+    /// All selected notes longer or shorter as one phrase.
+    Stretch {
+        grabbed: usize,
+    },
+    Stroke {
+        line: bool,
+    },
     Box,
-    Velocity { index: usize },
+    Velocity {
+        index: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -98,8 +133,13 @@ pub struct PianoRoll {
     scale: ScaleChoice,
     /// The scales over this clip in this frame: (start, end relative to the clip, scale).
     scale_spans: Vec<(i64, i64, Option<Scale>)>,
-    /// Notes per drawn chord (1 = single notes).
-    chord_size: usize,
+    /// What a drawing tool adds.
+    stamp: Stamp,
+    /// The painted cells (start → key) and the last point (tick, key) of a stroke.
+    stroke: BTreeMap<i64, i32>,
+    stroke_at: (f64, i32),
+    /// The last rhythm of the chopper (index in `RHYTHMS`), for its shortcut.
+    rhythm: usize,
     /// Order of the arpeggiator.
     arp_order: ArpOrder,
     /// The note generators' panel.
@@ -147,7 +187,10 @@ impl Default for PianoRoll {
             chord_spans: Vec::new(),
             scale: ScaleChoice::Song,
             scale_spans: Vec::new(),
-            chord_size: 1,
+            stamp: Stamp::Note,
+            stroke: BTreeMap::new(),
+            stroke_at: (0.0, 0),
+            rhythm: 0,
             arp_order: ArpOrder::Up,
             generate: GeneratePanel::default(),
         }
@@ -332,9 +375,19 @@ impl PianoRoll {
     ) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.tool, Tool::Draw, "Draw")
-                .on_hover_text("Click to add notes (right-click deletes)");
+                .on_hover_text(
+                    "D — click to add notes, drag to set their length (right-click deletes)",
+                );
+            ui.selectable_value(&mut self.tool, Tool::Paint, "Paint")
+                .on_hover_text(
+                    "P — drag to fill every grid step you pass; notes already there stay",
+                );
+            ui.selectable_value(&mut self.tool, Tool::Line, "Line")
+                .on_hover_text(
+                "N — drag a line: it is filled with notes of the scale (Scale off: every semitone)",
+            );
             ui.selectable_value(&mut self.tool, Tool::Select, "Select")
-                .on_hover_text("Drag a rectangle to select");
+                .on_hover_text("E — drag a rectangle to select");
             ui.separator();
             ui.label("Grid");
             egui::ComboBox::from_id_salt("pr_snap")
@@ -371,11 +424,8 @@ impl PianoRoll {
             ui.separator();
             self.lane_picker(ui, clip);
             ui.separator();
-            ui.weak(format!(
-                "{} notes, {} selected",
-                clip.notes.len(),
-                self.selected.len()
-            ));
+            ui.weak(format!("{} / {}", self.selected.len(), clip.notes.len()))
+                .on_hover_text("Selected notes / all notes");
         });
     }
 
@@ -692,6 +742,19 @@ impl PianoRoll {
         if sc(Modifiers::NONE, Key::Q) {
             self.quantize(track, clip, sig, actions);
         }
+        for (key, tool) in [
+            (Key::D, Tool::Draw),
+            (Key::P, Tool::Paint),
+            (Key::N, Tool::Line),
+            (Key::E, Tool::Select),
+        ] {
+            if sc(Modifiers::NONE, key) {
+                self.tool = tool;
+            }
+        }
+        if sc(Modifiers::NONE, Key::C) {
+            self.chop(track, clip, sig, self.rhythm, actions);
+        }
         for (m, k, st) in [
             (Modifiers::SHIFT, Key::ArrowUp, 12),
             (Modifiers::SHIFT, Key::ArrowDown, -12),
@@ -905,8 +968,8 @@ impl PianoRoll {
         }
         let (shift, alt) =
             ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt));
-        // In the Draw tool, Shift/Ctrl+drag on empty space selects instead of drawing.
-        let draw = self.tool == Tool::Draw && !shift;
+        // In the drawing tools, Shift/Ctrl+drag on empty space selects instead of drawing.
+        let draw = self.tool != Tool::Select && !shift;
         let view = self.view;
         let tick_at = |p: Pos2| view.tick(p.x - grid.left()).max(0.0);
         if resp.secondary_clicked() {
@@ -939,7 +1002,9 @@ impl PianoRoll {
             }
         }
         if resp.drag_started() {
-            if let Some(p) = resp.interact_pointer_pos() {
+            // Where the button went down: the mouse has moved on a little since.
+            let pressed = ui.input(|i| i.pointer.press_origin());
+            if let Some(p) = pressed.or(resp.interact_pointer_pos()) {
                 let mut orig = clip.notes.clone();
                 let kind = match self.hit(grid, notes, p) {
                     Some((i, edge)) => {
@@ -953,7 +1018,9 @@ impl PianoRoll {
                             });
                             self.preview_key = Some(n.pitch);
                         }
-                        if edge {
+                        if edge && alt {
+                            DragKind::Stretch { grabbed: i }
+                        } else if edge {
                             DragKind::Resize { grabbed: i }
                         } else if alt {
                             // Alt+drag moves copies; the originals stay.
@@ -965,6 +1032,13 @@ impl PianoRoll {
                             DragKind::Move { grabbed }
                         } else {
                             DragKind::Move { grabbed: i }
+                        }
+                    }
+                    None if draw && self.tool != Tool::Draw => {
+                        self.stroke.clear();
+                        self.stroke_at = (tick_at(p), self.key_at(grid, p.y));
+                        DragKind::Stroke {
+                            line: self.tool == Tool::Line,
                         }
                     }
                     None if draw => {
@@ -996,21 +1070,161 @@ impl PianoRoll {
         spans.find(|(a, b, _)| (*a..*b).contains(&tick))?.2
     }
 
-    /// The note (or chord, with a chord size set) the Draw tool adds at `tick` / `key`.
+    /// The notes a drawing tool adds at `tick` / `key`: one, or a chord.
     fn drawn(&self, tick: f64, key: i32, sig: TimeSig) -> Vec<Note> {
         let one = self.new_note(tick, key, sig);
-        if self.chord_size <= 1 {
-            return vec![one];
-        }
-        let scale = self.scale_at(tick as i64).unwrap_or(Scale {
-            root: one.pitch % 12,
-            kind: SCALES[0],
-        });
-        scale
-            .chord(one.pitch, self.chord_size)
-            .into_iter()
+        let keys = match self.stamp {
+            Stamp::Note => return vec![one],
+            Stamp::Scale(size) => {
+                let scale = self.scale_at(tick as i64).unwrap_or(Scale {
+                    root: one.pitch % 12,
+                    kind: SCALES[0],
+                });
+                scale.chord(one.pitch, size)
+            }
+            Stamp::Shape(i) => {
+                let shape = SHAPES.get(i).map_or("", |(_, s)| *s);
+                stacked(one.pitch, shape)
+            }
+        };
+        keys.into_iter()
             .map(|pitch| Note { pitch, ..one })
             .collect()
+    }
+
+    /// The notes of `stroke`, one stamp per cell; a line stays in the scale.
+    fn stroke_notes(&self, stroke: &BTreeMap<i64, i32>, line: bool, step: i64) -> Vec<Note> {
+        let mut out = Vec::new();
+        for (&start, &key) in stroke {
+            let mut pitch = key.clamp(0, 127) as u8;
+            if let Some(scale) = self.scale_at(start).filter(|_| line) {
+                pitch = scale.snap(pitch, ScaleSnap::Nearest);
+            }
+            // The start is on the grid already, whatever the grid is.
+            let notes = self.drawn(start as f64, i32::from(pitch), TimeSig::default());
+            out.extend(notes.into_iter().map(|n| Note {
+                start: Tick(start),
+                length: Tick(step),
+                ..n
+            }));
+        }
+        out
+    }
+
+    /// Goes on with a stroke of the Paint or Line tool; commits it when the button is up.
+    fn stroke_drag(
+        &mut self,
+        ui: &Ui,
+        grid: Rect,
+        line: bool,
+        (track, clip): (TrackId, &MidiClip),
+        sig: TimeSig,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let Some(from) = self.drag.as_ref().map(|d| d.origin) else {
+            return;
+        };
+        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        let point = |p: Pos2| {
+            let tick = self.view.tick(p.x - grid.left()).max(0.0);
+            (tick, self.key_at(grid, p.y).clamp(0, 127))
+        };
+        let (from, to) = (point(from), point(pos.unwrap_or(from)));
+        let step = self.snap.step(sig);
+        let cells = Cells {
+            // Without a grid the cells begin where the stroke did.
+            origin: step.map_or(from.0 as i64, |_| 0),
+            step: step.unwrap_or(self.last_len).max(note_edit::MIN_NOTE),
+            clip_len: clip.length.0,
+        };
+        let last = if line {
+            self.stroke.clear();
+            from
+        } else {
+            self.stroke_at
+        };
+        note_tools::stroke_cells(&mut self.stroke, last, to, cells);
+        self.stroke_at = to;
+        let mut notes = clip.notes.clone();
+        let new = self.stroke_notes(&self.stroke, line, cells.step);
+        let added = note_tools::add_free(&mut notes, &new, cells.clip_len);
+        let any = !added.is_empty();
+        self.selected = added.into_iter().collect();
+        if down {
+            self.working = Some(notes);
+            return;
+        }
+        self.working = None;
+        self.drag = None;
+        self.stroke.clear();
+        if any {
+            actions.push(Self::commit(track, clip, notes));
+        }
+    }
+
+    /// Cuts the selected notes (or all) into rhythm `rhythm`.
+    fn chop(
+        &mut self,
+        track: TrackId,
+        clip: &MidiClip,
+        sig: TimeSig,
+        rhythm: usize,
+        actions: &mut Vec<UiAction>,
+    ) {
+        self.rhythm = rhythm;
+        let Some((_, parts)) = RHYTHMS.get(rhythm) else {
+            return;
+        };
+        let step = self.snap.step(sig).unwrap_or(musiton_core::PPQ / 4);
+        let (notes, new) = note_tools::chop(&clip.notes, &self.sel_or_all(clip), step, parts);
+        // Nothing long enough to cut: no empty undo step.
+        if notes.len() > clip.notes.len() {
+            self.selected = new.into_iter().collect();
+            actions.push(Self::commit(track, clip, notes));
+        }
+    }
+
+    /// The "Chop" and "Stretch" menus.
+    fn shape_menus(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        sig: TimeSig,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let chop = ui.menu_button("Chop", |ui| {
+            for (i, (name, _)) in RHYTHMS.iter().enumerate() {
+                if ui.button(*name).clicked() {
+                    self.chop(track, clip, sig, i, actions);
+                    ui.close();
+                }
+            }
+        });
+        chop.response.on_hover_text(
+            "Cuts the selected notes (or all) into a rhythm of grid steps (C: the last one again)",
+        );
+        let stretch = ui.menu_button("Stretch", |ui| {
+            for (name, old, new) in [
+                ("Half as long", 2, 1),
+                ("2/3 (to triplets)", 3, 2),
+                ("1 1/2 times (from triplets)", 2, 3),
+                ("Twice as long", 1, 2),
+            ] {
+                if ui.button(name).clicked() {
+                    let sel = self.sel_or_all(clip);
+                    let notes = note_tools::stretched(&clip.notes, &sel, old, new);
+                    if notes != clip.notes {
+                        actions.push(Self::commit(track, clip, notes));
+                    }
+                    ui.close();
+                }
+            }
+        });
+        stretch.response.on_hover_text(
+            "Makes the selected notes (or all) longer or shorter as one phrase, from the first \
+             one on (or Alt+drag the right end of a selected note)",
+        );
     }
 
     /// Second toolbar row: ghost notes, scale, chord size, arpeggiator and strum.
@@ -1065,18 +1279,24 @@ impl PianoRoll {
                     });
             }
             ui.separator();
-            ui.label("Draw");
+            ui.label("Add");
             egui::ComboBox::from_id_salt("pr_chord")
                 .width(80.0)
-                .selected_text(chord_label(self.chord_size))
+                .selected_text(self.stamp.label())
                 .show_ui(ui, |ui| {
-                    for size in [1, 3, 4, 5] {
-                        ui.selectable_value(&mut self.chord_size, size, chord_label(size));
+                    let scale = [3, 4, 5].map(Stamp::Scale);
+                    for stamp in std::iter::once(Stamp::Note).chain(scale) {
+                        ui.selectable_value(&mut self.stamp, stamp, stamp.label());
+                    }
+                    ui.separator();
+                    for stamp in (0..SHAPES.len()).map(Stamp::Shape) {
+                        ui.selectable_value(&mut self.stamp, stamp, stamp.label());
                     }
                 })
                 .response
                 .on_hover_text(
-                    "Draw single notes or whole chords (from the scale, or major without one)",
+                    "What Draw, Paint and Line add: single notes, chords from the scale (major \
+                     without one), or a chord of your choice on the key you click",
                 );
             ui.separator();
             let sel = self.sel_or_all(clip);
@@ -1111,6 +1331,7 @@ impl PianoRoll {
                 self.selected = new.into_iter().collect();
                 actions.push(Self::commit(track, clip, notes));
             }
+            self.shape_menus(ui, track, clip, sig, actions);
             ui.separator();
             ui.toggle_value(&mut self.generate.open, "Generate…")
                 .on_hover_text(
@@ -1206,6 +1427,10 @@ impl PianoRoll {
         sig: TimeSig,
         actions: &mut Vec<UiAction>,
     ) {
+        if let Some(DragKind::Stroke { line }) = self.drag.as_ref().map(|d| d.kind) {
+            self.stroke_drag(ui, grid, line, (track, clip), sig, actions);
+            return;
+        }
         let Some(d) = &self.drag else {
             return;
         };
@@ -1232,6 +1457,14 @@ impl PianoRoll {
                 self.snap,
                 &Meter::constant(sig),
             )),
+            DragKind::Stretch { grabbed } => {
+                let starts = d.idx.iter().filter_map(|&i| d.orig.get(i));
+                let first = starts.map(|n| n.start.0).min().unwrap_or(0);
+                let end = d.orig.get(grabbed).map_or(0, |n| n.start.0 + n.length.0);
+                let to = self.snap.round(end as f64 + dt, &Meter::constant(sig)).0;
+                let new = (to - first).max(note_edit::MIN_NOTE);
+                Some(note_tools::stretched(&d.orig, &d.idx, end - first, new))
+            }
             DragKind::Velocity { .. } => {
                 let v = ((vel.bottom() - p.y) / (vel.height() - 4.0) * 127.0)
                     .round()
@@ -1244,7 +1477,7 @@ impl PianoRoll {
                 }
                 Some(out)
             }
-            DragKind::Box => None,
+            DragKind::Box | DragKind::Stroke { .. } => None,
         };
         if down {
             self.working = working;
@@ -1294,6 +1527,7 @@ impl PianoRoll {
         }
     }
 }
+
 /// The scales `choice` shows over a clip at `start` of `length`, as (start, end, scale)
 /// relative to it; together they cover everything.
 fn scale_spans(
@@ -1346,7 +1580,7 @@ mod tests {
         // The key before the clip counts at its start, one after its end does not show.
         assert_eq!(roots, [(0, Some(2)), (920, Some(4))]);
         let mut roll = PianoRoll {
-            chord_size: 3,
+            stamp: Stamp::Scale(3),
             scale_spans: spans(ScaleChoice::Song),
             ..PianoRoll::default()
         };

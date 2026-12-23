@@ -10,11 +10,12 @@ pub mod generate;
 pub mod keys;
 mod model;
 pub mod note_edit;
+pub mod note_tools;
 mod pads;
 pub mod snap;
 pub mod time_edit;
 
-pub use chords::{chord_at, key_name, ChordMark, NOTE_NAMES, SHAPES};
+pub use chords::{chord_at, key_name, stacked, ChordMark, NOTE_NAMES, SHAPES};
 pub use edit::{Edit, EditError, UndoStack};
 pub use file::{
     load, migrate, project_dir_for, save, write_atomic, write_file, ProjectError, CURRENT_VERSION,

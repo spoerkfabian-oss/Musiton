@@ -132,15 +132,22 @@ fn pitch_of(v: &Value) -> Result<u8, String> {
     parse_pitch(&p)
 }
 
-/// Note length as ticks from "1/16", "1/8" …
-fn length_of(s: &str) -> Result<i64, String> {
-    let bad = || format!("not a note length: {s:?} (use 1/4, 1/8, 1/16 …)");
-    let (n, d) = s.trim().split_once('/').ok_or_else(bad)?;
+/// Note length as ticks from "1/16", "1/8", "1/8T" (triplet) …
+pub fn length_of(s: &str) -> Result<i64, String> {
+    let bad = || format!("not a note length: {s:?} (use 1/4, 1/8, 1/16, 1/8T …)");
+    let name = s.trim();
+    let straight = name.strip_suffix(['T', 't']);
+    let (n, d) = straight.unwrap_or(name).split_once('/').ok_or_else(bad)?;
     let (n, d): (i64, i64) = (n.parse().map_err(|_| bad())?, d.parse().map_err(|_| bad())?);
     if !(1..=64).contains(&n) || !matches!(d, 1 | 2 | 4 | 8 | 16 | 32 | 64) {
         return Err(bad());
     }
-    Ok(PPQ * 4 * n / d)
+    let ticks = PPQ * 4 * n / d;
+    Ok(if straight.is_some() {
+        ticks * 2 / 3
+    } else {
+        ticks
+    })
 }
 
 /// The generator `name` with the settings in `params` over its defaults.
@@ -403,6 +410,7 @@ mod tests {
         assert!(scale_of(None, Some("Klingon")).is_err());
         assert_eq!(length_of("1/16").unwrap(), PPQ / 4);
         assert_eq!(length_of("3/8").unwrap(), PPQ * 3 / 2);
+        assert_eq!(length_of("1/8T").unwrap(), PPQ / 3);
         assert!(length_of("1/3").is_err());
     }
 }

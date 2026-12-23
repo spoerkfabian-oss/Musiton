@@ -130,3 +130,117 @@ fn drawing_in_the_controller_lane_adds_changes_and_right_drag_erases_them() {
     roll.lane = None;
     assert!(drag(&ctx, &mut roll, &p, egui::PointerButton::Primary, stroke).is_none());
 }
+
+/// Presses `key` with the mouse over the notes.
+fn press(ctx: &egui::Context, roll: &mut PianoRoll, p: &Project, key: egui::Key) -> Vec<UiAction> {
+    let over = egui::Event::PointerMoved(Pos2::new(800.0, 400.0));
+    frame(ctx, roll, p, vec![over]);
+    let key = |pressed| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut actions = frame(ctx, roll, p, vec![key(true)]);
+    actions.extend(frame(ctx, roll, p, vec![key(false)]));
+    actions
+}
+
+/// (Start, length, key) of the notes, in time order.
+fn notes(clip: &MidiClip) -> Vec<(i64, i64, u8)> {
+    let mut v: Vec<_> = clip
+        .notes
+        .iter()
+        .map(|n| (n.start.0, n.length.0, n.pitch))
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+const LEFT: egui::PointerButton = egui::PointerButton::Primary;
+
+fn opened(p: &Project) -> (egui::Context, PianoRoll) {
+    let ctx = egui::Context::default();
+    let mut roll = PianoRoll::default();
+    roll.open(TrackId(1), ClipId(2));
+    frame(&ctx, &mut roll, p, vec![]);
+    (ctx, roll)
+}
+
+#[test]
+fn painting_fills_every_grid_step_and_leaves_old_notes_alone() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    press(&ctx, &mut roll, &p, egui::Key::P);
+    let row = (Pos2::new(200.0, 400.0), Pos2::new(700.0, 400.0));
+    let painted = drag(&ctx, &mut roll, &p, LEFT, row).expect("nothing painted");
+    let first = notes(&painted);
+    assert!(first.len() > 10, "{first:?}");
+    let same = first[0].2;
+    for (i, n) in first.iter().enumerate() {
+        assert_eq!(*n, (first[0].0 + 240 * i as i64, 240, same));
+    }
+    // Another row two keys up lies beside it.
+    p.tracks[0].clips[0] = Clip::Midi(painted.clone());
+    let above = (Pos2::new(200.0, 376.0), Pos2::new(700.0, 376.0));
+    let both = drag(&ctx, &mut roll, &p, LEFT, above).expect("nothing painted");
+    assert_eq!(both.notes.len(), 2 * first.len());
+    assert_eq!(both.notes[..first.len()], painted.notes);
+}
+
+#[test]
+fn a_line_is_filled_with_notes_of_the_song_key() {
+    let mut p = project();
+    let line = (Pos2::new(200.0, 500.0), Pos2::new(700.0, 300.0));
+    let (ctx, mut roll) = opened(&p);
+    press(&ctx, &mut roll, &p, egui::Key::N);
+    let free = drag(&ctx, &mut roll, &p, LEFT, line).expect("no line");
+    let rising = |v: &[(i64, i64, u8)]| v.windows(2).all(|w| w[0].0 < w[1].0 && w[0].2 <= w[1].2);
+    assert!(rising(&notes(&free)), "{free:?}");
+    let key = musiton_core::scale::KeyMark {
+        tick: Tick(0),
+        root: 9,
+        scale: 1,
+    };
+    let scale = key.scale().unwrap();
+    assert!(notes(&free).iter().any(|n| !scale.contains(n.2)));
+    p.keys = vec![key].into();
+    let in_key = drag(&ctx, &mut roll, &p, LEFT, line).expect("no line");
+    assert!(rising(&notes(&in_key)));
+    assert!(notes(&in_key).iter().all(|n| scale.contains(n.2)));
+    assert_eq!(in_key.notes.len(), free.notes.len());
+}
+
+#[test]
+fn chop_cuts_all_notes_with_its_key() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    // Nothing to cut: no undo step.
+    assert!(press(&ctx, &mut roll, &p, egui::Key::C).is_empty());
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.notes.push(musiton_project::Note {
+            pitch: 60,
+            velocity: 77,
+            start: Tick(0),
+            length: Tick(PPQ),
+            channel: 0,
+        });
+    }
+    let actions = press(&ctx, &mut roll, &p, egui::Key::C);
+    let [UiAction::Edit {
+        edit: Edit::ReplaceClip {
+            clip: Clip::Midi(m),
+            ..
+        },
+        ..
+    }] = actions.as_slice()
+    else {
+        panic!("{} actions", actions.len());
+    };
+    assert_eq!(
+        notes(m),
+        [(0, 240, 60), (240, 240, 60), (480, 240, 60), (720, 240, 60)]
+    );
+    assert!(m.notes.iter().all(|n| n.velocity == 77));
+}

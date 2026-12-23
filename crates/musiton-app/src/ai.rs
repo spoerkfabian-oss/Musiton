@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::ai_notes::Part;
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
@@ -264,6 +265,40 @@ pub enum SongEdit {
         clip: u64,
         /// The notes.
         notes: Vec<NoteSpec>,
+    },
+    /// Cut notes into a rhythm.
+    ChopNotes {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// Step length ("1/16", "1/8T"; default 1/16).
+        #[serde(default)]
+        step: Option<String>,
+        /// Rhythm name (default Even).
+        #[serde(default)]
+        rhythm: Option<String>,
+        /// Range start in beats from the clip start.
+        #[serde(default)]
+        from_beat: Option<f64>,
+        /// Range end in beats.
+        #[serde(default)]
+        to_beat: Option<f64>,
+    },
+    /// Make a phrase longer or shorter.
+    StretchNotes {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// How many times as long.
+        factor: f64,
+        /// Range start in beats from the clip start.
+        #[serde(default)]
+        from_beat: Option<f64>,
+        /// Range end in beats.
+        #[serde(default)]
+        to_beat: Option<f64>,
     },
     /// Fill a MIDI clip (or a beat range of it) with generated notes.
     GenerateNotes {
@@ -1149,6 +1184,37 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 },
                 json!({}),
             )
+        }
+        SongEdit::ChopNotes {
+            track,
+            clip,
+            step,
+            rhythm,
+            from_beat,
+            to_beat,
+        } => {
+            let part = Part {
+                track,
+                clip,
+                from_beat,
+                to_beat,
+            };
+            crate::ai_notes::chop_edit(p, &part, step.as_deref(), rhythm.as_deref())?
+        }
+        SongEdit::StretchNotes {
+            track,
+            clip,
+            factor,
+            from_beat,
+            to_beat,
+        } => {
+            let part = Part {
+                track,
+                clip,
+                from_beat,
+                to_beat,
+            };
+            crate::ai_notes::stretch_edit(p, &part, factor)?
         }
         SongEdit::GenerateNotes {
             track,
@@ -2743,5 +2809,52 @@ mod tests {
         assert!(edit_for(&mut p, nothing).is_err());
         set(&mut p, json!({"key": "none"}));
         assert!(p.keys.is_empty());
+    }
+
+    #[test]
+    fn notes_are_chopped_and_stretched() {
+        let mut p = Project::default();
+        apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Keys", "instrument": "polysynth"}),
+        );
+        apply(
+            &mut p,
+            json!({"action": "add_clip", "track": "Keys", "bar": 1, "bars": 1, "notes": [
+                {"pitch": 60, "beat": 0, "beats": 1}, {"pitch": 62, "beat": 1, "beats": 1}]}),
+        );
+        let clip = p.tracks[0].clips[0].id().0;
+        let spans = |p: &Project| -> Vec<(i64, i64)> {
+            let Clip::Midi(m) = &p.tracks[0].clips[0] else {
+                panic!("no MIDI clip");
+            };
+            let mut v: Vec<_> = m.notes.iter().map(|n| (n.start.0, n.length.0)).collect();
+            v.sort_unstable();
+            v
+        };
+        let edit = |action: &str, more: Value| {
+            let mut e = json!({"action": action, "track": "Keys", "clip": clip});
+            for (k, v) in more.as_object().unwrap() {
+                e[k] = v.clone();
+            }
+            e
+        };
+        // Only the first beat, into triplets.
+        apply(
+            &mut p,
+            edit("chop_notes", json!({"step": "1/8T", "to_beat": 1})),
+        );
+        assert_eq!(spans(&p), [(0, 320), (320, 320), (640, 320), (960, 960)]);
+        apply(&mut p, edit("stretch_notes", json!({"factor": 0.5})));
+        assert_eq!(spans(&p), [(0, 160), (160, 160), (320, 160), (480, 480)]);
+        for bad in [
+            edit("chop_notes", json!({"rhythm": "5+5"})),
+            edit("chop_notes", json!({"from_beat": 3})),
+            edit("stretch_notes", json!({"factor": 10})),
+            edit("stretch_notes", json!({"factor": 0})),
+        ] {
+            let e: SongEdit = serde_json::from_value(bad.clone()).unwrap();
+            assert!(edit_for(&mut p, e).is_err(), "{bad}");
+        }
     }
 }

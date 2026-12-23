@@ -827,7 +827,7 @@ fn seed(s: &SeedParams, seed: u64, step: i64, follow: bool, cx: &Context) -> Vec
 /// The tones of a chord with the pitch classes `classes` (root first) in stacking order —
 /// root, third (or sus), fifth, seventh or sixth, then the extensions — cut to `size` by
 /// leaving out extensions first, then the fifth.
-fn chord_tones(classes: &[u8], size: usize) -> Vec<u8> {
+pub(crate) fn chord_tones(classes: &[u8], size: usize) -> Vec<u8> {
     let Some(&root) = classes.first() else {
         return Vec::new();
     };

@@ -4,6 +4,7 @@
 
 mod ai;
 mod ai_generate;
+mod ai_notes;
 mod app_analyzer;
 mod app_audio;
 mod app_engine;
