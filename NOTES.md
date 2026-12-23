@@ -42,6 +42,7 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - 2026-12-23 Creative Hub contract (agreed across the owner's projects): every install kind ships `build.txt` (only the build number and a newline) next to the program: setup and portable (installer.yml writes it into target/release), `/opt/musiton/build.txt` in the .deb/.rpm and the .tar.gz folder (make-linux-packages.sh). The self-updater replaces it along with the program.
 
 - 2026-12-23 Soundify (owner): Musiton offers it as an optional download (Options → Plugin downloads), not bundled. Owner approved that Soundify releases publish `Soundify-plugins-windows-x64.zip`, `Soundify-plugins-linux-x86_64.zip` (vst3, clap, LICENSE) and `SHA256SUMS` with fixed names, and that Soundify's parameter ids/names stay stable (Musiton presets and MCP address them by name). MCP changes to plugin parameters are not undo steps (like turning a plugin knob).
+- 2026-12-23 Soundify built in: entry in `plugin_downloads.rs` (picked by the fixed file names); every plugin download is checked against the SHA-256 GitHub publishes, and installed plugins have an "Update" button (the new version replaces the old folder in one step, which fails politely on Windows while the plugin is loaded). Musiton's presets for plugins (`musiton-devices/src/plugin_presets.rs`) name parameters and give values as the plugin writes them, so they do not depend on its ids or ranges. They reach a plugin right after it is loaded, before a node uses it (`Plugin::set_params_idle` runs one short silent block, because CLAP plugins learn values only while processing). Plugins now load without an audio device too, so editing and exporting work there.
 
 - 2026-12-23 Linux plugins and big songs (work of a second session, taken over and finished): plugin windows on Linux, downloads for Linux, sleeping instruments, as many pads as needed, plus fixes (hanging notes, a full disk while recording, saving twice at once). Sleeping nodes move on exactly as awake (ARCHITECTURE §6); the stricter test also found that compressor, gate and transient shaper had frozen their envelopes while asleep since effects can sleep: the first hit after a pause sounds slightly different from before, and is now the same at every buffer size.
 
@@ -61,7 +62,9 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - MIDI keyboard live play and recording; MIDI controller profiles (MPK mini, Launchkey, MiniLab 3) on real hardware.
 - Installer on a fresh Windows PC (demo song plays, MusiRaw Start-menu entry), plugin editors, sandboxed plugins.
 - Multi-core gain and count-in timing on the i7-3770.
-- Laptop (i5-1135G7, Zorin OS), 2026-12-23: "Energy" went over 100 % around bar 30, on battery about twice the load. Cause of the peaks (measured here next to busy programs): the audio thread waited for helper threads the system had interrupted. Fixed as below; still to be confirmed on the laptop.
+- Plugins on Linux, not verified: the real downloads, windows under Wayland, and the nih-plug windows (Crisp, Diopser, Spectral Compressor …), which need an sRGB OpenGL mode the test screen lacks. Such a plugin ends the program if the mode is missing; the sandbox contains that.
+- Soundify, known limits: an update needs a restart of Musiton to be heard; presets are chosen in the browser or by the assistant, not in the device panel; in the sandbox a value given as text waits for the plugin's process.
+- Laptop (i5-1135G7, Zorin OS), 2026-12-23: "Energy" went over 100 % around bar 30, on battery about twice the load. Cause of the peaks (measured here next to busy programs): the audio thread waited for helper threads the system had interrupted. Fixed as below; confirmed by the owner the same day ("Energy läuft super").
 
 **Known limitations:**
 - WASAPI dropout detection is only the "callback too slow" heuristic; input and output on different devices drift.
@@ -108,3 +111,4 @@ The project's memory: owner decisions, open issues, key technical decisions and 
 - 2026-12-23: linked clips (phase 22, third item; above; 43 MCP tools: `unlink_clip`, `linked` on `duplicate_clip`, `link` in the song listing).
 - 2026-12-23: UI tidy-up (above): piano roll menus and generator column, grouped knobs (`ParamInfo::group`), mixer, top bar, hide browser / full height.
 - 2026-12-23: Linux plugins, big songs and bug fixes (above).
+- 2026-12-23: Soundify (above): download, presets, plugin parameters for the assistant. Smoke test with the real plugin: `MUSITON_SOUNDIFY_DIR=<folder with Soundify.clap and .vst3> cargo test -p musiton-plugin-host --test soundify` (CI fetches a fixed release).

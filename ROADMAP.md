@@ -209,6 +209,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 - [x] Modulators; song as text (`--print-song`); music-theory review agents; developer skills; numbered architecture rules; device registry and folders; silent effects sleep; AI control over MCP (`--mcp`)
 - [x] Live pictures in devices (each device draws what it does)
 - [x] Looper pads (16 pads and more as needed, live loops that become clips)
+- [x] Soundify: one-click download with checksum and updates, presets by genre, plugin parameters for the assistant
 - [x] Linux plugins: plugin windows, and one-click downloads for Linux (to be tried by the owner on a real Linux computer)
 - [x] Big songs: silent instruments, effects and strips cost next to nothing; the mixer draws only what is on screen; tested with 200 tracks
 - [x] GM sound set from a free SoundFont (SF2 loader, downloaded on demand)

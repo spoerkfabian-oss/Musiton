@@ -276,3 +276,60 @@ fn plugin_value(
         _ => Err(format!("no value for {}: {value}", p.name)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use musiton_plugin_host::PluginFormat;
+
+    fn plugin(name: &str, format: PluginFormat, id: &str, instrument: bool) -> PluginInfo {
+        PluginInfo {
+            format,
+            path: "x".into(),
+            id: id.into(),
+            name: name.into(),
+            vendor: String::new(),
+            category: String::new(),
+            instrument,
+            version: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_instrument_is_found_by_name_format_or_id() {
+        let all = [
+            plugin("Soundify", PluginFormat::Vst3, "V", true),
+            plugin("Soundify", PluginFormat::Clap, "org.soundify.synth", true),
+            plugin("Verb", PluginFormat::Clap, "verb", false),
+        ];
+        let find = |name: &str| find_instrument(&all, name).map(|p| p.id.as_str());
+        assert_eq!(find("soundify"), Ok("org.soundify.synth"));
+        assert_eq!(find("Soundify (VST3)"), Ok("V"));
+        assert_eq!(find("v"), Ok("V"));
+        assert_eq!(
+            find("Verb"),
+            Err("no plugin Verb; installed are Soundify".into())
+        );
+        assert!(find_instrument(&[], "x").is_err());
+        assert!(find_preset(&all[1], "sync screech").is_ok());
+        assert!(find_preset(&all[1], "nope").is_err() && find_preset(&all[2], "x").is_err());
+    }
+
+    #[test]
+    fn a_parameter_is_found_by_name_or_id_and_never_guessed() {
+        let param = |id, name: &str| PluginParam {
+            id,
+            name: name.into(),
+            unit: String::new(),
+            default: 0.0,
+            steps: 0,
+            automatable: true,
+        };
+        let all = [param(7, "Cutoff"), param(8, "Level"), param(9, "Level")];
+        assert_eq!(find_param(&all, "cutoff").map(|p| p.id), Ok(7));
+        assert_eq!(find_param(&all, "9").map(|p| p.id), Ok(9));
+        let twice = find_param(&all, "Level").map(|p| p.id).unwrap_err();
+        assert!(twice.ends_with("8, 9"), "{twice}");
+        assert!(find_param(&all, "Reso").is_err());
+    }
+}

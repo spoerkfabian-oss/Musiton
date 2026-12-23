@@ -68,7 +68,7 @@ musiton/
 │                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`,
-│                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugins.rs`,
+│                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`,
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in

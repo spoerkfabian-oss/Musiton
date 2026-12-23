@@ -36,7 +36,23 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy with Ableton Link (optional GPL build)
         run: cargo clippy -p musiton-app --features link -- -D warnings
+      # A fixed release, so a new Soundify cannot turn this red; raise it by hand.
+      - name: Fetch Soundify for the plugin test
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            file=windows-x64 sum=b6809ac3634f6db3427625f0ec3c87a4f9f1b998653b329c5c010267fefcebfd
+          else
+            file=linux-x86_64 sum=e03f3577f9a591c6d8d5efa1dad585e3349d125361c7bf302a54ad74a4be0c76
+          fi
+          curl -fsSL --retry 3 -o soundify.zip "https://github.com/spoerkfabian-oss/Soundify/releases/download/build-10/Soundify-plugins-$file.zip"
+          echo "$sum *soundify.zip" | sha256sum -c -
+          unzip -q soundify.zip -d target/soundify
+          rm soundify.zip
       - name: Test
+        env:
+          MUSITON_SOUNDIFY_DIR: ${{ github.workspace }}/target/soundify
+          MUSITON_REQUIRE_SOUNDIFY: 1
         run: cargo test --workspace
       - name: Release build check
         run: cargo check --workspace --all-targets --release
