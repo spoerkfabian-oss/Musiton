@@ -1,0 +1,1 @@
+const{chromium}=require('playwright');(async()=>{const b=await chromium.launch();for(const k of'abcd'){const p=await b.newPage({viewport:{width:1600,height:900},deviceScaleFactor:2});await p.goto('file://'+__dirname+'/mock.html#'+k);await p.screenshot({path:`${__dirname}/Design_${k.toUpperCase()}.png`});await p.close()}await b.close()})()
