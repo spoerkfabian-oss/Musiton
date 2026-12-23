@@ -434,6 +434,10 @@ fn sort_events(events: &mut [Event]) {
 }
 
 impl AudioNode for MidiTrack {
+    fn profile_name(&self) -> &'static str {
+        self.instrument.profile_name()
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }
