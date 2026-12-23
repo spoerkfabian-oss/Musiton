@@ -426,37 +426,39 @@ impl GeneratePanel {
                 amount(ui, "Length", &mut r.gate, "Note length within a step");
             }
             Generator::Euclid(e) => {
+                // No `push_id` here: a child Ui would leave the grid. The widgets' ids come
+                // from their places.
                 for (i, v) in e.voices.iter_mut().enumerate() {
-                    ui.push_id(i, |ui| {
-                        ui.checkbox(&mut v.on, format!("Voice {}", i + 1));
+                    ui.checkbox(&mut v.on, format!("Voice {}", i + 1));
+                    ui.horizontal(|ui| {
                         ui.add(
                             egui::DragValue::new(&mut v.pitch)
                                 .range(0..=127)
                                 .speed(0.2)
                                 .custom_formatter(|k, _| key_name(k)),
                         );
-                        ui.end_row();
-                        ui.label("");
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut v.hits)
-                                    .range(0..=32)
-                                    .suffix(" hits"),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut v.steps)
-                                    .range(1..=32)
-                                    .suffix(" steps"),
-                            );
-                            ui.add(
-                                egui::DragValue::new(&mut v.rotation)
-                                    .range(0..=31)
-                                    .prefix("rot "),
-                            )
-                            .on_hover_text("Shift the pattern later");
-                        });
-                        ui.end_row();
+                        ui.add(
+                            egui::DragValue::new(&mut v.rotation)
+                                .range(0..=31)
+                                .prefix("rot "),
+                        )
+                        .on_hover_text("Shift the pattern later");
                     });
+                    ui.end_row();
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut v.hits)
+                                .range(0..=32)
+                                .suffix(" hits"),
+                        );
+                        ui.add(
+                            egui::DragValue::new(&mut v.steps)
+                                .range(1..=32)
+                                .suffix(" steps"),
+                        );
+                    });
+                    ui.end_row();
                 }
             }
             Generator::Seed(s) => {

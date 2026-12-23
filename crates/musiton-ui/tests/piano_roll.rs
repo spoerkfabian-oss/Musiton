@@ -474,3 +474,20 @@ fn a_right_click_on_an_empty_spot_opens_the_notes_menu() {
     let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
     assert!(quantize(&texts).is_none());
 }
+
+#[test]
+fn the_click_that_closes_the_right_click_menu_draws_nothing() {
+    let p = project();
+    let (ctx, mut roll) = opened(&p);
+    let right = egui::PointerButton::Secondary;
+    click_at(&ctx, &mut roll, &p, Pos2::new(1200.0, 150.0), right);
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    assert!(texts.iter().any(|(t, _)| t == "Quantize"), "no menu");
+    // Draw is the tool: this click would add a note.
+    let away = Pos2::new(300.0, 400.0);
+    assert!(edited(click_at(&ctx, &mut roll, &p, away, LEFT)).is_none());
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    assert!(!texts.iter().any(|(t, _)| t == "Quantize"), "the menu stayed");
+    // The next click draws again.
+    assert!(edited(click_at(&ctx, &mut roll, &p, away, LEFT)).is_some());
+}

@@ -150,9 +150,10 @@ pub struct PianoRoll {
     committed: Option<Vec<Note>>,
     /// The last rhythm of the chopper (index in `RHYTHMS`), for its shortcut.
     rhythm: usize,
-    /// Order of the arpeggiator.
     /// The note generators' panel.
     generate: GeneratePanel,
+    /// A press on the notes is closing the right-click menu (ignored until released).
+    dismissing: bool,
 }
 
 /// Which scale the piano roll shows.
@@ -204,6 +205,7 @@ impl Default for PianoRoll {
             committed: None,
             rhythm: 0,
             generate: GeneratePanel::default(),
+            dismissing: false,
         }
     }
 }
@@ -455,16 +457,23 @@ impl PianoRoll {
             ui.separator();
             self.stamp_picker(ui);
             ui.separator();
-            ui.menu_button("Notes", |ui| {
-                self.note_actions(ui, track, clip, sig, actions)
-            })
-            .response
-            .on_hover_text(
-                "Quantize, transpose, arpeggiate, strum, chop, stretch and generate \
+            // Menus stay open while their sliders, numbers and transpose buttons are used.
+            let stay = || {
+                egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            };
+            egui::containers::menu::MenuButton::new("Notes")
+                .config(stay())
+                .ui(ui, |ui| self.note_actions(ui, track, clip, sig, actions))
+                .0
+                .on_hover_text(
+                    "Quantize, transpose, arpeggiate, strum, chop, stretch and generate \
                      (also with a right-click on an empty spot)",
-            );
-            ui.menu_button("View", |ui| self.view_menu(ui, clip))
-                .response
+                );
+            egui::containers::menu::MenuButton::new("View")
+                .config(stay())
+                .ui(ui, |ui| self.view_menu(ui, clip))
+                .0
                 .on_hover_text("Ghost notes, chord tones and what the lane under the notes shows");
             ui.separator();
             ui.weak(format!("{} / {}", self.selected.len(), clip.notes.len()))
@@ -1131,16 +1140,24 @@ impl PianoRoll {
             && resp
                 .interact_pointer_pos()
                 .is_some_and(|p| self.hit(grid, notes, p).is_none());
-        egui::Popup::menu(&resp)
-            .open_memory(if empty_right_click {
-                Some(egui::SetOpenCommand::Bool(true))
-            } else if resp.clicked() {
-                Some(egui::SetOpenCommand::Bool(false))
-            } else {
-                None
-            })
+        let menu = egui::Popup::menu(&resp);
+        // A press on the notes that closes the menu does nothing else, up to its release.
+        if egui::Popup::is_id_open(ui.ctx(), menu.get_id())
+            && resp.hovered()
+            && ui.input(|i| i.pointer.primary_pressed())
+        {
+            self.dismissing = true;
+        }
+        menu.open_memory(empty_right_click.then_some(egui::SetOpenCommand::Bool(true)))
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .at_pointer_fixed()
             .show(|ui| self.note_actions(ui, track, clip, sig, actions));
+        if self.dismissing {
+            if !ui.input(|i| i.pointer.primary_down()) {
+                self.dismissing = false;
+            }
+            return;
+        }
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 match self.hit(grid, notes, p) {
