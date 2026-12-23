@@ -38,6 +38,8 @@ pub struct ClipPaint<'a> {
     pub tempo: &'a TempoMap,
 }
 
+/// Corner radius of a clip.
+const RADIUS: f32 = 5.0;
 /// Width of the chain in the title of linked clips.
 const CHAIN_WIDTH: f32 = 13.0;
 
@@ -63,19 +65,24 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
     } else {
         Color32::from_rgb(r, g, b)
     };
-    let body = base.gamma_multiply(0.35);
+    let body = base.gamma_multiply(0.32);
     let rect = p.rect;
-    painter.rect_filled(rect, 3.0, body);
+    painter.rect_filled(rect, RADIUS, body);
     let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + TITLE_HEIGHT));
-    painter.rect_filled(title, 3.0, base.gamma_multiply(0.75));
+    let round = egui::CornerRadius {
+        nw: RADIUS as u8,
+        ne: RADIUS as u8,
+        ..egui::CornerRadius::ZERO
+    };
+    painter.rect_filled(title, round, base.gamma_multiply(0.92));
     let stroke = if p.selected {
         Stroke::new(2.0, Color32::WHITE)
     } else if p.partner {
         Stroke::new(1.5, Color32::from_white_alpha(150))
     } else {
-        Stroke::new(1.0, base)
+        Stroke::new(1.0, base.gamma_multiply(0.6))
     };
-    painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, RADIUS, stroke, egui::StrokeKind::Inside);
     let mut text_x = rect.left().max(p.clip_to.left()) + 4.0;
     if p.linked {
         chain(
@@ -88,7 +95,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
         Pos2::new(text_x, rect.top() + 1.0),
         egui::Align2::LEFT_TOP,
         p.name,
-        FontId::proportional(11.0),
+        crate::look::title_font(10.5),
         Color32::BLACK,
     );
     if let Clip::Audio(AudioClip { warp: Some(w), .. }) = p.clip {
@@ -126,8 +133,8 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
                     Pos2::new(x0, y),
                     Pos2::new(x1.max(x0 + 1.0), y + row.max(1.5)),
                 ),
-                0.0,
-                Color32::from_white_alpha(200),
+                1.0,
+                Color32::from_white_alpha(215),
             );
         }
     }

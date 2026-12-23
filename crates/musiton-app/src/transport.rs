@@ -352,7 +352,7 @@ impl Transport {
                 } else {
                     format!("{bbt}  {:02}:{:06.3}", (secs / 60.0).floor(), secs % 60.0)
                 };
-                ui.monospace(egui::RichText::new(text).size(16.0));
+                musiton_ui::look::display(ui, text);
                 if left > 0 {
                     ui.ctx().request_repaint();
                 }

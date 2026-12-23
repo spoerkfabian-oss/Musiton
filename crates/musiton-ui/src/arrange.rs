@@ -1175,11 +1175,16 @@ impl Arrange {
             visuals.faint_bg_color
         };
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 2.0, bg);
+        let row = rect.shrink2(egui::vec2(0.0, 1.0));
+        painter.rect_filled(row, 5.0, bg);
         let [r, g, b] = track.color;
         painter.rect_filled(
-            Rect::from_min_size(rect.min, egui::vec2(6.0, rect.height())),
-            0.0,
+            Rect::from_min_size(row.min, egui::vec2(5.0, row.height())),
+            egui::CornerRadius {
+                nw: 5,
+                sw: 5,
+                ..egui::CornerRadius::ZERO
+            },
             Color32::from_rgb(r, g, b),
         );
 
@@ -1287,9 +1292,7 @@ impl Arrange {
                         }
                     }
                     _ => {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&track.name).strong()).truncate(),
-                        );
+                        ui.add(egui::Label::new(crate::look::title(&track.name)).truncate());
                     }
                 }
             });
@@ -1339,7 +1342,7 @@ impl Arrange {
                     }
                     // The rest of the row, left of the buttons.
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&kind).weak()).truncate())
+                        ui.add(egui::Label::new(egui::RichText::new(&kind).small()).truncate())
                             .on_hover_text(kind.as_str());
                     });
                 });
@@ -1564,7 +1567,7 @@ impl Arrange {
                     .map_or("audio".to_owned(), |s| s.to_string_lossy().into_owned());
                 (name, input.arrange.peaks.get(&a.asset).map(|p| p.as_ref()))
             }
-            Clip::Midi(_) => ("MIDI".to_owned(), None),
+            Clip::Midi(_) => (track.name.clone(), None),
         };
         paint_clip(
             painter,

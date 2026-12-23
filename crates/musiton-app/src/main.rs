@@ -166,6 +166,7 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             app_profile::start_from_args(&all);
+            musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
             if remote_on {
                 // Automated tests click by position; no window in the way.
@@ -1766,6 +1767,7 @@ impl App {
                     .map(|(k, m)| (*k, (m.take_peak(), m.rms())))
                     .collect();
                 self.mixer.playhead = self.playhead().0;
+                self.mixer.selected = self.arrange.selected;
                 self.mixer.input_channels = self
                     .audio_io
                     .input
@@ -1842,9 +1844,19 @@ impl App {
 
         self.close_and_shortcuts(&ctx);
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        let card = musiton_ui::look::card(ui.style());
+        let bare = musiton_ui::look::bare(ui.style());
+        // The gaps between the areas show the background.
+        ui.painter().rect_filled(ui.max_rect(), 0.0, bare.fill);
+        egui::Panel::top("menu")
+            .frame(bare)
+            .show_separator_line(false)
+            .show(ui, |ui| self.menu_bar(ui));
         self.transport_panel(ui);
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status")
+            .frame(bare)
+            .show_separator_line(false)
+            .show(ui, |ui| self.status_bar(ui));
         self.roll_window(&ctx);
         let mut bottom_actions = Vec::new();
         if self.editor_max
@@ -1857,12 +1869,14 @@ impl App {
         if self.editor_max {
             if !self.settings.ui.hide_browser {
                 egui::Panel::left("browser")
+                    .frame(card)
+                    .show_separator_line(false)
                     .resizable(true)
                     .default_size(300.0)
                     .min_size(120.0)
                     .show(ui, |ui| self.browser_panel(ui));
             }
-            egui::CentralPanel::default_margins().show(ui, |ui| {
+            egui::CentralPanel::default().frame(card).show(ui, |ui| {
                 bottom_actions = self.bottom_panel(ui);
             });
             self.apply_actions(bottom_actions);
@@ -1870,6 +1884,8 @@ impl App {
             return;
         }
         egui::Panel::bottom("bottom")
+            .frame(card)
+            .show_separator_line(false)
             .resizable(true)
             .default_size(340.0)
             .min_size(80.0)
@@ -1885,6 +1901,8 @@ impl App {
             });
         if !self.settings.ui.hide_browser {
             egui::Panel::left("browser")
+                .frame(card)
+                .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .min_size(120.0)
@@ -1894,7 +1912,7 @@ impl App {
         let mut actions = Vec::new();
         self.refresh_auto_targets();
         let auto_targets = self.auto_targets.take().unwrap_or_default();
-        egui::CentralPanel::default_margins().show(ui, |ui| {
+        egui::CentralPanel::default().frame(card).show(ui, |ui| {
             let auto_targets = &auto_targets.1;
             let levels: std::collections::HashMap<_, _> = self
                 .graph
@@ -1958,7 +1976,11 @@ impl App {
     /// The transport bar and what it changed.
     fn transport_panel(&mut self, ui: &mut egui::Ui) {
         let mut out = transport::TransportOutput::default();
-        egui::Panel::top("transport").show(ui, |ui| {
+        let card = musiton_ui::look::card(ui.style());
+        let row = egui::Panel::top("transport")
+            .frame(card)
+            .show_separator_line(false);
+        row.show(ui, |ui| {
             let engine = self.output.as_mut().map(|(_, e)| e);
             out = self.transport.ui(ui, &mut self.doc.project, engine);
         });

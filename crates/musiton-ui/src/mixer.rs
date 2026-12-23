@@ -25,7 +25,9 @@ const STRIP_WIDTH: f32 = 96.0;
 /// Smallest height of fader and meter (a lower panel scrolls).
 const FADER_MIN_HEIGHT: f32 = 100.0;
 /// Height of everything in a strip but the routing area and the fader.
-const STRIP_REST: f32 = 128.0;
+const STRIP_REST: f32 = 156.0;
+/// Width of a fader's cap.
+const FADER_WIDTH: f32 = 30.0;
 /// Peak display falls this many dB per second.
 const PEAK_FALL_DB_PER_S: f32 = 20.0;
 
@@ -43,6 +45,8 @@ struct MeterState {
 /// Mixer view state (meter ballistics).
 #[derive(Debug, Default)]
 pub struct Mixer {
+    /// The track selected in the arrangement (its strip is highlighted).
+    pub selected: Option<TrackId>,
     meters: HashMap<Option<TrackId>, MeterState>,
     /// Size of each strip when it was last drawn.
     sizes: HashMap<Option<TrackId>, egui::Vec2>,
@@ -99,7 +103,6 @@ impl Mixer {
                         .filter(|t| t.kind != TrackKind::Folder)
                     {
                         self.strip_if_visible(ui, project, Some(t), size, &mut actions);
-                        ui.separator();
                     }
                     self.strip_if_visible(ui, project, None, size, &mut actions);
                 });
@@ -178,15 +181,25 @@ impl Mixer {
         let mut changed = false;
         let (mut gain_moved, mut pan_moved) = (false, false);
 
-        ui.vertical(|ui| {
+        let selected = track.is_some_and(|t| Some(t.id) == self.selected);
+        let fill = if selected {
+            ui.visuals().selection.bg_fill.gamma_multiply(0.5)
+        } else {
+            crate::look::shades(ui.visuals()).raised
+        };
+        let card = egui::Frame::new()
+            .fill(fill)
+            .corner_radius(7.0)
+            .inner_margin(egui::Margin::symmetric(7, 6));
+        card.show(ui, |ui| {
             ui.set_width(STRIP_WIDTH);
             let (name, color) = track.map_or(("Master".to_owned(), [200, 200, 200]), |t| {
                 (t.name.clone(), t.color)
             });
             let (r, _) = ui.allocate_exact_size(egui::vec2(STRIP_WIDTH, 4.0), Sense::hover());
             ui.painter()
-                .rect_filled(r, 1.0, Color32::from_rgb(color[0], color[1], color[2]));
-            ui.add(egui::Label::new(egui::RichText::new(name).strong()).truncate());
+                .rect_filled(r, 2.0, Color32::from_rgb(color[0], color[1], color[2]));
+            ui.add(egui::Label::new(crate::look::title(name)).truncate());
 
             // Fixed-height routing area so all faders line up.
             let (area, _) =
@@ -264,13 +277,13 @@ impl Mixer {
 
             // Fader + meter.
             ui.horizontal(|ui| {
-                ui.spacing_mut().slider_width = size.fader;
-                let r = ui.add_enabled(
-                    !gain_locked,
-                    egui::Slider::new(&mut edited.gain_db, FADER_MIN_DB..=FADER_MAX_DB)
-                        .vertical()
-                        .show_value(false),
-                );
+                let r = ui
+                    .add_enabled_ui(!gain_locked, |ui| {
+                        let range = FADER_MIN_DB..=FADER_MAX_DB;
+                        let size = egui::vec2(FADER_WIDTH, size.fader);
+                        crate::look::fader(ui, &mut edited.gain_db, range, size)
+                    })
+                    .inner;
                 let r = if gain_locked {
                     r.on_disabled_hover_text(
                         "Volume follows its automation lane (Read). Click \"Auto\" below to \
@@ -520,7 +533,7 @@ fn routing_rows(project: &Project, t: &Track) -> f32 {
 fn meter(ui: &mut Ui, m: &MeterState, height: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, height), Sense::click());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 1.0, Color32::from_gray(20));
+    painter.rect_filled(rect, 3.0, crate::look::shades(ui.visuals()).sunken);
     let y = |db: f32| {
         let t = (db - FADER_MIN_DB) / (FADER_MAX_DB - FADER_MIN_DB);
         rect.bottom() - t.clamp(0.0, 1.0) * (rect.height() - 6.0)

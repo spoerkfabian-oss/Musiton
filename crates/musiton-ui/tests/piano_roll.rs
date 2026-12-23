@@ -519,7 +519,9 @@ fn a_click_on_the_bar_numbers_moves_the_song_position() {
             _ => None,
         })
     };
-    let found = (20..80).step_by(4).find_map(|y| at(&ctx, &mut roll, y as f32));
+    let found = (20..80)
+        .step_by(4)
+        .find_map(|y| at(&ctx, &mut roll, y as f32));
     // 1000 ticks into the clip, on the 1/16 grid, counted from the song's start.
     assert_eq!(found, Some(16 * PPQ + 960));
 }

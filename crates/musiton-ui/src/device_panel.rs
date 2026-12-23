@@ -365,40 +365,15 @@ pub fn knob_with_text(
     }
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    let center = Pos2::new(rect.center().x, rect.top() + 28.0);
-    let r = 18.0;
-    let arc = |from: f32, to: f32, color: Color32, painter: &egui::Painter| {
-        let steps = 24;
-        let pts: Vec<Pos2> = (0..=steps)
-            .map(|i| {
-                let a = from + (to - from) * i as f32 / steps as f32;
-                center + egui::vec2(a.cos(), a.sin()) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(3.0, color)));
-    };
-    let start = std::f32::consts::PI * 0.75;
-    let span = std::f32::consts::PI * 1.5;
-    arc(
-        start,
-        start + span,
-        visuals.widgets.inactive.bg_fill,
-        &painter,
-    );
-    let x = info.to_normalized(*value);
-    let accent = if resp.hovered() || resp.dragged() {
-        Color32::from_rgb(255, 210, 80)
+    let center = Pos2::new(rect.center().x, rect.top() + 31.0);
+    let color = if resp.hovered() || resp.dragged() {
+        crate::look::BRIGHT
     } else if automated {
-        Color32::from_rgb(110, 210, 130)
+        crate::look::AUTOMATED
     } else {
-        Color32::from_rgb(90, 170, 255)
+        crate::look::ACCENT
     };
-    arc(start, start + span * x, accent, &painter);
-    let a = start + span * x;
-    painter.line_segment(
-        [center, center + egui::vec2(a.cos(), a.sin()) * (r - 4.0)],
-        Stroke::new(2.0, visuals.text_color()),
-    );
+    crate::look::paint_knob(ui, center, 16.0, info.to_normalized(*value), color);
     painter.text(
         Pos2::new(rect.center().x, rect.top()),
         egui::Align2::CENTER_TOP,
@@ -461,7 +436,7 @@ impl DevicePanel {
             self.instrument(ui, project, t, input, &mut actions);
             ui.separator();
         } else {
-            ui.strong(&t.name);
+            ui.label(crate::look::title(&t.name));
         }
         rack(
             ui,
@@ -500,7 +475,7 @@ impl DevicePanel {
             let mut folded = false;
             ui.horizontal(|ui| {
                 folded = fold_button(ui, &mut self.folded, d.id);
-                ui.strong(&t.name);
+                ui.label(crate::look::title(&t.name));
                 ui.label("Instrument");
                 if let Some(new) = instrument_menu(ui, name, types, input.plugins, d.id) {
                     let mut devices = t.devices.clone();
@@ -541,7 +516,7 @@ impl DevicePanel {
         let mut folded = false;
         ui.horizontal(|ui| {
             folded = fold_button(ui, &mut self.folded, slot_id);
-            ui.strong(&t.name);
+            ui.label(crate::look::title(&t.name));
             ui.label("Instrument");
             if let Some(new) = instrument_menu(ui, ty.name, types, input.plugins, slot_id) {
                 if new.type_id() != ty.type_id {
@@ -955,7 +930,7 @@ fn rack(
         } else {
             ("Effects", "+ Add effect")
         };
-        ui.strong(title);
+        ui.label(crate::look::title(title));
         ui.menu_button(add, |ui| {
             for ty in types {
                 if ui.button(ty.name).clicked() {
@@ -1036,7 +1011,8 @@ fn rack(
             (_, Some(ty)) => ty.name,
             _ => continue,
         };
-        ui.group(|ui| {
+        let [r, g, b] = t.color;
+        crate::look::device_box(ui, Color32::from_rgb(r, g, b), |ui| {
             let mut folded = false;
             ui.horizontal(|ui| {
                 folded = fold_button(ui, folds, d.id);
@@ -1049,7 +1025,7 @@ fn rack(
                         midi,
                     },
                     |ui| {
-                        ui.strong(name);
+                        ui.label(crate::look::title(name));
                     },
                 );
                 let mut on = !d.bypass;
