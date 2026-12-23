@@ -259,6 +259,7 @@ fn render(node: &mut dyn AudioNode, instrument: bool, slow: bool) -> f32 {
             sample_pos: pos,
             tempo: &tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

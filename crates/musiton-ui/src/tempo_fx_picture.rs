@@ -84,6 +84,7 @@ mod tests {
             time: beat,
             beat,
             bar,
+            key: None,
         })
     }
 

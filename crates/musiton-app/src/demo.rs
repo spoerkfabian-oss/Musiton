@@ -7,7 +7,7 @@ use musiton_devices::effects::{compressor, delay, reverb};
 use musiton_devices::polysynth::id;
 use musiton_project::{Note, Project, ProjectError, EXTENSION};
 
-use crate::templates::{assemble, note, preset, Part, BAR, STEP};
+use crate::templates::{assemble, in_key, note, preset, Part, BAR, STEP};
 
 /// Length of the demo loop in bars (4/4).
 const BARS: i64 = 8;
@@ -153,7 +153,7 @@ fn build(copies: usize) -> Project {
 
 /// The demo song.
 pub fn demo_project() -> Project {
-    build(1)
+    in_key(build(1), 9, 1)
 }
 
 /// A song with at least `tracks` instrument tracks, each with synth + effects.
@@ -180,6 +180,18 @@ mod tests {
     use crate::assets::AssetStore;
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
+
+    #[test]
+    fn the_demo_plays_in_its_key() {
+        let p = demo_project();
+        let key = p.keys.at(musiton_core::Tick(0)).unwrap();
+        let notes = p.tracks.iter().filter(|t| !t.is_drums());
+        let notes = notes.flat_map(|t| &t.clips).filter_map(|c| match c {
+            musiton_project::Clip::Midi(m) => Some(&m.notes),
+            musiton_project::Clip::Audio(_) => None,
+        });
+        assert!(notes.flatten().all(|n| key.contains(n.pitch)));
+    }
 
     #[test]
     fn demo_plays_audio_without_clipping() {

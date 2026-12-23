@@ -398,6 +398,9 @@ pub(crate) struct Windows {
     pub(crate) controller: bool,
     pub(crate) start: crate::start::StartWindow,
     pub(crate) notices: crate::notices::Notices,
+    /// Keys chosen for the song (`Document::serial`), waiting for the answer whether its
+    /// notes move along.
+    pub(crate) new_keys: Option<(u64, musiton_core::scale::SongKeys)>,
     pub(crate) updater: crate::update::Updater,
     pub(crate) library: crate::library::Dialog,
     /// Options → Plugin downloads.

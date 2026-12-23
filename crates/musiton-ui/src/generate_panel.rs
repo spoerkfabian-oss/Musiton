@@ -76,7 +76,7 @@ pub struct Inputs<'a> {
     pub track: TrackId,
     /// The clip.
     pub clip: &'a MidiClip,
-    /// The piano roll's scale (C major when off).
+    /// The piano roll's scale at the clip's start (C major when off).
     pub scale: Option<Scale>,
     /// The song's chord lane.
     pub chords: &'a [ChordMark],

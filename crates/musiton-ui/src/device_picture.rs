@@ -24,6 +24,8 @@ pub struct Look<'a> {
     pub beat: Option<f64>,
     /// Length of a bar in beats.
     pub bar: f32,
+    /// The song's key at this position, if it has one.
+    pub key: Option<musiton_core::scale::Scale>,
 }
 
 impl Look<'_> {
@@ -716,6 +718,7 @@ mod tests {
             time: None,
             beat: None,
             bar: 4.0,
+            key: None,
         }
     }
 

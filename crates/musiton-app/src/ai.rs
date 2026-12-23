@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
+use musiton_core::scale::{KeyMark, SCALES};
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_project::{
     AutoMode, AutoPoint, AutomationLane, Clip, DeviceSlot, Edit, MidiClip, Note, OutputRoute,
@@ -306,6 +307,20 @@ pub enum SongEdit {
         track: TrackRef,
         /// Clip id.
         clip: u64,
+    },
+    /// Set the song's key or a key change.
+    SetKey {
+        /// Root, e.g. "A" or "F#"; "none" removes the key.
+        key: String,
+        /// Scale name (default Major).
+        #[serde(default)]
+        scale: Option<String>,
+        /// Bar the key starts at (default: the start of the song).
+        #[serde(default)]
+        bar: Option<i64>,
+        /// Move notes and chords to the new key too.
+        #[serde(default)]
+        move_notes: bool,
     },
     /// One tempo for the whole song.
     SetTempo {
@@ -1173,6 +1188,45 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             },
             json!({}),
         ),
+        SongEdit::SetKey {
+            key,
+            scale,
+            bar,
+            move_notes,
+        } => {
+            let bar = bar.unwrap_or(1);
+            if bar < 1 {
+                return Err("bars start at 1".into());
+            }
+            let tick = p.meter().bar_tick(bar - 1);
+            let keys = if key.trim().eq_ignore_ascii_case("none") {
+                match bar {
+                    1 => Default::default(),
+                    _ => p.keys.without(tick),
+                }
+            } else {
+                let wanted = crate::ai_generate::scale_of(Some(&key), scale.as_deref())?;
+                let index = SCALES.iter().position(|s| *s == wanted.kind).unwrap_or(0);
+                // The first key of a song always starts it.
+                p.keys.with(KeyMark {
+                    tick,
+                    root: wanted.root,
+                    scale: index as u8,
+                })
+            };
+            let list: Vec<Value> = keys
+                .marks()
+                .iter()
+                .map(|m| {
+                    json!({"bar": p.meter().bar_index(m.tick) + 1,
+                        "key": m.scale().map(|s| s.name())})
+                })
+                .collect();
+            (
+                crate::app_key::key_edit(p, keys, move_notes),
+                json!({"keys": list}),
+            )
+        }
         SongEdit::SetTempo { bpm } => {
             if !(20.0..=400.0).contains(&bpm) {
                 return Err("tempo must be 20–400 BPM".into());
@@ -1574,6 +1628,7 @@ fn add_midi_effect_edit(
             .ok_or_else(|| format!("{effect} has no parameter {name}"))?;
         slot.set_param(info.id.0, Some(param_value(info, value)?));
     }
+    crate::device_edits::follow_song_key(p, &mut slot);
     let t = p.track(id).ok_or("no track")?;
     let mut devices = t.midi_effects.clone();
     devices.push(slot);
@@ -2629,5 +2684,47 @@ mod tests {
         let j = params_json(&p, &track, 0, false).unwrap();
         assert_eq!(j["samples"][1]["pad"], 3);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_key_is_set_changed_and_removed() {
+        let mut p = Project::default();
+        let keys = |p: &Project| -> Vec<(i64, String)> {
+            let marks = p.keys.marks().iter();
+            marks
+                .map(|m| (m.tick.0 / (4 * PPQ) + 1, m.scale().unwrap().name()))
+                .collect()
+        };
+        let set = |p: &mut Project, args: Value| {
+            let mut edit = json!({"action": "set_key"});
+            for (k, v) in args.as_object().unwrap() {
+                edit[k] = v.clone();
+            }
+            apply(p, edit)
+        };
+        set(&mut p, json!({"key": "a", "scale": "minor"}));
+        set(&mut p, json!({"key": "C", "bar": 9}));
+        assert_eq!(keys(&p), [(1, "A Minor".into()), (9, "C Major".into())]);
+        let text = crate::print_song::describe(&p);
+        assert!(text.contains("Key: A Minor; from bar 9: C Major"), "{text}");
+        // A new scale effect follows, one with a key of its own does not.
+        apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Keys", "instrument": "polysynth"}),
+        );
+        for (params, follows) in [(json!({}), true), (json!({"Key": "D"}), false)] {
+            apply(
+                &mut p,
+                json!({"action": "add_midi_effect", "track": "Keys", "effect": "scale",
+                    "params": params}),
+            );
+            let fx = p.tracks[0].midi_effects.last().unwrap();
+            let on = fx.param(musiton_devices::midi_fx::scale::id::FOLLOW) == Some(1.0);
+            assert_eq!(on, follows);
+        }
+        set(&mut p, json!({"key": "none", "bar": 9}));
+        assert_eq!(keys(&p), [(1, "A Minor".into())]);
+        set(&mut p, json!({"key": "none"}));
+        assert!(p.keys.is_empty());
     }
 }

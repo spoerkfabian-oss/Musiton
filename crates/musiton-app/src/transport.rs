@@ -1,15 +1,18 @@
 //! Transport bar: play/stop, position, tempo, time signature, metronome, loop.
 
 use eframe::egui;
+use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
 use musiton_engine::{EngineCommand, EngineHandle};
 use musiton_project::{Edit, Project};
+use musiton_ui::key_edit::KeyPopup;
 
 /// Keeps the engine's transport settings in step with the project (sends only changes).
 #[derive(Default)]
 pub struct EngineSync {
     tempo: Option<TempoMap>,
     meter: Option<Meter>,
+    keys: Option<SongKeys>,
     loop_range: Option<Option<(Tick, Tick)>>,
     metronome: Option<bool>,
     punch: Option<Option<(Tick, Tick)>>,
@@ -31,6 +34,10 @@ impl EngineSync {
         if self.meter.as_ref() != Some(&meter) {
             engine.send(EngineCommand::SetMeter(Box::new(meter.clone())));
             self.meter = Some(meter);
+        }
+        if self.keys.as_ref() != Some(&project.keys) {
+            self.keys = Some(project.keys.clone());
+            engine.send(EngineCommand::SetKeys(Box::new(project.keys.clone())));
         }
         let range = project.loop_range.filter(|_| project.loop_enabled);
         if self.loop_range != Some(range) {
@@ -92,6 +99,8 @@ pub struct TransportOutput {
     pub retry: Option<u64>,
     /// The count-in length was changed (bars).
     pub count_in_changed: Option<u8>,
+    /// The song's key was changed.
+    pub keys: Option<SongKeys>,
 }
 
 /// Transport bar UI state.
@@ -111,6 +120,7 @@ pub struct Transport {
     /// Where the last playback started (samples): "Stop" goes back there.
     play_start: Option<u64>,
     tap: TapTempo,
+    key_popup: KeyPopup,
 }
 
 impl Transport {
@@ -325,6 +335,7 @@ impl Transport {
 
             let meter = project.meter();
             time_sig_ui(ui, project, &meter, playhead_tick, &mut out);
+            self.key_ui(ui, project, &meter, playhead_tick, &mut out);
             ui.separator();
 
             loop_punch_ui(ui, project, &meter, &mut out);
@@ -402,6 +413,58 @@ impl Transport {
                 let tempo = project.tempo.with_bpm_at(playhead_tick, bpm);
                 out.edits.push((Edit::SetTempo(tempo), merge));
             }
+        }
+    }
+}
+
+impl Transport {
+    /// The song's key at the playhead, with adding or removing a change there.
+    fn key_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        meter: &Meter,
+        playhead_tick: f64,
+        out: &mut TransportOutput,
+    ) {
+        ui.label("Key");
+        let keys = &project.keys;
+        let here = Tick(playhead_tick.round() as i64);
+        let mark = keys.mark_at(here);
+        let name = match mark {
+            None => "None".to_owned(),
+            Some(m) => m.scale().map_or("?".to_owned(), |s| s.name()),
+        };
+        let r = ui.button(name).on_hover_text(
+            "The song's key: the piano roll shows it, and scale and chord effects follow it",
+        );
+        if r.clicked() {
+            let tick = mark.map_or(Tick(0), |m| m.tick);
+            self.key_popup.open(keys, tick, r.rect.left_bottom());
+        }
+        let bar = meter.bar_index(here);
+        let start = meter.bar_tick(bar);
+        match mark {
+            Some(m) if m.tick.0 > 0 => {
+                ui.weak(format!("from bar {}", meter.bar_index(m.tick) + 1));
+                let remove = ui.small_button("×").on_hover_text("Remove this key change");
+                if remove.clicked() {
+                    out.keys = Some(keys.without(m.tick));
+                }
+            }
+            Some(_) if bar > 0 => {
+                let add = ui.small_button("+").on_hover_text(format!(
+                    "Change the key at bar {} (the playhead's bar)",
+                    bar + 1
+                ));
+                if add.clicked() {
+                    self.key_popup.open(keys, start, add.rect.left_bottom());
+                }
+            }
+            _ => {}
+        }
+        if let Some(new) = self.key_popup.show(ui, keys) {
+            out.keys = Some(new);
         }
     }
 }

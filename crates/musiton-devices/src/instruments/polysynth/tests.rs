@@ -1,6 +1,7 @@
 //! Polysynth tests.
 
 use super::*;
+use musiton_core::scale::{Scale, SCALES};
 use musiton_core::{MeterSegment, TempoMap};
 
 fn render(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<f32> {
@@ -8,6 +9,16 @@ fn render(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<f32> {
 }
 
 fn render_stereo(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<Vec<f32>> {
+    render_in(s, None, events, frames)
+}
+
+/// In a song with the key `key`.
+fn render_in(
+    s: &mut Polysynth,
+    key: Option<Scale>,
+    events: &[Event],
+    frames: usize,
+) -> Vec<Vec<f32>> {
     let tempo = TempoMap::default();
     let mut outs = vec![vec![0.0; frames]; 2];
     let ctx = ProcessContext {
@@ -17,6 +28,7 @@ fn render_stereo(s: &mut Polysynth, events: &[Event], frames: usize) -> Vec<Vec<
         sample_pos: 0,
         tempo: &tempo,
         meter: MeterSegment::default(),
+        key,
         metronome: false,
         inputs: &[],
         recording: false,
@@ -415,6 +427,27 @@ fn a_fixed_root_key_turns_dynamic_retuning_off() {
     let cents = |r: f32, semis: f32| 12.0 * r.log2() - semis;
     assert!((just_of(&s, 60).0 - cents(7.0 / 4.0, 10.0)).abs() < 1e-4);
     assert!((just_of(&s, 64).0 - cents(9.0 / 8.0, 2.0)).abs() < 1e-4);
+}
+
+#[test]
+fn the_root_can_be_the_song_key() {
+    let mut s = sine_just(&[(id::JUST_ROOT, 3.0), (id::JUST_KEY, 0.0)]);
+    let key = |root| Scale {
+        root,
+        kind: SCALES[0],
+    };
+    let cents = |r: f32, semis: f32| 12.0 * r.log2() - semis;
+    // In D: E is a major second (9/8) above the root.
+    render_in(&mut s, Some(key(2)), &[on(0, 64)], 64);
+    assert!((just_of(&s, 64).0 - cents(9.0 / 8.0, 2.0)).abs() < 1e-4);
+    // The held note follows a change to C (5/4), and a song without a key uses the fixed
+    // one (C as well).
+    render_in(&mut s, Some(key(0)), &[], 64);
+    assert!((just_of(&s, 64).0 - cents(5.0 / 4.0, 4.0)).abs() < 1e-4);
+    render_in(&mut s, Some(key(7)), &[], 64);
+    assert!((just_of(&s, 64).0 - cents(5.0 / 4.0, 4.0)).abs() > 1e-3);
+    render_in(&mut s, None, &[], 64);
+    assert!((just_of(&s, 64).0 - cents(5.0 / 4.0, 4.0)).abs() < 1e-4);
 }
 
 #[test]

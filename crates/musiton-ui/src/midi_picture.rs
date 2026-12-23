@@ -199,6 +199,12 @@ fn keyboard(title: &'static str, played: Option<i32>, sounding: &[i32]) -> Pictu
 
 /// The scale chosen by the "Key" and "Scale" parameters (C major without them).
 fn chosen_scale(look: &Look) -> Scale {
+    if let Some(song) = look
+        .key
+        .filter(|_| get(look, "Follow song key").is_some_and(|v| v > 0.5))
+    {
+        return song;
+    }
     let root = get(look, "Key").unwrap_or(0.0).round().clamp(0.0, 11.0) as u8;
     let kind = choice(look, "Scale")
         .and_then(|(i, _)| SCALES.get(i))
@@ -416,6 +422,7 @@ mod tests {
             time: Some(1.3),
             beat: Some(2.6),
             bar: 4.0,
+            key: None,
         }
     }
 

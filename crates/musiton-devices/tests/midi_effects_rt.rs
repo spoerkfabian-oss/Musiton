@@ -109,6 +109,7 @@ fn a_full_chain_does_not_allocate_and_ends_every_note() {
                 sample_pos: pos,
                 tempo: &tempo,
                 meter: MeterSegment::default(),
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: false,

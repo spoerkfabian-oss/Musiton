@@ -21,6 +21,7 @@ fn every_effect_draws_inside_its_picture() {
                 time: beat.map(|b| b * 60.0 / 128.0),
                 beat,
                 bar: 4.0,
+                key: None,
             };
             let pics = pictures(&look);
             assert_eq!(

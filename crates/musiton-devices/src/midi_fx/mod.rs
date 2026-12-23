@@ -13,7 +13,7 @@ pub mod velocity;
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
-use musiton_core::scale::{ScaleKind, SCALES};
+use musiton_core::scale::{Scale, ScaleKind, SCALES};
 use musiton_engine::midi_fx::{EventBuf, NoteLedger};
 use musiton_engine::node::{Event, EventKind};
 
@@ -77,12 +77,20 @@ impl<const N: usize> Values<N> {
 }
 
 /// The scale chosen by a key and a scale parameter.
-pub(crate) fn scale_of(key: usize, scale: usize) -> musiton_core::scale::Scale {
+fn scale_of(key: usize, scale: usize) -> Scale {
     let kind: ScaleKind = SCALES.get(scale).copied().unwrap_or(SCALES[0]);
-    musiton_core::scale::Scale {
+    Scale {
         root: (key % 12) as u8,
         kind,
     }
+}
+
+/// The scale of an effect whose own is `key` and `scale`: the song's when it follows it and
+/// the song has one.
+pub(crate) fn scale_in(ctx_key: Option<Scale>, follow: bool, key: usize, scale: usize) -> Scale {
+    ctx_key
+        .filter(|_| follow)
+        .unwrap_or_else(|| scale_of(key, scale))
 }
 
 /// Most notes one input note can turn into (chord: the note and six more).

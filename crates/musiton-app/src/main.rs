@@ -8,6 +8,7 @@ mod app_analyzer;
 mod app_audio;
 mod app_engine;
 mod app_export;
+mod app_key;
 mod app_media;
 mod app_menu;
 mod app_midi;
@@ -1441,6 +1442,7 @@ impl App {
                     for d in &mut devices {
                         if !existing.contains(&d.id) {
                             d.id = musiton_core::ids::DeviceId(self.doc.project.alloc_id());
+                            device_edits::follow_song_key(&self.doc.project, d);
                         }
                     }
                     let edit = musiton_project::Edit::SetMidiEffects { track, devices };
@@ -1496,6 +1498,7 @@ impl App {
                         self.bottom_tab = BottomTab::Editor;
                     }
                 }
+                UiAction::ChangeKeys(keys) => self.change_keys(keys),
                 UiAction::Locate(tick) => {
                     if let Some((_, engine)) = &mut self.output {
                         let sr = f64::from(engine.sample_rate());
@@ -1791,6 +1794,9 @@ impl App {
             let engine = self.output.as_mut().map(|(_, e)| e);
             out = self.transport.ui(ui, &mut self.doc.project, engine);
         });
+        if let Some(keys) = out.keys.take() {
+            self.change_keys(keys);
+        }
         for (edit, merge) in out.edits {
             if let Err(e) = self.doc.perform(edit, merge) {
                 self.set_status(format!("Edit failed: {e}"));
@@ -1922,6 +1928,7 @@ impl App {
 
     /// Notices, dialogs and tool windows.
     fn windows_ui(&mut self, ctx: &egui::Context) {
+        self.key_question(ctx);
         match self.win.notices.show(ctx) {
             Some(notices::NoticeAction::ShowInFolder(path)) => {
                 if let Err(e) = notices::show_in_folder(&path) {

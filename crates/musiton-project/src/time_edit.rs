@@ -2,12 +2,13 @@
 
 use crate::{AutoPoint, Clip, Project};
 use musiton_core::ids::ClipId;
+use musiton_core::scale::{KeyMark, SongKeys};
 use musiton_core::{MeterChange, TempoMap, TempoPoint, Tick};
 
 use crate::clip_edit;
 
 /// `project` with `len` ticks of silence inserted at `at`: clips that span `at` are split,
-/// and clips, automation, markers, tempo and meter changes, chords, loop and punch after
+/// and clips, automation, markers, tempo and meter changes, chords, keys, loop and punch after
 /// it move right. Meter changes move only when `len` is a whole number of bars there.
 pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
     let mut p = project.clone();
@@ -74,6 +75,12 @@ pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
     for c in &mut p.chords {
         c.tick = shift(c.tick);
     }
+    // The first key stays at the start.
+    let keys = p.keys.marks().iter().map(|m| KeyMark {
+        tick: if m.tick.0 > 0 { shift(m.tick) } else { m.tick },
+        ..*m
+    });
+    p.keys = keys.collect::<Vec<_>>().into();
     let points = tempo
         .points()
         .iter()
@@ -119,8 +126,16 @@ pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
     p
 }
 
+/// Marks that only repeat the key before them left out.
+fn without_repeats(marks: Vec<KeyMark>) -> SongKeys {
+    let sorted = SongKeys::from(marks);
+    let mut marks: Vec<KeyMark> = sorted.into();
+    marks.dedup_by_key(|m| (m.root, m.scale));
+    marks.into()
+}
+
 /// `project` with the time `from` … `to` played twice: time is inserted at `to` and the
-/// clips, automation, chords and tempo changes of the range are copied into it.
+/// clips, automation, chords, keys and tempo changes of the range are copied into it.
 pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
     let len = to.0 - from.0;
     if len <= 0 {
@@ -201,6 +216,16 @@ pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
         .retain(|c| c.tick < to || c.tick >= Tick(to.0 + len));
     p.chords.extend(chords);
     p.chords.sort_by_key(|c| c.tick);
+    let mut keys = p.keys.marks().to_vec();
+    let start = project.keys.mark_at(from).map(|m| (to, *m));
+    let copied = project.keys.marks().iter();
+    let copied = copied.filter(|m| m.tick > from && m.tick < to);
+    let copied = copied.map(|m| (Tick(m.tick.0 + len), *m));
+    // What came after the range goes on with its own key again.
+    let after = project.keys.mark_at(to).map(|m| (Tick(to.0 + len), *m));
+    let all = start.into_iter().chain(copied).chain(after);
+    keys.extend(all.map(|(tick, m)| KeyMark { tick, ..m }));
+    p.keys = without_repeats(keys);
     let mut points = p.tempo.points().to_vec();
     points.extend(
         tempo
@@ -318,5 +343,27 @@ mod tests {
         let p = insert_time(&project(), Tick(10), 4 * PPQ);
         assert_eq!(p.tracks[0].clips.len(), 1);
         assert_eq!(p.tracks[0].clips[0].start(), Tick(4 * PPQ));
+    }
+
+    #[test]
+    fn keys_move_and_repeat_with_their_time() {
+        let mark = |beat: i64, root| KeyMark {
+            tick: Tick(beat * PPQ),
+            root,
+            scale: 0,
+        };
+        let mut p = project();
+        p.keys = vec![mark(0, 0), mark(4, 2), mark(8, 4)].into();
+        let marks = |p: &Project| -> Vec<(i64, u8)> {
+            let marks = p.keys.marks().iter();
+            marks.map(|m| (m.tick.0 / PPQ, m.root)).collect()
+        };
+        let q = insert_time(&p, Tick(0), 4 * PPQ);
+        assert_eq!(marks(&q), [(0, 0), (8, 2), (12, 4)]);
+        let q = duplicate_time(&p, Tick(2 * PPQ), Tick(8 * PPQ));
+        assert_eq!(marks(&q), [(0, 0), (4, 2), (8, 0), (10, 2), (14, 4)]);
+        // The key after the range is that of its end, not that of the copy.
+        let q = duplicate_time(&p, Tick(4 * PPQ), Tick(6 * PPQ));
+        assert_eq!(marks(&q), [(0, 0), (4, 2), (10, 4)]);
     }
 }

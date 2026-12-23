@@ -3,11 +3,11 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
-use musiton_core::scale::KEY_NAMES;
+use musiton_core::scale::{Scale, KEY_NAMES};
 use musiton_engine::midi_fx::{Clock, EventBuf, MidiEffect, NoteLedger};
 use musiton_engine::node::{Event, ProcessContext};
 
-use super::{map_notes, scale_of, KeyMap, Values, MAX_MAPPED, SCALE_NAMES};
+use super::{map_notes, scale_in, KeyMap, Values, MAX_MAPPED, SCALE_NAMES};
 
 /// Parameter ids.
 pub mod id {
@@ -25,6 +25,8 @@ pub mod id {
     pub const TYPE: u64 = 10;
     /// Inversion 0..3: how many of the lowest notes move up an octave (Scale chord).
     pub const INVERSION: u64 = 11;
+    /// Use the song's key instead of Key and Scale, when it has one (Scale chord).
+    pub const FOLLOW: u64 = 12;
 }
 
 /// Modes.
@@ -33,7 +35,7 @@ pub const MODES: &[&str] = &["Intervals", "Scale chord"];
 pub const TYPES: &[&str] = &["Triad", "7th", "9th", "Sus2", "Sus4", "Power", "Octaves"];
 
 /// Parameters.
-pub const PARAMS: [ParamInfo; 12] = [
+pub const PARAMS: [ParamInfo; 13] = [
     ParamInfo::choice(id::MODE, "Mode", MODES, 0),
     ParamInfo::new(1, "Shift 1", -24.0, 24.0, 4.0)
         .int()
@@ -58,6 +60,7 @@ pub const PARAMS: [ParamInfo; 12] = [
     ParamInfo::choice(id::SCALE, "Scale", &SCALE_NAMES, 0),
     ParamInfo::choice(id::TYPE, "Chord type", TYPES, 0),
     ParamInfo::new(id::INVERSION, "Inversion", 0.0, 3.0, 0.0).int(),
+    ParamInfo::toggle(id::FOLLOW, "Follow song key", false),
 ];
 
 /// Factory presets.
@@ -98,7 +101,7 @@ pub const PRESETS: crate::effects::presets::Presets = &[
 
 /// The chord effect.
 pub struct Chord {
-    p: Values<12>,
+    p: Values<13>,
     keys: KeyMap,
     ledger: NoteLedger,
 }
@@ -114,9 +117,9 @@ impl Default for Chord {
 }
 
 impl Chord {
-    /// The chord for `key` (played note first); returns how many keys it wrote.
+    /// The chord for `key` in the effect's own scale (played note first); returns how many keys it wrote.
     pub fn chord(&self, key: u8, out: &mut [u8; MAX_MAPPED]) -> usize {
-        chord_of(&self.p, key, out)
+        chord_of(&self.p, None, key, out)
     }
 }
 
@@ -134,8 +137,8 @@ fn add(out: &mut [u8; MAX_MAPPED], n: &mut usize, pitch: i32) {
     }
 }
 
-/// The chord for `key` with the parameters `p`, first note the played (or root) note.
-fn chord_of(p: &Values<12>, key: u8, out: &mut [u8; MAX_MAPPED]) -> usize {
+/// The chord for `key` with the parameters `p` in a song with the key `song`, first note the played (or root) note.
+fn chord_of(p: &Values<13>, song: Option<Scale>, key: u8, out: &mut [u8; MAX_MAPPED]) -> usize {
     let mut n = 0;
     if p.index(id::MODE as usize) == 0 {
         add(out, &mut n, i32::from(key));
@@ -147,7 +150,8 @@ fn chord_of(p: &Values<12>, key: u8, out: &mut [u8; MAX_MAPPED]) -> usize {
         }
         return n;
     }
-    let scale = scale_of(p.index(id::KEY as usize), p.index(id::SCALE as usize));
+    let (own_key, own_scale) = (p.index(id::KEY as usize), p.index(id::SCALE as usize));
+    let scale = scale_in(song, p.on(id::FOLLOW as usize), own_key, own_scale);
     let base = scale.snap_down(key);
     let steps = scale.kind.steps;
     let class = (base % 12 + 12 - scale.root % 12) % 12;
@@ -206,12 +210,12 @@ impl MidiEffect for Chord {
 
     fn prepare(&mut self, _sample_rate: f32) {}
 
-    fn process(&mut self, _: &ProcessContext, _: Clock, input: &[Event], out: &mut EventBuf) {
+    fn process(&mut self, ctx: &ProcessContext, _: Clock, input: &[Event], out: &mut EventBuf) {
         let Self { p, keys, ledger } = self;
         let added = p.get(id::VELOCITY as usize) / 100.0;
         map_notes(input, out, keys, ledger, |key, vel, notes| {
             let mut chord = [0u8; MAX_MAPPED];
-            let n = chord_of(p, key, &mut chord);
+            let n = chord_of(p, ctx.key, key, &mut chord);
             for (i, (slot, &k)) in notes.iter_mut().zip(chord.iter()).take(n).enumerate() {
                 *slot = (k, if i == 0 { vel } else { vel * added });
             }

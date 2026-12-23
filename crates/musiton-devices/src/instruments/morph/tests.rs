@@ -17,6 +17,7 @@ fn block(node: &mut dyn AudioNode, events: &[Event], frames: usize) -> Vec<f32> 
         sample_pos: 0,
         tempo: &tempo,
         meter: MeterSegment::default(),
+        key: None,
         metronome: false,
         inputs: &[],
         recording: false,

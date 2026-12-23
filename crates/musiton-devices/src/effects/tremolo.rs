@@ -298,6 +298,7 @@ mod tests {
                 sample_pos: from + out[0].len() as u64,
                 tempo,
                 meter: MeterSegment::constant(TimeSig::new(num, 4)),
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: false,

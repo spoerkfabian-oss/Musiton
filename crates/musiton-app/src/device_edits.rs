@@ -4,6 +4,26 @@ use musiton_core::ids::{DeviceId, TrackId};
 use musiton_project::{DeviceSlot, Edit, Project, Track, TrackKind};
 use musiton_ui::{DeviceDrop, DeviceRole};
 
+/// Makes a new scale or chord effect follow the song's key, unless it came with a key of its
+/// own (a preset, or values the assistant gave). The key at the start of the song becomes
+/// its own key too, for when it stops following.
+pub fn follow_song_key(p: &Project, slot: &mut DeviceSlot) {
+    use musiton_devices::midi_fx::{chord, scale};
+    let (key, kind, follow) = match slot.type_id() {
+        "scale" => (scale::id::KEY, scale::id::SCALE, scale::id::FOLLOW),
+        "chord" => (chord::id::KEY, chord::id::SCALE, chord::id::FOLLOW),
+        _ => return,
+    };
+    if [key, kind, follow].iter().any(|i| slot.param(*i).is_some()) {
+        return;
+    }
+    slot.set_param(follow, Some(1.0));
+    if let Some(first) = p.keys.marks().first() {
+        slot.set_param(key, Some(f32::from(first.root)));
+        slot.set_param(kind, Some(f32::from(first.scale)));
+    }
+}
+
 /// The edit that puts `drop` on `track`: an instrument replaces an instrument track's
 /// instrument, a MIDI effect joins the end of an instrument track's MIDI effects, an effect
 /// the end of any track's chain. Otherwise (no track, or one that cannot take it) a new
@@ -12,6 +32,7 @@ use musiton_ui::{DeviceDrop, DeviceRole};
 pub fn drop_device_edit(p: &mut Project, track: Option<TrackId>, drop: &DeviceDrop) -> Edit {
     let mut slot = drop.slot.clone();
     slot.id = DeviceId(p.alloc_id());
+    follow_song_key(p, &mut slot);
     let target = track.and_then(|t| p.track(t)).filter(|t| match drop.role {
         DeviceRole::Instrument | DeviceRole::MidiEffect => t.kind == TrackKind::Instrument,
         DeviceRole::Effect => t.kind != TrackKind::Folder,
@@ -200,6 +221,38 @@ mod tests {
         assert_eq!(
             p.track(TrackId(1)).unwrap().midi_effects[0].id,
             DeviceId(11)
+        );
+    }
+
+    #[test]
+    fn new_scale_effects_follow_the_song_key_unless_they_have_their_own() {
+        use musiton_devices::midi_fx::scale::id;
+        let mut p = Project::default();
+        let new = |p: &Project, params: &[(u64, f32)]| {
+            let mut d = DeviceSlot::builtin(DeviceId(50), "scale");
+            for (i, v) in params {
+                d.set_param(*i, Some(*v));
+            }
+            follow_song_key(p, &mut d);
+            [id::KEY, id::SCALE, id::FOLLOW].map(|i| d.param(i))
+        };
+        // Also before the song has a key: it follows as soon as there is one.
+        assert_eq!(new(&p, &[]), [None, None, Some(1.0)]);
+        p.keys = vec![musiton_core::scale::KeyMark {
+            tick: musiton_core::Tick(0),
+            root: 9,
+            scale: 1,
+        }]
+        .into();
+        assert_eq!(new(&p, &[]), [Some(9.0), Some(1.0), Some(1.0)]);
+        assert_eq!(new(&p, &[(id::SCALE, 4.0)]), [None, Some(4.0), None]);
+        let mut other = DeviceSlot::builtin(DeviceId(51), "arp");
+        let before = other.clone();
+        follow_song_key(&p, &mut other);
+        assert_eq!(other, before);
+        assert_eq!(
+            musiton_project::keys::SAMPLER_DRUM_MODE,
+            musiton_devices::sampler::id::DRUM
         );
     }
 }

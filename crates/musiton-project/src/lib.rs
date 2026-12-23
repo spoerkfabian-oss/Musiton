@@ -7,6 +7,7 @@ pub mod comp;
 mod edit;
 mod file;
 pub mod generate;
+pub mod keys;
 mod model;
 pub mod note_edit;
 mod pads;

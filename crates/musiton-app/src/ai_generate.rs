@@ -318,7 +318,10 @@ pub fn generate_edit(p: &Project, r: Request) -> Result<(Edit, Value), String> {
         follow_chords: r.follow_chords,
     };
     let cx = Context {
-        scale: scale_of(r.key.as_deref(), r.scale.as_deref())?,
+        scale: match p.keys.at(Tick(old.start.0 + from)) {
+            Some(song) if r.key.is_none() && r.scale.is_none() => song,
+            _ => scale_of(r.key.as_deref(), r.scale.as_deref())?,
+        },
         chords: &p.chords,
         clip_start: old.start.0,
         bar_origin: p.meter().bar_start(Tick(old.start.0)).0,

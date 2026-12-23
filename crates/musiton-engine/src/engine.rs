@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use musiton_core::scale::{Scale, SongKeys};
 use musiton_core::{Meter, SamplePos, TempoMap, Tick};
 use musiton_dsp::osc::SineOsc;
 use musiton_dsp::smooth::LinearRamp;
@@ -83,6 +84,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         loop_range: None,
         tempo: Box::new(TempoMap::default()),
         meter: Box::new(Meter::default()),
+        keys: Box::default(),
         metronome: false,
         graph: None,
         old_graph: None,
@@ -192,6 +194,8 @@ pub struct Engine {
     loop_range: Option<(Tick, Tick)>,
     tempo: Box<TempoMap>,
     meter: Box<Meter>,
+    /// The song's key and its changes.
+    keys: Box<SongKeys>,
     metronome: bool,
     graph: Option<Box<CompiledGraph>>,
     old_graph: Option<Box<CompiledGraph>>,
@@ -259,6 +263,9 @@ impl Engine {
             let loop_samples = self.loop_samples();
             if let Some((_, end)) = loop_samples {
                 n = n.min((end - self.pos) as usize);
+            }
+            if let Some(change) = self.next_key_change().filter(|_| self.playing) {
+                n = n.min((change - self.pos) as usize);
             }
             let Some(seg) = body.get_mut(done * channels..(done + n) * channels) else {
                 break;
@@ -500,6 +507,10 @@ impl Engine {
                 let old = std::mem::replace(&mut self.meter, new);
                 self.retire(old);
             }
+            EngineCommand::SetKeys(new) => {
+                let old = std::mem::replace(&mut self.keys, new);
+                self.retire(old);
+            }
             EngineCommand::SetInput(new) => {
                 self.input_started = false;
                 if let Some(old) = std::mem::replace(&mut self.input, new) {
@@ -601,6 +612,31 @@ impl Engine {
         }
     }
 
+    /// How many key marks start at or before sample `pos`, by the same rounding as notes.
+    fn keys_until(&self, pos: u64) -> usize {
+        self.keys
+            .marks()
+            .partition_point(|m| self.key_sample(m.tick) <= pos)
+    }
+
+    fn key_sample(&self, tick: Tick) -> u64 {
+        let sr = f64::from(self.sample_rate);
+        let sample = self.tempo.tick_to_sample(tick.0 as f64, sr);
+        sample.round().max(0.0) as u64
+    }
+
+    /// The song's key at sample `pos`.
+    fn key_at(&self, pos: u64) -> Option<Scale> {
+        let i = self.keys_until(pos).checked_sub(1)?;
+        self.keys.marks().get(i)?.scale()
+    }
+
+    /// The first sample after the playhead where the key changes.
+    fn next_key_change(&self) -> Option<u64> {
+        let next = self.keys.marks().get(self.keys_until(self.pos))?;
+        Some(self.key_sample(next.tick))
+    }
+
     /// Song position `offset` frames into the segment (it stands still while stopped).
     fn pos_at(&self, offset: usize) -> u64 {
         if self.playing {
@@ -665,6 +701,7 @@ impl Engine {
             meter: self.meter.segment(Tick(
                 self.tempo.sample_to_tick(pos as f64, sr).floor() as i64
             )),
+            key: self.key_at(pos),
             metronome: self.metronome,
             inputs: self.input_buf.get(..in_ch).unwrap_or(&[]),
             recording: self.recording && self.playing,

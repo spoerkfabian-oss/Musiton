@@ -56,6 +56,7 @@ fn playing_every_pad_does_not_allocate() {
                 sample_pos: i as u64 * 256,
                 tempo: &tempo,
                 meter: MeterSegment::default(),
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: false,

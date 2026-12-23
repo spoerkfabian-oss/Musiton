@@ -718,6 +718,7 @@ mod tests {
                 sample_pos: (b * 256) as u64,
                 tempo: &tempo,
                 meter: MeterSegment::default(),
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: false,

@@ -3,11 +3,11 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
-use musiton_core::scale::{Snap, KEY_NAMES};
+use musiton_core::scale::{Scale, Snap, KEY_NAMES};
 use musiton_engine::midi_fx::{Clock, EventBuf, MidiEffect, NoteLedger};
 use musiton_engine::node::{Event, ProcessContext};
 
-use super::{map_notes, scale_of, KeyMap, Values, MAX_MAPPED, SCALE_NAMES};
+use super::{map_notes, scale_in, KeyMap, Values, MAX_MAPPED, SCALE_NAMES};
 
 /// Parameter ids.
 pub mod id {
@@ -25,13 +25,15 @@ pub mod id {
     pub const HIGHEST: u64 = 5;
     /// Notes outside the range move by octaves into it (off: they are removed).
     pub const FOLD: u64 = 6;
+    /// Use the song's key instead of Key and Scale, when it has one.
+    pub const FOLLOW: u64 = 7;
 }
 
 /// What happens to notes outside the scale.
 pub const OUT_OF_SCALE: &[&str] = &["Nearest", "Down", "Up", "Remove"];
 
 /// Parameters.
-pub const PARAMS: [ParamInfo; 7] = [
+pub const PARAMS: [ParamInfo; 8] = [
     ParamInfo::choice(id::KEY, "Key", &KEY_NAMES, 0),
     ParamInfo::choice(id::SCALE, "Scale", &SCALE_NAMES, 0),
     ParamInfo::new(id::TRANSPOSE, "Transpose", -12.0, 12.0, 0.0)
@@ -41,6 +43,7 @@ pub const PARAMS: [ParamInfo; 7] = [
     ParamInfo::new(id::LOWEST, "Lowest", 0.0, 127.0, 0.0).int(),
     ParamInfo::new(id::HIGHEST, "Highest", 0.0, 127.0, 127.0).int(),
     ParamInfo::toggle(id::FOLD, "Fold", true),
+    ParamInfo::toggle(id::FOLLOW, "Follow song key", false),
 ];
 
 /// Factory presets.
@@ -68,7 +71,7 @@ pub const PRESETS: crate::effects::presets::Presets = &[
 
 /// The scale effect.
 pub struct ScaleFx {
-    p: Values<7>,
+    p: Values<8>,
     keys: KeyMap,
     ledger: NoteLedger,
 }
@@ -84,15 +87,20 @@ impl Default for ScaleFx {
 }
 
 impl ScaleFx {
-    /// Where `key` goes (`None`: removed).
+    /// Where `key` goes in the effect's own scale (`None`: removed).
     pub fn map(&self, key: u8) -> Option<u8> {
-        map_key(&self.p, key)
+        map_key(&self.p, own_scale(&self.p, None), key)
     }
 }
 
-/// Where `key` goes with the parameters `p` (`None`: removed).
-fn map_key(p: &Values<7>, key: u8) -> Option<u8> {
-    let scale = scale_of(p.index(id::KEY as usize), p.index(id::SCALE as usize));
+/// The scale in use in a song with the key `song`.
+fn own_scale(p: &Values<8>, song: Option<Scale>) -> Scale {
+    let (key, scale) = (p.index(id::KEY as usize), p.index(id::SCALE as usize));
+    scale_in(song, p.on(id::FOLLOW as usize), key, scale)
+}
+
+/// Where `key` goes in `scale` with the parameters `p` (`None`: removed).
+fn map_key(p: &Values<8>, scale: Scale, key: u8) -> Option<u8> {
     let t = i32::from(key) + p.get(id::TRANSPOSE as usize).round() as i32;
     let mut pitch = u8::try_from(t).ok().filter(|p| *p <= 127)?;
     if !scale.contains(pitch) {
@@ -136,14 +144,15 @@ impl MidiEffect for ScaleFx {
 
     fn prepare(&mut self, _sample_rate: f32) {}
 
-    fn process(&mut self, _: &ProcessContext, _: Clock, input: &[Event], out: &mut EventBuf) {
+    fn process(&mut self, ctx: &ProcessContext, _: Clock, input: &[Event], out: &mut EventBuf) {
         let Self { p, keys, ledger } = self;
+        let scale = own_scale(p, ctx.key);
         map_notes(
             input,
             out,
             keys,
             ledger,
-            |key, vel, notes: &mut [(u8, f32); MAX_MAPPED]| match map_key(p, key) {
+            |key, vel, notes: &mut [(u8, f32); MAX_MAPPED]| match map_key(p, scale, key) {
                 Some(k) => {
                     notes[0] = (k, vel);
                     1

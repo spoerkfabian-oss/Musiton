@@ -103,7 +103,7 @@ const WIDTH_DELAY: f32 = 0.0005;
 const WIDTH_HZ: f32 = 1_500.0;
 /// Ring buffer for the widener's delay (enough for 0.5 ms at 192 kHz).
 const WIDTH_BUF: usize = 128;
-const ROOTS: &[&str] = &["Lowest note", "Most played", "Fixed key"];
+const ROOTS: &[&str] = &["Lowest note", "Most played", "Fixed key", "Song key"];
 const KEYS: &[&str] = &[
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -441,6 +441,8 @@ pub struct Polysynth {
     played: [f32; 12],
     /// The root of the last chord with enough keys.
     root: Option<u8>,
+    /// Root of the song's key, if it has one.
+    song_root: Option<u8>,
     /// The key the single-note bend last found: it stays bent while it rings out and no
     /// key is held (between gapless re-struck chords).
     bend_held: Option<u8>,
@@ -484,6 +486,7 @@ impl Polysynth {
             wide_pos: 0,
             played: [0.0; 12],
             root: None,
+            song_root: None,
             bend_held: None,
             controllers: Controllers::default(),
             dirty: true,
@@ -679,9 +682,10 @@ impl Polysynth {
         let held = self.voices.iter().filter(|v| v.key.is_some()).count();
         let lowest = self.voices.iter().filter_map(|v| v.key).min();
         // With no key held the last root stays (a melody after a chord is tuned to it).
-        if mode == 2 {
-            // Fixed key: no dynamic retuning.
-            self.root = Some(self.v(id::JUST_KEY).round().clamp(0.0, 11.0) as u8);
+        if mode >= 2 {
+            // Fixed or song key: no dynamic retuning. A song without a key: the fixed one.
+            let fixed = self.v(id::JUST_KEY).round().clamp(0.0, 11.0) as u8;
+            self.root = Some(self.song_root.filter(|_| mode == 3).unwrap_or(fixed));
         } else if held > 0
             && (held >= self.v(id::JUST_KEYS).round().max(1.0) as usize || self.root.is_none())
         {
@@ -1022,7 +1026,14 @@ impl AudioNode for Polysynth {
         self.dirty = true;
     }
 
-    fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
+    fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
+        let song_root = ctx.key.map(|k| k.root);
+        if self.song_root != song_root {
+            self.song_root = song_root;
+            if self.v(id::JUST_ROOT).round() as u8 == 3 {
+                self.retune(None);
+            }
+        }
         let n = io.frames();
         let mut pos = 0;
         for e in events {

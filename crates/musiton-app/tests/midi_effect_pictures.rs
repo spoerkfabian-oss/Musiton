@@ -18,6 +18,7 @@ fn every_midi_effect_draws_inside_its_picture() {
                 time: Some(3.7),
                 beat: Some(7.9),
                 bar: 4.0,
+                key: None,
             };
             let pics = pictures(&look);
             assert_eq!(pics.len(), 1, "{} has no picture", t.type_id);

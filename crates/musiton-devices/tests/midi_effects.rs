@@ -2,6 +2,7 @@
 //! size, and no note left sounding (knob changes, bypass, stop and jumps included).
 
 use musiton_core::ids::ParamId;
+use musiton_core::scale::{Scale, SCALES};
 use musiton_core::{MeterSegment, TempoMap, TempoPoint, Tick};
 use musiton_devices::{create_midi_effect, midi_effect_type, MIDI_EFFECTS};
 use musiton_engine::midi_fx::{Clock, EventBuf, MidiEffect};
@@ -35,6 +36,8 @@ struct Setup {
     start: u64,
     /// Samples rendered.
     len: u64,
+    /// Key changes: from this sample on, this key.
+    keys: Vec<(u64, Scale)>,
 }
 
 impl Setup {
@@ -44,7 +47,13 @@ impl Setup {
             playing: true,
             start: 0,
             len,
+            keys: Vec::new(),
         }
+    }
+
+    fn key(&self, pos: u64) -> Option<Scale> {
+        let before = self.keys.iter().rev().find(|(p, _)| *p <= pos);
+        before.map(|(_, k)| *k)
     }
 }
 
@@ -57,7 +66,9 @@ fn render(fx: &mut dyn MidiEffect, events: &[Timed], setup: &Setup, block: usize
     let mut pos = setup.start;
     let end = setup.start + setup.len;
     while pos < end {
-        let n = (block as u64).min(end - pos);
+        // Like the engine: no block spans a key change.
+        let change = setup.keys.iter().map(|(p, _)| *p).find(|p| *p > pos);
+        let n = (block as u64).min(change.unwrap_or(end).min(end) - pos);
         input.clear();
         input.extend(
             events
@@ -75,6 +86,7 @@ fn render(fx: &mut dyn MidiEffect, events: &[Timed], setup: &Setup, block: usize
             sample_pos: if setup.playing { pos } else { 0 },
             tempo: &setup.tempo,
             meter: MeterSegment::default(),
+            key: setup.key(pos),
             metronome: false,
             inputs: &[],
             recording: false,
@@ -610,6 +622,7 @@ fn arp_follows_a_tempo_ramp() {
         playing: true,
         start: 0,
         len: 200_000,
+        keys: Vec::new(),
     };
     let got = render_any("arp", &[], &ev, &s);
     let o = ons(&got);
@@ -822,6 +835,7 @@ fn fuzz(type_id: &str, actions: &[Action]) -> Vec<Timed> {
             sample_pos: pos,
             tempo: &tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,
@@ -856,4 +870,43 @@ proptest! {
             prop_assert!(hanging(&got).is_empty(), "{}: {:?}", t.type_id, hanging(&got));
         }
     }
+}
+
+#[test]
+fn scale_and_chord_follow_the_song_key_on_the_exact_sample() {
+    let key = |root, kind: usize| Scale {
+        root,
+        kind: SCALES[kind],
+    };
+    let mut s = Setup::playing(4_000);
+    s.keys = vec![(0, key(9, 1)), (1_000, key(0, 1))];
+    // C sharp: down to C in A minor, still down to C in C minor; E: stays, then to D sharp.
+    let events = [on(0, 64), off(999, 64), on(1_000, 64), off(3_000, 64)];
+    let keys = |out: &[Timed]| -> Vec<(u64, u8)> {
+        out.iter()
+            .filter_map(|(p, k)| match k {
+                EventKind::NoteOn { key, .. } => Some((*p, *key)),
+                _ => None,
+            })
+            .collect()
+    };
+    let follow = [(7, 1.0)];
+    let out = render_any("scale", &follow, &events, &s);
+    assert_eq!(keys(&out), [(0, 64), (1_000, 63)]);
+    assert!(hanging(&out).is_empty());
+    // Not following: its own C major.
+    let out = render_any("scale", &[], &events, &s);
+    assert_eq!(keys(&out), [(0, 64), (1_000, 64)]);
+    // Following a song without a key: its own (C minor).
+    let none = Setup::playing(4_000);
+    let out = render_any("scale", &[(7, 1.0), (1, 1.0)], &events, &none);
+    assert_eq!(keys(&out), [(0, 63), (1_000, 63)]);
+    // A held note that began before the change ends properly after it.
+    let held = [on(0, 64), off(3_000, 64)];
+    assert!(hanging(&render_any("scale", &follow, &held, &s)).is_empty());
+    // Triads of the song's key: A minor on A, then C minor on C.
+    let events = [on(0, 57), off(999, 57), on(1_000, 60), off(3_000, 60)];
+    let out = render_any("chord", &[(0, 1.0), (12, 1.0)], &events, &s);
+    let chords: Vec<u8> = keys(&out).iter().map(|k| k.1).collect();
+    assert_eq!(chords, [57, 60, 64, 60, 63, 67]);
 }

@@ -1,6 +1,7 @@
 //! Undo/redo and save/load round trips.
 
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
+use musiton_core::scale::KeyMark;
 use musiton_core::{SamplePos, TempoMap, TempoPoint, Tick, TimeSig};
 use musiton_project::{
     load, project_dir_for, save, AudioClip, ChannelStrip, Clip, DeviceSlot, Edit, Marker, MidiClip,
@@ -32,6 +33,7 @@ enum Op {
     BatchMove(usize, i64),
     MidiEffects(usize, Vec<(bool, u64, f32)>),
     MidiEffectParam(usize, usize, u64, Option<f32>),
+    Keys(Vec<(i64, u8, u8)>),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -76,6 +78,7 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(t, fx)| Op::MidiEffects(t, fx)),
         (i.clone(), i, 0u64..8, proptest::option::of(0.0f32..1.0))
             .prop_map(|(t, d, k, v)| Op::MidiEffectParam(t, d, k, v)),
+        prop::collection::vec((0i64..50_000, 0u8..12, 0u8..10), 0..4).prop_map(Op::Keys),
     ]
 }
 
@@ -91,6 +94,14 @@ fn clip_id(p: &Project, t: TrackId, c: usize) -> Option<ClipId> {
 /// Builds an edit for `op`, or `None` if it doesn't apply (e.g. no tracks yet).
 fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
     Some(match op {
+        Op::Keys(marks) => {
+            let marks = marks.into_iter().map(|(t, root, scale)| KeyMark {
+                tick: Tick(t),
+                root,
+                scale,
+            });
+            Edit::SetKeys(marks.collect::<Vec<_>>().into())
+        }
         Op::AddTrack(i, k) => {
             let id = TrackId(p.alloc_id());
             let kind = [
@@ -1126,4 +1137,20 @@ fn midi_effects_round_trip_undo_and_follow_a_duplicated_track() {
     p.tracks[0].automation.pop();
     while u.undo(&mut p).unwrap().is_some() {}
     assert!(same_content(&before, &p));
+}
+
+#[test]
+fn a_song_without_a_key_is_saved_as_before() {
+    let mut p = Project::default();
+    let text = ron::to_string(&p).unwrap();
+    assert!(!text.contains("keys"));
+    let mark = |tick, root| KeyMark {
+        tick: Tick(tick),
+        root,
+        scale: 1,
+    };
+    p.keys = vec![mark(0, 9), mark(3_840, 4)].into();
+    let text = ron::to_string(&p).unwrap();
+    let back: Project = ron::from_str(&text).unwrap();
+    assert_eq!(back.keys, p.keys);
 }

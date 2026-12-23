@@ -189,6 +189,7 @@ impl App {
                     self.project.tempo.clone(),
                 )));
                 engine.send(EngineCommand::SetMeter(Box::new(self.project.meter())));
+                engine.send(EngineCommand::SetKeys(Box::new(self.project.keys.clone())));
                 engine.send(EngineCommand::SetLoop(None));
                 let live = self
                     .project

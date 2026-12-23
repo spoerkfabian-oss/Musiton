@@ -226,6 +226,7 @@ fn render(clips: Vec<PlayerClip>, tempo: &TempoMap, rate: u32, from: Tick, to: T
             sample_pos: start + done as u64,
             tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

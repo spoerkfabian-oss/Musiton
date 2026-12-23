@@ -23,6 +23,7 @@ fn second(node: &mut dyn AudioNode, events: &[Event]) {
             sample_pos: (k * BLOCK) as u64,
             tempo: &tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

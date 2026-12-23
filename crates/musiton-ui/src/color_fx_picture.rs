@@ -167,6 +167,7 @@ mod tests {
             time: Some(0.0),
             beat: None,
             bar: 4.0,
+            key: None,
         })
     }
 

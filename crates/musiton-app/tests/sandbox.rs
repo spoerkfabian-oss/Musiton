@@ -14,6 +14,7 @@ fn ctx(tempo: &TempoMap, pos: u64) -> ProcessContext<'_> {
         sample_pos: pos,
         tempo,
         meter: MeterSegment::default(),
+        key: None,
         metronome: false,
         inputs: &[],
         recording: false,

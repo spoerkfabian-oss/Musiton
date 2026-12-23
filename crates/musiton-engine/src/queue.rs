@@ -57,6 +57,7 @@ enum Target {
     Data(NodeIdx, TypeId),
     Tempo,
     Meter,
+    Keys,
     Automation,
     Audition,
 }
@@ -71,6 +72,7 @@ impl EngineCommand {
             | EngineCommand::SetLoop(_)
             | EngineCommand::SetTempoMap(_)
             | EngineCommand::SetMeter(_)
+            | EngineCommand::SetKeys(_)
             | EngineCommand::SetMetronome(_)
             | EngineCommand::SetInput(_)
             | EngineCommand::SetRecording(_)
@@ -113,6 +115,7 @@ impl EngineCommand {
             EngineCommand::NodeData { node, data } => Some(Target::Data(*node, (**data).type_id())),
             EngineCommand::SetTempoMap(_) => Some(Target::Tempo),
             EngineCommand::SetMeter(_) => Some(Target::Meter),
+            EngineCommand::SetKeys(_) => Some(Target::Keys),
             EngineCommand::SetAutomation(_) => Some(Target::Automation),
             EngineCommand::Audition(_) => Some(Target::Audition),
             _ => None,

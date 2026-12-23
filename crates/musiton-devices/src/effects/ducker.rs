@@ -168,6 +168,7 @@ mod tests {
             sample_pos: 0,
             tempo: &tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

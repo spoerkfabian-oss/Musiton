@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 
 use common::{assert_golden, onsets, Const};
+use musiton_core::scale::{KeyMark, SongKeys};
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
 use musiton_engine::graph::GraphBuilder;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
@@ -629,4 +630,67 @@ fn a_free_running_lfo_while_stopped_does_not_depend_on_the_buffer_size() {
         .zip(&b)
         .fold(0.0_f32, |m, (x, y): (&f32, &f32)| m.max((x - y).abs()));
     assert!(worst < 1e-6, "32- and 1024-frame buffers differ by {worst}");
+}
+
+/// Writes the root of the song's key (−1 = none) to its output.
+struct KeyRoot;
+
+impl AudioNode for KeyRoot {
+    fn num_inputs(&self) -> usize {
+        0
+    }
+    fn num_outputs(&self) -> usize {
+        1
+    }
+    fn prepare(&mut self, _: f32, _: usize) {}
+    fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _: &[Event]) {
+        let root = ctx.key.map_or(-1.0, |k| f32::from(k.root));
+        for ch in io.outputs() {
+            ch.fill(root);
+        }
+    }
+    fn reset(&mut self) {}
+}
+
+#[test]
+fn the_key_changes_on_the_exact_sample() {
+    // An odd tempo: the second bar starts between two block boundaries.
+    let tempo = TempoMap::constant(133.7);
+    let bar = tempo
+        .tick_to_sample(4.0 * PPQ as f64, f64::from(SR))
+        .round() as usize;
+    let mark = |tick, root| KeyMark {
+        tick: Tick(tick),
+        root,
+        scale: 0,
+    };
+    let keys = SongKeys::from(vec![mark(0, 9), mark(4 * PPQ, 2)]);
+    for block in [64, 256] {
+        let (mut h, mut e) = create(SR, block);
+        let mut b = GraphBuilder::new();
+        let n = b.add(Box::new(KeyRoot));
+        b.set_output(n);
+        let g = b.build(SR, block).unwrap();
+        h.send(EngineCommand::SwapGraph(Box::new(g)));
+        h.send(EngineCommand::SetTempoMap(Box::new(tempo.clone())));
+        let out = left(&render_offline(&mut e, 2_048, 2, block));
+        assert_eq!(out.last(), Some(&-1.0), "no key yet");
+        h.send(EngineCommand::SetKeys(Box::new(keys.clone())));
+        h.send(EngineCommand::SetLoop(Some((Tick(0), Tick(8 * PPQ)))));
+        h.send(EngineCommand::Play);
+        let mut buf = vec![0.0; 2 * (2 * bar + bar / 2)];
+        for part in buf.chunks_mut(2 * block) {
+            no_alloc(|| e.process(part, 2));
+        }
+        let out = left(&buf);
+        assert!(out[..bar].iter().all(|v| *v == 9.0));
+        assert!(out[bar..2 * bar - 1].iter().all(|v| *v == 2.0));
+        // Back at the loop start the first key counts again.
+        assert!(out[2 * bar + 1..].iter().all(|v| *v == 9.0));
+        // Stopped: the key at the playhead.
+        h.send(EngineCommand::Stop);
+        h.send(EngineCommand::Locate(SamplePos(bar as u64)));
+        let out = left(&render_offline(&mut e, 512, 2, block));
+        assert_eq!(out.last(), Some(&2.0));
+    }
 }

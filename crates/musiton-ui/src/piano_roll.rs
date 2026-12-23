@@ -10,7 +10,7 @@ use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 use crate::generate_panel::{GeneratePanel, Inputs};
 use crate::view::TimelineView;
 use crate::UiAction;
-use musiton_core::scale::{Scale, KEY_NAMES, SCALES};
+use musiton_core::scale::{Scale, SongKeys, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
 use musiton_project::note_edit::{self, ArpOrder};
 use musiton_project::snap::Snap;
@@ -95,13 +95,24 @@ pub struct PianoRoll {
     /// classes, root).
     chord_spans: Vec<(i64, i64, Vec<u8>, u8)>,
     /// Scale whose keys are highlighted (and that chords are built from).
-    scale: Option<Scale>,
+    scale: ScaleChoice,
+    /// The scales over this clip in this frame: (start, end relative to the clip, scale).
+    scale_spans: Vec<(i64, i64, Option<Scale>)>,
     /// Notes per drawn chord (1 = single notes).
     chord_size: usize,
     /// Order of the arpeggiator.
     arp_order: ArpOrder,
     /// The note generators' panel.
     generate: GeneratePanel,
+}
+
+/// Which scale the piano roll shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ScaleChoice {
+    /// The song's key, with its changes.
+    Song,
+    Off,
+    Own(Scale),
 }
 
 impl Default for PianoRoll {
@@ -134,7 +145,8 @@ impl Default for PianoRoll {
             ghost_notes: Vec::new(),
             chord_tones: true,
             chord_spans: Vec::new(),
-            scale: None,
+            scale: ScaleChoice::Song,
+            scale_spans: Vec::new(),
             chord_size: 1,
             arp_order: ArpOrder::Up,
             generate: GeneratePanel::default(),
@@ -185,6 +197,7 @@ impl PianoRoll {
                 ((lo + hi) / 2 + visible / 2).clamp(20, 127)
             };
         }
+        self.scale_spans = scale_spans(self.scale, &project.keys, clip.start, clip.length);
         self.chord_spans.clear();
         if self.chord_tones {
             let marks = &project.chords;
@@ -227,7 +240,7 @@ impl PianoRoll {
             let inputs = Inputs {
                 track,
                 clip: &clip,
-                scale: self.scale,
+                scale: self.scale_at(0),
                 chords: &project.chords,
                 loop_range: project.loop_range,
                 selection,
@@ -764,20 +777,20 @@ impl PianoRoll {
                 Pos2::new(grid.left(), y),
                 Pos2::new(grid.right(), y + KEY_HEIGHT),
             );
-            match self.scale {
-                Some(sc) if sc.is_root(k as u8) => {
-                    painter.rect_filled(row, 0.0, Color32::from_rgb(34, 40, 58));
+            for (a, b, scale) in &self.scale_spans {
+                let color = match scale {
+                    Some(sc) if sc.is_root(k as u8) => Color32::from_rgb(34, 40, 58),
+                    Some(sc) if sc.contains(k as u8) => Color32::from_gray(32),
+                    Some(_) => Color32::from_gray(16),
+                    None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => Color32::from_gray(18),
+                    None => continue,
+                };
+                let x = |t: i64| (grid.left() + self.view.x(t as f64)).min(grid.right());
+                let (x0, x1) = (x(*a).max(grid.left()), x(*b));
+                if x1 > x0 {
+                    let part = Rect::from_x_y_ranges(x0..=x1, row.y_range());
+                    painter.rect_filled(part, 0.0, color);
                 }
-                Some(sc) if sc.contains(k as u8) => {
-                    painter.rect_filled(row, 0.0, Color32::from_gray(32));
-                }
-                Some(_) => {
-                    painter.rect_filled(row, 0.0, Color32::from_gray(16));
-                }
-                None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => {
-                    painter.rect_filled(row, 0.0, Color32::from_gray(18));
-                }
-                None => {}
             }
             for (a, b, classes, root) in &self.chord_spans {
                 let pc = (k % 12) as u8;
@@ -977,13 +990,19 @@ impl PianoRoll {
         }
     }
 
+    /// The scale at `tick` (relative to the clip).
+    fn scale_at(&self, tick: i64) -> Option<Scale> {
+        let mut spans = self.scale_spans.iter();
+        spans.find(|(a, b, _)| (*a..*b).contains(&tick))?.2
+    }
+
     /// The note (or chord, with a chord size set) the Draw tool adds at `tick` / `key`.
     fn drawn(&self, tick: f64, key: i32, sig: TimeSig) -> Vec<Note> {
         let one = self.new_note(tick, key, sig);
         if self.chord_size <= 1 {
             return vec![one];
         }
-        let scale = self.scale.unwrap_or(Scale {
+        let scale = self.scale_at(tick as i64).unwrap_or(Scale {
             root: one.pitch % 12,
             kind: SCALES[0],
         });
@@ -1012,27 +1031,30 @@ impl PianoRoll {
                 );
             ui.separator();
             ui.label("Scale");
-            let label = self.scale.map_or("Off".to_owned(), |s| {
-                format!("{} {}", KEY_NAMES[usize::from(s.root % 12)], s.kind.name)
-            });
+            let here = self.scale_at(0);
+            let label = match (self.scale, here) {
+                (ScaleChoice::Off, _) => "Off".to_owned(),
+                (ScaleChoice::Song, None) => "Song key (none)".to_owned(),
+                (ScaleChoice::Song, Some(s)) => format!("Song key ({})", s.name()),
+                (ScaleChoice::Own(s), _) => s.name(),
+            };
             egui::ComboBox::from_id_salt("pr_scale")
-                .width(130.0)
+                .width(150.0)
                 .selected_text(label)
                 .show_ui(ui, |ui| {
-                    if ui.selectable_label(self.scale.is_none(), "Off").clicked() {
-                        self.scale = None;
-                    }
-                    let root = self.scale.map_or(0, |s| s.root);
+                    ui.selectable_value(&mut self.scale, ScaleChoice::Song, "Song key")
+                        .on_hover_text("Set it with \"Key\" at the top of the window");
+                    ui.selectable_value(&mut self.scale, ScaleChoice::Off, "Off");
+                    // Another scale starts on the root seen so far.
+                    let root = here.map_or(0, |s| s.root);
                     for kind in SCALES {
-                        let on = self.scale.is_some_and(|s| s.kind == kind);
-                        if ui.selectable_label(on, kind.name).clicked() {
-                            self.scale = Some(Scale { root, kind });
-                        }
+                        let own = ScaleChoice::Own(Scale { root, kind });
+                        ui.selectable_value(&mut self.scale, own, kind.name);
                     }
                 })
                 .response
                 .on_hover_text("Highlights the scale's keys; chords are built from it");
-            if let Some(sc) = &mut self.scale {
+            if let ScaleChoice::Own(sc) = &mut self.scale {
                 egui::ComboBox::from_id_salt("pr_root")
                     .width(48.0)
                     .selected_text(KEY_NAMES[usize::from(sc.root % 12)])
@@ -1270,5 +1292,76 @@ impl PianoRoll {
                 }
             }
         }
+    }
+}
+/// The scales `choice` shows over a clip at `start` of `length`, as (start, end, scale)
+/// relative to it; together they cover everything.
+fn scale_spans(
+    choice: ScaleChoice,
+    keys: &SongKeys,
+    start: Tick,
+    length: Tick,
+) -> Vec<(i64, i64, Option<Scale>)> {
+    let all = |scale| vec![(i64::MIN / 4, i64::MAX / 4, scale)];
+    match choice {
+        ScaleChoice::Off => all(None),
+        ScaleChoice::Own(s) => all(Some(s)),
+        ScaleChoice::Song => {
+            let mut spans = all(keys.at(start));
+            let mut at = start;
+            while let Some(next) = keys.next_after(at).filter(|n| n.0 < start.0 + length.0) {
+                if let Some(last) = spans.last_mut() {
+                    last.1 = next.0 - start.0;
+                }
+                spans.push((next.0 - start.0, i64::MAX / 4, keys.at(next)));
+                at = next;
+            }
+            spans
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scale_follows_the_song_key_through_the_clip() {
+        let mark = |tick, root| musiton_core::scale::KeyMark {
+            tick: Tick(tick),
+            root,
+            scale: 0,
+        };
+        let keys = SongKeys::from(vec![
+            mark(0, 0),
+            mark(960, 2),
+            mark(1_920, 4),
+            mark(9_600, 5),
+        ]);
+        let spans = |choice| scale_spans(choice, &keys, Tick(1_000), Tick(3_840));
+        let roots: Vec<_> = spans(ScaleChoice::Song)
+            .iter()
+            .map(|(a, _, s)| ((*a).max(0), s.map(|s| s.root)))
+            .collect();
+        // The key before the clip counts at its start, one after its end does not show.
+        assert_eq!(roots, [(0, Some(2)), (920, Some(4))]);
+        let mut roll = PianoRoll {
+            chord_size: 3,
+            scale_spans: spans(ScaleChoice::Song),
+            ..PianoRoll::default()
+        };
+        assert_eq!(roll.scale_at(919).map(|s| s.root), Some(2));
+        assert_eq!(roll.scale_at(920).map(|s| s.root), Some(4));
+        // F sharp: a chord of D major before the change, of E major after it.
+        let sig = TimeSig::default();
+        let chord = |roll: &PianoRoll, tick| -> Vec<u8> {
+            let notes = roll.drawn(tick, 66, sig);
+            notes.iter().map(|n| n.pitch).collect()
+        };
+        assert_eq!(chord(&roll, 0.0), [66, 69, 73]);
+        assert_eq!(chord(&roll, 1_000.0), [66, 69, 73]);
+        roll.scale_spans = spans(ScaleChoice::Off);
+        assert_eq!(roll.scale_at(0), None);
+        assert_eq!(chord(&roll, 0.0), [66, 70, 73]);
     }
 }

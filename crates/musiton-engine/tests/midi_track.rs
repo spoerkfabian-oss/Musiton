@@ -65,6 +65,7 @@ fn run(track: &mut MidiTrack, runs: &[Run], block: usize) {
                 sample_pos: r.pos + if r.playing { done as u64 } else { 0 },
                 tempo: &tempo,
                 meter: MeterSegment::default(),
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: r.recording,

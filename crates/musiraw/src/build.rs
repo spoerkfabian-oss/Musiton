@@ -181,7 +181,8 @@ pub fn project(song: &RawSong) -> Project {
     if song.loud {
         loud_master(&mut project);
     }
-    project
+    // Scale 0 is major, 1 minor.
+    musiton_app::templates::in_key(project, song.key % 12, u8::from(song.minor))
 }
 
 /// Gain into the limiter of the "Loud" switch, in dB.

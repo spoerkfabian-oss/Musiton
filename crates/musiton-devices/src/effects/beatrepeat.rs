@@ -955,6 +955,7 @@ mod tests {
                     sample_pos: from + if playing { out.len() as u64 } else { 0 },
                     tempo: &self.tempo,
                     meter: self.meter,
+                    key: None,
                     metronome: false,
                     inputs: &[],
                     recording: false,

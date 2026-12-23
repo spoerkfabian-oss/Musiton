@@ -40,6 +40,7 @@ fn no_effect_allocates_while_playing() {
                     sample_pos: pos,
                     tempo: &tempo,
                     meter: MeterSegment::default(),
+                    key: None,
                     metronome: false,
                     inputs: &[],
                     recording: false,

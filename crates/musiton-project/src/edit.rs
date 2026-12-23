@@ -222,6 +222,8 @@ pub enum Edit {
     SetMidiMaps(Vec<crate::MidiMap>),
     /// Replace the chord lane.
     SetChords(Vec<crate::ChordMark>),
+    /// Replace the song's key and its changes.
+    SetKeys(musiton_core::scale::SongKeys),
     /// Replace the whole song (restoring a saved version).
     ReplaceProject(Box<crate::Project>),
     /// Several edits as one undo step (applied in order, reverted in reverse order).
@@ -263,6 +265,7 @@ impl Edit {
             Edit::SetPunch(_) => "Punch range",
             Edit::ReplaceProject(_) => "Whole-song change",
             Edit::SetChords(_) => "Chords",
+            Edit::SetKeys(_) => "Key",
             Edit::SetMidiMaps(_) => "MIDI controller link",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),
         }
@@ -505,6 +508,7 @@ impl Edit {
             Edit::SetMeterChanges(changes) => std::mem::swap(&mut p.meter_changes, changes),
             Edit::ReplaceProject(other) => std::mem::swap(p, other.as_mut()),
             Edit::SetChords(chords) => std::mem::swap(&mut p.chords, chords),
+            Edit::SetKeys(keys) => std::mem::swap(&mut p.keys, keys),
             Edit::SetMidiMaps(maps) => std::mem::swap(&mut p.midi_maps, maps),
             Edit::SetLoop(range) => std::mem::swap(&mut p.loop_range, range),
             Edit::SetRecord { id, record } => {

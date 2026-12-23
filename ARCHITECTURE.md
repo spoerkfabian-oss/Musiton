@@ -56,9 +56,9 @@ musiton/
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
-│  │                        # pure edit helpers clip_edit, time_edit, note_edit, cc_edit, comp, snap; note generators (generate)
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, cc_edit, comp, snap; keys (notes follow a key change); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
-│  │                        # live pictures), step sequencer, chord lane, looper pads, GM names, shortcuts
+│  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names, shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
@@ -226,7 +226,7 @@ pub trait AudioNode: Send {
     fn receive(&mut self, data: Box<dyn Any + Send>) -> Option<Box<dyn Any + Send>>; // NodeData swap
 }
 pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..),
-    SetTempoMap(Box<TempoMap>), SetMeter(Box<Meter>), SetMetronome(bool), SetInput(..),
+    SetTempoMap(Box<TempoMap>), SetMeter(Box<Meter>), SetKeys(Box<SongKeys>), SetMetronome(bool), SetInput(..),
     SetRecording(bool), SetPunch(..), SetMidiInput(..), PreviewNote{..}, Audition(..),
     SetAutomation(..), SwapGraph(Box<CompiledGraph>), NodeData{..}, SetParam{ node, id, val } }
 ```

@@ -157,6 +157,10 @@ pub struct Arrange {
     /// Whether the chord lane is shown.
     pub show_chords: bool,
     chord_lane: crate::chord_lane::ChordLane,
+    /// The popup of the key flags in the ruler.
+    key_popup: crate::key_edit::KeyPopup,
+    /// Where the ruler was last right-clicked (for "Key change here").
+    ruler_click: Option<(Tick, Pos2)>,
     /// Show the takes of audio tracks as rows under them (comping).
     pub show_takes: bool,
     /// Take swipe in progress: track, take, start tick.
@@ -920,6 +924,30 @@ impl Arrange {
                 actions.push(UiAction::Locate(self.snap.round(tick, &project.meter())));
             }
         }
+        if resp.secondary_clicked() {
+            self.ruler_click = resp.interact_pointer_pos().map(|p| {
+                let tick = self.view.tick(p.x - rect.left()).max(0.0);
+                let snap = if self.snap == Snap::Off {
+                    Snap::Bar
+                } else {
+                    self.snap
+                };
+                (snap.floor(tick, &project.meter()), p)
+            });
+        }
+        resp.context_menu(|ui| {
+            let label = if project.keys.is_empty() {
+                "Set the song's key…"
+            } else {
+                "Key change here…"
+            };
+            if ui.button(label).clicked() {
+                if let Some((tick, at)) = self.ruler_click {
+                    self.key_popup.open(&project.keys, tick, at);
+                }
+                ui.close();
+            }
+        });
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
@@ -975,6 +1003,29 @@ impl Arrange {
                     visuals.warn_fg_color,
                 );
             }
+        }
+        let x_of = |t: Tick| rect.left() + self.view.x(t.0 as f64);
+        // Right of the bar number, and of a time signature that starts there.
+        let shift = |t: Tick| {
+            let bar = meter.bar_index(t);
+            if meter.bar_tick(bar) != t {
+                return 1.0;
+            }
+            let number = 5.0 + 7.0 * (bar + 1).to_string().len() as f32;
+            let changes = meter.changes();
+            let sig = changes.iter().any(|c| meter.bar_tick(c.bar - 1) == t);
+            if sig {
+                number.max(26.0)
+            } else {
+                number
+            }
+        };
+        let clicked = crate::key_edit::flags(ui, &project.keys, rect, x_of, shift);
+        if let Some((tick, at)) = clicked {
+            self.key_popup.open(&project.keys, tick, at);
+        }
+        if let Some(keys) = self.key_popup.show(ui, &project.keys) {
+            actions.push(UiAction::ChangeKeys(keys));
         }
         if let Some(t) = playhead {
             let x = rect.left() + self.view.x(t);

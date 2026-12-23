@@ -526,3 +526,78 @@ fn swiping_over_a_take_row_comps_that_range() {
     assert_eq!(plays(bar + bar / 2), Some(1));
     assert_eq!(plays(3 * bar), Some(2));
 }
+
+#[test]
+fn a_key_flag_in_the_ruler_opens_the_key_popup() {
+    let ctx = egui::Context::default();
+    let mut p = project_with_tracks(1);
+    p.keys = vec![musiton_core::scale::KeyMark {
+        tick: musiton_core::Tick(3_840),
+        root: 9,
+        scale: 1,
+    }]
+    .into();
+    let mut arrange = Arrange::new();
+    arrange.follow = false;
+    // The text shapes of a frame and the actions.
+    let run = |arrange: &mut Arrange, p: &mut Project, events| {
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(input(events), |ui| {
+            egui::CentralPanel::default_margins().show(ui, |ui| {
+                let peaks = Default::default();
+                let targets = Default::default();
+                let levels = Default::default();
+                let tempos = Default::default();
+                let input = ArrangeInput {
+                    playhead: None,
+                    playing: false,
+                    peaks: &peaks,
+                    auto_targets: &targets,
+                    levels: &levels,
+                    file_tempo: &tempos,
+                };
+                actions = arrange.ui(ui, p, &input);
+            });
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                texts.push((t.galley.text().to_owned(), t.visual_bounding_rect()));
+            }
+        }
+        (texts, actions)
+    };
+    let find = |texts: &[(String, Rect)], what: &str| {
+        let hit = texts.iter().find(|(t, _)| t == what);
+        hit.unwrap_or_else(|| panic!("no {what:?}")).1.center()
+    };
+    let click = |arrange: &mut Arrange, p: &mut Project, at: Pos2| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut all = run(arrange, p, vec![egui::Event::PointerMoved(at)]).1;
+        all.extend(run(arrange, p, vec![button(true)]).1);
+        all.extend(run(arrange, p, vec![button(false)]).1);
+        all
+    };
+    run(&mut arrange, &mut p, vec![]);
+    let flag = find(&run(&mut arrange, &mut p, vec![]).0, "Am");
+    assert!(click(&mut arrange, &mut p, flag).is_empty(), "no jump");
+    run(&mut arrange, &mut p, vec![]);
+    let texts = run(&mut arrange, &mut p, vec![]).0;
+    click(&mut arrange, &mut p, find(&texts, "Dorian"));
+    let actions = click(&mut arrange, &mut p, find(&texts, "OK"));
+    let [UiAction::ChangeKeys(keys)] = actions.as_slice() else {
+        panic!("{} actions", actions.len());
+    };
+    let names: Vec<_> = keys
+        .marks()
+        .iter()
+        .map(|m| m.scale().unwrap().name())
+        .collect();
+    assert_eq!(names, ["A Dorian"]);
+}

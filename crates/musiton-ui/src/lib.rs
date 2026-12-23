@@ -12,6 +12,7 @@ pub mod device_picture;
 pub mod drum_rack;
 pub mod generate_panel;
 pub mod gm;
+pub mod key_edit;
 pub mod layers;
 pub mod midi_picture;
 pub mod mixer;
@@ -60,6 +61,8 @@ pub enum UiAction {
     },
     /// Move the playhead.
     Locate(Tick),
+    /// Give the song other keys; the app asks whether its notes move along.
+    ChangeKeys(musiton_core::scale::SongKeys),
     /// Play (or stop) a note on the live-MIDI track to hear it.
     PreviewNote {
         /// Start (true) or stop.

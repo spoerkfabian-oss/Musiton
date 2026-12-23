@@ -523,6 +523,7 @@ mod tests {
             sample_pos: pos,
             tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

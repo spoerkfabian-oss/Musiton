@@ -1,6 +1,7 @@
 //! Serializable project data. Every field has a default so newer fields load from older files.
 
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
+use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +55,9 @@ pub struct Project {
     /// Chord lane, sorted by position.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chords: Vec<crate::ChordMark>,
+    /// The key and its changes (empty = none).
+    #[serde(default, skip_serializing_if = "SongKeys::is_empty")]
+    pub keys: SongKeys,
     /// Looper pads (`None` = empty pad).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pads: Vec<Option<crate::Pad>>,
@@ -106,6 +110,7 @@ impl Default for Project {
             genre: None,
             midi_maps: Vec::new(),
             chords: Vec::new(),
+            keys: SongKeys::default(),
             pads: Vec::new(),
         }
     }

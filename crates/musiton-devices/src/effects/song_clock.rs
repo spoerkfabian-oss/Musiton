@@ -109,6 +109,7 @@ mod tests {
                     bar: 1,
                     sig: TimeSig::new(3, 4),
                 },
+                key: None,
                 metronome: false,
                 inputs: &[],
                 recording: false,

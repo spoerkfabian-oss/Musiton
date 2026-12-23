@@ -1,6 +1,7 @@
 //! Messages from the UI thread to the audio thread.
 
 use musiton_core::ids::ParamId;
+use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, SamplePos, TempoMap, Tick};
 
 use crate::graph::{CompiledGraph, NodeIdx};
@@ -45,6 +46,8 @@ pub enum EngineCommand {
     SetTempoMap(Box<TempoMap>),
     /// Replace the time signatures (the old map is dropped on the GC thread).
     SetMeter(Box<Meter>),
+    /// Replace the song's key and its changes (the old ones are dropped on the GC thread).
+    SetKeys(Box<SongKeys>),
     /// Switch the metronome on/off.
     SetMetronome(bool),
     /// Use a new audio input (or none).

@@ -111,6 +111,7 @@ fn render_paced(
     }
     h.send(EngineCommand::SetTempoMap(Box::new(project.tempo.clone())));
     h.send(EngineCommand::SetMeter(Box::new(project.meter())));
+    h.send(EngineCommand::SetKeys(Box::new(project.keys.clone())));
     h.send(EngineCommand::Locate(SamplePos(start)));
     musiton_engine::deliver(&mut h, &mut e);
     let pre_roll = if plugins.sources.is_empty() {

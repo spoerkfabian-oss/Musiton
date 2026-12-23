@@ -1033,7 +1033,8 @@ fn rack(
                 }
                 ui.separator();
                 if let Some(ty) = ty.filter(|ty| !ty.presets.is_empty()) {
-                    if let Some(values) = effect_preset_picker(ui, ty, d.id, preset_at) {
+                    if let Some(mut values) = effect_preset_picker(ui, ty, d.id, preset_at) {
+                        keep_following(ty, d, &mut values);
                         let mut c = chain.clone();
                         if let Some(x) = c.get_mut(i) {
                             if let DeviceKind::Builtin { params, .. } = &mut x.kind {
@@ -1110,6 +1111,19 @@ fn rack(
             }
         });
     }
+}
+
+/// A preset that does not choose a key itself leaves "Follow song key" as it is on `d`.
+fn keep_following(ty: &DeviceType, d: &DeviceSlot, preset: &mut Vec<(u64, f32)>) {
+    let id = |name: &str| ty.params.iter().find(|p| p.name == name).map(|p| p.id.0);
+    let Some(follow) = id("Follow song key") else {
+        return;
+    };
+    let chooses = |name| preset.iter().any(|(p, _)| Some(*p) == id(name));
+    if chooses("Key") || chooses("Scale") || chooses("Follow song key") {
+        return;
+    }
+    preset.extend(d.param(follow).map(|v| (follow, v)));
 }
 
 /// The preset picker of an effect (‹ menu ›, like the instrument's). Returns the values of the
@@ -1264,6 +1278,7 @@ fn param_knobs(
             time: playhead.map(|tick| tempo.tick_to_seconds(tick)),
             beat: playhead.map(|tick| (tick - meter.tick as f64) / musiton_core::PPQ as f64),
             bar: meter.sig.ticks_per_bar() as f32 / musiton_core::PPQ as f32,
+            key: project.keys.at(musiton_core::Tick(tick.floor() as i64)),
         })
     };
     let pictures = look(&current);

@@ -107,6 +107,17 @@ pub fn describe(p: &Project) -> String {
             c.bar, c.sig.num, c.sig.den
         );
     }
+    let keys = p.keys.marks().iter().filter_map(|m| {
+        let name = m.scale()?.name();
+        Some(match meter.bar_index(m.tick) {
+            0 => name,
+            bar => format!("from bar {}: {name}", bar + 1),
+        })
+    });
+    let keys: Vec<String> = keys.collect();
+    if !keys.is_empty() {
+        let _ = writeln!(out, "Key: {}", keys.join("; "));
+    }
     if !p.chords.is_empty() {
         let lane: Vec<String> = p
             .chords

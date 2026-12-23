@@ -4,6 +4,7 @@
 //! built the same way.
 
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
+use musiton_core::scale::KeyMark;
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_devices::drums::id as dr;
 use musiton_devices::effects::{compressor, delay, eq, limiter, reverb, saturation, utility};
@@ -57,6 +58,29 @@ pub struct Template {
     pub description: &'static str,
     /// Builds the project.
     pub build: fn() -> Project,
+}
+
+/// `project` with a key: `root` (0 = C) and the index of its scale in `SCALES`.
+pub fn in_key(mut project: Project, root: u8, scale: u8) -> Project {
+    let tick = Tick(0);
+    project.keys = vec![KeyMark { tick, root, scale }].into();
+    project
+}
+
+/// How many of a song's notes (drums left out) are in its first key, of how many.
+#[cfg(test)]
+pub(crate) fn notes_in_key(p: &Project) -> Option<(usize, usize)> {
+    let key = p.keys.at(Tick(0))?;
+    let melodic = p.tracks.iter().filter(|t| !t.is_drums());
+    let notes = melodic
+        .flat_map(|t| &t.clips)
+        .filter_map(|c| match c {
+            musiton_project::Clip::Midi(m) => Some(&m.notes),
+            musiton_project::Clip::Audio(_) => None,
+        })
+        .flatten();
+    let fits = notes.clone().filter(|n| key.contains(n.pitch)).count();
+    Some((fits, notes.count()))
 }
 
 /// The template groups, in menu order.
@@ -490,7 +514,7 @@ fn raw_flow() -> Project {
 }
 
 fn tekk() -> Project {
-    assemble(Some("tekk"), 160.0, 4, 1, || {
+    let project = assemble(Some("tekk"), 160.0, 4, 1, || {
         // Am – F – C – G.
         const ROOTS: [u8; 4] = [45, 41, 48, 43];
         let root = |bar: i64| ROOTS[bar as usize % 4];
@@ -553,11 +577,12 @@ fn tekk() -> Project {
                 7.0,
             ),
         ]
-    })
+    });
+    in_key(project, 9, 1)
 }
 
 fn trap() -> Project {
-    assemble(Some("trap"), 140.0, 4, 1, || {
+    let project = assemble(Some("trap"), 140.0, 4, 1, || {
         // Cm – Ab – Eb – Bb.
         const ROOTS: [u8; 4] = [48, 44, 51, 46];
         let root = |bar: i64| ROOTS[bar as usize % 4];
@@ -640,11 +665,12 @@ fn trap() -> Project {
                 4.0,
             ),
         ]
-    })
+    });
+    in_key(project, 0, 1)
 }
 
 fn house() -> Project {
-    assemble(Some("house"), 124.0, 4, 1, || {
+    let project = assemble(Some("house"), 124.0, 4, 1, || {
         // Am7 – Fmaj7 – Cmaj7 – G (as seventh chords).
         const ROOTS: [u8; 4] = [57, 53, 48, 55];
         let root = |bar: i64| ROOTS[bar as usize % 4];
@@ -704,11 +730,12 @@ fn house() -> Project {
                 5.0,
             ),
         ]
-    })
+    });
+    in_key(project, 9, 1)
 }
 
 fn techno() -> Project {
-    assemble(Some("techno"), 132.0, 4, 1, || {
+    let project = assemble(Some("techno"), 132.0, 4, 1, || {
         vec![
             Part {
                 name: "Acid",
@@ -772,11 +799,12 @@ fn techno() -> Project {
                 7.0,
             ),
         ]
-    })
+    });
+    in_key(project, 9, 1)
 }
 
 fn hyperpop() -> Project {
-    assemble(Some("hyperpop"), 160.0, 4, 1, || {
+    let project = assemble(Some("hyperpop"), 160.0, 4, 1, || {
         // E – B – C#m – A.
         const ROOTS: [u8; 4] = [52, 47, 49, 45];
         let root = |bar: i64| ROOTS[bar as usize % 4];
@@ -857,11 +885,12 @@ fn hyperpop() -> Project {
                 6.0,
             ),
         ]
-    })
+    });
+    in_key(project, 4, 0)
 }
 
 fn hardstyle() -> Project {
-    assemble(Some("hardstyle"), 150.0, 4, 1, || {
+    let project = assemble(Some("hardstyle"), 150.0, 4, 1, || {
         // Fm – Db – Ab – Eb.
         const ROOTS: [u8; 4] = [41, 37, 44, 39];
         let root = |bar: i64| ROOTS[bar as usize % 4];
@@ -923,7 +952,8 @@ fn hardstyle() -> Project {
                 11.0,
             ),
         ]
-    })
+    });
+    in_key(project, 5, 1)
 }
 
 /// An instrument of an installed library: the `.sfz` whose file name is `file`.
@@ -1101,7 +1131,7 @@ fn orchestral() -> Project {
             }
         }
     }
-    project
+    in_key(project, 2, 1)
 }
 
 // ---- arranged EDM songs ---------------------------------------------------------------
@@ -1212,6 +1242,24 @@ mod tests {
     use super::*;
     use crate::assets::AssetStore;
     use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn templates_that_name_a_key_have_it_and_play_in_it() {
+        for t in TEMPLATES {
+            let p = (t.build)();
+            let Some(key) = p.keys.at(Tick(0)) else {
+                let names = [" minor", " major"]
+                    .iter()
+                    .any(|w| t.description.contains(w));
+                assert!(!names, "{}", t.name);
+                continue;
+            };
+            let key = key.name().replace(" M", " m");
+            assert!(t.description.contains(&key), "{}: {key}", t.name);
+            let (fits, all) = notes_in_key(&p).unwrap();
+            assert!(fits * 10 >= all * 9, "{}: {fits} of {all}", t.name);
+        }
+    }
 
     #[test]
     fn every_template_plays_every_track_without_clipping() {

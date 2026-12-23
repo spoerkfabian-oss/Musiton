@@ -1053,6 +1053,7 @@ fn serve_audio(
             sample_pos,
             tempo: &tempo,
             meter,
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,

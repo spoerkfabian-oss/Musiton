@@ -242,17 +242,6 @@ fn shape_label(s: &str) -> &str {
     }
 }
 
-/// Whether a track plays drums (left out of chord detection).
-fn is_drum_track(name: &str, first_device: Option<&str>) -> bool {
-    let n = name.to_lowercase();
-    first_device == Some("drums")
-        || [
-            "drum", "kick", "snare", "hat", "clap", "perc", "cymbal", "tom",
-        ]
-        .iter()
-        .any(|w| n.contains(w))
-}
-
 /// One chord per bar from the notes of the instrument tracks that sound in the first half
 /// of the bar; a bar without a recognisable chord keeps the previous one, and repeats are
 /// left out.
@@ -265,8 +254,7 @@ pub fn detect_chords(project: &Project) -> Vec<ChordMark> {
         .iter()
         .filter(|t| t.kind == TrackKind::Instrument)
     {
-        let first = t.devices.first().map(|d| d.type_id());
-        if is_drum_track(&t.name, first) {
+        if t.is_drums() {
             continue;
         }
         for c in &t.clips {

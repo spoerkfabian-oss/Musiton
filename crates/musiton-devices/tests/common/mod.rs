@@ -50,6 +50,7 @@ pub fn run(
             sample_pos: done as u64,
             tempo: &tempo,
             meter: MeterSegment::default(),
+            key: None,
             metronome: false,
             inputs: &[],
             recording: false,
