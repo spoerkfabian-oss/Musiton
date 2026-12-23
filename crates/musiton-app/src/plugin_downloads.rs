@@ -12,6 +12,7 @@ use eframe::egui;
 use serde_json::Value;
 
 use crate::library::{self, Job, Status};
+use crate::update::{self, Asset};
 
 /// The systems plugins are downloaded for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
