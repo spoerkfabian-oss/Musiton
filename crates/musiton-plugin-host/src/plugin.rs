@@ -59,6 +59,8 @@ pub(crate) trait Controller {
     fn param_value(&self, id: u32) -> f64;
     fn set_param(&self, id: u32, value: f64);
     fn param_text(&self, id: u32, value: f64) -> String;
+    /// The normalized value `text` means for parameter `id`, if the plugin understands it.
+    fn param_from_text(&self, id: u32, text: &str) -> Option<f64>;
     fn take_edits(&self) -> Vec<Edit>;
     fn state(&self) -> Result<Vec<u8>, PluginError>;
     fn set_state(&self, state: &[u8]) -> Result<(), PluginError>;
@@ -217,6 +219,15 @@ impl Plugin {
         self.controller.param_text(id, value)
     }
 
+    /// The normalized value `text` ("-6 dB", "Saw") means for parameter `id`, if the plugin
+    /// understands it.
+    pub fn param_from_text(&self, id: u32, text: &str) -> Option<f64> {
+        self.controller
+            .param_from_text(id, text)
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 1.0))
+    }
+
     /// Edits made in the plugin's own editor since the last call. Parameter changes are
     /// also passed on to the audio processing.
     pub fn take_edits(&mut self) -> Vec<Edit> {
@@ -367,10 +378,50 @@ impl Plugin {
         let _ = self.edits_tx.push((id, value));
     }
 
+    /// Sets parameters of a plugin that no engine node uses (see [`Plugin::in_use`]): the
+    /// processing takes them over at once, so [`Plugin::state`] has them. While a node uses
+    /// the plugin, only its controller learns about them.
+    pub fn set_params_idle(&mut self, values: &[(u32, f64)]) {
+        for &(id, value) in values {
+            self.set_param(id, value);
+        }
+        if self.in_use() {
+            return;
+        }
+        let mut node = self.source().node();
+        for chunk in values.chunks(MAX_PARAM_CHANGES) {
+            for &(id, value) in chunk {
+                self.queue_param(id, value);
+            }
+            silent_block(node.as_mut());
+        }
+    }
+
     /// Processing delay in frames.
     pub fn latency(&self) -> u32 {
         self.shared.latency.load(Ordering::Relaxed)
     }
+}
+
+/// Runs `node` over a short stretch of silence, with the transport stopped.
+fn silent_block(node: &mut dyn AudioNode) {
+    const FRAMES: usize = 16;
+    let tempo = musiton_core::TempoMap::constant(120.0);
+    let ctx = ProcessContext {
+        sample_rate: 48_000.0,
+        frames: FRAMES,
+        playing: false,
+        sample_pos: 0,
+        tempo: &tempo,
+        meter: musiton_core::MeterSegment::default(),
+        key: None,
+        metronome: false,
+        inputs: &[],
+        recording: false,
+    };
+    let ins = vec![vec![0.0; FRAMES]; node.num_inputs()];
+    let mut outs = vec![vec![0.0; FRAMES]; node.num_outputs()];
+    node.process(&ctx, &mut AudioIo::new(&ins, &mut outs, FRAMES), &[]);
 }
 
 impl Drop for Plugin {

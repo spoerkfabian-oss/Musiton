@@ -587,6 +587,16 @@ impl Controller for ClapController {
         }
     }
 
+    fn param_from_text(&self, id: u32, text: &str) -> Option<f64> {
+        let range = self.range(id)?;
+        let text = std::ffi::CString::new(text).ok()?;
+        let mut instance = self.instance.borrow_mut();
+        let handle = instance.plugin_handle();
+        let ext = handle.get_extension::<PluginParams>()?;
+        let plain = ext.text_to_value(&handle, ClapId::from_raw(id)?, &text)?;
+        plain.is_finite().then(|| range.normalized(plain))
+    }
+
     fn take_edits(&self) -> Vec<Edit> {
         let mut instance = self.instance.borrow_mut();
         let (restart, callback) = instance.access_shared_handler(|s: &ClapShared| {

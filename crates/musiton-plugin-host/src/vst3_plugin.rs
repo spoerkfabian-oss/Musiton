@@ -37,8 +37,8 @@ use vst3::{ComPtr, ComWrapper, Interface};
 
 use crate::plugin::{Controller, ParamChange, Plugin, PluginParam, Processor};
 use crate::vst3_host::{
-    read_wide, ComponentHandler, Edit, EventList, HostApplication, MemoryStream, ParameterChanges,
-    PlugFrame,
+    read_wide, write_wide, ComponentHandler, Edit, EventList, HostApplication, MemoryStream,
+    ParameterChanges, PlugFrame,
 };
 use crate::vst3_module::Module;
 use crate::{PluginError, PluginFormat};
@@ -681,6 +681,16 @@ impl Controller for Vst3Controller {
         } else {
             format!("{value:.2}")
         }
+    }
+
+    fn param_from_text(&self, id: u32, text: &str) -> Option<f64> {
+        let c = self.core.controller.as_ref()?;
+        let mut s = [0; 128];
+        write_wide(text, &mut s);
+        let mut value = 0.0;
+        // SAFETY: a zero-terminated text and an out value that live through the call.
+        let known = unsafe { c.getParamValueByString(id, s.as_mut_ptr(), &mut value) };
+        (known == kResultOk).then_some(value)
     }
 
     fn take_edits(&self) -> Vec<Edit> {

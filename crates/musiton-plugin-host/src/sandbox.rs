@@ -188,6 +188,7 @@ struct Numbered<T> {
 enum Request {
     Values,
     SetParam { id: u32, value: f64 },
+    FromText { id: u32, text: String },
     State,
     SetState { hex: String },
     OpenEditor { title: String },
@@ -209,6 +210,9 @@ enum Message {
     },
     Values {
         values: Vec<(u32, f64, String)>,
+    },
+    FromText {
+        value: Option<f64>,
     },
     State {
         hex: String,
@@ -724,6 +728,14 @@ impl Controller for SandboxController {
             .map_or_else(|| format!("{value:.2}"), |(_, t)| t.clone())
     }
 
+    fn param_from_text(&self, id: u32, text: &str) -> Option<f64> {
+        let text = text.to_owned();
+        match self.ask(Request::FromText { id, text }) {
+            Ok(Message::FromText { value }) => value,
+            _ => None,
+        }
+    }
+
     fn take_edits(&self) -> Vec<Edit> {
         let mut out = Vec::new();
         while let Ok(msg) = self.events.try_recv() {
@@ -985,6 +997,9 @@ fn answer(plugin: &mut Plugin, req: Request) -> Option<Message> {
             plugin.queue_param(id, value);
             return None;
         }
+        Request::FromText { id, text } => Message::FromText {
+            value: plugin.param_from_text(id, &text),
+        },
         Request::State => match plugin.state() {
             Ok(s) => Message::State { hex: hex(&s) },
             Err(e) => done(Err(e)),
