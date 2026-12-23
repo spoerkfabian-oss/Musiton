@@ -61,6 +61,7 @@ impl App {
                         start: musiton_core::Tick(n.start),
                         length: musiton_core::Tick(n.length),
                         channel: n.channel,
+                        lyric: Default::default(),
                     })
                     .collect(),
                 cc: t
@@ -214,6 +215,7 @@ impl App {
                             })
                         })
                         .collect(),
+                    lyrics: Default::default(),
                 }
             })
             .filter(|t| !t.notes.is_empty())

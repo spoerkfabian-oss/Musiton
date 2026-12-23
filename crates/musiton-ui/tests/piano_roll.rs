@@ -226,6 +226,7 @@ fn chop_cuts_all_notes_with_its_key() {
             start: Tick(0),
             length: Tick(PPQ),
             channel: 0,
+            lyric: Default::default(),
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -271,6 +272,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 start: Tick(start),
                 length: Tick(length),
                 channel: 0,
+                lyric: Default::default(),
             })
             .collect();
     }

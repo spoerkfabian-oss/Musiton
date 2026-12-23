@@ -9,6 +9,7 @@ mod file;
 pub mod generate;
 pub mod keys;
 pub mod links;
+pub mod lyrics;
 mod model;
 pub mod note_edit;
 pub mod note_tools;

@@ -219,6 +219,7 @@ mod tests {
             start: Tick(0),
             length: Tick(240),
             channel: 0,
+            lyric: Default::default(),
         }
     }
 

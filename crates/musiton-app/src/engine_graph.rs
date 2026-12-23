@@ -1733,6 +1733,7 @@ mod tests {
                     start: Tick(0),
                     length: Tick(8 * PPQ),
                     channel: 0,
+                    lyric: Default::default(),
                 }],
                 cc: Vec::new(),
                 link: None,
@@ -1791,6 +1792,7 @@ mod tests {
             start: Tick(0),
             length: Tick(8 * PPQ),
             channel: 0,
+            lyric: Default::default(),
         }];
         project.tracks.push(Track {
             id: TrackId(1),
@@ -1963,6 +1965,7 @@ mod midi_fx_tests {
                 start: Tick(0),
                 length: Tick(8 * PPQ),
                 channel: 0,
+                lyric: Default::default(),
             })
             .collect();
         p.tracks.push(Track {

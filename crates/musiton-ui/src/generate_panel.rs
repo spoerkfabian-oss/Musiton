@@ -603,6 +603,7 @@ mod tests {
                 start: Tick(0),
                 length: Tick(PPQ),
                 channel: 0,
+                lyric: Default::default(),
             }],
             cc: Vec::new(),
             link: None,

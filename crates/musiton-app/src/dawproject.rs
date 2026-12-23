@@ -691,6 +691,7 @@ fn read_clips(
                             start: at,
                             length: ticks(n.num("duration").unwrap_or(0.25)).max(Tick(1)),
                             channel: n.num("channel").unwrap_or(0.0).clamp(0.0, 15.0) as u8,
+                            lyric: Default::default(),
                         })
                     })
                     .collect();
@@ -840,6 +841,7 @@ mod tests {
                         start: Tick(0),
                         length: Tick(PPQ),
                         channel: 0,
+                        lyric: Default::default(),
                     },
                     Note {
                         pitch: 67,
@@ -847,6 +849,7 @@ mod tests {
                         start: Tick(2 * PPQ + 240),
                         length: Tick(PPQ / 2),
                         channel: 0,
+                        lyric: Default::default(),
                     },
                 ],
                 cc: Vec::new(),

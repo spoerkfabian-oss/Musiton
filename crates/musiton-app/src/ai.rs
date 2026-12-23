@@ -503,6 +503,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 start: Tick(start),
                 length: Tick(len.min(length - start)),
                 channel: 0,
+                lyric: Default::default(),
             })
         })
         .collect()

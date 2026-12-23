@@ -468,6 +468,7 @@ fn note(pitch: u8, velocity: u8, start: i64, length: i64, cx: &Context) -> Note 
         start: Tick(start),
         length: Tick(length.min(cx.range.1 - start)),
         channel: 0,
+        lyric: Default::default(),
     }
 }
 
