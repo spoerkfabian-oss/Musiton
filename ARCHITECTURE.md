@@ -160,7 +160,9 @@ pub struct TempoPoint { tick: Tick, bpm: f64, ramp: bool } // ramp = linear glid
 pub struct TimeSig { num: u8, den: u8 }
 pub struct Meter { segments: Vec<MeterSegment> }          // start signature + changes at bar starts;
                                                           // bar/beat lookups (bbt, bar_tick, bar_start …)
-pub struct ParamInfo { id, name, min, max, default, kind /* linear/log/int/toggle/choice */, unit }
+pub struct ParamInfo { id, name, min, max, default, kind /* linear/log/int/toggle/choice */, unit,
+                      group /* titled knob box in the device panel; display only, never stored */ }
+// Devices set groups with musiton_core::params::grouped(PARAMS, &[(group, &[ids])]).
 
 // ---- musiton-project (UI-side source of truth, serialized as RON) ----
 pub struct Project {
