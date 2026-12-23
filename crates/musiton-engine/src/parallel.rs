@@ -482,13 +482,14 @@ fn worker(pool: &Pool) {
             last = Instant::now();
             continue;
         }
+        // Between items; an overloaded song never lets a worker rest.
+        profile::sync_thread(&mut profiled, name);
         if last.elapsed() < HOT {
             for _ in 0..64 {
                 std::hint::spin_loop();
             }
             std::thread::yield_now();
         } else if let Some(rest) = pool.rest() {
-            profile::sync_thread(&mut profiled, name);
             std::thread::sleep(rest);
             // A job may have started while asleep: spin for it from now on.
             let (c, limit) = (
