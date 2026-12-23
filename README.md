@@ -158,6 +158,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+### Profiling with Timesaver
+For finding stutters and slow devices. [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) is a separate program that shows what a running program spends its time on. Normal builds of Musiton contain nothing of this.
+
+- **Get it:** on GitHub, Actions → "Profiling build" → "Run workflow". The finished run offers `Musiton-profiling-Windows` and `Musiton-profiling-Linux`, each with this Musiton and a matching Timesaver. Or build it: `cargo build --release -p musiton-app --features profiling`.
+- **Watch live:** open Timesaver and click "Live", then in Musiton tick Options → "Send live to Timesaver" (or start it with `--profile`). The data stays on this computer (127.0.0.1, port 47800).
+- **Record:** Options → "Record a profile" writes `profiles/profile-N.trace` in the data folder until it is switched off (or `--profile=file`: until Musiton is closed). Open the file in Timesaver.
+- **What you see:** the threads "Audio" (each block, with every device in it), `musiton-live-N` (its helpers), "UI" (each picture), "Export" and "Plugin scan"; the values "Buffer frames" and "Audio load %".
+
 ### Useful extras
 
 - Regenerate the golden reference renders after an intended sound change:

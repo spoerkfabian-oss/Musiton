@@ -68,7 +68,7 @@ musiton/
 │                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`,
-│                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`,
+│                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`, `app_profile.rs`,
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
@@ -122,6 +122,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | Errors/logs | `thiserror` (libraries), `anyhow` (app), `tracing` | |
 | Tests | `proptest`, `criterion`, `approx` | UI tests drive `egui::Context::run_ui` directly |
 | Packaging | `cargo-packager` (NSIS), `winresource` (exe icon) | |
+| Profiling (optional, feature `profiling`) | `trace-client` (Timesaver, git dependency pinned to one commit) | cargo fetches the repository in every build, also without the feature; only `musiton-core` uses it |
 | VST3 | `vst3` (raw bindings generated from the MIT-licensed SDK headers) with our own host layer | phase 12 |
 | CLAP | `clack-host` | phase 12 |
 | Plugin windows on Linux | `x11rb`, `libc` | `window_x11.rs`: an X11 window the plugin embeds into (XEmbed). Linux plugins have no event loop of their own: `run_loop.rs` (VST3 `IRunLoop`) and `clap_callbacks.rs` (CLAP timers, file descriptors) call them back from the UI thread, in `App::logic` so it also works while Musiton is minimized; `xlib_errors.rs` keeps a plugin's X error from ending Musiton |
@@ -146,6 +147,8 @@ musiraw → app (library part), core, engine, io, project, devices
 | AI control | With the setting "Allow an AI assistant to edit the song" (or `--remote-control`) the control port is open. `musiton --mcp` is a separate process speaking MCP (JSON-RPC 2.0 lines on stdin/stdout); each tool call becomes one control-port command (`song`, `catalog`, `edit` with an `ai::SongEdit`, `undo`, `play` …). `ai.rs` turns song edits into one undo `Edit` each (`ai_generate.rs`, `ai_notes.rs` reads `generate_notes` settings) | JSON lines over the control port |
 | Plugin self-test | `musiton --check-plugins <report.txt>` checks every installed plugin, each in its own `musiton --check-plugin …` process (load, sound, settings round trip, editor, sandbox); for remote checks where nobody can listen | plain-text report file |
 | Remote control | `musiton --remote-control` opens a control port on 127.0.0.1 (token in `remote.json` in the data folder); `musiton --remote '<json>'` sends one command (state, open/save, play/stop/locate, click/drag/key/text into the window, screenshot, log, quit). Each connection gets its own thread; requests are taken in `App::logic`, which eframe runs also while the window is minimized or hidden (`ui` is not called then). After handling a command, `logic` asks eframe for a `ui` pass even while hidden (`RequestPaintWhileHidden`), where playback, the sound graph and fed input take effect. The MCP server waits at most 5 s (`control::MCP_TIMEOUT`) and sends that time along (`within`); the app drops a command whose client stopped waiting, so a retry does not run it twice. Input is injected through `raw_input_hook`, one step per frame (`remote.rs`); the Ctrl+K command search (`command_search.rs`) runs editor shortcuts through the same injector | one JSON line each way |
+
+**Profiling** (`musiton_core::profile`, cargo feature `profiling`; without it every macro and function is empty): `zone!`, `frame_mark!` and `counter!` are real-time safe and only record on threads registered for the running recording. A thread registers with `profile::sync_thread` at a safe point (start of the audio callback outside `no_alloc`, a resting DSP worker, `App::logic`); that allocates its buffer once per recording. Every node of a graph gets a zone named after its type (`AudioNode::profile_name`). `App` starts and ends recordings (`app_profile.rs`): live to Timesaver's window or into a file.
 
 There is no `EngineEvent` ring. The UI needs only the latest playhead, CPU load, dropout count, meters and recording status, so these are atomics in `EngineShared` and in the meters.
 
