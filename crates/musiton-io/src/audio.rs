@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig};
+use musiton_core::{counter, frame_mark, profile, zone};
 use musiton_engine::rt::no_alloc;
 use musiton_engine::{EngineHandle, InputSource};
 
@@ -526,6 +527,8 @@ where
     // Set once the engine panicked: from then on only silence is output and the device is
     // reported as failed, so the app restarts audio with a fresh engine.
     let mut panicked = false;
+    // The profile recording this thread is registered for (see `profile::sync_thread`).
+    let mut profiled = 0;
 
     let stream = device.build_output_stream(
         config,
@@ -535,10 +538,13 @@ where
                 data.fill(T::EQUILIBRIUM);
                 return;
             }
+            // Allocates once when a profile recording starts, only in profiling builds.
+            profile::sync_thread(&mut profiled, "Audio");
             // Safety net only: engine code must not panic (see CLAUDE.md). In debug builds
             // the panic's own allocation already aborts inside `no_alloc`.
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 no_alloc(|| {
+                    zone!("Audio callback");
                     let start = Instant::now();
                     let chunk_len = scratch.len();
                     for chunk in data.chunks_mut(chunk_len) {
@@ -553,13 +559,16 @@ where
                     }
                     let frames = data.len() / channels.max(1);
                     let budget = frames as f32 / sample_rate;
+                    counter!("Buffer frames", frames as f32);
                     if budget > 0.0 {
                         let load = start.elapsed().as_secs_f32() / budget;
+                        counter!("Audio load %", load * 100.0);
                         if load > 1.0 {
                             cb_shared.add_xrun();
                         }
                         cb_shared.set_cpu_load(meter.update(load));
                     }
+                    frame_mark!("Audio block");
                 })
             }));
             if run.is_err() {

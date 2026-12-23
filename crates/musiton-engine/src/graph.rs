@@ -1,6 +1,7 @@
 //! Building (UI thread) and running (audio thread) a graph of [`AudioNode`]s.
 
 use musiton_core::ids::ParamId;
+use musiton_core::profile;
 
 use crate::node::{AudioIo, AudioNode, Event, ProcessContext};
 use crate::parallel::Workers;
@@ -160,6 +161,7 @@ impl GraphBuilder {
                 .collect();
             outs.push(vec![vec![0.0; max_block]; node.num_outputs()]);
             slots.push(Slot {
+                label: profile::node_label(node.profile_name()),
                 inputs: vec![vec![0.0; max_block]; node.num_inputs()],
                 node,
                 feeds,
@@ -187,6 +189,8 @@ struct Feed {
 /// the outputs of finished levels can be read while the next level runs).
 struct Slot {
     node: Box<dyn AudioNode>,
+    /// Name of the node's zone in profiles.
+    label: profile::NodeLabel,
     inputs: Vec<Vec<f32>>,
     feeds: Vec<Feed>,
 }
@@ -201,6 +205,7 @@ impl Slot {
         ctx: &ProcessContext,
         frames: usize,
     ) {
+        let _zone = profile::begin_zone(self.label);
         for buf in &mut self.inputs {
             if let Some(b) = buf.get_mut(..frames) {
                 b.fill(0.0);

@@ -114,6 +114,10 @@ impl FxSlot {
 }
 
 impl AudioNode for FxSlot {
+    fn profile_name(&self) -> &'static str {
+        self.inner.profile_name()
+    }
+
     fn num_inputs(&self) -> usize {
         self.inner.num_inputs()
     }

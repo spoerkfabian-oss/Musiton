@@ -277,6 +277,7 @@ impl Engine {
         if channels == 0 {
             return;
         }
+        musiton_core::zone!("Engine");
         self.workers.block_starts();
         self.drain_commands();
         self.read_midi();

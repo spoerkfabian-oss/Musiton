@@ -11,6 +11,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use eframe::egui;
+use musiton_core::{profile, zone};
 use musiton_plugin_host::{find_plugin_files, scan_file, PluginInfo};
 use serde::{Deserialize, Serialize};
 
@@ -252,7 +253,9 @@ impl Plugins {
         let spawned = std::thread::Builder::new()
             .name("plugin-scan".into())
             .spawn(move || {
+                profile::register_this_thread("Plugin scan");
                 for file in todo {
+                    zone!("Scan plugin file");
                     let mut cmd = Command::new(&exe);
                     cmd.arg(SCAN_ARG).arg(&file);
                     let result = run_scanner(cmd, SCAN_TIMEOUT);

@@ -326,6 +326,7 @@ impl App {
             self.win.plugin_downloads.open = true;
             ui.close();
         }
+        self.profile_menu(ui);
     }
 
     /// The "Help" menu.

@@ -16,6 +16,7 @@ mod app_midi;
 mod app_pads;
 mod app_plugin_remote;
 mod app_plugins;
+mod app_profile;
 mod app_remote;
 mod audio_dialog;
 mod auto_record;
@@ -56,6 +57,7 @@ use musiton_app::sample_index::SampleIndex;
 use musiton_app::{
     assets, engine_graph, export, library, mcp, midi_record, settings, templates, warp,
 };
+use musiton_core::{frame_mark, profile, zone};
 use musiton_engine::EngineHandle;
 use musiton_io::audio::{self, AudioOutput, OutputRequest};
 use musiton_project::EXTENSION;
@@ -133,7 +135,15 @@ fn main() -> anyhow::Result<()> {
     let remote_on = all.iter().any(|a| a == remote::SERVER_ARG);
     let open_arg = std::env::args_os()
         .skip(1)
-        .find(|a| a != remote::SERVER_ARG)
+        .find(|a| {
+            ![
+                remote::SERVER_ARG,
+                app_profile::LIVE_ARG,
+                app_profile::FILE_ARG,
+            ]
+            .iter()
+            .any(|known| a == known)
+        })
         .map(PathBuf::from);
     let opengl = std::env::var_os(RENDERER_ENV).is_some_and(|v| v == "opengl");
     let options = eframe::NativeOptions {
@@ -155,6 +165,7 @@ fn main() -> anyhow::Result<()> {
         APP_NAME,
         options,
         Box::new(move |cc| {
+            app_profile::start_from_args(&all);
             let mut app = App::new(open_arg);
             if remote_on {
                 // Automated tests click by position; no window in the way.
@@ -322,6 +333,8 @@ struct App {
     remote: app_remote::RemoteState,
     /// This session's crash-detection lock.
     session: Option<session::SessionLock>,
+    /// The profile recording the UI thread is registered for (see `profile::sync_thread`).
+    profiled: u64,
     /// Transport state of the previous frame.
     was_playing: bool,
 }
@@ -571,6 +584,7 @@ impl App {
             broken: false,
             remote: app_remote::RemoteState::default(),
             session: None,
+            profiled: 0,
             was_playing: false,
         };
         app.arrange.instrument_names = musiton_devices::INSTRUMENTS
@@ -2259,6 +2273,8 @@ impl eframe::App for App {
     /// Runs every pass, also while the window is minimized or hidden (then `ui` is not
     /// called), so the AI / remote control port keeps answering.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        profile::sync_thread(&mut self.profiled, "UI");
+        zone!("UI logic");
         self.guarded(|app| {
             app.finish_export(ctx);
             app.serve_remote(ctx);
@@ -2273,6 +2289,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        zone!("UI frame");
         let ctx = ui.ctx().clone();
         self.guarded(|app| {
             app.frame_ui(ui);
@@ -2280,6 +2297,7 @@ impl eframe::App for App {
             app.recovery_dialog(&ctx);
         });
         self.error_dialog(&ctx);
+        frame_mark!();
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -2293,5 +2311,6 @@ impl eframe::App for App {
                 lock.release();
             }
         }
+        app_profile::finish();
     }
 }

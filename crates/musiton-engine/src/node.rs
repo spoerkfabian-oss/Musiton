@@ -190,6 +190,11 @@ pub trait AudioNode: Send {
     fn latency(&self) -> u32 {
         0
     }
+    /// The node's type, for its zone in profiles (see `musiton_core::profile`). Wrappers pass
+    /// on the name of what they hold where that says more.
+    fn profile_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
     /// Whether an effect may stop processing once its input and output have been silent
     /// for a while (see `FxSlot`). It starts again with the next sound, as if it had run:
     /// free-running state (an LFO) must move on in [`AudioNode::skip`].

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 
-use musiton_core::{SamplePos, Tick};
+use musiton_core::{profile, zone, SamplePos, Tick};
 use musiton_engine::{create, render_offline, EngineCommand};
 use musiton_io::export::{write_export, ExportOptions};
 use musiton_project::{Clip, Project, TrackKind};
@@ -142,6 +142,7 @@ fn render_paced(
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        zone!("Render chunk");
         let n = CHUNK.min(frames - done);
         let out = render_offline(&mut e, n, 2, BLOCK);
         for f in out.chunks_exact(2) {
@@ -220,6 +221,8 @@ pub fn start(
     let spawned = std::thread::Builder::new()
         .name("musiton-export".into())
         .spawn(move || {
+            profile::register_this_thread("Export");
+            zone!("Export");
             let _ = tx.send(run(&job, &project, &assets, &plugins, &song_name, &p, &c));
         });
     if let Err(e) = spawned {
@@ -696,7 +699,8 @@ mod tests {
     /// `MUSITON_PERF_BAR` (the first bar) and `MUSITON_PERF_BARS` (how many; over 4 lists
     /// them one by one); `MUSITON_PERF_BURST` = blocks that come at once, like from a big
     /// device buffer; `MUSITON_PERF_TRACKS` = copies of the tracks up to this number, of
-    /// which `MUSITON_PERF_PLAYING` play.
+    /// which `MUSITON_PERF_PLAYING` play; `MUSITON_PERF_PROFILE` = a `.trace` file to record
+    /// (feature `profiling`), to see what the measuring itself costs.
     #[test]
     #[ignore = "timing measurement, run in release mode"]
     fn paced_playback() {
@@ -734,6 +738,11 @@ mod tests {
             .tempo
             .tick_to_sample(start, f64::from(project.sample_rate)) as u64;
         const FRAMES: usize = 256;
+        let trace = std::env::var_os("MUSITON_PERF_PROFILE").map(PathBuf::from);
+        if let Some(path) = trace {
+            profile::start(profile::ProfileTarget::File(path)).unwrap();
+            profile::register_this_thread("Audio");
+        }
         let (assets, plugins) = Default::default();
         let (_h, mut e) = playing_engine(&project, &assets, &plugins, start).unwrap();
         if std::env::var_os("MUSITON_THREADS").is_none() {
@@ -773,6 +782,9 @@ mod tests {
                 let most = b.iter().fold(0.0_f64, |m, v| m.max(*v));
                 println!("bar {}: mean {mean:.0} %, most {most:.0} %", bar + n as i64);
             }
+        }
+        if let Some(done) = profile::finish() {
+            println!("profile: {:?}", done.unwrap());
         }
         loads.sort_by(f64::total_cmp);
         let at = |share: f64| loads[((loads.len() - 1) as f64 * share) as usize];

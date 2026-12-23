@@ -21,6 +21,9 @@ pub const BUILT_IN: bool = cfg!(feature = "profiling");
 pub enum ProfileTarget {
     /// A `.trace` file (replaced if it exists; missing folders are created).
     File(PathBuf),
+    /// Timesaver's window on this computer (its "Live" button). It may be opened before or
+    /// after Musiton; nothing is recorded while it is not there.
+    Live,
 }
 
 /// Why a recording could not be started or finished.
@@ -32,6 +35,9 @@ pub enum ProfileError {
     /// A recording is already running.
     #[error("a profile recording is already running")]
     AlreadyRunning,
+    /// The connection to Timesaver could not be set up, or broke.
+    #[error("live profiling: {0}")]
+    Live(String),
     /// The file could not be created or written.
     #[error("profile file {path}: {message}")]
     Write {
@@ -72,14 +78,13 @@ pub use off::*;
 /// The real profiler.
 #[cfg(feature = "profiling")]
 mod on {
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Mutex, PoisonError, TryLockError};
 
     use super::{short_type_name, ProfileError, ProfileTarget};
 
-    /// The running recording and its file.
-    static SESSION: Mutex<Option<(trace_client::Session, PathBuf)>> = Mutex::new(None);
+    /// The running recording and where it goes.
+    static SESSION: Mutex<Option<(trace_client::Session, ProfileTarget)>> = Mutex::new(None);
     /// Counts started recordings; threads compare it with the one they registered for.
     static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -90,49 +95,58 @@ mod on {
     /// Ends its zone when dropped (see [`begin_zone`]).
     pub type ZoneGuard = trace_client::ZoneGuard;
 
-    /// Starts recording. Returns the file written to. **Not real-time safe.**
-    pub fn start(target: ProfileTarget) -> Result<PathBuf, ProfileError> {
+    fn failed(target: &ProfileTarget, e: &dyn std::fmt::Display) -> ProfileError {
+        match target {
+            ProfileTarget::File(path) => ProfileError::Write {
+                path: path.clone(),
+                message: e.to_string(),
+            },
+            ProfileTarget::Live => ProfileError::Live(e.to_string()),
+        }
+    }
+
+    /// Starts recording. **Not real-time safe.**
+    pub fn start(target: ProfileTarget) -> Result<(), ProfileError> {
         let mut session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
         if session.is_some() {
             return Err(ProfileError::AlreadyRunning);
         }
-        let ProfileTarget::File(path) = target;
-        let failed = |message: String| ProfileError::Write {
-            path: path.clone(),
-            message,
-        };
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| failed(e.to_string()))?;
+        let started = match &target {
+            ProfileTarget::File(path) => {
+                if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir).map_err(|e| failed(&target, &e))?;
+                }
+                trace_client::Session::start(path)
+            }
+            ProfileTarget::Live => trace_client::Session::live(),
         }
-        let started = trace_client::Session::start(&path).map_err(|e| failed(e.to_string()))?;
-        *session = Some((started, path.clone()));
+        .map_err(|e| failed(&target, &e))?;
+        *session = Some((started, target));
         GENERATION.fetch_add(1, Ordering::Release);
-        Ok(path)
+        Ok(())
     }
 
-    /// Stops the running recording and writes the rest of the file. `None` if nothing was
-    /// recording. Waits for the profiler's writer thread. **Not real-time safe.**
-    pub fn finish() -> Option<Result<PathBuf, ProfileError>> {
+    /// Stops the running recording and writes the rest of it. Returns where it went; `None`
+    /// if nothing was recording. Waits for the profiler's writer thread (up to a second if
+    /// Timesaver hangs). **Not real-time safe.**
+    pub fn finish() -> Option<Result<ProfileTarget, ProfileError>> {
         let taken = SESSION
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let (session, path) = taken?;
+        let (session, target) = taken?;
         Some(match session.finish() {
-            Ok(()) => Ok(path),
-            Err(e) => Err(ProfileError::Write {
-                message: e.to_string(),
-                path,
-            }),
+            Ok(()) => Ok(target),
+            Err(e) => Err(failed(&target, &e)),
         })
     }
 
-    /// Whether a recording is running.
-    pub fn is_recording() -> bool {
-        SESSION
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+    /// Where the running recording goes, and whether it is being taken: a live one waits
+    /// until Timesaver's window is there. **Not real-time safe.**
+    pub fn running() -> Option<(ProfileTarget, bool)> {
+        let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+        let (session, target) = session.as_ref()?;
+        Some((target.clone(), session.is_connected()))
     }
 
     /// Number of the latest started recording (0 = none yet). Real-time safe.
@@ -184,8 +198,6 @@ mod on {
 /// Empty stand-ins when the profiler is not built in.
 #[cfg(not(feature = "profiling"))]
 mod off {
-    use std::path::PathBuf;
-
     use super::{ProfileError, ProfileTarget};
 
     /// The name of a zone (nothing without the `profiling` feature).
@@ -199,20 +211,20 @@ mod off {
 
     /// Always fails: this build has no profiler.
     #[inline(always)]
-    pub fn start(_target: ProfileTarget) -> Result<PathBuf, ProfileError> {
+    pub fn start(_target: ProfileTarget) -> Result<(), ProfileError> {
         Err(ProfileError::NotBuiltIn)
     }
 
     /// Nothing is ever recording.
     #[inline(always)]
-    pub fn finish() -> Option<Result<PathBuf, ProfileError>> {
+    pub fn finish() -> Option<Result<ProfileTarget, ProfileError>> {
         None
     }
 
     /// Nothing is ever recording.
     #[inline(always)]
-    pub fn is_recording() -> bool {
-        false
+    pub fn running() -> Option<(ProfileTarget, bool)> {
+        None
     }
 
     /// Always 0.
@@ -362,10 +374,11 @@ mod tests {
         let path = std::env::temp_dir()
             .join(format!("musiton-core-{}", std::process::id()))
             .join("profile.trace");
-        assert_eq!(start(ProfileTarget::File(path.clone())).unwrap(), path);
-        assert!(is_recording());
+        let target = ProfileTarget::File(path.clone());
+        start(target.clone()).unwrap();
+        assert_eq!(running(), Some((target.clone(), true)));
         assert!(matches!(
-            start(ProfileTarget::File(path.clone())),
+            start(ProfileTarget::Live),
             Err(ProfileError::AlreadyRunning)
         ));
         let mut seen = 0;
@@ -378,7 +391,7 @@ mod tests {
             crate::counter!("Frames", 256_u32);
             crate::frame_mark!();
         }
-        assert_eq!(finish().unwrap().unwrap(), path);
+        assert_eq!(finish().unwrap().unwrap(), target);
         assert!(finish().is_none());
         let trace = trace_core::load_file(&path).unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());

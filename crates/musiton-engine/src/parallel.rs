@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use musiton_core::profile;
+
 /// Bits of [`Pool::claim`] that hold the next item index (the rest is the job number).
 const INDEX_BITS: u32 = 24;
 const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
@@ -470,6 +472,10 @@ impl Drop for Workers {
 }
 
 fn worker(pool: &Pool) {
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("musiton-dsp");
+    let mut profiled = 0;
+    profile::sync_thread(&mut profiled, name);
     let mut last = Instant::now().checked_sub(HOT).unwrap_or_else(Instant::now);
     while !pool.quit.load(Ordering::Acquire) {
         if pool.work(true) {
@@ -482,6 +488,7 @@ fn worker(pool: &Pool) {
             }
             std::thread::yield_now();
         } else if let Some(rest) = pool.rest() {
+            profile::sync_thread(&mut profiled, name);
             std::thread::sleep(rest);
             // A job may have started while asleep: spin for it from now on.
             let (c, limit) = (
