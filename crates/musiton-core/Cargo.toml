@@ -10,6 +10,13 @@ publish = false
 
 [dependencies]
 serde.workspace = true
+thiserror.workspace = true
+trace-client = { workspace = true, optional = true }
+
+[features]
+# Records zones, frame marks and counters with Timesaver (see `profile`). Every crate
+# depends on this one, so turning it on here turns profiling on everywhere.
+profiling = ["dep:trace-client"]
 
 [lints]
 workspace = true
@@ -17,3 +24,4 @@ workspace = true
 [dev-dependencies]
 approx = "0.5"
 proptest = "1"
+trace-core.workspace = true

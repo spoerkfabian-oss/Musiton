@@ -29,6 +29,10 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Timesaver, the profiler (optional, feature `profiling`; see musiton-core/src/profile.rs).
+# Pinned to one commit; `trace-core` reads traces back in tests.
+trace-client = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "5ed051611611dab6dd1fc4ef372131b99f592ade" }
+trace-core = { git = "https://github.com/spoerkfabian-oss/Timesaver", rev = "5ed051611611dab6dd1fc4ef372131b99f592ade" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

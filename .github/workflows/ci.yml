@@ -29,6 +29,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libudev-dev ffmpeg dpf-plugins-vst3 dpf-plugins-clap
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
+      - name: Check that Timesaver (profiler dependency) can be fetched
+        shell: bash
+        run: |
+          if ! git ls-remote https://github.com/spoerkfabian-oss/Timesaver > /dev/null; then
+            echo "::error::Cannot reach https://github.com/spoerkfabian-oss/Timesaver. Musiton's optional profiler (trace-client) is a git dependency from that repository, and cargo needs it even without the 'profiling' feature. Is the repository public and online?"
+            exit 1
+          fi
       - uses: Swatinem/rust-cache@v2
       - name: Format
         run: cargo fmt --all -- --check
@@ -49,10 +56,14 @@ jobs:
           echo "$sum *soundify.zip" | sha256sum -c -
           unzip -q soundify.zip -d target/soundify
           rm soundify.zip
+      - name: Clippy with profiling (Timesaver)
+        run: cargo clippy -p musiton-app --all-targets --features profiling -- -D warnings
       - name: Test
         env:
           MUSITON_SOUNDIFY_DIR: ${{ github.workspace }}/target/soundify
           MUSITON_REQUIRE_SOUNDIFY: 1
         run: cargo test --workspace
+      - name: Test with profiling (Timesaver)
+        run: cargo test -p musiton-core -p musiton-engine --features musiton-core/profiling
       - name: Release build check
         run: cargo check --workspace --all-targets --release

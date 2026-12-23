@@ -2336,6 +2336,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lz4_flex"
+version = "0.11.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13591d77a9b6d941f7e6fcade7f9dfd9e801308752bde50c0a9bb5852778c22c"
+
+[[package]]
 name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2509,6 +2515,9 @@ dependencies = [
  "approx",
  "proptest",
  "serde",
+ "thiserror 2.0.21",
+ "trace-client",
+ "trace-core",
 ]
 
 [[package]]
@@ -4566,6 +4575,33 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "trace-client"
+version = "0.1.0"
+source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=5ed051611611dab6dd1fc4ef372131b99f592ade#5ed051611611dab6dd1fc4ef372131b99f592ade"
+dependencies = [
+ "trace-format",
+]
+
+[[package]]
+name = "trace-core"
+version = "0.1.0"
+source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=5ed051611611dab6dd1fc4ef372131b99f592ade#5ed051611611dab6dd1fc4ef372131b99f592ade"
+dependencies = [
+ "thiserror 2.0.21",
+ "trace-format",
+]
+
+[[package]]
+name = "trace-format"
+version = "0.1.0"
+source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=5ed051611611dab6dd1fc4ef372131b99f592ade#5ed051611611dab6dd1fc4ef372131b99f592ade"
+dependencies = [
+ "crc32fast",
+ "lz4_flex",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "tracing"
