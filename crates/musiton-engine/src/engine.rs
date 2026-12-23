@@ -240,6 +240,12 @@ impl Engine {
         &self.shared
     }
 
+    /// Lets the worker threads help only when a song is too much for one core: for live
+    /// playback, where waiting for an interrupted worker would be heard.
+    pub fn help_on_demand(&mut self) {
+        self.workers.on_demand();
+    }
+
     /// Fills `out` (interleaved, `channels` per frame) with the next audio.
     /// Graph channel 0 goes to device channel 0, channel 1 to channel 1 (mono graphs are
     /// duplicated); further device channels are silent. Any length is accepted.
@@ -247,6 +253,7 @@ impl Engine {
         if channels == 0 {
             return;
         }
+        self.workers.block_starts();
         self.drain_commands();
         self.read_midi();
         let frames = out.len() / channels;
@@ -289,6 +296,7 @@ impl Engine {
         self.shared.publish_count_in(self.count_in.map_or(0, |c| {
             u32::try_from(c.left.div_ceil(c.beat.max(1))).unwrap_or(u32::MAX)
         }));
+        self.workers.block_ends(frames as f32 / self.sample_rate);
     }
 
     /// Adds the count-in clicks to a segment and starts playing when it is over.

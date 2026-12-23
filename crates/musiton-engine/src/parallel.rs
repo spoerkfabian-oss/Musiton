@@ -6,6 +6,10 @@
 //! allocates, locks or makes a system call on the audio thread; if the workers are
 //! asleep the audio thread simply does all items itself.
 //!
+//! Help has a price: when the system interrupts a worker in the middle of an item, the
+//! audio thread has to wait for it. In live playback the workers therefore only help songs
+//! that are too much for one core ([`Workers::on_demand`], [`Demand`]).
+//!
 //! This is the only module of the crate allowed to use `unsafe` (owner decision
 //! 2026-12-01): the job is a reference to a closure on the audio thread's stack, handed
 //! to the workers as a raw pointer; it stays valid because the audio thread does not
@@ -25,8 +29,18 @@ pub const MAX_ITEMS: usize = INDEX_MASK as usize;
 /// Workers keep spinning this long after their last item (the rest of a block's levels
 /// follow within it), then sleep in steps of [`IDLE_SLEEP`] until the next block; a
 /// sleeping worker joins a level late, the audio thread never waits for it.
-const HOT: Duration = Duration::from_millis(2);
+const HOT: Duration = Duration::from_micros(100);
 const IDLE_SLEEP: Duration = Duration::from_micros(500);
+/// Sleep between two looks while the workers are not needed.
+const UNWANTED_SLEEP: Duration = Duration::from_millis(5);
+/// Workers wake up this long before the next block is due.
+const EARLY: Duration = Duration::from_micros(200);
+/// … and wait this long for it when it is late.
+const LATE: Duration = Duration::from_micros(500);
+/// Blocks nearer to each other than this belong together.
+const PAUSE: Duration = Duration::from_micros(900);
+/// With more time between blocks there is no beat to follow.
+const LONGEST_PERIOD: Duration = Duration::from_millis(100);
 
 /// A job as the workers see it: `count` items, each run by `run(i)`.
 struct Job<'a> {
@@ -46,9 +60,52 @@ struct Pool {
     /// The current [`Job`] (valid while items of it are unclaimed or running).
     job: AtomicPtr<()>,
     quit: AtomicBool,
+    /// When the pool was made; the times below count from here (nanoseconds).
+    epoch: Instant,
+    /// When the audio thread last came back after a pause, and how long that is after the
+    /// time before (0 = not known).
+    woken: AtomicU64,
+    period: AtomicU64,
+    /// The audio thread works on a block: more jobs may follow at any moment.
+    busy: AtomicBool,
+    /// The workers are needed at all (see [`Demand`]).
+    wanted: AtomicBool,
+    /// Time spent in items of this block by all threads (nanoseconds).
+    work: AtomicU64,
 }
 
 impl Pool {
+    /// Nanoseconds since [`Pool::epoch`].
+    fn now(&self) -> u64 {
+        u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    }
+
+    /// How long a worker with nothing to do may sleep: until shortly before the next block
+    /// is due. `None` = stay awake, it is due now.
+    fn rest(&self) -> Option<Duration> {
+        if !self.wanted.load(Ordering::Relaxed) {
+            return Some(UNWANTED_SLEEP);
+        }
+        let woken = self.woken.load(Ordering::Acquire);
+        let now = self.now();
+        let period = self.period.load(Ordering::Relaxed);
+        // (A block that never ends has failed: nothing to wait for.)
+        let longest = LONGEST_PERIOD.as_nanos() as u64;
+        if self.busy.load(Ordering::Acquire) && now.saturating_sub(woken) < longest {
+            return None;
+        }
+        if period == 0 || period > longest {
+            return Some(IDLE_SLEEP);
+        }
+        let due = woken + period;
+        let early = EARLY.as_nanos() as u64;
+        if now + early < due {
+            return Some(Duration::from_nanos(due - early - now));
+        }
+        // It did not come: the song may have stopped, or the device skipped one.
+        (now > due + LATE.as_nanos() as u64).then_some(IDLE_SLEEP)
+    }
+
     /// Claims and runs one item of the current job. `false` when there is none left.
     /// Workers (`contain_panics`) catch a panicking item so the job still completes; on the
     /// audio thread the panic goes up through [`Workers::run`], whose guard ends the job.
@@ -88,10 +145,62 @@ impl Pool {
     }
 }
 
+/// Decides whether a song needs the workers, from what each block would take on one core.
+/// Single slow blocks (the system was busy with something else) do not count.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct Demand {
+    helping: bool,
+    /// Rises with every block over [`Demand::MUCH`] and falls with the others.
+    heavy: u32,
+    /// Seconds of blocks one core could do easily (heavier ones count against it).
+    easy: f32,
+}
+
+impl Demand {
+    /// Share of a block's time from which on the workers help.
+    const MUCH: f32 = 0.5;
+    /// Below this one core is enough again …
+    const LITTLE: f32 = 0.35;
+    /// … when it stays like that for this long (seconds).
+    const CALM: f32 = 2.0;
+    /// Heavy blocks before the workers help (very heavy ones count twice).
+    const BLOCKS: u32 = 4;
+
+    /// Takes in a block that plays for `seconds` and would take one core `alone` seconds;
+    /// returns whether the workers should help from the next one on.
+    fn after_block(&mut self, alone: f32, seconds: f32) -> bool {
+        let share = alone / seconds.max(1e-6);
+        if self.helping {
+            self.easy = if share < Self::LITTLE {
+                self.easy + seconds
+            } else {
+                (self.easy - 10.0 * seconds).max(0.0)
+            };
+            if self.easy >= Self::CALM {
+                *self = Self::default();
+            }
+        } else {
+            self.heavy = match share {
+                s if s > 0.9 => self.heavy + 2,
+                s if s > Self::MUCH => self.heavy + 1,
+                _ => self.heavy.saturating_sub(1),
+            };
+            self.helping = self.heavy >= Self::BLOCKS;
+        }
+        self.helping
+    }
+}
+
 /// Worker threads for one engine. Only one thread (the engine's) may call [`Self::run`].
 pub struct Workers {
     pool: Arc<Pool>,
     jobs: u64,
+    /// When the last block started (see [`Pool::epoch`]).
+    last_block: u64,
+    /// Time the jobs of this block took (nanoseconds).
+    helped: u64,
+    /// Decides when the workers help (`None` = always).
+    demand: Option<Demand>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -104,6 +213,12 @@ impl Workers {
             done: AtomicUsize::new(0),
             job: AtomicPtr::new(std::ptr::null_mut()),
             quit: AtomicBool::new(false),
+            epoch: Instant::now(),
+            woken: AtomicU64::new(0),
+            period: AtomicU64::new(0),
+            busy: AtomicBool::new(false),
+            wanted: AtomicBool::new(true),
+            work: AtomicU64::new(0),
         });
         let threads = (0..threads)
             .filter_map(|i| {
@@ -117,6 +232,9 @@ impl Workers {
         Self {
             pool,
             jobs: 0,
+            last_block: 0,
+            helped: 0,
+            demand: None,
             threads,
         }
     }
@@ -135,6 +253,55 @@ impl Workers {
         Self::new(total.saturating_sub(1))
     }
 
+    /// Lets the workers help only when one core is not enough for the song (for live
+    /// playback; a render uses them all the time).
+    pub fn on_demand(&mut self) {
+        self.demand = Some(Demand::default());
+        self.pool.wanted.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether the workers help at the moment.
+    pub fn helping(&self) -> bool {
+        !self.threads.is_empty() && self.pool.wanted.load(Ordering::Relaxed)
+    }
+
+    /// Tells the workers that the audio thread starts on a block: they learn how often that
+    /// happens and are awake in time for the next one. Real-time safe.
+    pub fn block_starts(&mut self) {
+        if self.threads.is_empty() {
+            return;
+        }
+        let p = &*self.pool;
+        let now = p.now();
+        // Several blocks at once (a big device buffer) count as one.
+        if now.saturating_sub(self.last_block) > PAUSE.as_nanos() as u64 {
+            let before = p.woken.load(Ordering::Relaxed);
+            p.period.store(now - before.min(now), Ordering::Relaxed);
+            p.woken.store(now, Ordering::Release);
+        }
+        self.last_block = now;
+        self.helped = 0;
+        p.work.store(0, Ordering::Relaxed);
+        p.busy.store(true, Ordering::Release);
+    }
+
+    /// The audio thread is done with a block that plays for `seconds`. Real-time safe.
+    pub fn block_ends(&mut self, seconds: f32) {
+        if self.threads.is_empty() {
+            return;
+        }
+        let p = &*self.pool;
+        p.busy.store(false, Ordering::Release);
+        if let Some(demand) = &mut self.demand {
+            // What one core alone would have needed: the work of all threads in place of
+            // the time the jobs took together.
+            let wall = p.now().saturating_sub(self.last_block);
+            let alone = wall.saturating_sub(self.helped) + p.work.load(Ordering::Relaxed);
+            let wanted = demand.after_block(alone as f32 * 1e-9, seconds);
+            p.wanted.store(wanted, Ordering::Relaxed);
+        }
+    }
+
     /// Number of worker threads.
     pub fn threads(&self) -> usize {
         self.threads.len()
@@ -143,12 +310,19 @@ impl Workers {
     /// Runs `f(0) … f(count - 1)`, spread over the workers and the calling thread, and
     /// returns when all are done. Real-time safe.
     pub fn run(&mut self, count: usize, f: &(dyn Fn(usize) + Sync)) {
-        if self.threads.is_empty() || !(2..=MAX_ITEMS).contains(&count) {
+        if !self.helping() || !(2..=MAX_ITEMS).contains(&count) {
             (0..count).for_each(f);
             return;
         }
-        let job = Job { run: f };
         let p = &*self.pool;
+        let began = p.now();
+        let timed = |i: usize| {
+            let t = Instant::now();
+            f(i);
+            let took = u64::try_from(t.elapsed().as_nanos()).unwrap_or(0);
+            p.work.fetch_add(took, Ordering::Relaxed);
+        };
+        let job = Job { run: &timed };
         self.jobs = self.jobs.wrapping_add(1);
         let number = (self.jobs << INDEX_BITS) & !INDEX_MASK;
         p.done.store(0, Ordering::Relaxed);
@@ -169,6 +343,7 @@ impl Workers {
         }
         // No item is left: workers will not touch `job` again.
         p.job.store(std::ptr::null_mut(), Ordering::Relaxed);
+        self.helped += p.now().saturating_sub(began);
     }
 
     /// Runs `f(&mut a[i], &mut b[i])` for every `i` (up to the shorter length), spread over
@@ -257,8 +432,8 @@ fn worker(pool: &Pool) {
                 std::hint::spin_loop();
             }
             std::thread::yield_now();
-        } else {
-            std::thread::sleep(IDLE_SLEEP);
+        } else if let Some(rest) = pool.rest() {
+            std::thread::sleep(rest);
             // A job may have started while asleep: spin for it from now on.
             let (c, limit) = (
                 pool.claim.load(Ordering::Acquire),
@@ -267,6 +442,8 @@ fn worker(pool: &Pool) {
             if c >> INDEX_BITS == limit >> INDEX_BITS && c & INDEX_MASK < limit & INDEX_MASK {
                 last = Instant::now();
             }
+        } else {
+            std::hint::spin_loop();
         }
     }
 }
@@ -275,6 +452,60 @@ fn worker(pool: &Pool) {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicU32;
+
+    #[test]
+    fn help_comes_for_heavy_songs_and_not_for_a_single_slow_block() {
+        let block = 256.0 / 48_000.0;
+        let mut d = Demand::default();
+        // A light song with a hiccup of the system now and then.
+        for k in 0..2_000 {
+            let share = if k % 50 == 0 { 3.0 } else { 0.25 };
+            assert!(!d.after_block(share * block, block), "block {k}");
+        }
+        // A heavy part: help after a few blocks, sooner when it is far too much.
+        let until =
+            |mut d: Demand, share: f32| (1..100).find(|_| d.after_block(share * block, block));
+        assert_eq!(until(Demand::default(), 0.6), Some(4));
+        assert_eq!(until(Demand::default(), 1.5), Some(2));
+        while !d.after_block(0.6 * block, block) {}
+        // It stays while the song is in between, and goes some time after it got light,
+        // hiccups or not.
+        assert!((0..2_000).all(|_| d.after_block(0.45 * block, block)));
+        let mut blocks = 0;
+        while d.after_block(if blocks % 50 == 0 { 2.0 } else { 0.2 } * block, block) {
+            blocks += 1;
+            assert!(blocks < 2_000);
+        }
+        assert!(f64::from(blocks) * f64::from(block) >= 1.9);
+    }
+
+    #[test]
+    fn workers_on_demand_leave_light_blocks_alone_and_help_with_heavy_ones() {
+        let caller = std::thread::current().id();
+        let mut w = Workers::new(2);
+        w.on_demand();
+        let block = |w: &mut Workers, micros: u64| {
+            let others = AtomicUsize::new(0);
+            w.block_starts();
+            w.run(8, &|_| {
+                if std::thread::current().id() != caller {
+                    others.fetch_add(1, Ordering::Relaxed);
+                }
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_micros(micros) {
+                    std::hint::spin_loop();
+                }
+            });
+            w.block_ends(0.004);
+            others.into_inner()
+        };
+        for _ in 0..20 {
+            assert_eq!(block(&mut w, 10), 0);
+        }
+        assert!(!w.helping());
+        let helped: usize = (0..40).map(|_| block(&mut w, 600)).sum();
+        assert!(w.helping() && helped > 0);
+    }
 
     #[test]
     fn every_item_runs_exactly_once() {

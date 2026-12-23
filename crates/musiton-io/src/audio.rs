@@ -514,6 +514,7 @@ where
     let channels = usize::from(config.channels);
     let sample_rate = config.sample_rate as f32;
     let (handle, mut engine) = musiton_engine::create(sample_rate, ENGINE_MAX_BLOCK);
+    engine.help_on_demand();
     let shared = handle.shared();
     let mut scratch = vec![0.0_f32; SCRATCH_FRAMES * channels.max(1)];
     let mut meter = LoadMeter::default();

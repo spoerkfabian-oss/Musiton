@@ -3,6 +3,18 @@
 use super::*;
 
 impl App {
+    /// Full power while the song plays, when the user wants it.
+    pub(crate) fn update_power(&mut self, ctx: &egui::Context) {
+        let playing = self.playhead().1;
+        self.audio_io
+            .power
+            .update(self.settings.ui.full_power, playing);
+        if self.audio_io.power.held() {
+            // To notice the end of the song also when nothing else is drawn.
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+
     /// Restarts the audio output (and input) on the chosen device.
     pub(crate) fn restart_audio(&mut self) {
         self.audio_io.fallback = false;
@@ -25,6 +37,7 @@ impl App {
         };
         match audio::start_output(&request) {
             Ok((out, mut engine)) => {
+                musiton_app::power::raise_sound_threads();
                 self.sync.reset();
                 self.graph = GraphState::default();
                 // The default input of a PC with Bluetooth headphones is often their
@@ -164,6 +177,8 @@ pub(crate) struct AudioIo {
     /// The chosen output failed and the system default is used instead.
     pub(crate) fallback: bool,
     pub(crate) measuring: bool,
+    /// Holds the computer's full power while the song plays.
+    pub(crate) power: musiton_app::power::FullPower,
 }
 
 impl Default for AudioIo {
@@ -175,6 +190,7 @@ impl Default for AudioIo {
             started: std::time::Instant::now(),
             fallback: false,
             measuring: false,
+            power: Default::default(),
         }
     }
 }

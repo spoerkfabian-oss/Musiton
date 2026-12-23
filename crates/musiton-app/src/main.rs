@@ -2182,6 +2182,7 @@ impl eframe::App for App {
         self.guarded(|app| {
             app.finish_export(ctx);
             app.serve_remote(ctx);
+            app.update_power(ctx);
         });
     }
 

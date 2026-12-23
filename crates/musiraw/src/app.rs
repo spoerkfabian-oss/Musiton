@@ -109,6 +109,7 @@ impl App {
         };
         match audio::start_output(&request) {
             Ok(out) => {
+                musiton_app::power::raise_sound_threads();
                 self.audio = Some(out);
                 self.built_for = None;
             }

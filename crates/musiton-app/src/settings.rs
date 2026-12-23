@@ -54,6 +54,8 @@ pub struct UiSettings {
     pub controller_knobs: Option<[u8; 8]>,
     /// Bars counted in before recording from a standing song (0 = none).
     pub count_in_bars: u8,
+    /// Keep the computer on full power while a song plays (Linux).
+    pub full_power: bool,
 }
 
 impl Default for UiSettings {
@@ -67,6 +69,7 @@ impl Default for UiSettings {
             ai_control: false,
             controller_knobs: None,
             count_in_bars: 0,
+            full_power: true,
         }
     }
 }
@@ -203,6 +206,7 @@ mod tests {
                 ai_control: true,
                 controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
                 count_in_bars: 1,
+                full_power: false,
             },
         };
         s.save_to(&path).unwrap();

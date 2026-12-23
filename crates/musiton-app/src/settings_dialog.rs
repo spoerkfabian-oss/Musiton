@@ -70,6 +70,16 @@ impl SettingsDialog {
                         ui.label("Export finished");
                         ui.checkbox(&mut s.export_sound, "Play a short sound");
                         ui.end_row();
+                        if cfg!(target_os = "linux") {
+                            ui.label("Power");
+                            ui.checkbox(&mut s.full_power, "Full power while a song plays")
+                                .on_hover_text(
+                                    "Keeps the computer on its \"Performance\" power mode from \
+                                     play until ten seconds after stop: fewer dropouts on \
+                                     battery, but the battery empties sooner.",
+                                );
+                            ui.end_row();
+                        }
                         ui.label("AI control");
                         ui.checkbox(&mut s.ai_control, "Allow an AI assistant to edit the song")
                             .on_hover_text(

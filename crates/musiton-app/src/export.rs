@@ -79,18 +79,14 @@ pub fn render_project(
     )
 }
 
-/// [`render_project`], with `realtime`: the song part is rendered no faster than it plays.
-#[allow(clippy::too_many_arguments)]
-fn render_paced(
+/// An engine of its own that plays `project` from sample `start`, past the settling of its
+/// graph and plugins; the handle keeps it alive.
+fn playing_engine(
     project: &Project,
     assets: &AssetStore,
     plugins: &engine_graph::PluginNodes,
     start: u64,
-    frames: usize,
-    progress: &dyn Fn(f32),
-    cancel: &AtomicBool,
-    realtime: bool,
-) -> Option<Vec<Vec<f32>>> {
+) -> Option<(musiton_engine::EngineHandle, musiton_engine::Engine)> {
     let mut project = project.clone();
     project.metronome = false;
     let sr = project.sample_rate as f32;
@@ -121,6 +117,23 @@ fn render_paced(
     };
     render_offline(&mut e, pre_roll, 2, BLOCK);
     h.send(EngineCommand::Play);
+    Some((h, e))
+}
+
+/// [`render_project`], with `realtime`: the song part is rendered no faster than it plays.
+#[allow(clippy::too_many_arguments)]
+fn render_paced(
+    project: &Project,
+    assets: &AssetStore,
+    plugins: &engine_graph::PluginNodes,
+    start: u64,
+    frames: usize,
+    progress: &dyn Fn(f32),
+    cancel: &AtomicBool,
+    realtime: bool,
+) -> Option<Vec<Vec<f32>>> {
+    let sr = project.sample_rate as f32;
+    let (_handle, mut e) = playing_engine(project, assets, plugins, start)?;
     let began = std::time::Instant::now();
     let mut left = Vec::with_capacity(frames);
     let mut right = Vec::with_capacity(frames);
@@ -677,6 +690,75 @@ mod tests {
 
     /// Profiling aid: `MUSITON_BENCH_SONG=<file.musiton> cargo test --release -p musiton-app
     /// bench_song -- --ignored --nocapture`.
+    /// How much of each block's time real-time playback needs, block by block with the
+    /// waits between them (a render without waits never lets the workers fall asleep):
+    /// `cargo test --release -p musiton-app --lib paced -- --ignored --nocapture`, with
+    /// `MUSITON_THREADS`, `MUSITON_PERF_SONG` (a template's name or a song file) and
+    /// `MUSITON_PERF_BAR`.
+    #[test]
+    #[ignore = "timing measurement, run in release mode"]
+    fn paced_playback() {
+        use std::time::{Duration, Instant};
+        let want = std::env::var("MUSITON_PERF_SONG").unwrap_or_else(|_| "House".into());
+        let mut templates = crate::templates::TEMPLATES.iter();
+        let project = match templates.find(|t| t.name.eq_ignore_ascii_case(&want)) {
+            Some(t) => (t.build)(),
+            None => musiton_project::load(Path::new(&want)).expect("no such template or song"),
+        };
+        let bar: i64 = std::env::var("MUSITON_PERF_BAR").map_or(1, |b| b.parse().unwrap());
+        let start = project.meter().bar_tick(bar - 1).0 as f64;
+        let start = project
+            .tempo
+            .tick_to_sample(start, f64::from(project.sample_rate)) as u64;
+        const FRAMES: usize = 256;
+        let (assets, plugins) = Default::default();
+        let (_h, mut e) = playing_engine(&project, &assets, &plugins, start).unwrap();
+        if std::env::var_os("MUSITON_THREADS").is_none() {
+            e.help_on_demand();
+        }
+        let block = Duration::from_secs_f64(FRAMES as f64 / 48_000.0);
+        let mut out = vec![0.0; 2 * FRAMES];
+        let mut loads: Vec<f64> = Vec::new();
+        // Per bar: (mean, most), to find the expensive ones.
+        let bars: u32 = std::env::var("MUSITON_PERF_BARS").map_or(4, |b| b.parse().unwrap());
+        let mut by_bar: Vec<Vec<f64>> = Vec::new();
+        let meter = project.meter();
+        let began = Instant::now();
+        for k in 0_u32.. {
+            if let Some(wait) = (block * k).checked_sub(began.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            let t = Instant::now();
+            e.process(&mut out, 2);
+            let load = 100.0 * t.elapsed().as_secs_f64() / block.as_secs_f64();
+            let pos = (start + u64::from(k) * FRAMES as u64) as f64;
+            let tick = project
+                .tempo
+                .sample_to_tick(pos, f64::from(project.sample_rate));
+            let n = (meter.bar_index(Tick(tick.round() as i64)) + 1 - bar) as usize;
+            if n >= bars as usize {
+                break;
+            }
+            by_bar.resize(by_bar.len().max(n + 1), Vec::new());
+            by_bar[n].push(load);
+            loads.push(load);
+        }
+        if bars > 4 {
+            for (n, b) in by_bar.iter().enumerate() {
+                let mean = b.iter().sum::<f64>() / b.len().max(1) as f64;
+                let most = b.iter().fold(0.0_f64, |m, v| m.max(*v));
+                println!("bar {}: mean {mean:.0} %, most {most:.0} %", bar + n as i64);
+            }
+        }
+        loads.sort_by(f64::total_cmp);
+        let at = |share: f64| loads[((loads.len() - 1) as f64 * share) as usize];
+        let mean = loads.iter().sum::<f64>() / loads.len() as f64;
+        println!(
+            "{want}: mean {mean:.1} %, half {:.1} %, 95 of 100 {:.1} %, 99 of 100 {:.1} %, most {:.1} %",
+            at(0.5), at(0.95), at(0.99), at(1.0)
+        );
+    }
+
     #[test]
     #[ignore]
     fn bench_song() {
