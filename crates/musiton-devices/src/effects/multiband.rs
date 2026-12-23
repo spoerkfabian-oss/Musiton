@@ -79,34 +79,40 @@ const fn gain(band: u64, name: &'static str) -> ParamInfo {
 pub const PARAMS: [ParamInfo; 22] = [
     ParamInfo::new(id::LOW_SPLIT, "Low split", 40.0, 800.0, 120.0)
         .log()
-        .unit("Hz"),
+        .unit("Hz")
+        .group("Main"),
     ParamInfo::new(id::HIGH_SPLIT, "High split", 1_000.0, 12_000.0, 2_500.0)
         .log()
-        .unit("Hz"),
+        .unit("Hz")
+        .group("Main"),
     ParamInfo::new(id::ATTACK, "Attack", 0.0005, 0.1, 0.01)
         .log()
-        .unit("s"),
+        .unit("s")
+        .group("Main"),
     ParamInfo::new(id::RELEASE, "Release", 0.01, 1.0, 0.12)
         .log()
-        .unit("s"),
-    ParamInfo::new(id::AMOUNT, "Amount", 0.0, 1.0, 1.0),
-    ParamInfo::new(id::OUTPUT, "Output", -24.0, 12.0, 0.0).unit("dB"),
-    ParamInfo::toggle(id::SIDECHAIN, "Sidechain", false),
-    threshold(id::LOW, "Low threshold"),
-    ratio(id::LOW, "Low ratio"),
-    lift_below(id::LOW, "Low lift below"),
-    lift_ratio(id::LOW, "Low lift ratio"),
-    gain(id::LOW, "Low gain"),
-    threshold(id::MID, "Mid threshold"),
-    ratio(id::MID, "Mid ratio"),
-    lift_below(id::MID, "Mid lift below"),
-    lift_ratio(id::MID, "Mid lift ratio"),
-    gain(id::MID, "Mid gain"),
-    threshold(id::HIGH, "High threshold"),
-    ratio(id::HIGH, "High ratio"),
-    lift_below(id::HIGH, "High lift below"),
-    lift_ratio(id::HIGH, "High lift ratio"),
-    gain(id::HIGH, "High gain"),
+        .unit("s")
+        .group("Main"),
+    ParamInfo::new(id::AMOUNT, "Amount", 0.0, 1.0, 1.0).group("Main"),
+    ParamInfo::new(id::OUTPUT, "Output", -24.0, 12.0, 0.0)
+        .unit("dB")
+        .group("Main"),
+    ParamInfo::toggle(id::SIDECHAIN, "Sidechain", false).group("Main"),
+    threshold(id::LOW, "Low threshold").group("Low band"),
+    ratio(id::LOW, "Low ratio").group("Low band"),
+    lift_below(id::LOW, "Low lift below").group("Low band"),
+    lift_ratio(id::LOW, "Low lift ratio").group("Low band"),
+    gain(id::LOW, "Low gain").group("Low band"),
+    threshold(id::MID, "Mid threshold").group("Mid band"),
+    ratio(id::MID, "Mid ratio").group("Mid band"),
+    lift_below(id::MID, "Mid lift below").group("Mid band"),
+    lift_ratio(id::MID, "Mid lift ratio").group("Mid band"),
+    gain(id::MID, "Mid gain").group("Mid band"),
+    threshold(id::HIGH, "High threshold").group("High band"),
+    ratio(id::HIGH, "High ratio").group("High band"),
+    lift_below(id::HIGH, "High lift below").group("High band"),
+    lift_ratio(id::HIGH, "High lift ratio").group("High band"),
+    gain(id::HIGH, "High gain").group("High band"),
 ];
 
 /// Factory presets.
