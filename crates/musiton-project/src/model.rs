@@ -6,6 +6,7 @@ use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
 use serde::{Deserialize, Serialize};
 
 use crate::file::CURRENT_VERSION;
+use crate::lyrics::Syllable;
 
 /// A whole song.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,9 @@ pub struct Project {
     /// Looper pads (`None` = empty pad).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pads: Vec<Option<crate::Pad>>,
+    /// The user's notes about the song (ideas, to-do list, credits).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notepad: String,
 }
 
 /// A knob moved by a MIDI controller: control change `cc` (any channel) sets parameter
@@ -112,6 +116,7 @@ impl Default for Project {
             chords: Vec::new(),
             keys: SongKeys::default(),
             pads: Vec::new(),
+            notepad: Default::default(),
         }
     }
 }
@@ -1106,6 +1111,9 @@ pub struct Note {
     pub length: Tick,
     /// MIDI channel 0..15.
     pub channel: u8,
+    /// What is sung on it.
+    #[serde(default, skip_serializing_if = "Syllable::is_empty")]
+    pub lyric: Syllable,
 }
 
 /// An audio file in the project.

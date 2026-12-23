@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use musiton_core::Tick;
 
+use crate::lyrics::Syllable;
 use crate::note_edit::MIN_NOTE;
 use crate::Note;
 
@@ -139,6 +140,12 @@ pub fn chop(notes: &[Note], idx: &[usize], step: i64, rhythm: &[i64]) -> (Vec<No
             out.push(Note {
                 start: Tick(at),
                 length: Tick(next - at),
+                // Sung once, not on every piece.
+                lyric: if at == n.start.0 {
+                    n.lyric
+                } else {
+                    Syllable::NONE
+                },
                 ..*n
             });
             at = next;
@@ -181,6 +188,7 @@ mod tests {
             start: Tick(start),
             length: Tick(len),
             channel: 2,
+            lyric: Default::default(),
         }
     }
 

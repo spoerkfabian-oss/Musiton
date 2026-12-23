@@ -610,6 +610,7 @@ mod tests {
                 pitch: 60,
                 velocity: 100,
                 channel: 0,
+                lyric: Default::default(),
             }],
             cc: Vec::new(),
             link: None,

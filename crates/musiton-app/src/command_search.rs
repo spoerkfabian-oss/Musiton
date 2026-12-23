@@ -39,6 +39,7 @@ pub enum AppCommand {
     /// New project from the genre template with this index in `templates::TEMPLATES`.
     Template(usize),
     Shortcuts,
+    SongNotes,
     Quit,
 }
 
@@ -279,6 +280,12 @@ const ENTRIES: &[Entry] = &[
         "genre orchestra strings film orchestral",
         "",
         AppCommand::Template(9),
+    ),
+    app(
+        "Song notes",
+        "text ideas to-do credits lyrics",
+        "",
+        AppCommand::SongNotes,
     ),
     app("Keyboard shortcuts", "help keys", "", AppCommand::Shortcuts),
     app("Quit", "exit close", "", AppCommand::Quit),

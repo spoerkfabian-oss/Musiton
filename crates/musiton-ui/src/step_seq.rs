@@ -53,6 +53,7 @@ pub fn set_step(
             start: Tick(start),
             length: Tick(len),
             channel: 0,
+            lyric: Default::default(),
         });
         notes.sort_by_key(|n| (n.start, n.pitch));
     } else {
@@ -360,6 +361,7 @@ mod tests {
             start: Tick(step + 7),
             length: Tick(100),
             channel: 0,
+            lyric: Default::default(),
         });
         assert_eq!(note_in_step(&notes, 38, step, step), Some(1));
         assert!(toggle_accent(&mut notes, 36, 2 * step, step));

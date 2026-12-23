@@ -138,6 +138,8 @@ pub struct SmfTrack {
     pub notes: Vec<SmfNote>,
     /// Controller changes sorted by position.
     pub cc: Vec<SmfCc>,
+    /// Lyrics: position and syllable, sorted by position.
+    pub lyrics: Vec<(i64, String)>,
 }
 
 /// Errors reading or writing MIDI files.
@@ -176,6 +178,10 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
                 }
                 TrackEventKind::Meta(MetaMessage::Tempo(us)) if bpm.is_none() => {
                     bpm = Some(60_000_000.0 / f64::from(us.as_int().max(1)));
+                }
+                TrackEventKind::Meta(MetaMessage::Lyric(text)) => {
+                    t.lyrics
+                        .push((tick, String::from_utf8_lossy(text).into_owned()));
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let ch = channel.as_int();
@@ -246,18 +252,26 @@ pub fn write_smf(path: &Path, bpm: f64, tracks: &[SmfTrack]) -> Result<(), MidiF
         },
     ]);
     for t in tracks {
-        // (tick, order at the same tick: note-offs, controllers, note-ons, message)
-        let mut evs: Vec<(i64, u8, u8, MidiMessage)> = Vec::new();
+        // (tick, order at the same tick: note-offs, controllers, lyrics, note-ons, event)
+        let mut evs: Vec<(i64, u8, TrackEventKind)> = Vec::new();
+        let midi = |channel: u8, message| TrackEventKind::Midi {
+            channel: u4::new(channel.min(15)),
+            message,
+        };
         for n in &t.notes {
             let key = u7::new(n.key.min(127));
             let vel = u7::new(n.velocity.clamp(1, 127));
-            let ch = n.channel.min(15);
-            evs.push((n.start.max(0), 2, ch, MidiMessage::NoteOn { key, vel }));
+            let on = MidiMessage::NoteOn { key, vel };
+            evs.push((n.start.max(0), 3, midi(n.channel, on)));
             let off = MidiMessage::NoteOff {
                 key,
                 vel: u7::new(0),
             };
-            evs.push((n.start.max(0) + n.length.max(1), 0, ch, off));
+            evs.push((n.start.max(0) + n.length.max(1), 0, midi(n.channel, off)));
+        }
+        for (tick, text) in &t.lyrics {
+            let lyric = MetaMessage::Lyric(text.as_bytes());
+            evs.push(((*tick).max(0), 2, TrackEventKind::Meta(lyric)));
         }
         for c in &t.cc {
             let message = if c.controller == PITCH_BEND {
@@ -275,24 +289,18 @@ pub fn write_smf(path: &Path, bpm: f64, tracks: &[SmfTrack]) -> Result<(), MidiF
                     value: u7::new(c.value.min(127)),
                 }
             };
-            evs.push((c.tick.max(0), 1, c.channel.min(15), message));
+            evs.push((c.tick.max(0), 1, midi(c.channel, message)));
         }
-        evs.sort_by_key(|(t, order, _, _)| (*t, *order));
+        evs.sort_by_key(|(t, order, _)| (*t, *order));
         let mut track = vec![TrackEvent {
             delta: u28::new(0),
             kind: TrackEventKind::Meta(MetaMessage::TrackName(t.name.as_bytes())),
         }];
         let mut last = 0i64;
-        for (tick, _, ch, message) in evs {
+        for (tick, _, kind) in evs {
             let delta = u28::new((tick - last).clamp(0, 0x0FFF_FFFF) as u32);
             last = tick;
-            track.push(TrackEvent {
-                delta,
-                kind: TrackEventKind::Midi {
-                    channel: u4::new(ch),
-                    message,
-                },
-            });
+            track.push(TrackEvent { delta, kind });
         }
         track.push(TrackEvent {
             delta: u28::new(0),
@@ -359,6 +367,7 @@ mod tests {
                         channel: 0,
                     },
                 ],
+                lyrics: Default::default(),
             },
             SmfTrack {
                 name: "Bass".into(),
@@ -370,6 +379,7 @@ mod tests {
                     channel: 1,
                 }],
                 cc: Vec::new(),
+                lyrics: vec![(3840, "Bäm".into())],
             },
         ];
         write_smf(&path, 97.0, &tracks).unwrap();

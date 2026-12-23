@@ -48,7 +48,7 @@ impl App {
             let n = p.tracks.len() + i;
             let track =
                 musiton_ui::arrange::new_track(p, name, musiton_project::TrackKind::Instrument, n);
-            let clip = musiton_project::MidiClip {
+            let mut clip = musiton_project::MidiClip {
                 id: musiton_core::ids::ClipId(p.alloc_id()),
                 start: musiton_core::Tick(0),
                 length: musiton_core::Tick((end + bar - 1) / bar * bar),
@@ -61,6 +61,7 @@ impl App {
                         start: musiton_core::Tick(n.start),
                         length: musiton_core::Tick(n.length),
                         channel: n.channel,
+                        lyric: Default::default(),
                     })
                     .collect(),
                 cc: t
@@ -75,6 +76,7 @@ impl App {
                     .collect(),
                 link: None,
             };
+            musiton_project::lyrics::from_midi(&mut clip.notes, &t.lyrics);
             edits.push(musiton_project::Edit::AddTrack {
                 index: n,
                 track: Some(musiton_project::Track {
@@ -212,6 +214,12 @@ impl App {
                                     channel: n.channel,
                                 }
                             })
+                        })
+                        .collect(),
+                    lyrics: midi_clips()
+                        .flat_map(|m| {
+                            let heard = m.notes.iter().filter(|n| n.start.0 < m.length.0);
+                            heard.filter_map(|n| musiton_project::lyrics::to_midi(n, m.start))
                         })
                         .collect(),
                 }

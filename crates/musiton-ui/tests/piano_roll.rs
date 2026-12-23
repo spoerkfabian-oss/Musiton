@@ -226,6 +226,7 @@ fn chop_cuts_all_notes_with_its_key() {
             start: Tick(0),
             length: Tick(PPQ),
             channel: 0,
+            lyric: Default::default(),
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -271,6 +272,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 start: Tick(start),
                 length: Tick(length),
                 channel: 0,
+                lyric: Default::default(),
             })
             .collect();
     }
@@ -524,4 +526,40 @@ fn a_click_on_the_bar_numbers_moves_the_song_position() {
         .find_map(|y| at(&ctx, &mut roll, y as f32));
     // 1000 ticks into the clip, on the 1/16 grid, counted from the song's start.
     assert_eq!(found, Some(16 * PPQ + 960));
+}
+
+#[test]
+fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
+    let mut p = project();
+    let note = |k: i64| musiton_project::Note {
+        pitch: 60,
+        velocity: 100,
+        start: Tick(k * PPQ),
+        length: Tick(PPQ),
+        channel: 0,
+        lyric: Default::default(),
+    };
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.notes = vec![note(0), note(1)];
+    }
+    let (ctx, mut roll) = opened(&p);
+    roll.show_lyrics();
+    frame(&ctx, &mut roll, &p, vec![]);
+    let mut undo = musiton_project::UndoStack::default();
+    for c in "la-la oh".chars() {
+        for a in frame(&ctx, &mut roll, &p, vec![egui::Event::Text(c.into())]) {
+            if let UiAction::Edit { edit, merge } = a {
+                undo.perform(&mut p, edit, merge).unwrap();
+            }
+        }
+    }
+    let shown = |p: &Project| match &p.tracks[0].clips[0] {
+        Clip::Midi(m) => (m.notes.iter())
+            .map(|n| n.lyric.shown().to_owned())
+            .collect::<Vec<_>>(),
+        Clip::Audio(_) => Vec::new(),
+    };
+    assert_eq!(shown(&p), ["la-", "la"]);
+    undo.undo(&mut p).unwrap();
+    assert_eq!(shown(&p), ["", ""]);
 }
