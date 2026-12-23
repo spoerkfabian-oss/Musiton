@@ -28,4 +28,4 @@ pub use model::{
     Note, OutputRoute, ParamTarget, Project, RecordSetup, SampleZone, SendRoute, Track, TrackKind,
     Video, Warp, PAN_PARAM, VOLUME_PARAM,
 };
-pub use pads::{Pad, PAD_COUNT};
+pub use pads::{pads_shown, with_pad, Pad, PAD_COLUMNS};

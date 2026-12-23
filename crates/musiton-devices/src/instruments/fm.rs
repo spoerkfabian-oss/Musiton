@@ -7,7 +7,7 @@ use musiton_dsp::env::Adsr;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, EventKind, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{advance_phase, handle_event, note_hz, split_block, Params, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -297,6 +297,15 @@ impl Fm {
 }
 
 impl AudioNode for Fm {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        self.lfo = advance_phase(self.lfo, 5.5, ctx.frames, self.sample_rate);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

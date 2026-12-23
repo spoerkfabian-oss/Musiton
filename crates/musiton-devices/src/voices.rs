@@ -114,6 +114,11 @@ impl<V: Voice> Voices<V> {
         self.slots.iter().any(|s| s.key.is_some())
     }
 
+    /// Whether any voice sounds.
+    pub fn sounding(&self) -> bool {
+        self.slots.iter().any(|s| s.voice.is_active())
+    }
+
     /// Every voice that sounds.
     pub fn active(&mut self) -> impl Iterator<Item = &mut V> {
         self.slots
@@ -186,6 +191,11 @@ impl<const N: usize> Params<N> {
         self.value.get(id as usize).copied().unwrap_or(0.0)
     }
 
+    /// Every gliding value arrives (for a device that sleeps).
+    pub fn arrive(&mut self) {
+        self.value = self.target;
+    }
+
     /// Target value of `id` (what the knob shows).
     #[inline]
     pub fn target(&self, id: u64) -> f32 {
@@ -236,6 +246,12 @@ pub fn handle_event<V: Voice, const N: usize>(
         EventKind::Cc { cc, val, .. } => voices.controller(cc, val),
     }
     None
+}
+
+/// Phase (0..1) after `frames` more samples at `hz`.
+pub fn advance_phase(phase: f32, hz: f32, frames: usize, sample_rate: f32) -> f32 {
+    let turns = f64::from(hz) * frames as f64 / f64::from(sample_rate);
+    (f64::from(phase) + turns).fract() as f32
 }
 
 /// Frequency of MIDI note `pitch` (fractional) in Hz.

@@ -80,8 +80,8 @@ pub fn render_project(
 }
 
 /// An engine of its own that plays `project` from sample `start`, past the settling of its
-/// graph and plugins; the handle keeps it alive.
-fn playing_engine(
+/// graph and plugins; the handle keeps it alive. `None` if the song cannot be built.
+pub fn playing_engine(
     project: &Project,
     assets: &AssetStore,
     plugins: &engine_graph::PluginNodes,
@@ -695,17 +695,39 @@ mod tests {
     /// `MUSITON_THREADS`, `MUSITON_PERF_SONG` (a template's name or a song file) and
     /// `MUSITON_PERF_BAR` (the first bar) and `MUSITON_PERF_BARS` (how many; over 4 lists
     /// them one by one); `MUSITON_PERF_BURST` = blocks that come at once, like from a big
-    /// device buffer.
+    /// device buffer; `MUSITON_PERF_TRACKS` = copies of the tracks up to this number, of
+    /// which `MUSITON_PERF_PLAYING` play.
     #[test]
     #[ignore = "timing measurement, run in release mode"]
     fn paced_playback() {
         use std::time::{Duration, Instant};
         let want = std::env::var("MUSITON_PERF_SONG").unwrap_or_else(|_| "House".into());
         let mut templates = crate::templates::TEMPLATES.iter();
-        let project = match templates.find(|t| t.name.eq_ignore_ascii_case(&want)) {
+        let mut project = match templates.find(|t| t.name.eq_ignore_ascii_case(&want)) {
             Some(t) => (t.build)(),
             None => musiton_project::load(Path::new(&want)).expect("no such template or song"),
         };
+        // A big song: copies of the tracks, the first of them playing, the others silent.
+        let number = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .and_then(|n| n.parse::<usize>().ok())
+        };
+        if let Some(tracks) = number("MUSITON_PERF_TRACKS") {
+            let playing = number("MUSITON_PERF_PLAYING").unwrap_or(tracks);
+            let own = project.tracks.clone();
+            let own = own.iter().filter(|t| t.kind != TrackKind::Bus);
+            for t in own
+                .cycle()
+                .take(tracks.saturating_sub(project.tracks.len()))
+            {
+                let (mut copy, _) = project.duplicate_track(t.id).unwrap();
+                if project.tracks.len() >= playing {
+                    copy.clips.clear();
+                }
+                project.tracks.push(copy);
+            }
+        }
         let bar: i64 = std::env::var("MUSITON_PERF_BAR").map_or(1, |b| b.parse().unwrap());
         let start = project.meter().bar_tick(bar - 1).0 as f64;
         let start = project

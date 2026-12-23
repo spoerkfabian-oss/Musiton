@@ -149,6 +149,12 @@ impl BlepOsc {
         }
     }
 
+    /// Goes on by `n` samples of phase increment `inc` without computing them.
+    pub fn skip(&mut self, inc: f32, n: usize) {
+        let turns = f64::from(inc.clamp(1e-7, 0.49)) * n as f64;
+        self.phase = (f64::from(self.phase) + turns).fract() as f32;
+    }
+
     /// Next sample of `wave` with phase increment `inc` (= Hz / sample rate, < 0.5).
     #[inline]
     pub fn next_sample(&mut self, wave: Wave, inc: f32) -> f32 {
@@ -190,6 +196,13 @@ impl Noise {
         x ^= x << 5;
         self.state = x;
         (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    /// Goes on by `n` samples without computing them.
+    pub fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            self.next_sample();
+        }
     }
 }
 

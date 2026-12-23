@@ -10,7 +10,7 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{advance_phase, handle_event, note_hz, split_block, Params, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -261,6 +261,30 @@ impl Organ {
 }
 
 impl AudioNode for Organ {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.arrive();
+        let (n, sr) = (ctx.frames as f32, self.sample_rate);
+        if self.p.index(id::SCANNER) > 0 {
+            self.scan = advance_phase(self.scan, SCANNER_HZ, ctx.frames, sr);
+        }
+        let rotary = self.p.index(id::ROTARY);
+        if rotary > 0 {
+            let (horn, drum) = if rotary == 2 {
+                (HORN_FAST, DRUM_FAST)
+            } else {
+                (HORN_SLOW, DRUM_SLOW)
+            };
+            self.horn_speed += (horn - self.horn_speed) * (1.0 - (-n / (HORN_SPIN * sr)).exp());
+            self.drum_speed += (drum - self.drum_speed) * (1.0 - (-n / (DRUM_SPIN * sr)).exp());
+            self.horn = advance_phase(self.horn, self.horn_speed, ctx.frames, sr);
+            self.drum = advance_phase(self.drum, self.drum_speed, ctx.frames, sr);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

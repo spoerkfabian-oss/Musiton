@@ -123,6 +123,23 @@ impl AudioNode for Strip {
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
         let n = io.frames();
+        // A silent track with its meter run down: nothing to compute (big songs have many).
+        let settled = ![&self.gain, &self.audible, &self.pan_l, &self.pan_r]
+            .iter()
+            .any(|r| r.is_ramping());
+        if settled
+            && self.mean_sq.iter().all(|m| *m < 1e-14)
+            && (0..2).all(|ch| io.input(ch).iter().all(|x| *x == 0.0))
+        {
+            self.mean_sq = [0.0; 2];
+            for o in io.outputs() {
+                o.fill(0.0);
+            }
+            for ch in 0..2 {
+                self.meter.set_rms(ch, 0.0);
+            }
+            return;
+        }
         let mut peak = [0.0_f32; 2];
         for i in 0..n {
             let x = [

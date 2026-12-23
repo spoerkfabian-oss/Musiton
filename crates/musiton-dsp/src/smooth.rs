@@ -42,6 +42,13 @@ impl LinearRamp {
         self.target
     }
 
+    /// Arrives at the target at once.
+    pub fn finish(&mut self) {
+        while self.is_ramping() {
+            self.next_value();
+        }
+    }
+
     /// `true` while the ramp has not reached its target.
     pub fn is_ramping(&self) -> bool {
         self.remaining > 0
