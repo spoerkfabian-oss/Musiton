@@ -74,6 +74,7 @@ impl DiskWriter {
         let quiet = Arc::new(AtomicU64::new(0));
         let thread_done = done.clone();
         let thread_quiet = quiet.clone();
+        let failed = tx.clone();
         let spawned = std::thread::Builder::new()
             .name("musiton-disk".into())
             .spawn(move || {
@@ -82,6 +83,7 @@ impl DiskWriter {
             });
         if let Err(e) = spawned {
             tracing::error!("cannot start the disk thread: {e}");
+            let _ = failed.send(Err(format!("nothing was recorded: {e}")));
             done.store(true, Ordering::Relaxed);
         }
         Self { rx, done, quiet }
@@ -111,16 +113,28 @@ fn run(
     quiet: &AtomicU64,
 ) {
     let mut open: Vec<Option<OpenTake>> = jobs.iter().map(|_| None).collect();
+    // Jobs that cannot write: where their next chunk would start. The rest of that take is
+    // skipped (one error, not one per chunk); the next take tries again.
+    let mut failed: Vec<Option<u64>> = vec![None; jobs.len()];
     loop {
         let mut all_done = true;
         let mut active = false;
-        for (job, take) in jobs.iter_mut().zip(open.iter_mut()) {
+        for ((job, take), failed) in jobs.iter_mut().zip(&mut open).zip(&mut failed) {
             let mut got = false;
             while let Ok(chunk) = job.rx.pop() {
                 active = true;
                 got = true;
+                let next = chunk.pos + u64::from(chunk.len);
+                if chunk.len > 0 && *failed == Some(chunk.pos) {
+                    *failed = Some(next);
+                    continue;
+                }
+                *failed = None;
                 if let Err(e) = handle(job, take, &chunk, tx) {
                     let _ = tx.send(Err(e));
+                    *failed = Some(next);
+                    // What is on disk so far is still a take.
+                    finish(job, take, tx);
                 }
             }
             if let Some(t) = take.as_mut() {
@@ -210,11 +224,12 @@ fn finish(
     let Some(t) = take.take() else {
         return;
     };
-    let result = t
-        .writer
-        .finalize()
+    // If the end cannot be written (disk full), the file is good up to the last flush.
+    if let Err(e) = t.writer.finalize() {
+        tracing::warn!("cannot finish {}: {e}", t.path.display());
+    }
+    let result = decode_file(&t.path)
         .map_err(|e| e.to_string())
-        .and_then(|()| decode_file(&t.path).map_err(|e| e.to_string()))
         .map(|audio| RecordedTake {
             key: job.key,
             file_name: t
