@@ -628,22 +628,14 @@ impl Arrange {
                         ui.selectable_value(&mut self.snap, s, s.label());
                     }
                 });
-            ui.toggle_value(&mut self.automation_view, "Automation")
-                .on_hover_text("Show and edit automation (A)");
-            ui.toggle_value(&mut self.show_chords, "Chords")
-                .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
-            ui.toggle_value(&mut self.show_tempo, "Tempo")
-                .on_hover_text("Show the tempo lane: tempo changes and ramps");
-            ui.toggle_value(&mut self.show_takes, "Takes")
-                .on_hover_text(
-                    "Show recorded takes under their tracks: drag over a take to use it there",
-                );
-            ui.toggle_value(&mut self.follow, "Follow")
-                .on_hover_text("Scroll with the playhead (right-click: smooth or page by page)")
-                .context_menu(|ui| {
-                    ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
-                    ui.radio_value(&mut self.smooth_follow, false, "Page by page");
-                });
+            egui::containers::menu::MenuButton::new("View")
+                .config(
+                    egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| self.view_menu(ui))
+                .0
+                .on_hover_text("Automation, chords, tempo, takes and following the playhead");
             ui.separator();
             if ui
                 .button("−")
@@ -659,6 +651,25 @@ impl Arrange {
             {
                 self.view.zoom(2.0, 0.0);
             }
+        });
+    }
+
+    /// What the arrangement shows (the "View" menu).
+    fn view_menu(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.automation_view, "Automation")
+            .on_hover_text("Show and edit automation (A)");
+        ui.checkbox(&mut self.show_chords, "Chords")
+            .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
+        ui.checkbox(&mut self.show_tempo, "Tempo")
+            .on_hover_text("Show the tempo lane: tempo changes and ramps");
+        ui.checkbox(&mut self.show_takes, "Takes").on_hover_text(
+            "Show recorded takes under their tracks: drag over a take to use it there",
+        );
+        ui.separator();
+        ui.checkbox(&mut self.follow, "Follow the playhead");
+        ui.add_enabled_ui(self.follow, |ui| {
+            ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
+            ui.radio_value(&mut self.smooth_follow, false, "Page by page");
         });
     }
 

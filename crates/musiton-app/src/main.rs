@@ -291,6 +291,10 @@ struct App {
     bottom_tab: BottomTab,
     /// The lower area (editor, device, mixer …) takes the whole height.
     editor_max: bool,
+    /// The piano roll is in a window of its own.
+    roll_window: bool,
+    /// Bring that window to the front in the next frame.
+    focus_roll_window: bool,
     /// Looper pads while the song plays.
     pads: pads::Launcher,
     assets: AssetStore,
@@ -557,6 +561,8 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             editor_max: false,
+            roll_window: false,
+            focus_roll_window: false,
             pads: pads::Launcher::new(),
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
@@ -1526,8 +1532,11 @@ impl App {
                     // unless the step sequencer is already showing.
                     if self.drum_pads(track).is_some() {
                         self.bottom_tab = BottomTab::Steps;
+                    } else if self.roll_window {
+                        self.focus_roll_window = true;
                     } else if self.bottom_tab != BottomTab::Steps {
                         self.bottom_tab = BottomTab::Editor;
+                        self.editor_max = true;
                     }
                 }
                 UiAction::ChangeKeys(keys) => self.change_keys(keys),
@@ -1639,13 +1648,30 @@ impl App {
                 if ui
                     .button(if max { "Show song" } else { "Full height" })
                     .on_hover_text(if max {
-                        "Show the song's tracks above again"
+                        "Show the song's tracks above again (Esc)"
                     } else {
                         "Give this area the whole height (the tracks are hidden)"
                     })
                     .clicked()
                 {
                     self.editor_max = !max;
+                }
+                if self.bottom_tab == BottomTab::Editor {
+                    let label = if self.roll_window {
+                        "Back into this window"
+                    } else {
+                        "Own window"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text(
+                            "The piano roll in a window of its own, e.g. on a second screen",
+                        )
+                        .clicked()
+                    {
+                        self.roll_window = !self.roll_window;
+                        self.editor_max = false;
+                    }
                 }
                 let hidden = self.settings.ui.hide_browser;
                 if ui
@@ -1664,7 +1690,11 @@ impl App {
         });
         ui.separator();
         match self.bottom_tab {
-            BottomTab::Editor => self.piano_roll.ui(ui, &self.doc.project),
+            BottomTab::Editor if self.roll_window => {
+                ui.weak("The piano roll is in its own window.");
+                Vec::new()
+            }
+            BottomTab::Editor => self.piano_roll_ui(ui),
             BottomTab::Steps => {
                 let clip = self.piano_roll.clip;
                 let pads = clip.and_then(|(t, _)| self.drum_pads(t));
@@ -1746,6 +1776,54 @@ impl App {
         }
     }
 
+    /// The piano roll with the song position.
+    fn piano_roll_ui(&mut self, ui: &mut egui::Ui) -> Vec<UiAction> {
+        let (playhead, playing) = self.playhead();
+        self.piano_roll.playhead = playhead;
+        if playing {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+        self.piano_roll.ui(ui, &self.doc.project)
+    }
+
+    /// The piano roll's own window, while it has one.
+    fn roll_window(&mut self, ctx: &egui::Context) {
+        if !self.roll_window {
+            return;
+        }
+        let id = egui::ViewportId::from_hash_of("piano_roll");
+        let track = self
+            .piano_roll
+            .clip
+            .and_then(|(t, _)| self.doc.project.track(t));
+        let title = track.map_or("Piano roll".to_owned(), |t| {
+            format!("{} — Piano roll", t.name)
+        });
+        let window = egui::ViewportBuilder::default()
+            .with_title(format!("{title} — {APP_NAME}"))
+            .with_inner_size([1100.0, 640.0]);
+        if std::mem::take(&mut self.focus_roll_window) {
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+        }
+        let actions = ctx.show_viewport_immediate(id, window, |ui, _| {
+            let ctx = ui.ctx().clone();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.roll_window = false;
+            }
+            // Saving, undo and Space work here as in the main window.
+            if self.pending.is_none() && !musiton_ui::text_input_focused(&ctx) {
+                self.shortcuts(&ctx);
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+                    self.transport.toggle_play = true;
+                }
+            }
+            egui::CentralPanel::default_margins()
+                .show(ui, |ui| self.piano_roll_ui(ui))
+                .inner
+        });
+        self.apply_actions(actions);
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
         let dirty = if self.doc.is_dirty() { "*" } else { "" };
         let title = format!("{}{dirty} — {APP_NAME}", self.doc.name());
@@ -1767,7 +1845,15 @@ impl App {
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         self.transport_panel(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        self.roll_window(&ctx);
         let mut bottom_actions = Vec::new();
+        if self.editor_max
+            && !egui::Popup::is_any_open(&ctx)
+            && !musiton_ui::text_input_focused(&ctx)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.editor_max = false;
+        }
         if self.editor_max {
             if !self.settings.ui.hide_browser {
                 egui::Panel::left("browser")

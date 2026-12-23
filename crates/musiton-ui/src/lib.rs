@@ -12,6 +12,7 @@ pub mod device_picture;
 pub mod drum_rack;
 pub mod generate_panel;
 pub mod gm;
+pub mod icons;
 pub mod key_edit;
 pub mod layers;
 pub mod midi_picture;

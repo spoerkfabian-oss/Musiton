@@ -1,7 +1,7 @@
 //! Device panel: the selected track's MIDI effects, instrument (type, presets, samples,
 //! knobs) and effect rack (add, remove, reorder, bypass, drag to another track, EQ display).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Pos2, Sense, Stroke, Ui};
 use musiton_core::ids::{AssetId, DeviceId, TrackId};
@@ -280,6 +280,26 @@ pub struct DevicePanel {
     selected_pad: HashMap<DeviceId, u8>,
     /// The layer shown per A/B instrument (0 = A).
     selected_layer: HashMap<DeviceId, u8>,
+    /// Devices folded to their title.
+    folded: HashSet<DeviceId>,
+}
+
+/// The arrow that folds device `id` to its title or opens it again; whether it is folded.
+fn fold_button(ui: &mut Ui, folded: &mut HashSet<DeviceId>, id: DeviceId) -> bool {
+    let is = folded.contains(&id);
+    let (label, tip) = if is {
+        ("⏵", "Show its controls")
+    } else {
+        ("⏷", "Fold it to its title")
+    };
+    let clicked = ui
+        .add(egui::Button::new(label).small().frame(false))
+        .on_hover_text(tip)
+        .clicked();
+    if clicked && !folded.remove(&id) {
+        folded.insert(id);
+    }
+    is != clicked
 }
 
 impl DevicePanel {
@@ -433,6 +453,7 @@ impl DevicePanel {
                     &mut self.fx_preset_at,
                     &mut self.analyzers,
                     &mut self.compare,
+                    &mut self.folded,
                 ),
                 &mut actions,
             );
@@ -453,6 +474,7 @@ impl DevicePanel {
                 &mut self.fx_preset_at,
                 &mut self.analyzers,
                 &mut self.compare,
+                &mut self.folded,
             ),
             &mut actions,
         );
@@ -475,7 +497,9 @@ impl DevicePanel {
             let DeviceKind::Plugin { name, .. } = &d.kind else {
                 return;
             };
+            let mut folded = false;
             ui.horizontal(|ui| {
+                folded = fold_button(ui, &mut self.folded, d.id);
                 ui.strong(&t.name);
                 ui.label("Instrument");
                 if let Some(new) = instrument_menu(ui, name, types, input.plugins, d.id) {
@@ -487,7 +511,9 @@ impl DevicePanel {
                     });
                 }
             });
-            plugin_body(ui, d, input, actions);
+            if !folded {
+                plugin_body(ui, d, input, actions);
+            }
             return;
         }
         let current = slot
@@ -512,13 +538,18 @@ impl DevicePanel {
             }
         };
         let slot_id = slot.as_ref().map_or(DeviceId(project.next_id), |s| s.id);
+        let mut folded = false;
         ui.horizontal(|ui| {
+            folded = fold_button(ui, &mut self.folded, slot_id);
             ui.strong(&t.name);
             ui.label("Instrument");
             if let Some(new) = instrument_menu(ui, ty.name, types, input.plugins, slot_id) {
                 if new.type_id() != ty.type_id {
                     actions.push(replace_instrument(new));
                 }
+            }
+            if folded {
+                return;
             }
             ui.separator();
             // A new instrument slot with preset `values` (the samples stay).
@@ -607,6 +638,9 @@ impl DevicePanel {
                 self.preset_name.clear();
             }
         });
+        if folded {
+            return;
+        }
 
         let value =
             |id: u64, default: f32| slot.as_ref().and_then(|s| s.param(id)).unwrap_or(default);
@@ -875,11 +909,12 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at, analyzers, compare): (
+    (sizes, preset_at, analyzers, compare, folds): (
         &mut PerDevice<PicSize>,
         &mut PerDevice<usize>,
         &mut PerDevice<AnalyzerState>,
         &mut PerDevice<crate::compare::Compare>,
+        &mut HashSet<DeviceId>,
     ),
     actions: &mut Vec<UiAction>,
 ) {
@@ -1002,7 +1037,9 @@ fn rack(
             _ => continue,
         };
         ui.group(|ui| {
+            let mut folded = false;
             ui.horizontal(|ui| {
+                folded = fold_button(ui, folds, d.id);
                 let id = egui::Id::unique(("fx-drag", d.id));
                 ui.dnd_drag_source(
                     id,
@@ -1026,6 +1063,9 @@ fn rack(
                         x.bypass = !on;
                     }
                     actions.push(set_chain(c));
+                }
+                if folded {
+                    return;
                 }
                 if ui
                     .add_enabled(i > 0, egui::Button::new("<").small())
@@ -1100,6 +1140,9 @@ fn rack(
                     }
                 }
             });
+            if folded {
+                return;
+            }
             if let Some(view) = input.eq_views.get(&d.id) {
                 eq_display(ui, view);
             }
