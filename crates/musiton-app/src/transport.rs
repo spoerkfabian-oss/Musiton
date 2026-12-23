@@ -106,7 +106,8 @@ pub struct TransportOutput {
 /// Transport bar UI state.
 #[derive(Default)]
 pub struct Transport {
-    test_tone: bool,
+    /// Play a quiet 440 Hz sine to check the audio output (Options menu).
+    pub test_tone: bool,
     /// MIDI recording adds to existing notes (true) or replaces them (false).
     pub overdub: bool,
     /// Start or stop playback on the next frame, like the Play button (remote control).
@@ -306,28 +307,46 @@ impl Transport {
                 cmds.push(EngineCommand::SetRecording(false));
                 out.retry = self.rec_start.or(Some(playhead_samples));
             }
-            let count_label = |b: u8| match b {
-                0 => "No count-in".to_owned(),
-                1 => "Count-in 1 bar".to_owned(),
-                n => format!("Count-in {n} bars"),
-            };
             let before = self.count_in_bars;
-            egui::ComboBox::from_id_salt("count_in")
-                .selected_text(if before == 0 {
-                    "Count-in off".to_owned()
-                } else {
-                    format!("Count-in {before}")
-                })
-                .width(96.0)
-                .show_ui(ui, |ui| {
-                    for b in 0..=2u8 {
-                        ui.selectable_value(&mut self.count_in_bars, b, count_label(b));
-                    }
-                })
-                .response
-                .on_hover_text("Clicks before recording starts when the song stands still");
+            ui.menu_button("Recording", |ui| {
+                ui.weak("Count-in when the song stands still");
+                for (b, name) in [(0u8, "No count-in"), (1, "1 bar"), (2, "2 bars")] {
+                    ui.radio_value(&mut self.count_in_bars, b, name);
+                }
+                ui.separator();
+                ui.checkbox(&mut self.overdub, "Overdub").on_hover_text(
+                    "MIDI recording: add to existing notes instead of replacing them",
+                );
+                if ui
+                    .checkbox(&mut project.punch_enabled, "Punch in/out")
+                    .on_hover_text("Record only inside the punch range (set next to Loop)")
+                    .changed()
+                {
+                    out.settings_changed = true;
+                }
+            })
+            .response
+            .on_hover_text("Count-in, overdub and punch in/out");
             if self.count_in_bars != before {
                 out.count_in_changed = Some(self.count_in_bars);
+            }
+            // The song position.
+            if let Some(e) = engine.as_ref() {
+                let pos = e.shared().playhead() as f64;
+                let tick = project.tempo.sample_to_tick(pos, sample_rate);
+                // Rounded: a sample position maps back to a tick a hair early.
+                let bbt = project.meter().bbt(Tick(tick.round() as i64));
+                let secs = pos / sample_rate;
+                let left = e.shared().count_in();
+                let text = if left > 0 {
+                    format!("Count-in {left}")
+                } else {
+                    format!("{bbt}  {:02}:{:06.3}", (secs / 60.0).floor(), secs % 60.0)
+                };
+                ui.monospace(egui::RichText::new(text).size(16.0));
+                if left > 0 {
+                    ui.ctx().request_repaint();
+                }
             }
             ui.separator();
 
@@ -339,15 +358,6 @@ impl Transport {
             ui.separator();
 
             loop_punch_ui(ui, project, &meter, &mut out);
-            ui.separator();
-
-            genre_ui(ui, project, &mut self.show_all, &mut out);
-            ui.separator();
-
-            ui.toggle_value(&mut self.overdub, "Overdub")
-                .on_hover_text("MIDI recording: add to existing notes instead of replacing them");
-            ui.toggle_value(&mut self.test_tone, "Test tone")
-                .on_hover_text("Play a quiet 440 Hz sine to check the audio output");
         });
 
         if let Some(e) = engine {
@@ -355,23 +365,6 @@ impl Transport {
                 e.send(cmd);
             }
             e.shared().set_test_tone(self.test_tone);
-
-            let sr = f64::from(e.sample_rate());
-            let pos = e.shared().playhead() as f64;
-            let tick = project.tempo.sample_to_tick(pos, sr);
-            // Rounded: a sample position maps back to a tick a hair early.
-            let bbt = project.meter().bbt(Tick(tick.round() as i64));
-            let secs = pos / sr;
-            let left = e.shared().count_in();
-            let text = if left > 0 {
-                format!("Count-in {left}")
-            } else {
-                format!("{bbt}   {:02}:{:06.3}", (secs / 60.0).floor(), secs % 60.0)
-            };
-            ui.monospace(egui::RichText::new(text).size(20.0));
-            if left > 0 {
-                ui.ctx().request_repaint();
-            }
         }
         out
     }
@@ -466,13 +459,8 @@ impl Transport {
     }
 }
 
-/// The song's genre environment and the "show all" switch.
-fn genre_ui(
-    ui: &mut egui::Ui,
-    project: &mut Project,
-    show_all: &mut bool,
-    out: &mut TransportOutput,
-) {
+/// The song's genre environment and the "show all" switch (top of the browser).
+pub fn genre_ui(ui: &mut egui::Ui, project: &mut Project, show_all: &mut bool) -> bool {
     use musiton_devices::genres::{genre, GENRES};
     let current = project.genre.as_deref().and_then(genre);
     let mut chosen = current.map(|g| g.id);
@@ -486,14 +474,15 @@ fn genre_ui(
         })
         .response
         .on_hover_text("Environment: instrument and preset lists show only what fits this genre");
-    if chosen != current.map(|g| g.id) {
+    let changed = chosen != current.map(|g| g.id);
+    if changed {
         project.genre = chosen.map(str::to_owned);
-        out.settings_changed = true;
     }
     if current.is_some() {
         ui.checkbox(show_all, "Show all")
             .on_hover_text("List every instrument and preset, not only this genre's");
     }
+    changed
 }
 
 /// The time signature at the playhead, with adding or removing a change there.
@@ -602,15 +591,15 @@ fn loop_punch_ui(
     if let Some((r, merge)) = bar_range(ui, project.loop_range, meter) {
         out.edits.push((Edit::SetLoop(Some(r)), merge));
     }
-    ui.separator();
-    if ui
-        .toggle_value(&mut project.punch_enabled, "Punch")
-        .on_hover_text("Record only inside the punch range")
-        .changed()
-    {
-        out.settings_changed = true;
-    }
     if project.punch_enabled {
+        ui.separator();
+        if ui
+            .toggle_value(&mut project.punch_enabled, "Punch")
+            .on_hover_text("Record only inside the punch range (click to switch off)")
+            .changed()
+        {
+            out.settings_changed = true;
+        }
         if let Some((r, merge)) = bar_range(ui, project.punch_range, meter) {
             out.edits.push((Edit::SetPunch(Some(r)), merge));
         }

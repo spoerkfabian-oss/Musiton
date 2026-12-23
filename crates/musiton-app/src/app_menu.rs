@@ -297,6 +297,8 @@ impl App {
             self.win.controller = true;
             ui.close();
         }
+        ui.checkbox(&mut self.transport.test_tone, "Test tone")
+            .on_hover_text("Play a quiet 440 Hz sine to check the audio output");
         #[cfg(feature = "link")]
         {
             let mut on = self.link.as_ref().is_some_and(|l| l.enabled());

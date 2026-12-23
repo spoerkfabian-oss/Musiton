@@ -1821,6 +1821,13 @@ impl App {
 
     /// The file and device browser on the left.
     fn browser_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Sounds for");
+            let project = &mut self.doc.project;
+            if transport::genre_ui(ui, project, &mut self.transport.show_all) {
+                self.doc.settings_changed();
+            }
+        });
         let instruments = self.device_types();
         let effects = effect_types(&self.user_presets);
         let midi_effects = midi_effect_types(&self.user_presets);
