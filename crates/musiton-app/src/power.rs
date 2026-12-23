@@ -10,8 +10,9 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Names of the threads that make the sound: the driver callbacks and the engine's helpers.
-const SOUND_THREADS: [&str; 2] = ["cpal_", "musiton-dsp"];
+/// Names of the threads that make the sound: the driver callbacks and the helpers of the
+/// engine that plays live (not those of an export).
+const SOUND_THREADS: [&str; 2] = ["cpal_", "musiton-live"];
 /// How far they go before others (as "nice" level; rtkit allows down to −15).
 const NICE: &str = "-11";
 /// Full power stays on this long after the song stopped.
@@ -35,7 +36,7 @@ fn sound_threads(process: &Path) -> Vec<u64> {
 }
 
 /// Asks rtkit to let the sound threads go before other programs, on a thread of its own.
-/// Call it after the sound output has started.
+/// Call it after the sound output and input have started.
 pub fn raise_sound_threads() {
     if !cfg!(target_os = "linux") {
         return;
@@ -101,8 +102,16 @@ impl FullPower {
         if let Some(holder) = &mut self.holder {
             if !matches!(holder.try_wait(), Ok(None)) {
                 // It ended by itself: refused, or the service went away.
-                self.holder = None;
                 self.missing = true;
+                if let Some(holder) = self.holder.take() {
+                    std::thread::spawn(move || match holder.wait_with_output() {
+                        Ok(o) => {
+                            let why = String::from_utf8_lossy(&o.stderr);
+                            tracing::warn!("no full power ({}): {}", o.status, why.trim());
+                        }
+                        Err(e) => tracing::warn!("no full power: {e}"),
+                    });
+                }
             } else if !wanted {
                 self.release();
             }
@@ -113,12 +122,12 @@ impl FullPower {
                 .args(["--reason", "Playing a song", "cat"])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::piped())
                 .spawn();
             match started {
                 Ok(child) => self.holder = Some(child),
                 Err(e) => {
-                    tracing::info!("no full power while playing: {e}");
+                    tracing::warn!("no full power while playing: {e}");
                     self.missing = true;
                 }
             }
@@ -159,7 +168,7 @@ mod tests {
                 .unwrap()
         };
         let before = sound_threads(Path::new("/proc/self")).len();
-        let threads = ["cpal_alsa_out", "musiton-dsp-7", "musiton-import"].map(start);
+        let threads = ["cpal_alsa_out", "musiton-live-7", "musiton-dsp-7"].map(start);
         let begun = Instant::now();
         while sound_threads(Path::new("/proc/self")).len() < before + 2 {
             assert!(begun.elapsed() < Duration::from_secs(10));

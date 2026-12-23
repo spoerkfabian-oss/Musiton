@@ -37,7 +37,6 @@ impl App {
         };
         match audio::start_output(&request) {
             Ok((out, mut engine)) => {
-                musiton_app::power::raise_sound_threads();
                 self.sync.reset();
                 self.graph = GraphState::default();
                 // The default input of a PC with Bluetooth headphones is often their
@@ -83,6 +82,7 @@ impl App {
                 }
                 self.output = Some((out, engine));
                 self.audio_io.error = None;
+                musiton_app::power::raise_sound_threads();
             }
             Err(e) => {
                 tracing::error!("audio output failed: {e}");

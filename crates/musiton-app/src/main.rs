@@ -2013,7 +2013,9 @@ impl App {
         }
         self.export_ui(ctx);
         settings_dialog::apply(ctx, &self.settings.ui);
-        match self.win.settings_dialog.show(ctx, &self.settings.ui) {
+        let full_power_works = self.audio_io.power.available();
+        let dialog = &mut self.win.settings_dialog;
+        match dialog.show(ctx, &self.settings.ui, full_power_works) {
             Some(settings_dialog::SettingsAction::Changed(ui_settings)) => {
                 self.settings.ui = ui_settings;
                 self.save_settings();

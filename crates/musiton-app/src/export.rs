@@ -688,13 +688,13 @@ mod tests {
         );
     }
 
-    /// Profiling aid: `MUSITON_BENCH_SONG=<file.musiton> cargo test --release -p musiton-app
-    /// bench_song -- --ignored --nocapture`.
     /// How much of each block's time real-time playback needs, block by block with the
     /// waits between them (a render without waits never lets the workers fall asleep):
     /// `cargo test --release -p musiton-app --lib paced -- --ignored --nocapture`, with
     /// `MUSITON_THREADS`, `MUSITON_PERF_SONG` (a template's name or a song file) and
-    /// `MUSITON_PERF_BAR`.
+    /// `MUSITON_PERF_BAR` (the first bar) and `MUSITON_PERF_BARS` (how many; over 4 lists
+    /// them one by one); `MUSITON_PERF_BURST` = blocks that come at once, like from a big
+    /// device buffer.
     #[test]
     #[ignore = "timing measurement, run in release mode"]
     fn paced_playback() {
@@ -721,11 +721,12 @@ mod tests {
         let mut loads: Vec<f64> = Vec::new();
         // Per bar: (mean, most), to find the expensive ones.
         let bars: u32 = std::env::var("MUSITON_PERF_BARS").map_or(4, |b| b.parse().unwrap());
+        let burst: u32 = std::env::var("MUSITON_PERF_BURST").map_or(1, |b| b.parse().unwrap());
         let mut by_bar: Vec<Vec<f64>> = Vec::new();
         let meter = project.meter();
         let began = Instant::now();
         for k in 0_u32.. {
-            if let Some(wait) = (block * k).checked_sub(began.elapsed()) {
+            if let Some(wait) = (block * (k - k % burst)).checked_sub(began.elapsed()) {
                 std::thread::sleep(wait);
             }
             let t = Instant::now();
@@ -759,6 +760,8 @@ mod tests {
         );
     }
 
+    /// Profiling aid: `MUSITON_BENCH_SONG=<file.musiton> cargo test --release -p musiton-app
+    /// bench_song -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn bench_song() {

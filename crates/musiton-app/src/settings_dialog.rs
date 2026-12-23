@@ -31,7 +31,12 @@ pub fn apply(ctx: &egui::Context, ui: &UiSettings) {
 
 impl SettingsDialog {
     /// Draws the window with `current` settings.
-    pub fn show(&mut self, ctx: &egui::Context, current: &UiSettings) -> Option<SettingsAction> {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        current: &UiSettings,
+        full_power_works: bool,
+    ) -> Option<SettingsAction> {
         let mut action = None;
         let mut s = current.clone();
         let mut open = self.open;
@@ -72,12 +77,20 @@ impl SettingsDialog {
                         ui.end_row();
                         if cfg!(target_os = "linux") {
                             ui.label("Power");
-                            ui.checkbox(&mut s.full_power, "Full power while a song plays")
-                                .on_hover_text(
-                                    "Keeps the computer on its \"Performance\" power mode from \
+                            let text = if full_power_works {
+                                "Full power while a song plays"
+                            } else {
+                                "Full power while a song plays (not available on this computer)"
+                            };
+                            ui.add_enabled(
+                                full_power_works,
+                                egui::Checkbox::new(&mut s.full_power, text),
+                            )
+                            .on_hover_text(
+                                "Keeps the computer on its \"Performance\" power mode from \
                                      play until ten seconds after stop: fewer dropouts on \
                                      battery, but the battery empties sooner.",
-                                );
+                            );
                             ui.end_row();
                         }
                         ui.label("AI control");

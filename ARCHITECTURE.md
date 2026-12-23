@@ -73,7 +73,8 @@ musiton/
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
 │                           # `clip_tools.rs`, song versions in `versions.rs`, Ableton Link in
-│                           # `link.rs`, MIDI controllers in `controller.rs`),
+│                           # `link.rs`, MIDI controllers in `controller.rs`, thread
+│                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
 │                           # (`templates.rs`, one builder for both), genre sound packs, sound library
 │                           # downloads (`library.rs`: ureq + zip), SFZ instruments read on worker
@@ -131,7 +132,7 @@ musiraw → app (library part), core, engine, io, project, devices
 |---|---|---|
 | UI (main) | egui, owns the `Project` and its undo stack, builds engine graphs | `EngineCommand` ring → audio; reads `EngineShared` atomics |
 | Audio output (cpal callback) | runs the engine block by block; catches panics (release) and outputs silence | rings + atomics only |
-| DSP workers (`musiton-dsp-N`, up to 3) | help the audio thread run one graph level at a time (`parallel::Workers`): the graph is sorted into levels of nodes that do not depend on each other (all track chains, then buses, …); the audio thread publishes a level, every thread claims nodes by compare-exchange, the audio thread spins until all are done. Same samples as one core. In live playback they only help while a song would take more than half of one core's time (`Demand`), because the audio thread must wait for a helper the system interrupts; renders use them always. They stay awake during a block, then sleep until 0.2 ms before the next one is due; a panicking node is contained on a worker and ends the job cleanly on the audio thread (the audio thread never waits for a sleeping worker: it does the work itself). `MUSITON_THREADS` = total threads (1 = off) | atomics only |
+| DSP workers (`musiton-dsp-N`, live `musiton-live-N`, up to 3) | help the audio thread run one graph level at a time (`parallel::Workers`): the graph is sorted into levels of nodes that do not depend on each other (all track chains, then buses, …); the audio thread publishes a level, every thread claims nodes by compare-exchange, the audio thread spins until all are done. Same samples as one core. In live playback they only help while a song would take more than half of one core's time (`Demand`), because the audio thread must wait for a helper the system interrupts; renders use them always. They stay awake during a block and 0.25 ms after it, then sleep until 0.2 ms before the next one is due (`Beat`); a panicking node is contained on a worker and ends the job cleanly on the audio thread (the audio thread never waits for a sleeping worker: it does the work itself). `MUSITON_THREADS` = total threads (1 = off) | atomics only |
 | Audio input (cpal callback) | copies input frames into a ring read by the output callback | ring |
 | Disk (recording) | writes recorded chunks into WAV takes | ring from the audio thread, channel to the UI |
 | GC | drops objects the audio thread retired (old graphs, tempo maps, node data) | ring from the audio thread |

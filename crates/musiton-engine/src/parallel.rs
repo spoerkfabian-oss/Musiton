@@ -26,21 +26,58 @@ const INDEX_BITS: u32 = 24;
 const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
 /// Most items of one job.
 pub const MAX_ITEMS: usize = INDEX_MASK as usize;
-/// Workers keep spinning this long after their last item (the rest of a block's levels
-/// follow within it), then sleep in steps of [`IDLE_SLEEP`] until the next block; a
-/// sleeping worker joins a level late, the audio thread never waits for it.
+/// Workers keep spinning this long after their last item, and whenever the audio thread
+/// works on a block; then they rest (see [`Beat::rest`]). A sleeping worker joins a level
+/// late, the audio thread never waits for it.
 const HOT: Duration = Duration::from_micros(100);
+/// They also stay awake this long after a block: with several blocks in a row (a big
+/// device buffer, catching up after a hiccup, a render) the next one follows at once.
+const GRACE: Duration = Duration::from_micros(250);
+/// Sleep between two looks when nobody knows when the next block comes.
 const IDLE_SLEEP: Duration = Duration::from_micros(500);
 /// Sleep between two looks while the workers are not needed.
-const UNWANTED_SLEEP: Duration = Duration::from_millis(5);
+const UNWANTED_SLEEP: Duration = Duration::from_millis(3);
 /// Workers wake up this long before the next block is due.
 const EARLY: Duration = Duration::from_micros(200);
 /// … and wait this long for it when it is late.
-const LATE: Duration = Duration::from_micros(500);
-/// Blocks nearer to each other than this belong together.
-const PAUSE: Duration = Duration::from_micros(900);
+const LATE: Duration = Duration::from_millis(1);
 /// With more time between blocks there is no beat to follow.
 const LONGEST_PERIOD: Duration = Duration::from_millis(100);
+
+/// What the workers know about the audio thread's blocks (times since [`Pool::epoch`]).
+#[derive(Debug, Clone, Copy)]
+struct Beat {
+    /// The audio thread works on a block: more jobs may follow at any moment.
+    busy: bool,
+    /// When the last block started and ended.
+    started: Duration,
+    ended: Duration,
+    /// Time from one block's start to the next (zero = not known).
+    period: Duration,
+}
+
+impl Beat {
+    /// How long a worker with nothing to do may sleep at the time `now`: until shortly
+    /// before the next block is due. `None` = stay awake.
+    fn rest(&self, now: Duration) -> Option<Duration> {
+        // (A block that never ends has failed: nothing to wait for.)
+        if self.busy && now.saturating_sub(self.started) < LONGEST_PERIOD {
+            return None;
+        }
+        if now.saturating_sub(self.ended) < GRACE {
+            return None;
+        }
+        if self.period.is_zero() || self.period > LONGEST_PERIOD {
+            return Some(IDLE_SLEEP);
+        }
+        let due = self.started + self.period;
+        if now + EARLY < due {
+            return Some(due - EARLY - now);
+        }
+        // It did not come: the song may have stopped, or the device skipped one.
+        (now > due + LATE).then_some(IDLE_SLEEP)
+    }
+}
 
 /// A job as the workers see it: `count` items, each run by `run(i)`.
 struct Job<'a> {
@@ -62,11 +99,10 @@ struct Pool {
     quit: AtomicBool,
     /// When the pool was made; the times below count from here (nanoseconds).
     epoch: Instant,
-    /// When the audio thread last came back after a pause, and how long that is after the
-    /// time before (0 = not known).
-    woken: AtomicU64,
+    /// The parts of [`Beat`]. Read one by one: a mixed set costs one wrong sleep at most.
+    started: AtomicU64,
+    ended: AtomicU64,
     period: AtomicU64,
-    /// The audio thread works on a block: more jobs may follow at any moment.
     busy: AtomicBool,
     /// The workers are needed at all (see [`Demand`]).
     wanted: AtomicBool,
@@ -80,30 +116,19 @@ impl Pool {
         u64::try_from(self.epoch.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
 
-    /// How long a worker with nothing to do may sleep: until shortly before the next block
-    /// is due. `None` = stay awake, it is due now.
+    /// How long a worker with nothing to do may sleep (`None` = stay awake).
     fn rest(&self) -> Option<Duration> {
         if !self.wanted.load(Ordering::Relaxed) {
             return Some(UNWANTED_SLEEP);
         }
-        let woken = self.woken.load(Ordering::Acquire);
-        let now = self.now();
-        let period = self.period.load(Ordering::Relaxed);
-        // (A block that never ends has failed: nothing to wait for.)
-        let longest = LONGEST_PERIOD.as_nanos() as u64;
-        if self.busy.load(Ordering::Acquire) && now.saturating_sub(woken) < longest {
-            return None;
-        }
-        if period == 0 || period > longest {
-            return Some(IDLE_SLEEP);
-        }
-        let due = woken + period;
-        let early = EARLY.as_nanos() as u64;
-        if now + early < due {
-            return Some(Duration::from_nanos(due - early - now));
-        }
-        // It did not come: the song may have stopped, or the device skipped one.
-        (now > due + LATE.as_nanos() as u64).then_some(IDLE_SLEEP)
+        let time = |t: &AtomicU64| Duration::from_nanos(t.load(Ordering::Relaxed));
+        let beat = Beat {
+            busy: self.busy.load(Ordering::Acquire),
+            started: time(&self.started),
+            ended: time(&self.ended),
+            period: time(&self.period),
+        };
+        beat.rest(Duration::from_nanos(self.now()))
     }
 
     /// Claims and runs one item of the current job. `false` when there is none left.
@@ -154,6 +179,11 @@ struct Demand {
     heavy: u32,
     /// Seconds of blocks one core could do easily (heavier ones count against it).
     easy: f32,
+    /// Blocks over [`Demand::MUCH`] since the workers help.
+    needed: u32,
+    /// The workers were really needed the last time they helped: the song has heavy parts,
+    /// so the next one gets help from its second block on.
+    known: bool,
 }
 
 impl Demand {
@@ -165,19 +195,25 @@ impl Demand {
     const CALM: f32 = 2.0;
     /// Heavy blocks before the workers help (very heavy ones count twice).
     const BLOCKS: u32 = 4;
+    /// Heavy blocks while helping that show a real need, not some hiccups of the system.
+    const PROOF: u32 = 100;
 
     /// Takes in a block that plays for `seconds` and would take one core `alone` seconds;
     /// returns whether the workers should help from the next one on.
     fn after_block(&mut self, alone: f32, seconds: f32) -> bool {
         let share = alone / seconds.max(1e-6);
         if self.helping {
+            self.needed = self.needed.saturating_add(u32::from(share > Self::MUCH));
             self.easy = if share < Self::LITTLE {
                 self.easy + seconds
             } else {
                 (self.easy - 10.0 * seconds).max(0.0)
             };
             if self.easy >= Self::CALM {
-                *self = Self::default();
+                *self = Self {
+                    known: self.needed >= Self::PROOF,
+                    ..Self::default()
+                };
             }
         } else {
             self.heavy = match share {
@@ -185,7 +221,8 @@ impl Demand {
                 s if s > Self::MUCH => self.heavy + 1,
                 _ => self.heavy.saturating_sub(1),
             };
-            self.helping = self.heavy >= Self::BLOCKS;
+            let enough = if self.known { 1 } else { Self::BLOCKS };
+            self.helping = self.heavy >= enough;
         }
         self.helping
     }
@@ -195,8 +232,9 @@ impl Demand {
 pub struct Workers {
     pool: Arc<Pool>,
     jobs: u64,
-    /// When the last block started (see [`Pool::epoch`]).
+    /// When the last block started (see [`Pool::epoch`]) and the time from the one before.
     last_block: u64,
+    last_gap: u64,
     /// Time the jobs of this block took (nanoseconds).
     helped: u64,
     /// Decides when the workers help (`None` = always).
@@ -207,6 +245,10 @@ pub struct Workers {
 impl Workers {
     /// Starts `threads` workers (0 = everything runs on the calling thread).
     pub fn new(threads: usize) -> Self {
+        Self::named("musiton-dsp", threads)
+    }
+
+    fn named(name: &str, threads: usize) -> Self {
         let pool = Arc::new(Pool {
             claim: AtomicU64::new(0),
             limit: AtomicU64::new(0),
@@ -214,7 +256,8 @@ impl Workers {
             job: AtomicPtr::new(std::ptr::null_mut()),
             quit: AtomicBool::new(false),
             epoch: Instant::now(),
-            woken: AtomicU64::new(0),
+            started: AtomicU64::new(0),
+            ended: AtomicU64::new(0),
             period: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             wanted: AtomicBool::new(true),
@@ -224,7 +267,7 @@ impl Workers {
             .filter_map(|i| {
                 let pool = pool.clone();
                 std::thread::Builder::new()
-                    .name(format!("musiton-dsp-{i}"))
+                    .name(format!("{name}-{i}"))
                     .spawn(move || worker(&pool))
                     .ok()
             })
@@ -233,6 +276,7 @@ impl Workers {
             pool,
             jobs: 0,
             last_block: 0,
+            last_gap: 0,
             helped: 0,
             demand: None,
             threads,
@@ -254,8 +298,11 @@ impl Workers {
     }
 
     /// Lets the workers help only when one core is not enough for the song (for live
-    /// playback; a render uses them all the time).
+    /// playback; a render uses them all the time). Starts them anew under a name of their
+    /// own, `musiton-live-N`, by which the app finds them to give them priority; not for
+    /// the audio thread.
     pub fn on_demand(&mut self) {
+        *self = Self::named("musiton-live", self.threads.len());
         self.demand = Some(Demand::default());
         self.pool.wanted.store(false, Ordering::Relaxed);
     }
@@ -273,12 +320,12 @@ impl Workers {
         }
         let p = &*self.pool;
         let now = p.now();
-        // Several blocks at once (a big device buffer) count as one.
-        if now.saturating_sub(self.last_block) > PAUSE.as_nanos() as u64 {
-            let before = p.woken.load(Ordering::Relaxed);
-            p.period.store(now - before.min(now), Ordering::Relaxed);
-            p.woken.store(now, Ordering::Release);
-        }
+        // The shorter of the last two gaps: a single pause does not make the workers sleep
+        // through the blocks after it.
+        let gap = now.saturating_sub(self.last_block);
+        p.period.store(gap.min(self.last_gap), Ordering::Relaxed);
+        p.started.store(now, Ordering::Relaxed);
+        self.last_gap = gap;
         self.last_block = now;
         self.helped = 0;
         p.work.store(0, Ordering::Relaxed);
@@ -291,11 +338,13 @@ impl Workers {
             return;
         }
         let p = &*self.pool;
+        let now = p.now();
+        p.ended.store(now, Ordering::Relaxed);
         p.busy.store(false, Ordering::Release);
         if let Some(demand) = &mut self.demand {
             // What one core alone would have needed: the work of all threads in place of
             // the time the jobs took together.
-            let wall = p.now().saturating_sub(self.last_block);
+            let wall = now.saturating_sub(self.last_block);
             let alone = wall.saturating_sub(self.helped) + p.work.load(Ordering::Relaxed);
             let wanted = demand.after_block(alone as f32 * 1e-9, seconds);
             p.wanted.store(wanted, Ordering::Relaxed);
@@ -477,6 +526,77 @@ mod tests {
             assert!(blocks < 2_000);
         }
         assert!(f64::from(blocks) * f64::from(block) >= 1.9);
+    }
+
+    #[test]
+    fn a_song_with_heavy_parts_gets_help_at_once_the_next_time() {
+        let block = 256.0 / 48_000.0;
+        // Plays a heavy part of `n` blocks and light ones until the help ends.
+        let part = |d: &mut Demand, n: usize| {
+            (0..n).for_each(|_| {
+                d.after_block(1.5 * block, block);
+            });
+            assert!(d.helping);
+            while d.after_block(0.2 * block, block) {}
+        };
+        let mut d = Demand::default();
+        part(&mut d, 300);
+        assert!(
+            d.after_block(1.5 * block, block),
+            "one heavy block is enough"
+        );
+        while d.after_block(0.2 * block, block) {}
+        // That was a hiccup, not a heavy part: careful again.
+        assert!(!d.after_block(1.5 * block, block));
+        part(&mut d, 5);
+        assert!(!d.after_block(1.5 * block, block));
+    }
+
+    #[test]
+    fn workers_sleep_between_blocks_and_never_through_one() {
+        let us = Duration::from_micros;
+        let beat = |busy, started, ended, period| Beat {
+            busy,
+            started: us(started),
+            ended: us(ended),
+            period: us(period),
+        };
+        // During a block: awake, however short the blocks are.
+        assert_eq!(beat(true, 50_000, 49_000, 700).rest(us(50_600)), None);
+        // … unless it never ends.
+        assert!(beat(true, 50_000, 49_000, 5_333)
+            .rest(us(151_000))
+            .is_some());
+        // Right after one: another may follow.
+        let b = beat(false, 50_000, 51_500, 5_333);
+        assert_eq!(b.rest(us(51_600)), None);
+        // Then until shortly before the next, and awake when it is due or a little late.
+        assert_eq!(b.rest(us(52_000)), Some(us(55_333 - 200 - 52_000)));
+        assert_eq!(b.rest(us(55_200)), None);
+        assert_eq!(b.rest(us(56_300)), None);
+        assert_eq!(b.rest(us(56_400)), Some(IDLE_SLEEP));
+        // Without a beat: short sleeps.
+        assert_eq!(beat(false, 0, 0, 0).rest(us(900)), Some(IDLE_SLEEP));
+        assert_eq!(
+            beat(false, 500_000, 501_000, 400_000).rest(us(502_000)),
+            Some(IDLE_SLEEP)
+        );
+    }
+
+    #[test]
+    fn a_pause_does_not_change_the_beat() {
+        let mut w = Workers::new(1);
+        let block = |w: &mut Workers, wait: u64| {
+            std::thread::sleep(Duration::from_millis(wait));
+            w.block_starts();
+            w.block_ends(0.005);
+            Duration::from_nanos(w.pool.period.load(Ordering::Relaxed))
+        };
+        block(&mut w, 1);
+        block(&mut w, 1);
+        // (The system may make a sleep longer, never shorter.)
+        assert!(block(&mut w, 60) < Duration::from_millis(60));
+        assert!(block(&mut w, 1) < Duration::from_millis(60));
     }
 
     #[test]
