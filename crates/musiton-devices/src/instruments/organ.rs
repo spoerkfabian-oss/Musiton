@@ -56,28 +56,55 @@ const fn drawbar(n: u64, name: &'static str, default: f32) -> ParamInfo {
     ParamInfo::new(id::DRAWBAR + n, name, 0.0, 8.0, default)
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 17] = [
-    drawbar(0, "16'", 6.0),
-    drawbar(1, "5⅓'", 0.0),
-    drawbar(2, "8'", 8.0),
-    drawbar(3, "4'", 4.0),
-    drawbar(4, "2⅔'", 0.0),
-    drawbar(5, "2'", 0.0),
-    drawbar(6, "1⅗'", 0.0),
-    drawbar(7, "1⅓'", 0.0),
-    drawbar(8, "1'", 0.0),
-    ParamInfo::toggle(id::PERCUSSION, "Percussion", false),
-    ParamInfo::choice(id::PERC_HARMONIC, "Perc harmonic", PERC_HARMONIC, 1),
-    ParamInfo::new(id::PERC_DECAY, "Perc decay", 0.1, 1.5, 0.4)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::CLICK, "Key click", 0.0, 1.0, 0.3),
-    ParamInfo::choice(id::ROTARY, "Rotary", ROTARY, 1),
-    ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.2),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::choice(id::SCANNER, "Vibrato / chorus", SCANNER, 6),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "Drawbars",
+        &[
+            id::DRAWBAR,
+            id::DRAWBAR + 1,
+            id::DRAWBAR + 2,
+            id::DRAWBAR + 3,
+            id::DRAWBAR + 4,
+            id::DRAWBAR + 5,
+            id::DRAWBAR + 6,
+            id::DRAWBAR + 7,
+            id::DRAWBAR + 8,
+        ],
+    ),
+    (
+        "Percussion",
+        &[id::PERCUSSION, id::PERC_HARMONIC, id::PERC_DECAY, id::CLICK],
+    ),
+    ("Effects", &[id::ROTARY, id::SCANNER, id::DRIVE]),
+    ("Output", &[id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 17] = musiton_core::params::grouped(
+    [
+        drawbar(0, "16'", 6.0),
+        drawbar(1, "5⅓'", 0.0),
+        drawbar(2, "8'", 8.0),
+        drawbar(3, "4'", 4.0),
+        drawbar(4, "2⅔'", 0.0),
+        drawbar(5, "2'", 0.0),
+        drawbar(6, "1⅗'", 0.0),
+        drawbar(7, "1⅓'", 0.0),
+        drawbar(8, "1'", 0.0),
+        ParamInfo::toggle(id::PERCUSSION, "Percussion", false),
+        ParamInfo::choice(id::PERC_HARMONIC, "Perc harmonic", PERC_HARMONIC, 1),
+        ParamInfo::new(id::PERC_DECAY, "Perc decay", 0.1, 1.5, 0.4)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::CLICK, "Key click", 0.0, 1.0, 0.3),
+        ParamInfo::choice(id::ROTARY, "Rotary", ROTARY, 1),
+        ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.2),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::choice(id::SCANNER, "Vibrato / chorus", SCANNER, 6),
+    ],
+    GROUPS,
+);
 
 #[derive(Debug, Clone, Default)]
 struct OrganVoice {

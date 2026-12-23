@@ -127,37 +127,90 @@ const OP4: [ParamInfo; 6] = op_params(
     0.0,
 );
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 28] = [
-    ParamInfo::choice(id::ALGORITHM, "Algorithm", ALGORITHMS, 0),
-    ParamInfo::new(id::FEEDBACK, "Feedback", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
-    OP1[0],
-    OP1[1],
-    OP1[2],
-    OP1[3],
-    OP1[4],
-    OP1[5],
-    OP2[0],
-    OP2[1],
-    OP2[2],
-    OP2[3],
-    OP2[4],
-    OP2[5],
-    OP3[0],
-    OP3[1],
-    OP3[2],
-    OP3[3],
-    OP3[4],
-    OP3[5],
-    OP4[0],
-    OP4[1],
-    OP4[2],
-    OP4[3],
-    OP4[4],
-    OP4[5],
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    ("Operators", &[id::ALGORITHM, id::FEEDBACK]),
+    (
+        "Operator 1",
+        &[
+            OP1[0].id.0,
+            OP1[1].id.0,
+            OP1[2].id.0,
+            OP1[3].id.0,
+            OP1[4].id.0,
+            OP1[5].id.0,
+        ],
+    ),
+    (
+        "Operator 2",
+        &[
+            OP2[0].id.0,
+            OP2[1].id.0,
+            OP2[2].id.0,
+            OP2[3].id.0,
+            OP2[4].id.0,
+            OP2[5].id.0,
+        ],
+    ),
+    (
+        "Operator 3",
+        &[
+            OP3[0].id.0,
+            OP3[1].id.0,
+            OP3[2].id.0,
+            OP3[3].id.0,
+            OP3[4].id.0,
+            OP3[5].id.0,
+        ],
+    ),
+    (
+        "Operator 4",
+        &[
+            OP4[0].id.0,
+            OP4[1].id.0,
+            OP4[2].id.0,
+            OP4[3].id.0,
+            OP4[4].id.0,
+            OP4[5].id.0,
+        ],
+    ),
+    ("Output", &[id::VOLUME, id::VELOCITY]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 28] = musiton_core::params::grouped(
+    [
+        ParamInfo::choice(id::ALGORITHM, "Algorithm", ALGORITHMS, 0),
+        ParamInfo::new(id::FEEDBACK, "Feedback", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
+        OP1[0],
+        OP1[1],
+        OP1[2],
+        OP1[3],
+        OP1[4],
+        OP1[5],
+        OP2[0],
+        OP2[1],
+        OP2[2],
+        OP2[3],
+        OP2[4],
+        OP2[5],
+        OP3[0],
+        OP3[1],
+        OP3[2],
+        OP3[3],
+        OP3[4],
+        OP3[5],
+        OP4[0],
+        OP4[1],
+        OP4[2],
+        OP4[3],
+        OP4[4],
+        OP4[5],
+    ],
+    GROUPS,
+);
 
 #[derive(Debug, Clone, Default)]
 struct FmVoice {

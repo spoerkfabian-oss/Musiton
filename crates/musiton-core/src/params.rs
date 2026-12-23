@@ -34,6 +34,9 @@ pub struct ParamInfo {
     pub kind: ParamKind,
     /// Unit shown after the value ("Hz", "s", "dB", "st"…).
     pub unit: &'static str,
+    /// Titled box the knob is drawn in ("Filter", "Amp envelope"…; empty = none). Display
+    /// only: nothing about it is stored in songs.
+    pub group: &'static str,
 }
 
 impl ParamInfo {
@@ -47,6 +50,7 @@ impl ParamInfo {
             default,
             kind: ParamKind::Linear,
             unit: "",
+            group: "",
         }
     }
 
@@ -90,6 +94,12 @@ impl ParamInfo {
     /// Sets the unit.
     pub const fn unit(mut self, unit: &'static str) -> Self {
         self.unit = unit;
+        self
+    }
+
+    /// Puts it in a titled box of knobs.
+    pub const fn group(mut self, group: &'static str) -> Self {
+        self.group = group;
         self
     }
 
@@ -157,6 +167,31 @@ pub fn curve_shape(x: f32, curve: f32) -> f32 {
     } else {
         1.0 - (1.0 - x).powf(1.0 - curve * 3.0)
     }
+}
+
+/// `params` with their groups set from a table: each `(group, ids)` puts those parameter
+/// ids in that group (ids not in the table keep theirs).
+pub const fn grouped<const N: usize>(
+    mut params: [ParamInfo; N],
+    groups: &[(&'static str, &[u64])],
+) -> [ParamInfo; N] {
+    let mut g = 0;
+    while g < groups.len() {
+        let (name, ids) = groups[g];
+        let mut k = 0;
+        while k < ids.len() {
+            let mut i = 0;
+            while i < N {
+                if params[i].id.0 == ids[k] {
+                    params[i].group = name;
+                }
+                i += 1;
+            }
+            k += 1;
+        }
+        g += 1;
+    }
+    params
 }
 
 #[cfg(test)]

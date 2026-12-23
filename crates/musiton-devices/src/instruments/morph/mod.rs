@@ -84,8 +84,8 @@ pub const PARAMS: [ParamInfo; COUNT] = {
         }
         layer += 1;
     }
-    out[id::MORPH as usize] = ParamInfo::new(id::MORPH, "Morph", 0.0, 1.0, 0.0);
-    out[id::VOLUME as usize] = ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 1.0);
+    out[id::MORPH as usize] = ParamInfo::new(id::MORPH, "Morph", 0.0, 1.0, 0.0).group("A/B");
+    out[id::VOLUME as usize] = ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 1.0).group("A/B");
     out
 };
 

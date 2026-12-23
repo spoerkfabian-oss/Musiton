@@ -205,93 +205,181 @@ pub mod id {
     pub const SONG_ROOT: u64 = 58;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 59] = [
-    ParamInfo::choice(id::OSC1_WAVE, "Osc 1", WAVES, 0),
-    ParamInfo::new(id::OSC1_LEVEL, "Osc 1 level", 0.0, 1.0, 0.8),
-    ParamInfo::choice(id::OSC2_WAVE, "Osc 2", WAVES, 1),
-    ParamInfo::new(id::OSC2_LEVEL, "Osc 2 level", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::OSC2_SEMI, "Osc 2 pitch", -24.0, 24.0, 0.0)
-        .int()
-        .unit("st"),
-    ParamInfo::new(id::OSC2_DETUNE, "Osc 2 detune", -50.0, 50.0, 7.0).unit("ct"),
-    ParamInfo::new(id::NOISE, "Noise", 0.0, 1.0, 0.0),
-    ParamInfo::choice(id::FILTER_MODE, "Filter", MODES, 0),
-    ParamInfo::new(id::CUTOFF, "Cutoff", 20.0, 20_000.0, 4_000.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 1.0, 0.2),
-    ParamInfo::new(id::FILTER_ENV, "Filter env", -1.0, 1.0, 0.3),
-    ParamInfo::new(id::AMP_A, "Attack", 0.001, 5.0, 0.005)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::AMP_D, "Decay", 0.001, 5.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::AMP_S, "Sustain", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::AMP_R, "Release", 0.001, 10.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::FILT_A, "F attack", 0.001, 5.0, 0.005)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::FILT_D, "F decay", 0.001, 5.0, 0.4)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::FILT_S, "F sustain", 0.0, 1.0, 0.2),
-    ParamInfo::new(id::FILT_R, "F release", 0.001, 10.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::LFO_RATE, "LFO rate", 0.05, 20.0, 5.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::LFO_PITCH, "LFO to pitch", 0.0, 2.0, 0.0).unit("st"),
-    ParamInfo::new(id::LFO_CUTOFF, "LFO to cutoff", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::GLIDE, "Glide", 0.0, 2.0, 0.0).unit("s"),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::UNISON, "Unison", 1.0, MAX_UNISON as f32, 1.0).int(),
-    ParamInfo::new(id::UNISON_DETUNE, "Unison detune", 0.0, 100.0, 20.0).unit("ct"),
-    ParamInfo::new(id::UNISON_SPREAD, "Unison width", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.0),
-    ParamInfo::choice(id::DRIVE_TYPE, "Drive type", CURVES, 0),
-    ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
-    ParamInfo::toggle(id::JUST, "Just intonation", false),
-    ParamInfo::choice(id::JUST_ROOT, "Just root", ROOTS, 0),
-    ParamInfo::new(id::JUST_KEYS, "Retune from keys", 1.0, 8.0, 1.0).int(),
-    ParamInfo::choice(id::TUNING, "Tuning", TUNINGS, 0),
-    ParamInfo::new(id::BEND_RANGE, "Bend range", 0.0, 24.0, 2.0).unit("st"),
-    ParamInfo::new(id::BEND_NOTE, "Bend note (0 = all)", 0.0, 8.0, 0.0).int(),
-    ParamInfo::new(id::WIDTH, "High width", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::OSC3_LEVEL, "Osc 3 level", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::OSC3_SEMI, "Osc 3 semitones", -24.0, 24.0, 19.0).int(),
-    ParamInfo::new(id::SUB, "Sub (sine −1 oct)", 0.0, 1.0, 0.0),
-    ParamInfo::choice(id::FILTER_SLOPE, "Filter slope", SLOPES, 0),
-    ParamInfo::new(id::PITCH_ENV, "Pitch env", -48.0, 48.0, 0.0).unit("st"),
-    ParamInfo::new(id::PITCH_DECAY, "Pitch decay", 0.001, 2.0, 0.05)
-        .log()
-        .unit("s"),
-    ParamInfo::choice(id::GLIDE_MODE, "Glide mode", GLIDES, 0),
-    ParamInfo::choice(id::JUST_KEY, "Fixed root key", KEYS, 0),
-    ParamInfo::choice(id::BEND_FROM, "Bend note counted from", BEND_FROM, 0),
-    ParamInfo::choice(id::INTERVAL_M2, "Ratio minor 2nd", INTERVAL_NAMES[0], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 1, "Ratio major 2nd", INTERVAL_NAMES[1], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 2, "Ratio minor 3rd", INTERVAL_NAMES[2], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 3, "Ratio major 3rd", INTERVAL_NAMES[3], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 4, "Ratio 4th", INTERVAL_NAMES[4], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 5, "Ratio tritone", INTERVAL_NAMES[5], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 6, "Ratio 5th", INTERVAL_NAMES[6], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 7, "Ratio minor 6th", INTERVAL_NAMES[7], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 8, "Ratio major 6th", INTERVAL_NAMES[8], 0),
-    ParamInfo::choice(id::INTERVAL_M2 + 9, "Ratio minor 7th", INTERVAL_NAMES[9], 0),
-    ParamInfo::choice(
-        id::INTERVAL_M2 + 10,
-        "Ratio major 7th",
-        INTERVAL_NAMES[10],
-        0,
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "Oscillators",
+        &[
+            id::OSC1_WAVE,
+            id::OSC1_LEVEL,
+            id::OSC2_WAVE,
+            id::OSC2_LEVEL,
+            id::OSC2_SEMI,
+            id::OSC2_DETUNE,
+            id::OSC3_LEVEL,
+            id::OSC3_SEMI,
+            id::SUB,
+            id::NOISE,
+        ],
     ),
-    ParamInfo::toggle(id::SONG_ROOT, "Root from song key", false),
+    (
+        "Filter",
+        &[
+            id::FILTER_MODE,
+            id::FILTER_SLOPE,
+            id::CUTOFF,
+            id::RESONANCE,
+            id::FILTER_ENV,
+        ],
+    ),
+    (
+        "Amp envelope",
+        &[id::AMP_A, id::AMP_D, id::AMP_S, id::AMP_R],
+    ),
+    (
+        "Filter envelope",
+        &[id::FILT_A, id::FILT_D, id::FILT_S, id::FILT_R],
+    ),
+    ("LFO", &[id::LFO_RATE, id::LFO_PITCH, id::LFO_CUTOFF]),
+    (
+        "Pitch",
+        &[
+            id::GLIDE,
+            id::GLIDE_MODE,
+            id::PITCH_ENV,
+            id::PITCH_DECAY,
+            id::BEND_RANGE,
+            id::BEND_NOTE,
+            id::BEND_FROM,
+        ],
+    ),
+    ("Output", &[id::VOLUME, id::VELOCITY]),
+    (
+        "Unison and drive",
+        &[
+            id::UNISON,
+            id::UNISON_DETUNE,
+            id::UNISON_SPREAD,
+            id::WIDTH,
+            id::DRIVE,
+            id::DRIVE_TYPE,
+            id::DRIFT,
+        ],
+    ),
+    (
+        "Tuning",
+        &[
+            id::TUNING,
+            id::JUST,
+            id::JUST_ROOT,
+            id::JUST_KEYS,
+            id::JUST_KEY,
+            id::SONG_ROOT,
+            id::INTERVAL_M2,
+            id::INTERVAL_M2 + 1,
+            id::INTERVAL_M2 + 2,
+            id::INTERVAL_M2 + 3,
+            id::INTERVAL_M2 + 4,
+            id::INTERVAL_M2 + 5,
+            id::INTERVAL_M2 + 6,
+            id::INTERVAL_M2 + 7,
+            id::INTERVAL_M2 + 8,
+            id::INTERVAL_M2 + 9,
+            id::INTERVAL_M2 + 10,
+        ],
+    ),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 59] = musiton_core::params::grouped(
+    [
+        ParamInfo::choice(id::OSC1_WAVE, "Osc 1", WAVES, 0),
+        ParamInfo::new(id::OSC1_LEVEL, "Osc 1 level", 0.0, 1.0, 0.8),
+        ParamInfo::choice(id::OSC2_WAVE, "Osc 2", WAVES, 1),
+        ParamInfo::new(id::OSC2_LEVEL, "Osc 2 level", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::OSC2_SEMI, "Osc 2 pitch", -24.0, 24.0, 0.0)
+            .int()
+            .unit("st"),
+        ParamInfo::new(id::OSC2_DETUNE, "Osc 2 detune", -50.0, 50.0, 7.0).unit("ct"),
+        ParamInfo::new(id::NOISE, "Noise", 0.0, 1.0, 0.0),
+        ParamInfo::choice(id::FILTER_MODE, "Filter", MODES, 0),
+        ParamInfo::new(id::CUTOFF, "Cutoff", 20.0, 20_000.0, 4_000.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 1.0, 0.2),
+        ParamInfo::new(id::FILTER_ENV, "Filter env", -1.0, 1.0, 0.3),
+        ParamInfo::new(id::AMP_A, "Attack", 0.001, 5.0, 0.005)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::AMP_D, "Decay", 0.001, 5.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::AMP_S, "Sustain", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::AMP_R, "Release", 0.001, 10.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::FILT_A, "F attack", 0.001, 5.0, 0.005)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::FILT_D, "F decay", 0.001, 5.0, 0.4)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::FILT_S, "F sustain", 0.0, 1.0, 0.2),
+        ParamInfo::new(id::FILT_R, "F release", 0.001, 10.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::LFO_RATE, "LFO rate", 0.05, 20.0, 5.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::LFO_PITCH, "LFO to pitch", 0.0, 2.0, 0.0).unit("st"),
+        ParamInfo::new(id::LFO_CUTOFF, "LFO to cutoff", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::GLIDE, "Glide", 0.0, 2.0, 0.0).unit("s"),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::UNISON, "Unison", 1.0, MAX_UNISON as f32, 1.0).int(),
+        ParamInfo::new(id::UNISON_DETUNE, "Unison detune", 0.0, 100.0, 20.0).unit("ct"),
+        ParamInfo::new(id::UNISON_SPREAD, "Unison width", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.0),
+        ParamInfo::choice(id::DRIVE_TYPE, "Drive type", CURVES, 0),
+        ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
+        ParamInfo::toggle(id::JUST, "Just intonation", false),
+        ParamInfo::choice(id::JUST_ROOT, "Just root", ROOTS, 0),
+        ParamInfo::new(id::JUST_KEYS, "Retune from keys", 1.0, 8.0, 1.0).int(),
+        ParamInfo::choice(id::TUNING, "Tuning", TUNINGS, 0),
+        ParamInfo::new(id::BEND_RANGE, "Bend range", 0.0, 24.0, 2.0).unit("st"),
+        ParamInfo::new(id::BEND_NOTE, "Bend note (0 = all)", 0.0, 8.0, 0.0).int(),
+        ParamInfo::new(id::WIDTH, "High width", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::OSC3_LEVEL, "Osc 3 level", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::OSC3_SEMI, "Osc 3 semitones", -24.0, 24.0, 19.0).int(),
+        ParamInfo::new(id::SUB, "Sub (sine −1 oct)", 0.0, 1.0, 0.0),
+        ParamInfo::choice(id::FILTER_SLOPE, "Filter slope", SLOPES, 0),
+        ParamInfo::new(id::PITCH_ENV, "Pitch env", -48.0, 48.0, 0.0).unit("st"),
+        ParamInfo::new(id::PITCH_DECAY, "Pitch decay", 0.001, 2.0, 0.05)
+            .log()
+            .unit("s"),
+        ParamInfo::choice(id::GLIDE_MODE, "Glide mode", GLIDES, 0),
+        ParamInfo::choice(id::JUST_KEY, "Fixed root key", KEYS, 0),
+        ParamInfo::choice(id::BEND_FROM, "Bend note counted from", BEND_FROM, 0),
+        ParamInfo::choice(id::INTERVAL_M2, "Ratio minor 2nd", INTERVAL_NAMES[0], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 1, "Ratio major 2nd", INTERVAL_NAMES[1], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 2, "Ratio minor 3rd", INTERVAL_NAMES[2], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 3, "Ratio major 3rd", INTERVAL_NAMES[3], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 4, "Ratio 4th", INTERVAL_NAMES[4], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 5, "Ratio tritone", INTERVAL_NAMES[5], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 6, "Ratio 5th", INTERVAL_NAMES[6], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 7, "Ratio minor 6th", INTERVAL_NAMES[7], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 8, "Ratio major 6th", INTERVAL_NAMES[8], 0),
+        ParamInfo::choice(id::INTERVAL_M2 + 9, "Ratio minor 7th", INTERVAL_NAMES[9], 0),
+        ParamInfo::choice(
+            id::INTERVAL_M2 + 10,
+            "Ratio major 7th",
+            INTERVAL_NAMES[10],
+            0,
+        ),
+        ParamInfo::toggle(id::SONG_ROOT, "Root from song key", false),
+    ],
+    GROUPS,
+);
 
 #[derive(Debug, Clone)]
 struct Voice {

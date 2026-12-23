@@ -43,47 +43,84 @@ pub mod id {
     pub const VOLUME: u64 = 21;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 22] = [
-    ParamInfo::new(id::KICK_TUNE, "Kick tune", 30.0, 120.0, 52.0).unit("Hz"),
-    ParamInfo::new(id::KICK_DECAY, "Kick decay", 0.05, 2.0, 0.45)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::KICK_PUNCH, "Kick punch", 0.0, 1.0, 0.6),
-    ParamInfo::new(id::KICK_CLICK, "Kick click", 0.0, 1.0, 0.3),
-    ParamInfo::new(id::KICK_LEVEL, "Kick level", 0.0, 1.0, 0.9),
-    ParamInfo::new(id::SNARE_TUNE, "Snare tune", 100.0, 400.0, 185.0).unit("Hz"),
-    ParamInfo::new(id::SNARE_TONE, "Snare tone", 0.0, 1.0, 0.4),
-    ParamInfo::new(id::SNARE_DECAY, "Snare decay", 0.05, 1.0, 0.22)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::SNARE_LEVEL, "Snare level", 0.0, 1.0, 0.8),
-    ParamInfo::new(id::CLAP_DECAY, "Clap decay", 0.05, 1.0, 0.25)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::CLAP_LEVEL, "Clap level", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::HAT_TONE, "Hat tone", 3_000.0, 14_000.0, 8_000.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::HAT_DECAY, "Closed hat decay", 0.01, 0.3, 0.06)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::OPEN_DECAY, "Open hat decay", 0.1, 2.0, 0.5)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::HAT_LEVEL, "Hat level", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::TOM_TUNE, "Tom tune", 60.0, 250.0, 110.0).unit("Hz"),
-    ParamInfo::new(id::TOM_DECAY, "Tom decay", 0.1, 2.0, 0.5)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::TOM_LEVEL, "Tom level", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::PERC_LEVEL, "Rim/cowbell level", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::CYMBAL_DECAY, "Crash decay", 0.3, 4.0, 1.5)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::CYMBAL_LEVEL, "Crash level", 0.0, 1.0, 0.4),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.8),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "Kick",
+        &[
+            id::KICK_TUNE,
+            id::KICK_DECAY,
+            id::KICK_PUNCH,
+            id::KICK_CLICK,
+            id::KICK_LEVEL,
+        ],
+    ),
+    (
+        "Snare",
+        &[
+            id::SNARE_TUNE,
+            id::SNARE_TONE,
+            id::SNARE_DECAY,
+            id::SNARE_LEVEL,
+        ],
+    ),
+    ("Clap", &[id::CLAP_DECAY, id::CLAP_LEVEL]),
+    (
+        "Hi-hats",
+        &[id::HAT_TONE, id::HAT_DECAY, id::OPEN_DECAY, id::HAT_LEVEL],
+    ),
+    ("Toms", &[id::TOM_TUNE, id::TOM_DECAY, id::TOM_LEVEL]),
+    (
+        "Rim, cowbell and crash",
+        &[id::PERC_LEVEL, id::CYMBAL_DECAY, id::CYMBAL_LEVEL],
+    ),
+    ("Output", &[id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 22] = musiton_core::params::grouped(
+    [
+        ParamInfo::new(id::KICK_TUNE, "Kick tune", 30.0, 120.0, 52.0).unit("Hz"),
+        ParamInfo::new(id::KICK_DECAY, "Kick decay", 0.05, 2.0, 0.45)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::KICK_PUNCH, "Kick punch", 0.0, 1.0, 0.6),
+        ParamInfo::new(id::KICK_CLICK, "Kick click", 0.0, 1.0, 0.3),
+        ParamInfo::new(id::KICK_LEVEL, "Kick level", 0.0, 1.0, 0.9),
+        ParamInfo::new(id::SNARE_TUNE, "Snare tune", 100.0, 400.0, 185.0).unit("Hz"),
+        ParamInfo::new(id::SNARE_TONE, "Snare tone", 0.0, 1.0, 0.4),
+        ParamInfo::new(id::SNARE_DECAY, "Snare decay", 0.05, 1.0, 0.22)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::SNARE_LEVEL, "Snare level", 0.0, 1.0, 0.8),
+        ParamInfo::new(id::CLAP_DECAY, "Clap decay", 0.05, 1.0, 0.25)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::CLAP_LEVEL, "Clap level", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::HAT_TONE, "Hat tone", 3_000.0, 14_000.0, 8_000.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::HAT_DECAY, "Closed hat decay", 0.01, 0.3, 0.06)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::OPEN_DECAY, "Open hat decay", 0.1, 2.0, 0.5)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::HAT_LEVEL, "Hat level", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::TOM_TUNE, "Tom tune", 60.0, 250.0, 110.0).unit("Hz"),
+        ParamInfo::new(id::TOM_DECAY, "Tom decay", 0.1, 2.0, 0.5)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::TOM_LEVEL, "Tom level", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::PERC_LEVEL, "Rim/cowbell level", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::CYMBAL_DECAY, "Crash decay", 0.3, 4.0, 1.5)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::CYMBAL_LEVEL, "Crash level", 0.0, 1.0, 0.4),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.8),
+    ],
+    GROUPS,
+);
 
 /// Which sound a key plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -34,26 +34,37 @@ pub mod id {
     pub const WIDTH: u64 = 10;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 11] = [
-    ParamInfo::new(id::TONE, "Tone", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::BELL, "Bell", 0.0, 1.0, 0.3),
-    ParamInfo::new(id::DECAY, "Decay", 0.5, 12.0, 4.0)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::RELEASE, "Release", 0.02, 1.0, 0.12)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::TREMOLO_RATE, "Tremolo rate", 0.5, 10.0, 4.5)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::TREMOLO_DEPTH, "Tremolo", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::PICKUP, "Pickup growl", 0.0, 1.0, 0.35),
-    ParamInfo::new(id::HAMMER, "Hammer noise", 0.0, 1.0, 0.3),
-    ParamInfo::new(id::WIDTH, "Width", 0.0, 1.0, 0.3),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    ("Tone", &[id::TONE, id::BELL, id::PICKUP, id::HAMMER]),
+    ("Envelope", &[id::DECAY, id::RELEASE]),
+    ("Tremolo", &[id::TREMOLO_RATE, id::TREMOLO_DEPTH]),
+    ("Output", &[id::VELOCITY, id::VOLUME, id::WIDTH]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 11] = musiton_core::params::grouped(
+    [
+        ParamInfo::new(id::TONE, "Tone", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::BELL, "Bell", 0.0, 1.0, 0.3),
+        ParamInfo::new(id::DECAY, "Decay", 0.5, 12.0, 4.0)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::RELEASE, "Release", 0.02, 1.0, 0.12)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::TREMOLO_RATE, "Tremolo rate", 0.5, 10.0, 4.5)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::TREMOLO_DEPTH, "Tremolo", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::PICKUP, "Pickup growl", 0.0, 1.0, 0.35),
+        ParamInfo::new(id::HAMMER, "Hammer noise", 0.0, 1.0, 0.3),
+        ParamInfo::new(id::WIDTH, "Width", 0.0, 1.0, 0.3),
+    ],
+    GROUPS,
+);
 
 /// Share of the quick first stage of the decay at full velocity.
 const FAST_SHARE: f32 = 0.35;

@@ -37,25 +37,39 @@ pub mod id {
     pub const VOLUME: u64 = 9;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 10] = [
-    ParamInfo::choice(id::WAVE, "Wave", WAVES, 0),
-    ParamInfo::new(id::TUNE, "Tune", -12.0, 12.0, 0.0).unit("st"),
-    ParamInfo::new(id::CUTOFF, "Cutoff", 40.0, 8_000.0, 500.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 0.95, 0.6),
-    ParamInfo::new(id::ENV_MOD, "Env mod", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DECAY, "Decay", 0.05, 2.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::ACCENT, "Accent", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::SLIDE, "Slide", 0.01, 0.5, 0.06)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.2),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    ("Oscillator", &[id::WAVE, id::TUNE]),
+    (
+        "Filter",
+        &[id::CUTOFF, id::RESONANCE, id::ENV_MOD, id::DECAY],
+    ),
+    ("Playing", &[id::ACCENT, id::SLIDE]),
+    ("Output", &[id::DRIVE, id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 10] = musiton_core::params::grouped(
+    [
+        ParamInfo::choice(id::WAVE, "Wave", WAVES, 0),
+        ParamInfo::new(id::TUNE, "Tune", -12.0, 12.0, 0.0).unit("st"),
+        ParamInfo::new(id::CUTOFF, "Cutoff", 40.0, 8_000.0, 500.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 0.95, 0.6),
+        ParamInfo::new(id::ENV_MOD, "Env mod", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DECAY, "Decay", 0.05, 2.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::ACCENT, "Accent", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::SLIDE, "Slide", 0.01, 0.5, 0.06)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::DRIVE, "Drive", 0.0, 1.0, 0.2),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+    ],
+    GROUPS,
+);
 
 /// The acid bass node (no inputs, stereo out).
 #[derive(Debug)]

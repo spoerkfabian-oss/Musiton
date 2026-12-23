@@ -48,28 +48,42 @@ const VIBRATO_ST: f32 = 0.15;
 const VIBRATO_DELAY: f32 = 0.25;
 const VIBRATO_FADE: f32 = 0.5;
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 13] = [
-    ParamInfo::new(id::LOW, "8' (cello)", 0.0, 1.0, 1.0),
-    ParamInfo::new(id::HIGH, "4' (violin)", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DETUNE, "Detune", 0.0, 30.0, 8.0).unit("ct"),
-    ParamInfo::new(id::ATTACK, "Attack", 0.005, 4.0, 0.4)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::RELEASE, "Release", 0.02, 6.0, 1.2)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::TONE, "Tone", 300.0, 16_000.0, 4_000.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::ENSEMBLE, "Ensemble", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.3),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
-    ParamInfo::new(id::VIBRATO, "Vibrato", 0.0, 1.0, 0.35),
-    ParamInfo::new(id::BOW, "Bow noise", 0.0, 1.0, 0.25),
-    ParamInfo::new(id::BODY, "Body", 0.0, 1.0, 0.5),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "Sections",
+        &[id::LOW, id::HIGH, id::DETUNE, id::ENSEMBLE, id::DRIFT],
+    ),
+    ("Envelope", &[id::ATTACK, id::RELEASE]),
+    ("Tone", &[id::TONE, id::VIBRATO, id::BOW, id::BODY]),
+    ("Output", &[id::VELOCITY, id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 13] = musiton_core::params::grouped(
+    [
+        ParamInfo::new(id::LOW, "8' (cello)", 0.0, 1.0, 1.0),
+        ParamInfo::new(id::HIGH, "4' (violin)", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DETUNE, "Detune", 0.0, 30.0, 8.0).unit("ct"),
+        ParamInfo::new(id::ATTACK, "Attack", 0.005, 4.0, 0.4)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::RELEASE, "Release", 0.02, 6.0, 1.2)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::TONE, "Tone", 300.0, 16_000.0, 4_000.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::ENSEMBLE, "Ensemble", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.3),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
+        ParamInfo::new(id::VIBRATO, "Vibrato", 0.0, 1.0, 0.35),
+        ParamInfo::new(id::BOW, "Bow noise", 0.0, 1.0, 0.25),
+        ParamInfo::new(id::BODY, "Body", 0.0, 1.0, 0.5),
+    ],
+    GROUPS,
+);
 
 #[derive(Debug, Clone)]
 struct StringVoice {

@@ -196,9 +196,16 @@ fn midi_effects_are_bypassed_reordered_removed_and_added() {
     assert_eq!(fx[2].type_id(), "arp");
 }
 
-/// Many knobs wrap into rows: none ends up beyond the window's right edge.
+/// Many knobs wrap into rows: none ends up beyond the window's right edge, without and
+/// with titled boxes.
 #[test]
 fn knob_rows_wrap_inside_the_window() {
+    knob_rows_wrap(false);
+    knob_rows_wrap(true);
+}
+
+fn knob_rows_wrap(grouped: bool) {
+    const GROUPS: [&str; 4] = ["Oscillators", "Filter", "Amp envelope", "Output"];
     const NAMES: [&str; 24] = [
         "K0", "K1", "K2", "K3", "K4", "K5", "K6", "K7", "K8", "K9", "K10", "K11", "K12", "K13",
         "K14", "K15", "K16", "K17", "K18", "K19", "K20", "K21", "K22", "K23",
@@ -208,6 +215,15 @@ fn knob_rows_wrap_inside_the_window() {
             5 | 11 | 17 => ParamInfo::choice(i, NAMES[i as usize], &["One", "Two"], 0),
             8 | 20 => ParamInfo::toggle(i, NAMES[i as usize], false),
             _ => ParamInfo::new(i, NAMES[i as usize], 0.0, 1.0, 0.5),
+        })
+        // Boxes of 10, 6, 6 and 2 knobs.
+        .map(|p| match grouped {
+            true => p.group(
+                GROUPS[[
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3,
+                ][p.id.0 as usize]],
+            ),
+            false => p,
         })
         .collect();
     let instruments = [ty("synth", "Synth", params.leak())];
@@ -246,8 +262,12 @@ fn knob_rows_wrap_inside_the_window() {
             });
             out.textures_delta.clear();
             found = 0;
+            let mut titles = 0;
             for s in &out.shapes {
                 if let egui::Shape::Text(t) = &s.shape {
+                    if GROUPS.contains(&t.galley.text()) {
+                        titles += 1;
+                    }
                     if NAMES.contains(&t.galley.text()) {
                         found += 1;
                         let right = t.pos.x + t.galley.size().x;
@@ -255,6 +275,7 @@ fn knob_rows_wrap_inside_the_window() {
                     }
                 }
             }
+            assert_eq!(titles, if grouped { 4 } else { 0 }, "box titles at {width}");
         }
         assert_eq!(found, 24, "every knob is drawn at {width}");
     }

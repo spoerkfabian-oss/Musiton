@@ -52,24 +52,44 @@ pub mod id {
 const TENSION_ST: f32 = 0.3;
 const TENSION_SECS: f32 = 0.08;
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 11] = [
-    ParamInfo::new(id::BRIGHTNESS, "Brightness", 0.0, 1.0, 0.6),
-    ParamInfo::new(id::DECAY, "Decay", 0.3, 15.0, 4.0)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::DAMPING, "Damping", 0.0, 1.0, 0.4),
-    ParamInfo::new(id::PICK, "Pick position", 0.05, 0.5, 0.15),
-    ParamInfo::choice(id::BODY_TYPE, "Body", BODIES, 0),
-    ParamInfo::new(id::BODY, "Body amount", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DETUNE, "Detune", 0.0, 20.0, 4.0).unit("ct"),
-    ParamInfo::new(id::RELEASE, "Release", 0.02, 2.0, 0.15)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::TENSION, "Tension", 0.0, 1.0, 0.3),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "String",
+        &[
+            id::BRIGHTNESS,
+            id::DECAY,
+            id::DAMPING,
+            id::PICK,
+            id::TENSION,
+            id::DETUNE,
+        ],
+    ),
+    ("Body", &[id::BODY_TYPE, id::BODY]),
+    ("Output", &[id::RELEASE, id::VELOCITY, id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 11] = musiton_core::params::grouped(
+    [
+        ParamInfo::new(id::BRIGHTNESS, "Brightness", 0.0, 1.0, 0.6),
+        ParamInfo::new(id::DECAY, "Decay", 0.3, 15.0, 4.0)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::DAMPING, "Damping", 0.0, 1.0, 0.4),
+        ParamInfo::new(id::PICK, "Pick position", 0.05, 0.5, 0.15),
+        ParamInfo::choice(id::BODY_TYPE, "Body", BODIES, 0),
+        ParamInfo::new(id::BODY, "Body amount", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DETUNE, "Detune", 0.0, 20.0, 4.0).unit("ct"),
+        ParamInfo::new(id::RELEASE, "Release", 0.02, 2.0, 0.15)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::TENSION, "Tension", 0.0, 1.0, 0.3),
+    ],
+    GROUPS,
+);
 
 #[derive(Debug, Clone, Default)]
 struct Str {

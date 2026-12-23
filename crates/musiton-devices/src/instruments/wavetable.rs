@@ -68,48 +68,77 @@ pub mod id {
     pub const DRIFT: u64 = 22;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 23] = [
-    ParamInfo::choice(id::TABLE, "Table", TABLES, 0),
-    ParamInfo::new(id::POSITION, "Position", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::POS_ENV, "Env to position", -1.0, 1.0, 0.0),
-    ParamInfo::new(id::POS_LFO, "LFO to position", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::LFO_RATE, "LFO rate", 0.05, 10.0, 0.5)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::UNISON, "Unison", 1.0, MAX_UNISON as f32, 1.0).int(),
-    ParamInfo::new(id::DETUNE, "Unison detune", 0.0, 50.0, 15.0).unit("ct"),
-    ParamInfo::new(id::WIDTH, "Unison width", 0.0, 1.0, 0.6),
-    ParamInfo::new(id::SUB, "Sub", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::CUTOFF, "Cutoff", 20.0, 20_000.0, 12_000.0)
-        .log()
-        .unit("Hz"),
-    ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 1.0, 0.1),
-    ParamInfo::new(id::FILTER_ENV, "Filter env", -1.0, 1.0, 0.0),
-    ParamInfo::new(id::AMP_A, "Attack", 0.001, 5.0, 0.005)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::AMP_D, "Decay", 0.001, 5.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::AMP_S, "Sustain", 0.0, 1.0, 0.8),
-    ParamInfo::new(id::AMP_R, "Release", 0.001, 10.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::MOD_A, "Mod attack", 0.001, 5.0, 0.01)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::MOD_D, "Mod decay", 0.001, 5.0, 0.8)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::MOD_S, "Mod sustain", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::MOD_R, "Mod release", 0.001, 10.0, 0.5)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.6),
-    ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    (
+        "Oscillator",
+        &[
+            id::TABLE,
+            id::POSITION,
+            id::POS_ENV,
+            id::POS_LFO,
+            id::LFO_RATE,
+            id::SUB,
+        ],
+    ),
+    ("Unison", &[id::UNISON, id::DETUNE, id::WIDTH, id::DRIFT]),
+    ("Filter", &[id::CUTOFF, id::RESONANCE, id::FILTER_ENV]),
+    (
+        "Amp envelope",
+        &[id::AMP_A, id::AMP_D, id::AMP_S, id::AMP_R],
+    ),
+    (
+        "Mod envelope",
+        &[id::MOD_A, id::MOD_D, id::MOD_S, id::MOD_R],
+    ),
+    ("Output", &[id::VOLUME, id::VELOCITY]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 23] = musiton_core::params::grouped(
+    [
+        ParamInfo::choice(id::TABLE, "Table", TABLES, 0),
+        ParamInfo::new(id::POSITION, "Position", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::POS_ENV, "Env to position", -1.0, 1.0, 0.0),
+        ParamInfo::new(id::POS_LFO, "LFO to position", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::LFO_RATE, "LFO rate", 0.05, 10.0, 0.5)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::UNISON, "Unison", 1.0, MAX_UNISON as f32, 1.0).int(),
+        ParamInfo::new(id::DETUNE, "Unison detune", 0.0, 50.0, 15.0).unit("ct"),
+        ParamInfo::new(id::WIDTH, "Unison width", 0.0, 1.0, 0.6),
+        ParamInfo::new(id::SUB, "Sub", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::CUTOFF, "Cutoff", 20.0, 20_000.0, 12_000.0)
+            .log()
+            .unit("Hz"),
+        ParamInfo::new(id::RESONANCE, "Resonance", 0.0, 1.0, 0.1),
+        ParamInfo::new(id::FILTER_ENV, "Filter env", -1.0, 1.0, 0.0),
+        ParamInfo::new(id::AMP_A, "Attack", 0.001, 5.0, 0.005)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::AMP_D, "Decay", 0.001, 5.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::AMP_S, "Sustain", 0.0, 1.0, 0.8),
+        ParamInfo::new(id::AMP_R, "Release", 0.001, 10.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::MOD_A, "Mod attack", 0.001, 5.0, 0.01)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::MOD_D, "Mod decay", 0.001, 5.0, 0.8)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::MOD_S, "Mod sustain", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::MOD_R, "Mod release", 0.001, 10.0, 0.5)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.6),
+        ParamInfo::new(id::DRIFT, "Analog drift", 0.0, 1.0, 0.3),
+    ],
+    GROUPS,
+);
 
 /// All tables: `[table][frame][mip][sample]`, flattened.
 #[derive(Debug)]

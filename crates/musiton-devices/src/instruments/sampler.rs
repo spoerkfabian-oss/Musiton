@@ -35,27 +35,41 @@ pub mod id {
     pub const DRUM: u64 = 11;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 12] = [
-    ParamInfo::new(id::ROOT, "Root key", 0.0, 127.0, 60.0).int(),
-    ParamInfo::new(id::TUNE, "Tune", -24.0, 24.0, 0.0).unit("st"),
-    ParamInfo::new(id::ATTACK, "Attack", 0.001, 5.0, 0.002)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::DECAY, "Decay", 0.001, 5.0, 0.3)
-        .log()
-        .unit("s"),
-    ParamInfo::new(id::SUSTAIN, "Sustain", 0.0, 1.0, 1.0),
-    ParamInfo::new(id::RELEASE, "Release", 0.001, 10.0, 0.2)
-        .log()
-        .unit("s"),
-    ParamInfo::toggle(id::LOOP, "Loop", false),
-    ParamInfo::new(id::LOOP_START, "Loop start", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::LOOP_END, "Loop end", 0.0, 1.0, 1.0),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.8),
-    ParamInfo::toggle(id::DRUM, "Drum mode", false),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    ("Sample", &[id::ROOT, id::TUNE, id::DRUM]),
+    (
+        "Envelope",
+        &[id::ATTACK, id::DECAY, id::SUSTAIN, id::RELEASE],
+    ),
+    ("Loop", &[id::LOOP, id::LOOP_START, id::LOOP_END]),
+    ("Output", &[id::VELOCITY, id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 12] = musiton_core::params::grouped(
+    [
+        ParamInfo::new(id::ROOT, "Root key", 0.0, 127.0, 60.0).int(),
+        ParamInfo::new(id::TUNE, "Tune", -24.0, 24.0, 0.0).unit("st"),
+        ParamInfo::new(id::ATTACK, "Attack", 0.001, 5.0, 0.002)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::DECAY, "Decay", 0.001, 5.0, 0.3)
+            .log()
+            .unit("s"),
+        ParamInfo::new(id::SUSTAIN, "Sustain", 0.0, 1.0, 1.0),
+        ParamInfo::new(id::RELEASE, "Release", 0.001, 10.0, 0.2)
+            .log()
+            .unit("s"),
+        ParamInfo::toggle(id::LOOP, "Loop", false),
+        ParamInfo::new(id::LOOP_START, "Loop start", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::LOOP_END, "Loop end", 0.0, 1.0, 1.0),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.8),
+        ParamInfo::toggle(id::DRUM, "Drum mode", false),
+    ],
+    GROUPS,
+);
 
 /// Key / velocity mapping of a zone. `None` fields mean "as before": the root key is the
 /// "Root key" parameter and the zone answers every key and velocity.

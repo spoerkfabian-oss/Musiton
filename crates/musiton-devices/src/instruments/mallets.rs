@@ -109,21 +109,32 @@ pub mod id {
     pub const VOLUME: u64 = 9;
 }
 
-/// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 10] = [
-    ParamInfo::choice(id::MATERIAL, "Material", MATERIALS, 0),
-    ParamInfo::new(id::HARDNESS, "Mallet hardness", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DECAY, "Decay", 0.25, 4.0, 1.0)
-        .log()
-        .unit("×"),
-    ParamInfo::new(id::BRIGHTNESS, "Brightness", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::DAMPER, "Damper", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::TREMOLO, "Tremolo", 0.0, 1.0, 0.0),
-    ParamInfo::new(id::TREMOLO_RATE, "Tremolo rate", 1.0, 10.0, 5.0).unit("Hz"),
-    ParamInfo::new(id::WIDTH, "Width", 0.0, 1.0, 0.5),
-    ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
-    ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+/// The titled boxes the knobs are drawn in.
+const GROUPS: &[(&str, &[u64])] = &[
+    ("Sound", &[id::MATERIAL, id::HARDNESS, id::BRIGHTNESS]),
+    ("Envelope", &[id::DECAY, id::DAMPER]),
+    ("Tremolo", &[id::TREMOLO, id::TREMOLO_RATE]),
+    ("Output", &[id::WIDTH, id::VELOCITY, id::VOLUME]),
 ];
+
+/// All parameters (index = id).
+pub const PARAMS: [ParamInfo; 10] = musiton_core::params::grouped(
+    [
+        ParamInfo::choice(id::MATERIAL, "Material", MATERIALS, 0),
+        ParamInfo::new(id::HARDNESS, "Mallet hardness", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DECAY, "Decay", 0.25, 4.0, 1.0)
+            .log()
+            .unit("×"),
+        ParamInfo::new(id::BRIGHTNESS, "Brightness", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::DAMPER, "Damper", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::TREMOLO, "Tremolo", 0.0, 1.0, 0.0),
+        ParamInfo::new(id::TREMOLO_RATE, "Tremolo rate", 1.0, 10.0, 5.0).unit("Hz"),
+        ParamInfo::new(id::WIDTH, "Width", 0.0, 1.0, 0.5),
+        ParamInfo::new(id::VELOCITY, "Velocity", 0.0, 1.0, 0.8),
+        ParamInfo::new(id::VOLUME, "Volume", 0.0, 1.0, 0.7),
+    ],
+    GROUPS,
+);
 
 /// One mode: a two-pole resonator.
 #[derive(Debug, Clone, Copy, Default)]

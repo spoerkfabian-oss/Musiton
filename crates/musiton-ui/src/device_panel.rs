@@ -1318,86 +1318,147 @@ fn param_knobs(
         shown.sort_by_key(|p| crate::layers::layer_of_param(p.id.0, n).is_some());
     }
     let width = crate::device_picture::visible_width(ui).max(KNOB_SIZE.x);
-    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
-        ui.horizontal_wrapped(|ui| {
-            for p in shown {
-                let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
-                let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
-                let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
-                let target = ParamTarget::Device {
-                    device: d.id,
-                    param: p.id.0,
-                };
-                if matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)) {
-                    // Steps are not modulated.
-                } else {
-                    let depth: Vec<(usize, f32)> = t
-                        .modulators
+    let mut one = |ui: &mut Ui, p: &ParamInfo| {
+        let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
+        let mut v = auto.unwrap_or_else(|| d.param(p.id.0).unwrap_or(p.default));
+        let (changed, merge, resp) = param_widget(ui, d.id, p, &mut v, auto.is_some());
+        let target = ParamTarget::Device {
+            device: d.id,
+            param: p.id.0,
+        };
+        if matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)) {
+            // Steps are not modulated.
+        } else {
+            let depth: Vec<(usize, f32)> = t
+                .modulators
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| Some((i, m.amount(target)?)))
+                .collect();
+            if !depth.is_empty() {
+                let base = p.to_normalized(v);
+                let live = playhead.map(|tick| {
+                    let moved: f32 = depth
                         .iter()
-                        .enumerate()
-                        .filter_map(|(i, m)| Some((i, m.amount(target)?)))
-                        .collect();
-                    if !depth.is_empty() {
-                        let base = p.to_normalized(v);
-                        let live = playhead.map(|tick| {
-                            let moved: f32 = depth
-                                .iter()
-                                .filter_map(|&(i, a)| {
-                                    Some(
-                                        t.modulators.get(i)?.value_at(tick, tempo, &notes, true)
-                                            * a,
-                                    )
-                                })
-                                .sum();
-                            (base + moved).clamp(0.0, 1.0)
-                        });
-                        let span: f32 = depth.iter().map(|(_, a)| *a).sum();
-                        mod_ring(ui, resp.rect, base, span, live);
-                    }
-                    if resp.dnd_hover_payload::<ModDrag>().is_some() {
-                        ui.painter().rect_stroke(
-                            resp.rect,
-                            4.0,
-                            Stroke::new(2.0, MOD_COLOR),
-                            egui::StrokeKind::Outside,
-                        );
-                    }
-                    if let Some(drag) = resp.dnd_release_payload::<ModDrag>() {
-                        if drag.track == track {
-                            let mut mods = t.modulators.clone();
-                            if let Some(m) = mods.get_mut(drag.index) {
-                                if m.amount(target).is_none() {
-                                    m.targets.push(musiton_project::ModTarget {
-                                        target,
-                                        amount: 0.25,
-                                    });
-                                    actions.push(UiAction::Edit {
-                                        edit: Edit::SetModulators {
-                                            track,
-                                            modulators: mods,
-                                        },
-                                        merge: false,
-                                    });
-                                }
-                            }
+                        .filter_map(|&(i, a)| {
+                            Some(t.modulators.get(i)?.value_at(tick, tempo, &notes, true) * a)
+                        })
+                        .sum();
+                    (base + moved).clamp(0.0, 1.0)
+                });
+                let span: f32 = depth.iter().map(|(_, a)| *a).sum();
+                mod_ring(ui, resp.rect, base, span, live);
+            }
+            if resp.dnd_hover_payload::<ModDrag>().is_some() {
+                ui.painter().rect_stroke(
+                    resp.rect,
+                    4.0,
+                    Stroke::new(2.0, MOD_COLOR),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if let Some(drag) = resp.dnd_release_payload::<ModDrag>() {
+                if drag.track == track {
+                    let mut mods = t.modulators.clone();
+                    if let Some(m) = mods.get_mut(drag.index) {
+                        if m.amount(target).is_none() {
+                            m.targets.push(musiton_project::ModTarget {
+                                target,
+                                amount: 0.25,
+                            });
+                            actions.push(UiAction::Edit {
+                                edit: Edit::SetModulators {
+                                    track,
+                                    modulators: mods,
+                                },
+                                merge: false,
+                            });
                         }
                     }
                 }
-                if changed {
-                    actions.push(UiAction::Edit {
-                        edit: Edit::SetDeviceParam {
-                            track,
-                            device: d.id,
-                            param: p.id.0,
-                            value: (v != p.default).then_some(v),
-                        },
-                        merge,
+            }
+        }
+        if changed {
+            actions.push(UiAction::Edit {
+                edit: Edit::SetDeviceParam {
+                    track,
+                    device: d.id,
+                    param: p.id.0,
+                    value: (v != p.default).then_some(v),
+                },
+                merge,
+            });
+        }
+        midi_link(ui, &resp, midi_maps, (track, d, p), actions);
+    };
+    let groups = knob_groups(&shown);
+    if groups.len() < 2 {
+        ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for p in shown {
+                    one(ui, p);
+                }
+            });
+        });
+        return;
+    }
+    // Boxes go in rows that fit the window; a box wider than the window wraps its knobs.
+    let spacing = ui.spacing().item_spacing.x;
+    let step = KNOB_SIZE.x + spacing;
+    let frame = 2.0 * ui.spacing().window_margin.leftf() + 8.0;
+    let per_row = ((width - frame) / step).floor().max(1.0) as usize;
+    let box_width = |n: usize| n.min(per_row) as f32 * step + frame;
+    let mut rows: Vec<Vec<(&str, Vec<&ParamInfo>)>> = Vec::new();
+    let mut used = f32::INFINITY;
+    for g in groups {
+        let w = box_width(g.1.len()) + spacing;
+        if used + w > width {
+            rows.push(Vec::new());
+            used = 0.0;
+        }
+        used += w;
+        if let Some(row) = rows.last_mut() {
+            row.push(g);
+        }
+    }
+    ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+        for row in rows {
+            ui.horizontal_top(|ui| {
+                for (name, params) in row {
+                    ui.group(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new(name).small().strong());
+                            for knobs in params.chunks(per_row) {
+                                ui.horizontal(|ui| {
+                                    for p in knobs {
+                                        one(ui, p);
+                                    }
+                                });
+                            }
+                        });
                     });
                 }
-                midi_link(ui, &resp, midi_maps, (track, d, p), actions);
-            }
-        });
+            });
+        }
     });
+}
+
+/// The knobs in titled boxes, in the order their first knob comes; knobs without a group
+/// go in a last box "More". One entry means: draw them without boxes.
+fn knob_groups<'a>(shown: &[&'a ParamInfo]) -> Vec<(&'static str, Vec<&'a ParamInfo>)> {
+    let mut groups: Vec<(&'static str, Vec<&'a ParamInfo>)> = Vec::new();
+    for &p in shown {
+        let name = if p.group.is_empty() { "More" } else { p.group };
+        match groups.iter_mut().find(|(g, _)| *g == name) {
+            Some((_, v)) => v.push(p),
+            None => groups.push((name, vec![p])),
+        }
+    }
+    if let Some(i) = groups.iter().position(|(g, _)| *g == "More") {
+        let more = groups.remove(i);
+        groups.push(more);
+    }
+    groups
 }
 
 /// "Link to MIDI controller" on a knob of a built-in device, and the "CC 74" tag of a

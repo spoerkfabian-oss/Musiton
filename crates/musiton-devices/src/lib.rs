@@ -587,6 +587,24 @@ mod tests {
     }
 
     #[test]
+    fn every_knob_of_a_big_instrument_has_a_group() {
+        // The drum rack shows one pad at a time, the SFZ player has four knobs.
+        for t in INSTRUMENTS
+            .iter()
+            .filter(|t| ![DRUM_RACK, SFZ].contains(&t.type_id))
+        {
+            for p in t.params {
+                assert!(
+                    !p.group.is_empty(),
+                    "{}: {} has no group",
+                    t.type_id,
+                    p.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn registry_ids_match_param_indices() {
         for t in INSTRUMENTS {
             for (i, p) in t.params.iter().enumerate() {
