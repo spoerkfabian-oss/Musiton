@@ -1904,12 +1904,12 @@ pub fn header_kind(
         Some(DeviceKind::Builtin { type_id, .. }) => instrument_names
             .get(type_id.as_str())
             .map_or_else(|| "No instrument".to_owned(), |n| (*n).to_owned()),
-        Some(DeviceKind::Plugin {
-            name,
-            instrument: true,
-            ..
-        }) => name.clone(),
-        _ => "No instrument".to_owned(),
+        // The first slot plays the notes whatever the plugin says it is.
+        Some(DeviceKind::Plugin { name, .. }) => name.clone(),
+        // No device: the engine plays a Polysynth.
+        None => instrument_names
+            .get("polysynth")
+            .map_or_else(|| "No instrument".to_owned(), |n| (*n).to_owned()),
     }
 }
 

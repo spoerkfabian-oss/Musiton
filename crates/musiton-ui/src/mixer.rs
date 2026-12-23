@@ -73,7 +73,19 @@ impl Mixer {
             .map(|t| routing_rows(project, t))
             .fold(1.0, f32::max);
         let routing = (routing * ROUTING_ROW).min(ROUTING_MAX);
-        let fader = (ui.available_height() - routing - STRIP_REST).max(FADER_MIN_HEIGHT);
+        // The "Auto" switch under a fader takes a row of its own.
+        let auto_row = if project.tracks.iter().any(|t| {
+            t.automation.iter().any(|l| {
+                matches!(l.target, ParamTarget::Volume | ParamTarget::Pan)
+                    && l.mode == AutoMode::Read
+                    && !l.points.is_empty()
+            })
+        }) {
+            ROUTING_ROW
+        } else {
+            0.0
+        };
+        let fader = (ui.available_height() - routing - STRIP_REST - auto_row).max(FADER_MIN_HEIGHT);
         let size = Sizes { routing, fader };
         egui::ScrollArea::both()
             .auto_shrink([false, false])
@@ -151,6 +163,7 @@ impl Mixer {
                 ui.allocate_exact_size(egui::vec2(STRIP_WIDTH, size.routing), Sense::hover());
             // A child that does not allocate in the strip again (the area is already taken).
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+            child.set_clip_rect(area.intersect(ui.clip_rect()));
             {
                 let ui = &mut child;
                 if let Some(t) = track {
@@ -160,7 +173,7 @@ impl Mixer {
                     }
                     egui::ScrollArea::vertical()
                         .id_salt(("sends", t.id))
-                        .max_height(size.routing - ROUTING_ROW)
+                        .max_height(ui.available_height())
                         .show(ui, |ui| {
                             self.sends(ui, project, t, &mut edited, &mut changed, &mut merge);
                         });
@@ -172,29 +185,21 @@ impl Mixer {
                 let r = ui
                     .add_enabled_ui(!pan_locked, |ui| {
                         let id = ui.scope_id().with(("pan", id));
-                        crate::device_panel::knob(
+                        crate::device_panel::knob_with_text(
                             ui,
                             id,
                             &PAN_PARAM,
                             &mut edited.pan,
                             auto_pan.is_some(),
+                            &pan_text,
                         )
                     })
                     .inner;
                 let (r, moved) = r;
-                let r = if pan_locked {
-                    r.on_disabled_hover_text(
-                        "Pan follows its automation lane (Read). Click \"Auto\" below to switch \
-                         it off.",
-                    )
-                } else if auto_pan.is_some() {
-                    r.on_hover_text("Automated – moving it records into the lane")
-                } else {
-                    r.on_hover_text(format!(
-                        "Pan {} (drag up/down, double-click: center)",
-                        pan_text(edited.pan)
-                    ))
-                };
+                let r = r.on_disabled_hover_text(
+                    "Pan follows its automation lane (Read). Click \"Auto\" below to switch it \
+                     off.",
+                );
                 if moved {
                     pan_moved = true;
                     changed = true;
@@ -217,8 +222,7 @@ impl Mixer {
                         changed = true;
                     }
                     if track.is_some_and(|t| t.kind == TrackKind::Bus)
-                        && ui
-                            .selectable_label(edited.solo_safe, "safe")
+                        && crate::toggle_chip(ui, edited.solo_safe, "SS", crate::SOLO_COLOR)
                             .on_hover_text("Solo safe: keeps playing when other tracks are soloed")
                             .clicked()
                     {

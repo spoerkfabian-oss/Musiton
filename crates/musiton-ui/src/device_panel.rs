@@ -314,6 +314,18 @@ pub fn knob(
     value: &mut f32,
     automated: bool,
 ) -> (egui::Response, bool) {
+    knob_with_text(ui, id, info, value, automated, &|v| info.format(v))
+}
+
+/// [`knob`] that shows its value as `text` makes it (e.g. "L20 / C / R20" for pan).
+pub fn knob_with_text(
+    ui: &mut Ui,
+    id: egui::Id,
+    info: &ParamInfo,
+    value: &mut f32,
+    automated: bool,
+    text: &dyn Fn(f32) -> String,
+) -> (egui::Response, bool) {
     let (_, rect) = ui.allocate_space(KNOB_SIZE);
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let mut changed = false;
@@ -375,7 +387,7 @@ pub fn knob(
     painter.text(
         Pos2::new(rect.center().x, rect.bottom()),
         egui::Align2::CENTER_BOTTOM,
-        info.format(*value),
+        text(*value),
         egui::FontId::monospace(10.0),
         visuals.weak_text_color(),
     );
