@@ -184,7 +184,8 @@ pub fn default_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Plugin files (`.vst3` bundles or files, `.clap` files) under `dirs`, sorted.
+/// Plugin files (`.vst3` bundles or files, `.clap` files) under `dirs`, sorted. Folders whose
+/// name starts with a dot are left out (unfinished downloads).
 pub fn find_plugin_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -195,7 +196,10 @@ pub fn find_plugin_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
             if PluginFormat::of(&path).is_some() {
                 // A bundle is a folder; never look inside it for more plugins.
                 out.push(path);
-            } else if depth < 4 && path.is_dir() {
+            } else if depth < 4
+                && !e.file_name().to_string_lossy().starts_with('.')
+                && path.is_dir()
+            {
                 walk(&path, depth + 1, out);
             }
         }
@@ -222,6 +226,18 @@ fn c_text(chars: &[std::ffi::c_char]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unfinished_downloads_are_no_plugins() {
+        let dir = std::env::temp_dir().join(format!("musiton-scan-{}", std::process::id()));
+        for d in ["synth", ".download/synth-old"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            std::fs::write(dir.join(d).join("Synth.clap"), b"").unwrap();
+        }
+        let found = find_plugin_files(std::slice::from_ref(&dir));
+        assert_eq!(found, [dir.join("synth/Synth.clap")]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

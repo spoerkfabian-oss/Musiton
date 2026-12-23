@@ -655,8 +655,10 @@ fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> any
     std::fs::write(new.join(".complete"), format!("{tag}\n{url}\n"))?;
     let old = work.join(format!("{}-old", d.id));
     let _ = std::fs::remove_dir_all(&old);
-    exchange(&new, &base.join(d.id), &old)
-        .map_err(|e| anyhow::anyhow!("the plugin is in use; restart Musiton and try again ({e})"))
+    exchange(&new, &base.join(d.id), &old).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&new);
+        anyhow::anyhow!("the plugin is in use; restart Musiton and try again ({e})")
+    })
 }
 
 /// Puts the folder `new` in the place of `target`, whose contents go to `old` (and are then
@@ -846,7 +848,7 @@ impl Dialog {
                 ui.weak("Installed");
                 if ui
                     .small_button("Update")
-                    .on_hover_text("Gets the newest version")
+                    .on_hover_text("Gets the newest version. Restart Musiton afterwards if a song uses the plugin.")
                     .clicked()
                 {
                     self.start(d, dir);
