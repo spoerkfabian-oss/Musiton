@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use musiton_core::Tick;
 
-use crate::Note;
+use crate::{MidiClip, Note};
 
 /// Most bytes of a syllable (UTF-8).
 const MAX_BYTES: usize = 30;
@@ -121,6 +121,13 @@ fn ended(s: &Syllable) -> Syllable {
         text.pop();
     }
     Syllable::new(&(text + "\n"))
+}
+
+/// The notes of `clip` that start inside it (others are kept but not heard).
+pub fn heard(clip: &MidiClip) -> Vec<usize> {
+    let inside = |n: &Note| (0..clip.length.0).contains(&n.start.0);
+    let notes = clip.notes.iter().enumerate();
+    notes.filter(|(_, n)| inside(n)).map(|(i, _)| i).collect()
 }
 
 /// Of the notes `idx`, those that are sung, in order: the highest at each start.

@@ -506,19 +506,12 @@ pub(crate) fn find_track(p: &Project, r: &TrackRef) -> Result<TrackId, String> {
     t.map(|t| t.id).ok_or_else(|| format!("no track {r:?}"))
 }
 
-/// The notes of `clip` that start inside it.
-fn heard(clip: &MidiClip) -> Vec<usize> {
-    let inside = |n: &Note| (0..clip.length.0).contains(&n.start.0);
-    let notes = clip.notes.iter().enumerate();
-    notes.filter(|(_, n)| inside(n)).map(|(i, _)| i).collect()
-}
-
 /// The lyrics of a clip as text (`None` = it has none).
 pub fn lyrics_json(clip: &Clip) -> Option<String> {
     let Clip::Midi(m) = clip else {
         return None;
     };
-    Some(lyrics::text(&m.notes, &heard(m))).filter(|t| !t.is_empty())
+    Some(lyrics::text(&m.notes, &lyrics::heard(m))).filter(|t| !t.is_empty())
 }
 
 fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
@@ -1250,7 +1243,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 return Err(format!("{} has no MIDI clip {clip}", t.name));
             };
             let mut new = old.clone();
-            let shown = heard(&new);
+            let shown = lyrics::heard(&new);
             let left_over = lyrics::set(&mut new.notes, &shown, &text);
             (
                 Edit::ReplaceClip {

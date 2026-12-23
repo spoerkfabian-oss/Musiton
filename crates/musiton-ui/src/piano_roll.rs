@@ -822,8 +822,13 @@ impl PianoRoll {
         clip: &MidiClip,
         actions: &mut Vec<UiAction>,
     ) {
-        let idx = self.sel_or_all(clip);
-        let of = Some((clip.id, self.sel()));
+        let selected = self.sel();
+        let idx = if selected.is_empty() {
+            lyrics::heard(clip)
+        } else {
+            selected.clone()
+        };
+        let of = Some((clip.id, selected));
         let field = &mut self.lyrics;
         let now = lyrics::text(&clip.notes, &idx);
         if field.of != of || field.written != now {
