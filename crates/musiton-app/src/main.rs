@@ -569,6 +569,10 @@ impl App {
             session: None,
             was_playing: false,
         };
+        app.arrange.instrument_names = musiton_devices::INSTRUMENTS
+            .iter()
+            .map(|t| (t.type_id, t.name))
+            .collect();
         if let Some(dir) = app.settings.browser_dir.take() {
             if !app.settings.browser_places.contains(&dir) {
                 app.settings.browser_places.push(dir);

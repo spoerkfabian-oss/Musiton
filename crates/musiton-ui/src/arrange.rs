@@ -10,7 +10,7 @@ use musiton_core::ids::{AssetId, ClipId, LinkId, TrackId};
 use musiton_core::params::ParamInfo;
 use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
 use musiton_project::{
-    AudioClip, AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, Edit, MidiClip,
+    AudioClip, AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, DeviceKind, Edit, MidiClip,
     ParamTarget, Project, Track, TrackKind,
 };
 
@@ -148,6 +148,9 @@ pub struct Arrange {
     /// Links with more than one clip, and those of the selected clips (updated per frame).
     links: HashSet<LinkId>,
     selected_links: HashSet<LinkId>,
+    /// Display names of the built-in instruments by type id (filled by the app), shown in
+    /// the track headers.
+    pub instrument_names: HashMap<&'static str, &'static str>,
     /// Show and edit automation instead of clips.
     pub automation_view: bool,
     /// The lane shown per track in automation view.
@@ -1284,11 +1287,13 @@ impl Arrange {
                 return;
             }
             ui.horizontal(|ui| {
-                ui.weak(kind_label(track.kind));
+                let kind = header_kind(track, &self.instrument_names);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut strip = track.strip.clone();
-                    let s = ui.selectable_label(strip.solo, "S").on_hover_text("Solo");
-                    let m = ui.selectable_label(strip.mute, "M").on_hover_text("Mute");
+                    let s = crate::toggle_chip(ui, strip.solo, "S", crate::SOLO_COLOR)
+                        .on_hover_text("Solo");
+                    let m = crate::toggle_chip(ui, strip.mute, "M", crate::MUTE_COLOR)
+                        .on_hover_text("Mute");
                     if m.clicked() {
                         strip.mute = !strip.mute;
                     }
@@ -1321,6 +1326,11 @@ impl Arrange {
                             });
                         }
                     }
+                    // The rest of the row, left of the buttons.
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(&kind).weak()).truncate())
+                            .on_hover_text(kind.as_str());
+                    });
                 });
             });
         });
@@ -1879,6 +1889,28 @@ fn batch(edits: Vec<Edit>) -> UiAction {
 
 pub(crate) fn playhead_color() -> Color32 {
     Color32::from_rgb(255, 210, 80)
+}
+
+/// What the grey line of a track header says: the instrument's name on instrument tracks,
+/// otherwise the kind of track.
+pub fn header_kind(
+    track: &Track,
+    instrument_names: &HashMap<&'static str, &'static str>,
+) -> String {
+    if track.kind != TrackKind::Instrument {
+        return kind_label(track.kind).to_owned();
+    }
+    match track.devices.first().map(|d| &d.kind) {
+        Some(DeviceKind::Builtin { type_id, .. }) => instrument_names
+            .get(type_id.as_str())
+            .map_or_else(|| "No instrument".to_owned(), |n| (*n).to_owned()),
+        Some(DeviceKind::Plugin {
+            name,
+            instrument: true,
+            ..
+        }) => name.clone(),
+        _ => "No instrument".to_owned(),
+    }
 }
 
 fn kind_label(kind: TrackKind) -> &'static str {
@@ -2950,5 +2982,29 @@ mod tests {
         a.collapsed.insert(TrackId(2));
         let shown: Vec<usize> = a.rows(&p).into_iter().map(|(i, _)| i).collect();
         assert_eq!(shown, [0, 1, 3]);
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+    use musiton_core::ids::DeviceId;
+    use musiton_project::DeviceSlot;
+
+    #[test]
+    fn the_header_names_the_instrument() {
+        let names = HashMap::from([("polysynth", "Polysynth")]);
+        let mut t = Track {
+            kind: TrackKind::Instrument,
+            ..Track::default()
+        };
+        assert_eq!(header_kind(&t, &names), "No instrument");
+        t.devices
+            .push(DeviceSlot::builtin(DeviceId(1), "polysynth"));
+        assert_eq!(header_kind(&t, &names), "Polysynth");
+        t.devices[0] = DeviceSlot::builtin(DeviceId(1), "eq");
+        assert_eq!(header_kind(&t, &names), "No instrument");
+        t.kind = TrackKind::Audio;
+        assert_eq!(header_kind(&t, &names), "Audio");
     }
 }

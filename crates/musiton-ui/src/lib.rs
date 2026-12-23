@@ -238,3 +238,24 @@ pub fn text_input_focused(ctx: &egui::Context) -> bool {
     ctx.memory(|m| m.focused())
         .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
 }
+
+/// Fill of a switched-on mute button.
+pub const MUTE_COLOR: egui::Color32 = egui::Color32::from_rgb(230, 126, 34);
+/// Fill of a switched-on solo button.
+pub const SOLO_COLOR: egui::Color32 = egui::Color32::from_rgb(241, 196, 15);
+
+/// A small on/off button that is filled with `on_color` while on (mute, solo).
+pub fn toggle_chip(
+    ui: &mut egui::Ui,
+    on: bool,
+    text: &str,
+    on_color: egui::Color32,
+) -> egui::Response {
+    let text = egui::RichText::new(text).strong();
+    let button = if on {
+        egui::Button::new(text.color(egui::Color32::BLACK)).fill(on_color)
+    } else {
+        egui::Button::new(text).frame(false)
+    };
+    ui.add(button.min_size(egui::vec2(18.0, 0.0)))
+}

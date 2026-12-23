@@ -242,8 +242,7 @@ impl Mixer {
             }
 
             ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(edited.mute, "M")
+                if crate::toggle_chip(ui, edited.mute, "M", crate::MUTE_COLOR)
                     .on_hover_text("Mute")
                     .clicked()
                 {
@@ -251,8 +250,7 @@ impl Mixer {
                     changed = true;
                 }
                 if track.is_some()
-                    && ui
-                        .selectable_label(edited.solo, "S")
+                    && crate::toggle_chip(ui, edited.solo, "S", crate::SOLO_COLOR)
                         .on_hover_text("Solo")
                         .clicked()
                 {
