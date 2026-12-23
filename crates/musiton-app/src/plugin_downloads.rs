@@ -78,7 +78,7 @@ pub const DOWNLOADS: &[Download] = &[
         name: "Soundify",
         maker: "Soundify",
         instrument: true,
-        description: "Wavetable synthesizer: two oscillators with warp modes and up to 16 voices of unison each, sub and noise",
+        description: "Wavetable synthesizer: two oscillators with warp modes and wide unison, a sub and noise",
         licence: "GPL-3.0",
         repo: "spoerkfabian-oss/Soundify",
         tag: None,
@@ -779,6 +779,8 @@ impl Dialog {
                         }
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
+                                // Room for the buttons on the right.
+                                ui.set_max_width(ui.available_width() - 190.0);
                                 ui.horizontal(|ui| {
                                     ui.strong(d.name);
                                     ui.weak(if d.instrument { "Instrument" } else { "Effect" });
