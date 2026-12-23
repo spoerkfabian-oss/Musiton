@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,7 +55,8 @@ jobs:
           fi
           curl -fsSL --retry 3 -o soundify.zip "https://github.com/spoerkfabian-oss/Soundify/releases/download/build-10/Soundify-plugins-$file.zip"
           echo "$sum *soundify.zip" | sha256sum -c -
-          unzip -q soundify.zip -d target/soundify
+          # 7-Zip is on both systems; Windows has no unzip.
+          7z x -y -otarget/soundify soundify.zip > /dev/null
           rm soundify.zip
       - name: Clippy with profiling (Timesaver)
         run: cargo clippy -p musiton-app --all-targets --features profiling -- -D warnings
