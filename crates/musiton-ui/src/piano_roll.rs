@@ -22,6 +22,8 @@ const KEY_HEIGHT: f32 = 12.0;
 const EDGE: f32 = 6.0;
 /// Ticks between the notes of a strummed chord (a 1/128 note).
 const STRUM_GAP: i64 = 30;
+/// Width of the note generators' column beside the notes.
+const GENERATE_WIDTH: f32 = 250.0;
 
 /// What a click with a drawing tool adds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +38,7 @@ enum Stamp {
 impl Stamp {
     fn label(self) -> String {
         match self {
-            Stamp::Note => "Notes".into(),
+            Stamp::Note => "Single notes".into(),
             Stamp::Scale(3) => "Scale triads".into(),
             Stamp::Scale(4) => "Scale 7ths".into(),
             Stamp::Scale(_) => "Scale 9ths".into(),
@@ -149,7 +151,6 @@ pub struct PianoRoll {
     /// The last rhythm of the chopper (index in `RHYTHMS`), for its shortcut.
     rhythm: usize,
     /// Order of the arpeggiator.
-    arp_order: ArpOrder,
     /// The note generators' panel.
     generate: GeneratePanel,
 }
@@ -202,7 +203,6 @@ impl Default for PianoRoll {
             seen: Vec::new(),
             committed: None,
             rhythm: 0,
-            arp_order: ArpOrder::Up,
             generate: GeneratePanel::default(),
         }
     }
@@ -288,7 +288,6 @@ impl PianoRoll {
             }
         }
         self.toolbar(ui, track, &clip, sig, &mut actions);
-        self.tools_row(ui, track, &clip, sig, &mut actions);
         if self.generate.open {
             let selection = self.sel().iter().filter_map(|&i| clip.notes.get(i)).fold(
                 None,
@@ -308,7 +307,17 @@ impl PianoRoll {
                 sig,
                 bar_origin: project.meter().bar_start(clip.start).0,
             };
-            if let Some(a) = self.generate.ui(ui, &inputs) {
+            // A column beside the notes, so the notes it writes stay in view.
+            let made = egui::Panel::right("pr_generate")
+                .resizable(false)
+                .exact_size(GENERATE_WIDTH)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| self.generate.ui(ui, &inputs))
+                        .inner
+                })
+                .inner;
+            if let Some(a) = made {
                 // Indices of the old notes mean nothing in the new ones.
                 self.selected.clear();
                 actions.push(a);
@@ -406,6 +415,8 @@ impl PianoRoll {
         })
     }
 
+    /// The one toolbar row: tools, grid, scale, what drawing adds, and the "Notes" and
+    /// "View" menus.
     fn toolbar(
         &mut self,
         ui: &mut Ui,
@@ -439,38 +450,120 @@ impl PianoRoll {
                         ui.selectable_value(&mut self.snap, s, s.label());
                     }
                 });
-            if ui
-                .button("Quantize")
-                .on_hover_text("Q — selected notes, or all")
-                .clicked()
-            {
-                self.quantize(track, clip, sig, actions);
-            }
-            ui.add(
-                egui::Slider::new(&mut self.strength, 0.0..=1.0)
-                    .text("strength")
-                    .show_value(false),
-            )
-            .on_hover_text(format!("{:.0} %", self.strength * 100.0));
             ui.separator();
-            for (label, st) in [("-12", -12), ("-1", -1), ("+1", 1), ("+12", 12)] {
-                if ui
-                    .small_button(label)
-                    .on_hover_text("Transpose selected notes (↑/↓, Shift = octave)")
-                    .clicked()
-                {
-                    self.transpose(track, clip, st, actions);
-                }
-            }
+            self.scale_picker(ui);
             ui.separator();
-            self.lane_picker(ui, clip);
+            self.stamp_picker(ui);
+            ui.separator();
+            ui.menu_button("Notes", |ui| {
+                self.note_actions(ui, track, clip, sig, actions)
+            })
+            .response
+            .on_hover_text(
+                "Quantize, transpose, arpeggiate, strum, chop, stretch and generate \
+                     (also with a right-click on an empty spot)",
+            );
+            ui.menu_button("View", |ui| self.view_menu(ui, clip))
+                .response
+                .on_hover_text("Ghost notes, chord tones and what the lane under the notes shows");
             ui.separator();
             ui.weak(format!("{} / {}", self.selected.len(), clip.notes.len()))
                 .on_hover_text("Selected notes / all notes");
         });
     }
 
-    /// Chooses what the lane under the notes shows.
+    /// Everything that changes the selected notes (or all): the "Notes" menu and the
+    /// right-click menu on an empty spot.
+    fn note_actions(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        sig: TimeSig,
+        actions: &mut Vec<UiAction>,
+    ) {
+        ui.weak(if self.selected.is_empty() {
+            "All notes"
+        } else {
+            "Selected notes"
+        });
+        if ui.button("Quantize").on_hover_text("Q").clicked() {
+            self.quantize(track, clip, sig, actions);
+            ui.close();
+        }
+        ui.add(
+            egui::Slider::new(&mut self.strength, 0.0..=1.0)
+                .text("Quantize strength")
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+        );
+        ui.horizontal(|ui| {
+            ui.label("Transpose");
+            for (label, st) in [("-12", -12), ("-1", -1), ("+1", 1), ("+12", 12)] {
+                if ui
+                    .small_button(label)
+                    .on_hover_text("↑/↓, Shift = octave")
+                    .clicked()
+                {
+                    self.transpose(track, clip, st, actions);
+                }
+            }
+        });
+        ui.separator();
+        let sel = self.sel_or_all(clip);
+        ui.menu_button("Arpeggiate", |ui| {
+            for (order, name) in [
+                (ArpOrder::Up, "Up"),
+                (ArpOrder::Down, "Down"),
+                (ArpOrder::UpDown, "Up-down"),
+            ] {
+                if ui.button(name).clicked() {
+                    let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat() / 4);
+                    let (notes, new) = note_edit::arpeggiate(&clip.notes, &sel, step, order);
+                    self.selected = new.into_iter().collect();
+                    actions.push(Self::commit(track, clip, notes));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Plays each chord as a run of grid-long notes");
+        if ui
+            .button("Strum")
+            .on_hover_text("Spreads each chord like a guitar strum")
+            .clicked()
+        {
+            let (notes, new) = note_edit::strum(&clip.notes, &sel, STRUM_GAP);
+            self.selected = new.into_iter().collect();
+            actions.push(Self::commit(track, clip, notes));
+            ui.close();
+        }
+        self.shape_menus(ui, track, clip, sig, actions);
+        ui.separator();
+        if ui
+            .button(if self.generate.open {
+                "Hide generators"
+            } else {
+                "Generate…"
+            })
+            .on_hover_text("Note generators: rhythms, euclidean beats, melodies, chords and shapes")
+            .clicked()
+        {
+            self.generate.open = !self.generate.open;
+            ui.close();
+        }
+    }
+
+    /// The "View" menu: ghost notes, chord tones and the lane under the notes.
+    fn view_menu(&mut self, ui: &mut Ui, clip: &MidiClip) {
+        ui.checkbox(&mut self.ghosts, "Ghost notes")
+            .on_hover_text("Show the notes of the other clips that play at the same time");
+        ui.checkbox(&mut self.chord_tones, "Chord tones")
+            .on_hover_text("Shade the notes of the chord-lane chords (green; the root stronger)");
+        ui.separator();
+        self.lane_picker(ui, clip);
+    }
+
+    /// Chooses what the lane under the notes shows (inside the "View" menu).
     fn lane_picker(&mut self, ui: &mut Ui, clip: &MidiClip) {
         let label = |lane: Option<u8>| match lane {
             None => "Velocity".to_owned(),
@@ -480,30 +573,37 @@ impl PianoRoll {
                 format!("{}{}", cc_edit::name(c), if used { " *" } else { "" })
             }
         };
-        ui.label("Lane");
-        egui::ComboBox::from_id_salt("pr_lane")
-            .width(150.0)
-            .selected_text(label(self.lane))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.lane, None, label(None));
-                for (c, _) in cc_edit::NAMED {
-                    ui.selectable_value(&mut self.lane, Some(c), label(Some(c)));
-                }
-                // Other controllers this clip uses (e.g. from an imported MIDI file).
-                let mut others: Vec<u8> = clip
-                    .cc
-                    .iter()
-                    .map(|e| e.controller)
-                    .filter(|c| !cc_edit::NAMED.iter().any(|(n, _)| n == c))
-                    .collect();
-                others.sort_unstable();
-                others.dedup();
-                for c in others {
-                    ui.selectable_value(&mut self.lane, Some(c), label(Some(c)));
-                }
-            })
-            .response
-            .on_hover_text("What the lane under the notes shows and edits");
+        ui.weak("Lane under the notes");
+        ui.radio_value(&mut self.lane, None, label(None));
+        ui.menu_button(
+            match self.lane {
+                Some(c) => format!("Controller: {}", label(Some(c))),
+                None => "Controller".to_owned(),
+            },
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for (c, _) in cc_edit::NAMED {
+                            ui.radio_value(&mut self.lane, Some(c), label(Some(c)));
+                        }
+                        // Other controllers this clip uses (e.g. from an imported MIDI file).
+                        let mut others: Vec<u8> = clip
+                            .cc
+                            .iter()
+                            .map(|e| e.controller)
+                            .filter(|c| !cc_edit::NAMED.iter().any(|(n, _)| n == c))
+                            .collect();
+                        others.sort_unstable();
+                        others.dedup();
+                        for c in others {
+                            ui.radio_value(&mut self.lane, Some(c), label(Some(c)));
+                        }
+                    });
+            },
+        )
+        .response
+        .on_hover_text("The lane shows and edits a MIDI controller (* = used in this clip)");
         if let Some(c) = &mut self.lane {
             ui.add(egui::DragValue::new(c).range(0..=127).prefix("CC "))
                 .on_hover_text("Controller number");
@@ -1026,6 +1126,21 @@ impl PianoRoll {
                 actions.push(Self::commit(track, clip, v));
             }
         }
+        // A right-click on an empty spot opens the "Notes" menu (on a note it deletes it).
+        let empty_right_click = resp.secondary_clicked()
+            && resp
+                .interact_pointer_pos()
+                .is_some_and(|p| self.hit(grid, notes, p).is_none());
+        egui::Popup::menu(&resp)
+            .open_memory(if empty_right_click {
+                Some(egui::SetOpenCommand::Bool(true))
+            } else if resp.clicked() {
+                Some(egui::SetOpenCommand::Bool(false))
+            } else {
+                None
+            })
+            .at_pointer_fixed()
+            .show(|ui| self.note_actions(ui, track, clip, sig, actions));
         if resp.clicked() {
             if let Some(p) = resp.interact_pointer_pos() {
                 match self.hit(grid, notes, p) {
@@ -1291,118 +1406,65 @@ impl PianoRoll {
         );
     }
 
-    /// Second toolbar row: ghost notes, scale, what drawing adds, arpeggiator, strum, chop,
-    /// stretch and the generators.
-    fn tools_row(
-        &mut self,
-        ui: &mut Ui,
-        track: TrackId,
-        clip: &MidiClip,
-        sig: TimeSig,
-        actions: &mut Vec<UiAction>,
-    ) {
-        ui.horizontal(|ui| {
-            ui.toggle_value(&mut self.ghosts, "Ghosts")
-                .on_hover_text("Show the notes of the other clips that play at the same time");
-            ui.toggle_value(&mut self.chord_tones, "Chord tones")
-                .on_hover_text(
-                    "Shade the notes of the chord-lane chords (green; the root stronger)",
-                );
-            ui.separator();
-            ui.label("Scale");
-            let here = self.scale_at(0);
-            let label = match (self.scale, here) {
-                (ScaleChoice::Off, _) => "Off".to_owned(),
-                (ScaleChoice::Song, None) => "Song key (none)".to_owned(),
-                (ScaleChoice::Song, Some(s)) => format!("Song key ({})", s.name()),
-                (ScaleChoice::Own(s), _) => s.name(),
-            };
-            egui::ComboBox::from_id_salt("pr_scale")
-                .width(150.0)
-                .selected_text(label)
+    /// The scale the keys are shaded in, and its root for a scale of its own.
+    fn scale_picker(&mut self, ui: &mut Ui) {
+        ui.label("Scale");
+        let here = self.scale_at(0);
+        let label = match (self.scale, here) {
+            (ScaleChoice::Off, _) => "Off".to_owned(),
+            (ScaleChoice::Song, None) => "Song key (none)".to_owned(),
+            (ScaleChoice::Song, Some(s)) => format!("Song key ({})", s.name()),
+            (ScaleChoice::Own(s), _) => s.name(),
+        };
+        egui::ComboBox::from_id_salt("pr_scale")
+            .width(150.0)
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.scale, ScaleChoice::Song, "Song key")
+                    .on_hover_text("Set it with \"Key\" at the top of the window");
+                ui.selectable_value(&mut self.scale, ScaleChoice::Off, "Off");
+                // Another scale starts on the root seen so far.
+                let root = here.map_or(0, |s| s.root);
+                for kind in SCALES {
+                    let own = ScaleChoice::Own(Scale { root, kind });
+                    ui.selectable_value(&mut self.scale, own, kind.name);
+                }
+            })
+            .response
+            .on_hover_text("Highlights the scale's keys; chords are built from it");
+        if let ScaleChoice::Own(sc) = &mut self.scale {
+            egui::ComboBox::from_id_salt("pr_root")
+                .width(48.0)
+                .selected_text(KEY_NAMES[usize::from(sc.root % 12)])
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.scale, ScaleChoice::Song, "Song key")
-                        .on_hover_text("Set it with \"Key\" at the top of the window");
-                    ui.selectable_value(&mut self.scale, ScaleChoice::Off, "Off");
-                    // Another scale starts on the root seen so far.
-                    let root = here.map_or(0, |s| s.root);
-                    for kind in SCALES {
-                        let own = ScaleChoice::Own(Scale { root, kind });
-                        ui.selectable_value(&mut self.scale, own, kind.name);
+                    for (i, name) in KEY_NAMES.iter().enumerate() {
+                        ui.selectable_value(&mut sc.root, i as u8, *name);
                     }
-                })
-                .response
-                .on_hover_text("Highlights the scale's keys; chords are built from it");
-            if let ScaleChoice::Own(sc) = &mut self.scale {
-                egui::ComboBox::from_id_salt("pr_root")
-                    .width(48.0)
-                    .selected_text(KEY_NAMES[usize::from(sc.root % 12)])
-                    .show_ui(ui, |ui| {
-                        for (i, name) in KEY_NAMES.iter().enumerate() {
-                            ui.selectable_value(&mut sc.root, i as u8, *name);
-                        }
-                    });
-            }
-            ui.separator();
-            ui.label("Add");
-            egui::ComboBox::from_id_salt("pr_chord")
-                .width(80.0)
-                .selected_text(self.stamp.label())
-                .show_ui(ui, |ui| {
-                    let scale = [3, 4, 5].map(Stamp::Scale);
-                    for stamp in std::iter::once(Stamp::Note).chain(scale) {
-                        ui.selectable_value(&mut self.stamp, stamp, stamp.label());
-                    }
-                    ui.separator();
-                    for stamp in (0..SHAPES.len()).map(Stamp::Shape) {
-                        ui.selectable_value(&mut self.stamp, stamp, stamp.label());
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "What Draw, Paint and Line add: single notes, chords from the scale (major \
-                     without one), or a chord of your choice on the key you click",
-                );
-            ui.separator();
-            let sel = self.sel_or_all(clip);
-            egui::ComboBox::from_id_salt("pr_arp")
-                .width(70.0)
-                .selected_text(match self.arp_order {
-                    ArpOrder::Up => "Up",
-                    ArpOrder::Down => "Down",
-                    ArpOrder::UpDown => "Up-down",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.arp_order, ArpOrder::Up, "Up");
-                    ui.selectable_value(&mut self.arp_order, ArpOrder::Down, "Down");
-                    ui.selectable_value(&mut self.arp_order, ArpOrder::UpDown, "Up-down");
                 });
-            if ui
-                .button("Arpeggiate")
-                .on_hover_text("Plays each selected chord (or all) as a run of grid-long notes")
-                .clicked()
-            {
-                let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat() / 4);
-                let (notes, new) = note_edit::arpeggiate(&clip.notes, &sel, step, self.arp_order);
-                self.selected = new.into_iter().collect();
-                actions.push(Self::commit(track, clip, notes));
-            }
-            if ui
-                .button("Strum")
-                .on_hover_text("Spreads each selected chord (or all) like a guitar strum")
-                .clicked()
-            {
-                let (notes, new) = note_edit::strum(&clip.notes, &sel, STRUM_GAP);
-                self.selected = new.into_iter().collect();
-                actions.push(Self::commit(track, clip, notes));
-            }
-            self.shape_menus(ui, track, clip, sig, actions);
-            ui.separator();
-            ui.toggle_value(&mut self.generate.open, "Generate…")
-                .on_hover_text(
-                    "Note generators: rhythms, euclidean beats, melodies, chords and shapes",
-                );
-        });
+        }
+    }
+
+    /// What Draw, Paint and Line add: single notes or chords.
+    fn stamp_picker(&mut self, ui: &mut Ui) {
+        ui.label("Add");
+        egui::ComboBox::from_id_salt("pr_chord")
+            .width(105.0)
+            .selected_text(self.stamp.label())
+            .show_ui(ui, |ui| {
+                let scale = [3, 4, 5].map(Stamp::Scale);
+                for stamp in std::iter::once(Stamp::Note).chain(scale) {
+                    ui.selectable_value(&mut self.stamp, stamp, stamp.label());
+                }
+                ui.separator();
+                for stamp in (0..SHAPES.len()).map(Stamp::Shape) {
+                    ui.selectable_value(&mut self.stamp, stamp, stamp.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "What Draw, Paint and Line add: single notes, chords from the scale (major \
+                 without one), or a chord of your choice on the key you click",
+            );
     }
 
     fn new_note(&self, tick: f64, key: i32, sig: TimeSig) -> Note {

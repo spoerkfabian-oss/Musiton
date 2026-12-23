@@ -401,3 +401,76 @@ fn alt_dragging_a_note_end_stretches_the_phrase() {
     let clip = edited(run(vec![button(to, LEFT, false)], state(true))).expect("no stretch");
     assert_eq!(notes(&clip), [(0, 480, row), (480, 480, row)]);
 }
+
+/// Runs one frame; returns its actions and where each text was drawn.
+fn frame_texts(
+    ctx: &egui::Context,
+    roll: &mut PianoRoll,
+    p: &Project,
+    events: Vec<egui::Event>,
+) -> (Vec<UiAction>, Vec<(String, Pos2)>) {
+    let mut actions = Vec::new();
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 900.0))),
+        events,
+        ..RawInput::default()
+    };
+    let out = ctx.run_ui(input, |ui| {
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            actions = roll.ui(ui, p);
+        });
+    });
+    let texts = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => {
+                Some((t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0))
+            }
+            _ => None,
+        })
+        .collect();
+    (actions, texts)
+}
+
+/// Presses and releases `which` at `at` in two frames; returns the second frame's actions.
+fn click_at(
+    ctx: &egui::Context,
+    roll: &mut PianoRoll,
+    p: &Project,
+    at: Pos2,
+    which: egui::PointerButton,
+) -> Vec<UiAction> {
+    let down = vec![egui::Event::PointerMoved(at), button(at, which, true)];
+    frame(ctx, roll, p, down);
+    frame(ctx, roll, p, vec![button(at, which, false)])
+}
+
+#[test]
+fn a_right_click_on_an_empty_spot_opens_the_notes_menu() {
+    let mut p = project();
+    // Two notes off the grid.
+    set_notes(&mut p, &[(10, PPQ, 60), (500, PPQ, 64)]);
+    let (ctx, mut roll) = opened(&p);
+    let quantize = |texts: &[(String, Pos2)]| {
+        texts
+            .iter()
+            .find(|(t, _)| t == "Quantize")
+            .map(|(_, at)| *at)
+    };
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    assert!(
+        quantize(&texts).is_none(),
+        "the menu is open from the start"
+    );
+    let right = egui::PointerButton::Secondary;
+    assert!(click_at(&ctx, &mut roll, &p, Pos2::new(1200.0, 150.0), right).is_empty());
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    let at = quantize(&texts).expect("the menu shows no Quantize");
+    let quantized =
+        edited(click_at(&ctx, &mut roll, &p, at, LEFT)).expect("Quantize in the menu made no edit");
+    assert!(quantized.notes.iter().all(|n| n.start.0 % 240 == 0));
+    // The menu closed.
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    assert!(quantize(&texts).is_none());
+}

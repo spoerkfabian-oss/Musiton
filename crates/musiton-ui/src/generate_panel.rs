@@ -133,20 +133,29 @@ fn key_name(k: f64) -> String {
     )
 }
 
-fn key(ui: &mut Ui, label: &str, v: &mut u8) {
+/// One row of the settings grid: a label and its widget.
+fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.label(label);
-    ui.add(
-        egui::DragValue::new(v)
-            .range(0..=127)
-            .speed(0.2)
-            .custom_formatter(|k, _| key_name(k)),
-    );
+    ui.horizontal(add);
+    ui.end_row();
+}
+
+fn key(ui: &mut Ui, label: &str, v: &mut u8) {
+    row(ui, label, |ui| {
+        ui.add(
+            egui::DragValue::new(v)
+                .range(0..=127)
+                .speed(0.2)
+                .custom_formatter(|k, _| key_name(k)),
+        );
+    });
 }
 
 fn amount(ui: &mut Ui, label: &str, v: &mut f32, hint: &str) {
-    ui.label(label);
-    ui.add(egui::Slider::new(v, 0.0..=1.0).show_value(false))
-        .on_hover_text(hint);
+    row(ui, label, |ui| {
+        ui.add(egui::Slider::new(v, 0.0..=1.0).show_value(false))
+            .on_hover_text(hint);
+    });
 }
 
 fn pick<T: Copy + PartialEq>(ui: &mut Ui, id: &str, v: &mut T, all: &[T], names: &[&str]) {
@@ -196,67 +205,23 @@ impl GeneratePanel {
         (r.1 - r.0 >= MIN_NOTE).then_some(r)
     }
 
-    /// Draws the panel; returns the edit for a new version, if one was made.
+    /// Draws the panel as a narrow column; returns the edit for a new version, if one was
+    /// made.
     pub fn ui(&mut self, ui: &mut Ui, inp: &Inputs) -> Option<UiAction> {
         let (mut make, mut apply, mut cancel) = (false, false, false);
         ui.horizontal(|ui| {
             ui.strong("Generate");
-            let mut index = self.params.generator.index();
-            egui::ComboBox::from_id_salt("gen_kind")
-                .width(80.0)
-                .selected_text(self.params.generator.name())
-                .show_ui(ui, |ui| {
-                    for (i, name) in Generator::NAMES.iter().enumerate() {
-                        ui.selectable_value(&mut index, i, *name);
-                    }
-                });
-            if index != self.params.generator.index() {
-                if let Some(g) = Generator::by_index(index) {
-                    self.params.generator = g;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .small_button("×")
+                    .on_hover_text("Close (the notes stay)")
+                    .clicked()
+                {
+                    self.open = false;
                 }
-            }
-            egui::ComboBox::from_id_salt("gen_target")
-                .width(90.0)
-                .selected_text(self.target.label())
-                .show_ui(ui, |ui| {
-                    for t in [Target::Clip, Target::Loop, Target::Selection] {
-                        ui.selectable_value(&mut self.target, t, t.label());
-                    }
-                })
-                .response
-                .on_hover_text("Which part of the clip gets the new notes");
-            if self.range(inp).is_none() {
-                ui.colored_label(
-                    egui::Color32::from_rgb(230, 170, 60),
-                    match self.target {
-                        Target::Loop => "the loop is not over this clip",
-                        _ => "select notes first",
-                    },
-                );
-            }
-            pick(
-                ui,
-                "gen_mode",
-                &mut self.mode,
-                &[Mode::Replace, Mode::Add],
-                &["Replace", "Add"],
-            );
-            ui.label("Seed");
-            ui.add(egui::DragValue::new(&mut self.params.seed).range(0..=99_999))
-                .on_hover_text("The same seed always gives the same notes");
-            if ui
-                .button("New seed")
-                .on_hover_text("Another variation")
-                .clicked()
-            {
-                self.params.seed = (self.params.seed + 1) % 100_000;
-                make = true;
-            }
-            ui.toggle_value(&mut self.params.follow_chords, "Chords")
-                .on_hover_text(
-                    "Use the chord lane: melodies land on chord tones, Stacks plays its chords",
-                );
-            ui.separator();
+            });
+        });
+        ui.horizontal(|ui| {
             make |= ui
                 .button("Generate")
                 .on_hover_text(
@@ -272,10 +237,86 @@ impl GeneratePanel {
                     .button("Cancel")
                     .on_hover_text("Put the old notes back")
                     .clicked();
-                ui.weak(format!("{} notes", self.count));
             }
         });
-        ui.horizontal(|ui| self.settings(ui));
+        if self.session.is_some() {
+            ui.weak(format!("{} notes", self.count));
+        }
+        ui.separator();
+        egui::Grid::new("gen_main")
+            .num_columns(2)
+            .spacing([8.0, 6.0])
+            .show(ui, |ui| {
+                row(ui, "Kind", |ui| {
+                    let mut index = self.params.generator.index();
+                    egui::ComboBox::from_id_salt("gen_kind")
+                        .width(120.0)
+                        .selected_text(self.params.generator.name())
+                        .show_ui(ui, |ui| {
+                            for (i, name) in Generator::NAMES.iter().enumerate() {
+                                ui.selectable_value(&mut index, i, *name);
+                            }
+                        });
+                    if index != self.params.generator.index() {
+                        if let Some(g) = Generator::by_index(index) {
+                            self.params.generator = g;
+                        }
+                    }
+                });
+                row(ui, "Where", |ui| {
+                    egui::ComboBox::from_id_salt("gen_target")
+                        .width(120.0)
+                        .selected_text(self.target.label())
+                        .show_ui(ui, |ui| {
+                            for t in [Target::Clip, Target::Loop, Target::Selection] {
+                                ui.selectable_value(&mut self.target, t, t.label());
+                            }
+                        })
+                        .response
+                        .on_hover_text("Which part of the clip gets the new notes");
+                });
+                row(ui, "Notes there", |ui| {
+                    pick(
+                        ui,
+                        "gen_mode",
+                        &mut self.mode,
+                        &[Mode::Replace, Mode::Add],
+                        &["Replace", "Add"],
+                    );
+                });
+                row(ui, "Seed", |ui| {
+                    ui.add(egui::DragValue::new(&mut self.params.seed).range(0..=99_999))
+                        .on_hover_text("The same seed always gives the same notes");
+                    if ui
+                        .button("New seed")
+                        .on_hover_text("Another variation")
+                        .clicked()
+                    {
+                        self.params.seed = (self.params.seed + 1) % 100_000;
+                        make = true;
+                    }
+                });
+                row(ui, "", |ui| {
+                    ui.checkbox(&mut self.params.follow_chords, "Follow the chord lane")
+                        .on_hover_text(
+                            "Melodies land on chord tones, Stacks plays the lane's chords",
+                        );
+                });
+            });
+        if self.range(inp).is_none() {
+            ui.colored_label(
+                egui::Color32::from_rgb(230, 170, 60),
+                match self.target {
+                    Target::Loop => "The loop is not over this clip.",
+                    _ => "Select notes first.",
+                },
+            );
+        }
+        ui.separator();
+        egui::Grid::new("gen_settings")
+            .num_columns(2)
+            .spacing([8.0, 6.0])
+            .show(ui, |ui| self.settings(ui));
 
         let press = if cancel {
             Press::Cancel
@@ -364,7 +405,7 @@ impl GeneratePanel {
         Some(commit(inp.track, inp.clip, new, merge))
     }
 
-    /// The current generator's own settings.
+    /// The current generator's own settings, as rows of a two-column grid.
     fn settings(&mut self, ui: &mut Ui) {
         match &mut self.params.generator {
             Generator::Rhythm(r) => {
@@ -387,31 +428,35 @@ impl GeneratePanel {
             Generator::Euclid(e) => {
                 for (i, v) in e.voices.iter_mut().enumerate() {
                     ui.push_id(i, |ui| {
-                        ui.checkbox(&mut v.on, "");
+                        ui.checkbox(&mut v.on, format!("Voice {}", i + 1));
                         ui.add(
                             egui::DragValue::new(&mut v.pitch)
                                 .range(0..=127)
                                 .speed(0.2)
                                 .custom_formatter(|k, _| key_name(k)),
                         );
-                        ui.add(
-                            egui::DragValue::new(&mut v.hits)
-                                .range(0..=32)
-                                .suffix(" hits"),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut v.steps)
-                                .range(1..=32)
-                                .suffix(" steps"),
-                        );
-                        ui.add(
-                            egui::DragValue::new(&mut v.rotation)
-                                .range(0..=31)
-                                .prefix("rot "),
-                        )
-                        .on_hover_text("Shift the pattern later");
+                        ui.end_row();
+                        ui.label("");
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut v.hits)
+                                    .range(0..=32)
+                                    .suffix(" hits"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut v.steps)
+                                    .range(1..=32)
+                                    .suffix(" steps"),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut v.rotation)
+                                    .range(0..=31)
+                                    .prefix("rot "),
+                            )
+                            .on_hover_text("Shift the pattern later");
+                        });
+                        ui.end_row();
                     });
-                    ui.separator();
                 }
             }
             Generator::Seed(s) => {
@@ -425,81 +470,104 @@ impl GeneratePanel {
                     &mut s.leap,
                     "0 = steps to neighbouring notes, 1 = jumps",
                 );
-                ui.label("Lengths");
-                for (on, (_, name)) in s.lengths.iter_mut().zip(SEED_LENGTHS) {
-                    ui.toggle_value(on, name);
-                }
-                ui.label("Motif");
-                ui.add(
-                    egui::DragValue::new(&mut s.motif_bars)
-                        .range(0..=8)
-                        .suffix(" bars"),
-                )
-                .on_hover_text("Repeat a motif of this many bars with small changes (0 = off)");
+                row(ui, "Lengths", |ui| {
+                    for (on, (_, name)) in s.lengths.iter_mut().zip(SEED_LENGTHS) {
+                        ui.toggle_value(on, name);
+                    }
+                });
+                row(ui, "Motif", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.motif_bars)
+                            .range(0..=8)
+                            .suffix(" bars"),
+                    )
+                    .on_hover_text("Repeat a motif of this many bars with small changes (0 = off)");
+                });
             }
             Generator::Stacks(s) => {
-                egui::ComboBox::from_id_salt("gen_prog")
-                    .selected_text(PROGRESSIONS.get(s.progression).map_or("", |p| p.0))
-                    .show_ui(ui, |ui| {
-                        for (i, (name, _)) in PROGRESSIONS.iter().enumerate() {
-                            ui.selectable_value(&mut s.progression, i, *name);
-                        }
-                    })
-                    .response
-                    .on_hover_text("Used where the chord lane has no chord yet, or everywhere when Chords is off");
-                ui.add(
-                    egui::DragValue::new(&mut s.bars_per_chord)
-                        .range(1..=4)
-                        .suffix(" bar/chord"),
-                );
-                ui.add(
-                    egui::DragValue::new(&mut s.size)
-                        .range(3..=5)
-                        .suffix(" notes"),
-                );
-                pick(
-                    ui,
-                    "gen_voicing",
-                    &mut s.voicing,
-                    &Voicing::ALL,
-                    &Voicing::NAMES,
-                );
-                ui.checkbox(&mut s.voice_leading, "Smooth")
-                    .on_hover_text("Each chord takes the inversion nearest the one before");
+                row(ui, "Chords", |ui| {
+                    egui::ComboBox::from_id_salt("gen_prog")
+                        .width(120.0)
+                        .selected_text(PROGRESSIONS.get(s.progression).map_or("", |p| p.0))
+                        .show_ui(ui, |ui| {
+                            for (i, (name, _)) in PROGRESSIONS.iter().enumerate() {
+                                ui.selectable_value(&mut s.progression, i, *name);
+                            }
+                        })
+                        .response
+                        .on_hover_text(
+                            "Used where the chord lane has no chord yet, or everywhere when \
+                             the chord lane is not followed",
+                        );
+                });
+                row(ui, "Each chord", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.bars_per_chord)
+                            .range(1..=4)
+                            .suffix(" bar"),
+                    );
+                });
+                row(ui, "Size", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.size)
+                            .range(3..=5)
+                            .suffix(" notes"),
+                    );
+                });
+                row(ui, "Voicing", |ui| {
+                    pick(
+                        ui,
+                        "gen_voicing",
+                        &mut s.voicing,
+                        &Voicing::ALL,
+                        &Voicing::NAMES,
+                    );
+                });
+                row(ui, "", |ui| {
+                    ui.checkbox(&mut s.voice_leading, "Smooth")
+                        .on_hover_text("Each chord takes the inversion nearest the one before");
+                });
                 key(ui, "Around", &mut s.center);
-                pick(
-                    ui,
-                    "gen_rhythm",
-                    &mut s.rhythm,
-                    &StackRhythm::ALL,
-                    &StackRhythm::NAMES,
-                );
+                row(ui, "Rhythm", |ui| {
+                    pick(
+                        ui,
+                        "gen_rhythm",
+                        &mut s.rhythm,
+                        &StackRhythm::ALL,
+                        &StackRhythm::NAMES,
+                    );
+                });
             }
             Generator::Shape(s) => {
-                pick(
-                    ui,
-                    "gen_contour",
-                    &mut s.contour,
-                    &Contour::ALL,
-                    &Contour::NAMES,
-                );
+                row(ui, "Shape", |ui| {
+                    pick(
+                        ui,
+                        "gen_contour",
+                        &mut s.contour,
+                        &Contour::ALL,
+                        &Contour::NAMES,
+                    );
+                });
                 key(ui, "Low", &mut s.low);
                 key(ui, "High", &mut s.high);
                 s.high = s.high.max(s.low);
-                ui.label("Cycles");
-                ui.add(
-                    egui::DragValue::new(&mut s.cycles)
-                        .range(0.25..=16.0)
-                        .speed(0.05),
-                );
+                row(ui, "Cycles", |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.cycles)
+                            .range(0.25..=16.0)
+                            .speed(0.05),
+                    );
+                });
                 amount(
                     ui,
                     "Jitter",
                     &mut s.jitter,
                     "Random deviation from the shape",
                 );
-                ui.checkbox(&mut s.tie_repeats, "Tie")
-                    .on_hover_text("Repeated keys become one longer note");
+                row(ui, "", |ui| {
+                    ui.checkbox(&mut s.tie_repeats, "Tie")
+                        .on_hover_text("Repeated keys become one longer note");
+                });
             }
         }
     }
