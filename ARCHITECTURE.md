@@ -115,7 +115,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | Writing | `hound` (WAV), `flacenc` (FLAC) | |
 | Resampling | `rubato` + `audioadapter-buffers` | import at project rate; background conversion to the device rate |
 | RT messaging | `rtrb` | SPSC rings (commands, live MIDI, recording chunks, GC) |
-| Deferred drop | own GC thread | replaced graphs and data are freed off the audio thread |
+| Deferred drop | own GC thread | replaced graphs and data are freed off the audio thread; if the system refuses the thread, `EngineHandle` frees them on the UI thread |
 | RT checks | `assert_no_alloc` | debug builds only |
 | Serialization | `serde` + `ron` (project), `serde_json` (settings, session locks) | |
 | Paths | `directories` | config and data folders per OS |
@@ -124,6 +124,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | Packaging | `cargo-packager` (NSIS), `winresource` (exe icon) | |
 | VST3 | `vst3` (raw bindings generated from the MIT-licensed SDK headers) with our own host layer | phase 12 |
 | CLAP | `clack-host` | phase 12 |
+| Plugin windows on Linux | `x11rb`, `libc` | `window_x11.rs`: an X11 window the plugin embeds into (XEmbed). Linux plugins have no event loop of their own: `run_loop.rs` (VST3 `IRunLoop`) and `clap_callbacks.rs` (CLAP timers, file descriptors) call them back from the UI thread, in `App::logic` so it also works while Musiton is minimized; `xlib_errors.rs` keeps a plugin's X error from ending Musiton |
 | Video | FFmpeg (LGPL build of `ffmpeg.exe`, shipped next to `Musiton.exe`, run as a child process) | video track: preview frames as raw RGBA over a pipe, sound extracted to WAV |
 
 ## 4. Threads
@@ -223,6 +224,8 @@ pub trait AudioNode: Send {
     fn reset(&mut self);
     fn latency(&self) -> u32 { 0 }                               // delay compensation
     fn sleeps_in_silence(&self) -> bool { false }                // effects may sleep (FxSlot)
+    fn is_idle(&self) -> bool { false }                          // instruments: nothing left to play
+    fn skip(&mut self, ctx: &ProcessContext) {}                  // instead of `process` while asleep
     fn tail_frames(&self) -> usize { 0 }                         // silent gaps before more sound
     fn params(&self) -> &[ParamInfo] { &[] }
     fn set_param(&mut self, id: ParamId, value: f32) {}
@@ -248,8 +251,8 @@ pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..)
 2. Advance the transport. Split the block at loop boundaries and, with automation, at the 32-sample steps aligned to the song position where an automated value changes (`Engine::automation_step` compares a fingerprint of all values; steps with unchanged values run as one piece and nothing is sent). Automation is evaluated at `pos − pos % 32`, so a render does not depend on the device buffer size. Modulators (`Track::modulators`: LFO, envelope, macro; shapes in `musiton_core::modulation`) are part of the same `Automation` value: each `ModRoute` takes the knob's setting (or its lane's value) and adds every source times its depth, in normalized units. LFOs follow the song position while playing (free time while stopped); envelopes follow the track's clip notes and rest while stopped.
 3. Run the graph in topological order:
    1. **Per track:** clip audio, or MIDI events into the instrument. On instrument tracks the events first pass the MIDI-effect chain inside `MidiTrack` (`musiton_engine::midi_fx::MidiEffect`, effects in `musiton-devices/src/midi_fx/`): no allocation (fixed `EventBuf`s, `PendingQueue`), steps from absolute song positions (block-size independent), a free-running clock while stopped, and a `NoteLedger` at the chain's end so no note hangs. The recording tap sits before the chain. Knobs use `midi_fx_param(slot, id)` = `(1 << 40) + slot·1024 + id`, bypass at id 1000.
-   2. **Effects:** each in an `FxSlot`, which gives click-free bypass. Effects that allow it (`AudioNode::sleeps_in_silence`: EQ, compressor, saturation, limiter, utility, gate, transient shaper, delay, reverb, bit crusher, multiband, analyzer) sleep after 0.5 s of silence in and out (−120 dB) and wake with the next sound; effects with LFOs or noise never sleep. Tempo-synced effects take the beat of every sample from `effects::song_clock` (tempo map read at absolute multiples of 32 samples, so ramps do not depend on the block size). An effect with latency that is switched on again first runs unheard for that long, so it never plays sound from before the bypass.
-   3. **Strip:** fader, pan and mute/solo.
+   2. **Effects:** each in an `FxSlot`, which gives click-free bypass. Effects that allow it (`AudioNode::sleeps_in_silence`: EQ, compressor, saturation, limiter, utility, gate, transient shaper, delay, reverb, bit crusher, multiband, analyzer, chorus, flanger, phaser, auto filter, tremolo) sleep after 0.5 s of silence in and out (−120 dB) and wake with the next sound. Instruments sleep the same way inside `MidiTrack` (`AudioNode::is_idle`: no key held, no voice sounding, silent for 0.5 s) until the next event; plugins never sleep. A sleeping node gets `skip` instead of `process`: LFOs, envelopes, noise and free-running oscillators move on **sample by sample exactly as awake**, so waking up sounds the same whenever sleep began (R-5; `musiton-devices/tests/sleep.rs` compares with nodes that never sleep at three block sizes). Share the per-sample step between `process` and `skip`; one jump over the block rounds differently. Tempo-synced effects take the beat of every sample from `effects::song_clock` (tempo map read at absolute multiples of 32 samples, so ramps do not depend on the block size). An effect with latency that is switched on again first runs unheard for that long, so it never plays sound from before the bypass.
+   3. **Strip:** fader, pan and mute/solo. A silent strip whose meter has run down only outputs silence.
    4. **Sends.**
    5. **Output:** to its bus or to master.
 4. Buses run in dependency order, then the master strip. The metronome is added after the master fader.

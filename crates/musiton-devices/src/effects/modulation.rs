@@ -113,7 +113,36 @@ impl Modulation {
     }
 }
 
+impl Modulation {
+    /// How fast the base delay follows its knob (per sample).
+    fn delay_glide(&self) -> f32 {
+        1.0 - (-1.0 / (0.25 * self.sample_rate)).exp()
+    }
+
+    /// Moves the knobs, the base delay and the LFO on by one sample (also while asleep).
+    #[inline]
+    fn move_on(&mut self, glide: f32) {
+        self.p.tick();
+        self.delay += (self.p.target(2) - self.delay) * glide;
+        self.lfo = (self.lfo + self.p.get(0) / self.sample_rate).fract();
+    }
+}
+
 impl AudioNode for Modulation {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        let glide = self.delay_glide();
+        for _ in 0..ctx.frames {
+            self.move_on(glide);
+        }
+        for line in &mut self.lines {
+            line.skip_silence(ctx.frames);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }
@@ -138,12 +167,10 @@ impl AudioNode for Modulation {
         } else {
             1
         };
-        let glide = 1.0 - (-1.0 / (0.25 * sr)).exp();
+        let glide = self.delay_glide();
         for i in 0..io.frames() {
-            self.p.tick();
-            self.delay += (self.p.target(2) - self.delay) * glide;
+            self.move_on(glide);
             let p = &self.p;
-            self.lfo = (self.lfo + p.get(0) / sr).fract();
             let depth = p.get(1);
             let base = self.delay;
             let spread = p.get(4) * 0.5;

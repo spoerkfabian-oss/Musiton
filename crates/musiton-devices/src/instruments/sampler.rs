@@ -408,6 +408,16 @@ impl Sampler {
 }
 
 impl AudioNode for Sampler {
+    fn is_idle(&self) -> bool {
+        !self.voices.iter().any(|v| v.playing) && self.fades.iter().all(Option::is_none)
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.volume
+            .set_target(self.v(id::VOLUME) * self.controllers.gain());
+        self.volume.skip(ctx.frames);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

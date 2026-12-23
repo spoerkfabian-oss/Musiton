@@ -2,6 +2,7 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::no_denormal;
 use musiton_dsp::smooth::OnePole;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
@@ -78,11 +79,33 @@ impl Compressor {
     fn v(&self, id: u64) -> f32 {
         self.values.get(id as usize).copied().unwrap_or(0.0)
     }
+
+    /// Sends the gliding values to where their knobs are.
+    fn aim(&mut self) {
+        self.makeup.set(db(self.v(id::MAKEUP)));
+        self.mix.set(self.v(id::MIX));
+        self.thresh.set(self.v(id::THRESHOLD));
+    }
 }
 
 impl AudioNode for Compressor {
     fn sleeps_in_silence(&self) -> bool {
         true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.aim();
+        let rel = (-1.0 / (self.v(id::RELEASE) * self.sample_rate)).exp();
+        for knob in [&mut self.makeup, &mut self.mix, &mut self.thresh] {
+            knob.skip(ctx.frames);
+        }
+        // Silence is below every threshold: the gain reduction lets go.
+        for _ in 0..ctx.frames {
+            if self.gr == 0.0 {
+                break;
+            }
+            self.gr = no_denormal(self.gr * rel);
+        }
     }
 
     fn num_inputs(&self) -> usize {
@@ -103,9 +126,7 @@ impl AudioNode for Compressor {
         let rel = (-1.0 / (self.v(id::RELEASE) * sr)).exp();
         let (ratio, knee) = (self.v(id::RATIO), self.v(id::KNEE));
         let side = self.v(id::SIDECHAIN) > 0.5;
-        self.makeup.set(db(self.v(id::MAKEUP)));
-        self.mix.set(self.v(id::MIX));
-        self.thresh.set(self.v(id::THRESHOLD));
+        self.aim();
         for i in 0..io.frames() {
             let l = io.input(0).get(i).copied().unwrap_or(0.0);
             let r = io.input(1).get(i).copied().unwrap_or(0.0);
@@ -120,7 +141,7 @@ impl AudioNode for Compressor {
             let peak = dl.abs().max(dr.abs()).max(1e-9);
             let target = gain_computer(20.0 * peak.log10(), self.thresh.next_value(), ratio, knee);
             let coef = if target < self.gr { att } else { rel };
-            self.gr = target + (self.gr - target) * coef;
+            self.gr = no_denormal(target + (self.gr - target) * coef);
             let g = db(self.gr) * self.makeup.next_value();
             let m = self.mix.next_value();
             for (ch, x) in [l, r].into_iter().enumerate() {

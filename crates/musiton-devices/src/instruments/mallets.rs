@@ -306,6 +306,19 @@ impl Mallets {
 }
 
 impl AudioNode for Mallets {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.skip_lfo(
+            &mut self.trem,
+            id::TREMOLO_RATE,
+            ctx.frames,
+            self.sample_rate,
+        );
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

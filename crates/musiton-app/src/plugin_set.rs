@@ -382,6 +382,11 @@ impl PluginSet {
         moves
     }
 
+    /// How soon the plugins should be polled again (see [`Plugin::next_poll`]).
+    pub fn next_poll(&self) -> Option<std::time::Duration> {
+        self.instances.values().filter_map(Plugin::next_poll).min()
+    }
+
     /// Writes the state of every plugin device of `project` into `dir`.
     pub fn save_states(&self, project: &Project, dir: &Path) -> Result<(), String> {
         let ids: Vec<DeviceId> = plugin_devices(project).map(|(id, _)| id).collect();

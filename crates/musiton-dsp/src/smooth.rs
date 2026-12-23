@@ -42,6 +42,16 @@ impl LinearRamp {
         self.target
     }
 
+    /// Goes on by `n` samples.
+    pub fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            if !self.is_ramping() {
+                return;
+            }
+            self.next_value();
+        }
+    }
+
     /// `true` while the ramp has not reached its target.
     pub fn is_ramping(&self) -> bool {
         self.remaining > 0
@@ -166,5 +176,15 @@ impl OnePole {
             self.value = self.target;
         }
         self.value
+    }
+
+    /// Goes on by `n` samples.
+    pub fn skip(&mut self, n: usize) {
+        for _ in 0..n {
+            if self.value == self.target {
+                return;
+            }
+            self.next_value();
+        }
     }
 }

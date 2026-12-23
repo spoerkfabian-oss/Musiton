@@ -1306,3 +1306,53 @@ fn a_song_without_a_key_is_saved_as_before() {
     let back: Project = ron::from_str(&text).unwrap();
     assert_eq!(back.keys, p.keys);
 }
+
+#[test]
+fn files_written_at_the_same_time_stay_whole() {
+    let dir = std::env::temp_dir().join(format!("musiton-atomic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("song.musiton");
+    std::thread::scope(|s| {
+        for t in 0..4_u8 {
+            let path = &path;
+            s.spawn(move || {
+                let bytes = vec![b'a' + t; 50_000];
+                for _ in 0..10 {
+                    // Windows may refuse a rename that meets another one; the file must
+                    // still be whole.
+                    let written = musiton_project::write_atomic(path, &bytes);
+                    assert!(written.is_ok() || cfg!(windows), "{written:?}");
+                }
+            });
+        }
+    });
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(bytes.len(), 50_000);
+    assert!(bytes.iter().all(|b| *b == bytes[0]), "two writes got mixed");
+    let files = std::fs::read_dir(&dir).unwrap().count();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(files, 1, "no temp files are left");
+}
+
+#[test]
+fn saving_removes_old_temp_files_of_the_same_song_only() {
+    let dir = temp_dir("leftovers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    let make = |name: &str, old: bool| {
+        let f = std::fs::File::create(dir.join(name)).unwrap();
+        if old {
+            f.set_modified(long_ago).unwrap();
+        }
+    };
+    make("song.musiton.12-3.tmp", true);
+    make("song.musiton.99-0.tmp", false);
+    make("other.musiton.12-3.tmp", true);
+    make("song.musiton.mine.tmp", true);
+    save(&Project::default(), &dir.join("song.musiton")).unwrap();
+    let there = |name: &str| dir.join(name).exists();
+    assert!(!there("song.musiton.12-3.tmp"), "a leftover");
+    assert!(there("song.musiton.99-0.tmp"), "maybe being written");
+    assert!(there("other.musiton.12-3.tmp") && there("song.musiton.mine.tmp"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

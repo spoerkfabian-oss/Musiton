@@ -19,7 +19,7 @@ pub mod stretch;
 /// silence would otherwise end in denormal numbers, which many CPUs compute up to 100 times
 /// slower.
 #[inline]
-pub(crate) fn no_denormal(x: f32) -> f32 {
+pub fn no_denormal(x: f32) -> f32 {
     if x.abs() < 1e-20 {
         0.0
     } else {

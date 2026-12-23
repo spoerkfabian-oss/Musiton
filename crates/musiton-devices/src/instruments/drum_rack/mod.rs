@@ -187,6 +187,15 @@ pub fn pad_of(key: u8) -> Option<usize> {
 }
 
 impl AudioNode for DrumRack {
+    fn is_idle(&self) -> bool {
+        !self.voices.iter().any(Voice::is_on) && self.tail == [0.0; 2]
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.skip(ctx.frames);
+        self.noise.skip(ctx.frames);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

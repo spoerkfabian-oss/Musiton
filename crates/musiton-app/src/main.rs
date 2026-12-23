@@ -1946,6 +1946,18 @@ impl App {
         }
     }
 
+    /// Serves the plugins' own windows and takes over what was turned in them.
+    fn poll_plugin_editors(&mut self) {
+        let moves = self.plugins.set.poll();
+        if !moves.is_empty() {
+            self.doc.settings_changed();
+            self.plugins.dirty = true;
+        }
+        for (device, param, value) in moves {
+            self.record_plugin_move(device, param, value);
+        }
+    }
+
     /// Collects finished background work and rebuilds the sound graph and automation when needed.
     fn poll_background(&mut self, ctx: &egui::Context) {
         self.finish_imports();
@@ -1961,14 +1973,6 @@ impl App {
         }
         self.update_warps();
         self.update_video(ctx);
-        let moves = self.plugins.set.poll();
-        if !moves.is_empty() {
-            self.doc.settings_changed();
-            self.plugins.dirty = true;
-        }
-        for (device, param, value) in moves {
-            self.record_plugin_move(device, param, value);
-        }
         if self.plugins.installed.update() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -2248,6 +2252,12 @@ impl eframe::App for App {
             app.finish_export(ctx);
             app.serve_remote(ctx);
             app.update_power(ctx);
+            musiton_plugin_host::pump();
+            // Here and not in `ui`: plugin windows stay open while Musiton is minimized.
+            app.poll_plugin_editors();
+            if let Some(soon) = app.plugins.set.next_poll() {
+                ctx.request_repaint_after(soon);
+            }
         });
     }
 

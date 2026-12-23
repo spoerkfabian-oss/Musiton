@@ -276,9 +276,14 @@ impl NoteLedger {
         fit
     }
 
-    /// Note-offs at `offset` for every counted note (one per count), then forgets them.
+    /// Note-offs at `offset` for every counted note (one per count), then forgets them. If
+    /// they do not all fit, everything on the track is ended instead: no note may hang.
     pub fn release_all(&mut self, out: &mut EventBuf, offset: u32) {
-        if self.total > 0 {
+        if self.total as usize > out.free() {
+            if !out.push_at(offset, EventKind::AllNotesOff) {
+                return;
+            }
+        } else if self.total > 0 {
             for (ch, keys) in self.counts.iter().enumerate() {
                 for (key, &n) in keys.iter().enumerate() {
                     for _ in 0..n {
@@ -666,5 +671,19 @@ mod tests {
     fn hash_spreads() {
         assert_ne!(hash(1, 2), hash(2, 1));
         assert_eq!(hash(7, 9), hash(7, 9));
+    }
+
+    #[test]
+    fn release_all_ends_every_note_even_without_room() {
+        let mut l = NoteLedger::default();
+        for i in 0..1100_u32 {
+            let (ch, key) = ((i / 128) as u8, (i % 128) as u8);
+            l.track(&EventKind::NoteOn { ch, key, vel: 1.0 });
+        }
+        let mut out = EventBuf::default();
+        l.release_all(&mut out, 3);
+        assert!(l.is_silent());
+        assert_eq!(out.as_slice().len(), 1);
+        assert_eq!(out.as_slice()[0].kind, EventKind::AllNotesOff);
     }
 }

@@ -12,12 +12,18 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod clap;
+#[cfg(target_os = "linux")]
+mod clap_callbacks;
 mod plugin;
+#[cfg(target_os = "linux")]
+mod run_loop;
 mod sandbox;
 mod vst3_host;
 mod vst3_module;
 mod vst3_plugin;
 mod window;
+#[cfg(target_os = "linux")]
+mod xlib_errors;
 
 pub use plugin::{Edit, NodeSource, Plugin, PluginNode, PluginParam};
 pub use sandbox::{run_host, HOST_ARG};
@@ -94,6 +100,20 @@ pub enum PluginError {
     Failed(String),
 }
 
+/// `e` with everything it was caused by: on Linux the cause says which library is missing.
+pub(crate) fn full_reason(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        let c_text = c.to_string();
+        if !text.contains(&c_text) {
+            text = format!("{text}: {c_text}");
+        }
+        cause = c.source();
+    }
+    text
+}
+
 /// Plugins are loaded, scanned and shut down one at a time per process: many plugins
 /// keep global state that is not safe to set up or tear down from two threads at once.
 pub(crate) fn lifecycle_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -110,6 +130,17 @@ pub fn scan_file(path: &Path) -> Result<Vec<PluginInfo>, PluginError> {
         Some(PluginFormat::Vst3) => vst3_module::scan(path),
         Some(PluginFormat::Clap) => clap::scan(path),
         None => Err(PluginError::NotAPlugin(path.to_owned())),
+    }
+}
+
+/// Handles what waits for the plugins of this process on Linux: events of their editor
+/// windows, file descriptors and timers. Call it every frame on the UI thread; on Windows
+/// the app's own event loop does this.
+pub fn pump() {
+    #[cfg(target_os = "linux")]
+    {
+        window::pump_messages();
+        run_loop::poll();
     }
 }
 
@@ -191,6 +222,15 @@ fn c_text(chars: &[std::ffi::c_char]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_load_error_says_what_is_missing() {
+        // SAFETY: the file does not exist, so nothing is loaded.
+        let e = unsafe { libloading::Library::new("/nonexistent/lib.so") }.unwrap_err();
+        let text = full_reason(&e);
+        assert!(text.contains("/nonexistent/lib.so"), "{text}");
+    }
 
     /// Test plugins of the Linux CI image (`dpf-plugins-vst3`, `dpf-plugins-clap`).
     fn kars(ext: &str) -> Option<PathBuf> {

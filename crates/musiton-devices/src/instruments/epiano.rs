@@ -230,6 +230,19 @@ impl EPiano {
 }
 
 impl AudioNode for EPiano {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.skip_lfo(
+            &mut self.tremolo,
+            id::TREMOLO_RATE,
+            ctx.frames,
+            self.sample_rate,
+        );
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

@@ -201,6 +201,14 @@ impl Morph {
 }
 
 impl AudioNode for Morph {
+    fn is_idle(&self) -> bool {
+        self.pending == 0 && self.inner.is_idle()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.inner.skip(ctx);
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

@@ -162,31 +162,21 @@ impl Default for Tremolo {
     }
 }
 
-impl AudioNode for Tremolo {
-    fn num_inputs(&self) -> usize {
-        2
-    }
-
-    fn num_outputs(&self) -> usize {
-        2
-    }
-
-    fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
-        self.sample_rate = sample_rate;
-        self.p.prepare(sample_rate);
-        self.reset();
-    }
-
-    fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
-        let n = io.frames();
-        let sr = f64::from(self.sample_rate);
-        // The free LFO takes its phase from the song position where playback starts (so an
-        // export sounds like playback), then runs on: rate changes never jump.
+impl Tremolo {
+    /// The free LFO takes its phase from the song position where playback starts (so an
+    /// export sounds like playback), then runs on: rate changes never jump.
+    fn follow(&mut self, ctx: &ProcessContext) {
         if ctx.playing && !self.was_playing {
-            let seconds = ctx.sample_pos as f64 / sr;
+            let seconds = ctx.sample_pos as f64 / f64::from(self.sample_rate);
             self.free = (seconds * f64::from(self.p.target(id::RATE))).rem_euclid(1.0e6);
         }
         self.was_playing = ctx.playing;
+    }
+
+    /// Moves on by `n` samples and hands over the gains of each; also while asleep.
+    fn run(&mut self, ctx: &ProcessContext, n: usize, mut each: impl FnMut(usize, [f32; 2])) {
+        let sr = f64::from(self.sample_rate);
+        self.follow(ctx);
         let mut beats = self.clock.block(ctx, n);
         let bar = f64::from(ctx.meter.sig.num.max(1)) * 4.0 / f64::from(ctx.meter.sig.den.max(1));
         let period = match LENGTHS.get(self.p.index(id::DIVISION)) {
@@ -222,12 +212,45 @@ impl AudioNode for Tremolo {
                 } else {
                     next
                 };
+            }
+            each(i, *gain);
+        }
+    }
+}
+
+impl AudioNode for Tremolo {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.run(ctx, ctx.frames, |_, _| {});
+    }
+
+    fn num_inputs(&self) -> usize {
+        2
+    }
+
+    fn num_outputs(&self) -> usize {
+        2
+    }
+
+    fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
+        self.sample_rate = sample_rate;
+        self.p.prepare(sample_rate);
+        self.reset();
+    }
+
+    fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
+        let n = io.frames();
+        self.run(ctx, n, |i, gain| {
+            for (ch, gain) in gain.into_iter().enumerate() {
                 let x = io.input(ch).get(i).copied().unwrap_or(0.0);
                 if let Some(o) = io.output(ch).get_mut(i) {
-                    *o = x * gain[ch];
+                    *o = x * gain;
                 }
             }
-        }
+        });
     }
 
     fn reset(&mut self) {

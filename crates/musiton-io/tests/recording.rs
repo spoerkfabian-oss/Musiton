@@ -284,3 +284,38 @@ fn a_running_take_is_readable_after_a_crash() {
     );
     let _ = std::fs::remove_dir_all(&r.dir);
 }
+
+#[test]
+fn a_take_that_cannot_be_written_reports_one_error() {
+    // A file where the folder should be: every attempt to open a take fails.
+    let blocked = std::env::temp_dir().join(format!("musiton-rec-{}-blocked", std::process::id()));
+    std::fs::write(&blocked, b"in the way").unwrap();
+    let (mut tx, rx) = rtrb::RingBuffer::<RecChunk>::new(64);
+    let writer = DiskWriter::spawn(vec![RecordJob {
+        key: 1,
+        rx,
+        dir: blocked.join("audio"),
+        name: "take".into(),
+        channels: 2,
+        sample_rate: SR,
+    }]);
+    let mut chunk = |pos: u64, len: u16| {
+        let data = [0.0; musiton_engine::nodes::REC_CHUNK_FRAMES * 2];
+        tx.push(RecChunk { pos, len, data }).ok().unwrap();
+    };
+    for k in 0..10 {
+        chunk(k * 64, 64);
+    }
+    chunk(640, 0);
+    // The next take tries again.
+    chunk(5_000, 64);
+    chunk(5_064, 0);
+    drop(tx);
+    while !writer.finished() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let results = writer.poll();
+    let _ = std::fs::remove_file(&blocked);
+    assert_eq!(results.len(), 2, "one error per take");
+    assert!(results.iter().all(Result::is_err));
+}

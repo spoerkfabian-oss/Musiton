@@ -7,8 +7,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{MidiClip, Note};
 
-/// Number of pads.
-pub const PAD_COUNT: usize = 16;
+/// Pads per row.
+pub const PAD_COLUMNS: usize = 4;
+/// Pads an empty song shows.
+const FEWEST: usize = 16;
+
+/// How many pads to show for `pads`: whole rows, and always an empty one below the last
+/// pad in use, so there is room for as many as wanted.
+pub fn pads_shown(pads: &[Option<Pad>]) -> usize {
+    let used = pads.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    ((used.div_ceil(PAD_COLUMNS) + 1) * PAD_COLUMNS).max(FEWEST)
+}
+
+/// `pads` with pad `i` replaced (longer if needed).
+pub fn with_pad(pads: &[Option<Pad>], i: usize, pad: Option<Pad>) -> Vec<Option<Pad>> {
+    let mut out = pads.to_vec();
+    out.resize(out.len().max(i + 1), None);
+    out[i] = pad;
+    out
+}
 
 /// One pad: a loop of notes for a track.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +96,23 @@ mod tests {
             length: Tick(length),
             channel: 0,
         }
+    }
+
+    #[test]
+    fn there_is_always_an_empty_row_of_pads() {
+        assert_eq!(pads_shown(&[]), 16);
+        let pad = Pad {
+            name: "A".into(),
+            track: TrackId(1),
+            length: Tick(960),
+            notes: Vec::new(),
+        };
+        let pads = with_pad(&[], 12, Some(pad.clone()));
+        assert_eq!((pads.len(), pads_shown(&pads)), (13, 20));
+        let pads = with_pad(&pads, 17, Some(pad));
+        assert_eq!((pads.len(), pads_shown(&pads)), (18, 24));
+        // Emptying the last one takes its row away again.
+        assert_eq!(pads_shown(&with_pad(&pads, 17, None)), 20);
     }
 
     #[test]

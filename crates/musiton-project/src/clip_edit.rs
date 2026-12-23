@@ -153,8 +153,8 @@ pub fn repeats(clip: &Clip, until: Tick, tempo: &TempoMap, sample_rate: f64) -> 
     out
 }
 
-/// Most copies one Alt+drag makes.
-const MAX_REPEATS: usize = 512;
+/// Most copies one Alt+drag makes (a guard against a slip of the mouse, far beyond a song).
+const MAX_REPEATS: usize = 4096;
 
 /// Audio clip with the fade-in ending at timeline position `at` (clamped).
 pub fn with_fade_in(clip: &Clip, at: f64) -> Clip {

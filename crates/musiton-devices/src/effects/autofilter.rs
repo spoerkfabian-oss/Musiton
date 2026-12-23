@@ -4,6 +4,7 @@
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
 use musiton_dsp::filter::{FilterMode, Svf};
+use musiton_dsp::no_denormal;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
@@ -106,7 +107,77 @@ impl AutoFilter {
     }
 }
 
+/// How fast things follow, per sample.
+struct Glides {
+    env_attack: f32,
+    env_release: f32,
+    shape: f32,
+    cutoff: f32,
+    /// Where the cutoff goes (octaves).
+    cutoff_target: f32,
+}
+
+impl AutoFilter {
+    fn glides(&self) -> Glides {
+        let follow = |seconds: f32| 1.0 - (-1.0 / (seconds * self.sample_rate)).exp();
+        Glides {
+            env_attack: follow(0.005),
+            env_release: follow(0.12),
+            // Square and random shapes are smoothed (~3 ms) so they do not click.
+            shape: follow(0.003),
+            cutoff: follow(0.03),
+            cutoff_target: self.p.target(id::CUTOFF).log2(),
+        }
+    }
+
+    /// Moves the knobs, the LFO, the envelope (towards the loudness `level`) and, if
+    /// `coefs`, the filter coefficients on by one sample; also while asleep.
+    #[inline]
+    fn move_on(&mut self, level: f32, g: &Glides, coefs: bool) {
+        let sr = self.sample_rate;
+        self.p.tick();
+        self.cutoff += (g.cutoff_target - self.cutoff) * g.cutoff;
+        let before = self.lfo;
+        self.lfo = (self.lfo + self.p.get(id::RATE) / sr).fract();
+        if self.lfo < before {
+            self.random = [self.next_random(), self.next_random()];
+        }
+        let k = if level > self.env {
+            g.env_attack
+        } else {
+            g.env_release
+        };
+        self.env = no_denormal(self.env + (level - self.env) * k);
+        let update = coefs && self.counter.is_multiple_of(UPDATE);
+        self.counter = self.counter.wrapping_add(1);
+        let spread = self.p.get(id::SPREAD) * 0.5;
+        for ch in 0..2 {
+            let target = self.shape(self.lfo + spread * ch as f32, ch);
+            self.smooth[ch] += (target - self.smooth[ch]) * g.shape;
+            if update {
+                let p = &self.p;
+                let octaves = self.smooth[ch] * p.get(id::LFO_AMOUNT)
+                    + (self.env * 4.0).min(1.0) * p.get(id::ENV_AMOUNT);
+                let cutoff = (self.cutoff + octaves).exp2();
+                self.filters[ch].set(cutoff, p.get(id::RESONANCE), sr);
+            }
+        }
+    }
+}
+
 impl AudioNode for AutoFilter {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        let g = self.glides();
+        for i in 0..ctx.frames {
+            // Only the last coefficients count.
+            self.move_on(0.0, &g, i + UPDATE >= ctx.frames);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }
@@ -122,46 +193,15 @@ impl AudioNode for AutoFilter {
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
-        let sr = self.sample_rate;
         let mode = FilterMode::from_index(self.p.target(id::MODE));
-        let env_attack = 1.0 - (-1.0 / (0.005 * sr)).exp();
-        let env_release = 1.0 - (-1.0 / (0.12 * sr)).exp();
-        // Square and random shapes are smoothed (~3 ms) so they do not click.
-        let glide = 1.0 - (-1.0 / (0.003 * sr)).exp();
-        let cutoff_glide = 1.0 - (-1.0 / (0.03 * sr)).exp();
+        let g = self.glides();
         for i in 0..io.frames() {
-            self.p.tick();
-            self.cutoff += (self.p.target(id::CUTOFF).log2() - self.cutoff) * cutoff_glide;
-            let before = self.lfo;
-            self.lfo = (self.lfo + self.p.get(id::RATE) / sr).fract();
-            if self.lfo < before {
-                let (a, b) = (self.next_random(), self.next_random());
-                self.random = [a, b];
-            }
             let (l, r) = (
                 io.input(0).get(i).copied().unwrap_or(0.0),
                 io.input(1).get(i).copied().unwrap_or(0.0),
             );
-            let level = 0.5 * (l.abs() + r.abs());
-            let k = if level > self.env {
-                env_attack
-            } else {
-                env_release
-            };
-            self.env += (level - self.env) * k;
-            let update = self.counter.is_multiple_of(UPDATE);
-            self.counter = self.counter.wrapping_add(1);
-            let spread = self.p.get(id::SPREAD) * 0.5;
+            self.move_on(0.5 * (l.abs() + r.abs()), &g, true);
             for ch in 0..2 {
-                let target = self.shape(self.lfo + spread * ch as f32, ch);
-                self.smooth[ch] += (target - self.smooth[ch]) * glide;
-                if update {
-                    let p = &self.p;
-                    let octaves = self.smooth[ch] * p.get(id::LFO_AMOUNT)
-                        + (self.env * 4.0).min(1.0) * p.get(id::ENV_AMOUNT);
-                    let cutoff = (self.cutoff + octaves).exp2();
-                    self.filters[ch].set(cutoff, p.get(id::RESONANCE), sr);
-                }
                 let x = if ch == 0 { l } else { r };
                 let y = self.filters[ch].process(x, mode);
                 let mix = self.p.get(id::MIX);

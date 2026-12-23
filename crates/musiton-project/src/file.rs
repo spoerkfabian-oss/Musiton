@@ -54,6 +54,41 @@ pub fn save(project: &Project, path: &Path) -> Result<(), ProjectError> {
     write_file(project, path)
 }
 
+/// Removes temp files of [`write_atomic`] for `path` that a crash or power cut left behind:
+/// older than a day, so never one another Musiton is writing right now.
+fn remove_leftovers(path: &Path) {
+    const OLD: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    let is_temp = |file: &str| {
+        let id = file
+            .strip_prefix(&prefix)
+            .and_then(|f| f.strip_suffix(".tmp"));
+        let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        id.and_then(|id| id.split_once('-'))
+            .is_some_and(|(process, n)| number(process) && number(n))
+    };
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !is_temp(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > OLD));
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Writes only the project file, atomically (temp file + rename). Used for autosave.
 pub fn write_file(project: &Project, path: &Path) -> Result<(), ProjectError> {
     let text = ron::ser::to_string_pretty(project, ron::ser::PrettyConfig::default())
@@ -66,14 +101,27 @@ pub fn write_file(project: &Project, path: &Path) -> Result<(), ProjectError> {
 /// file, never a half-written one: a temp file next to it, flushed to disk, then renamed.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // A name of its own for every write: two at once (autosave, a second Musiton) must not
+    // write into the same temp file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".tmp");
+    let (process, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    name.push(format!(".{process}-{n}.tmp"));
     let tmp = path.with_file_name(name);
-    let mut f = std::fs::File::create(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    drop(f);
-    std::fs::rename(&tmp, path)
+    let written = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    match written {
+        Ok(()) => remove_leftovers(path),
+        Err(_) => {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    written
 }
 
 /// Reads a project, upgrading older formats via [`migrate`].

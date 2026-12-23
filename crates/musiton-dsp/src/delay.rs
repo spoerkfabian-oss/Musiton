@@ -28,6 +28,14 @@ impl DelayLine {
         }
     }
 
+    /// Goes on by `n` samples of silence, if the line holds nothing but silence already:
+    /// fractional reads round by position, so a skipped stretch must move the line too.
+    pub fn skip_silence(&mut self, n: usize) {
+        if !self.buf.is_empty() {
+            self.write = (self.write + n) % self.buf.len();
+        }
+    }
+
     /// Reads `delay` samples back (fractional, linear interpolation; ≥ 1).
     #[inline]
     pub fn read(&self, delay: f32) -> f32 {

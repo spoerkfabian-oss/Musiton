@@ -3,6 +3,7 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::no_denormal;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 use super::db;
@@ -52,7 +53,7 @@ impl Follower {
         } else {
             self.release
         };
-        self.value += (x - self.value) * k;
+        self.value = no_denormal(self.value + (x - self.value) * k);
         self.value
     }
 }
@@ -84,6 +85,21 @@ impl Default for Transient {
 impl AudioNode for Transient {
     fn sleeps_in_silence(&self) -> bool {
         true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p.skip(ctx.frames);
+        for _ in 0..ctx.frames {
+            if [&self.fast, &self.slow, &self.long]
+                .iter()
+                .all(|f| f.value == 0.0)
+            {
+                break;
+            }
+            let fast = self.fast.next(0.0);
+            self.slow.next(fast);
+            self.long.next(fast);
+        }
     }
 
     fn num_inputs(&self) -> usize {

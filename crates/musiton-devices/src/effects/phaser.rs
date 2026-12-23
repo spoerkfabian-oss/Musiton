@@ -69,7 +69,43 @@ impl Default for Phaser {
     }
 }
 
+impl Phaser {
+    /// Moves the knobs, the LFO and (if `coefs`) the all-pass coefficients on by one
+    /// sample; also while asleep.
+    #[inline]
+    fn move_on(&mut self, coefs: bool) {
+        let sr = self.sample_rate;
+        self.p.tick();
+        let p = &self.p;
+        self.lfo = (self.lfo + p.get(id::RATE) / sr).fract();
+        let update = coefs && self.counter.is_multiple_of(UPDATE);
+        self.counter = self.counter.wrapping_add(1);
+        if !update {
+            return;
+        }
+        let (depth, center) = (p.get(id::DEPTH), p.get(id::CENTER));
+        for (ch, coef) in self.coef.iter_mut().enumerate() {
+            // Sweep ±2 octaves around the center at full depth.
+            let m = sin_turns(self.lfo + p.get(id::SPREAD) * 0.5 * ch as f32);
+            let f = (center * (2.0 * depth * m).exp2()).clamp(20.0, sr * 0.45);
+            let t = (std::f32::consts::PI * f / sr).tan();
+            *coef = (t - 1.0) / (t + 1.0);
+        }
+    }
+}
+
 impl AudioNode for Phaser {
+    fn sleeps_in_silence(&self) -> bool {
+        true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        for i in 0..ctx.frames {
+            // Only the last coefficients count.
+            self.move_on(i + UPDATE >= ctx.frames);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         2
     }
@@ -84,31 +120,14 @@ impl AudioNode for Phaser {
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
-        let sr = self.sample_rate;
         let stages = [4, 6, 8, 12]
             .get(self.p.index(id::STAGES))
             .copied()
             .unwrap_or(6);
         for i in 0..io.frames() {
-            self.p.tick();
-            let p = &self.p;
-            self.lfo = (self.lfo + p.get(id::RATE) / sr).fract();
-            let update = self.counter.is_multiple_of(UPDATE);
-            self.counter = self.counter.wrapping_add(1);
-            let (depth, center, fb, mix) = (
-                p.get(id::DEPTH),
-                p.get(id::CENTER),
-                p.get(id::FEEDBACK),
-                p.get(id::MIX),
-            );
+            self.move_on(true);
+            let (fb, mix) = (self.p.get(id::FEEDBACK), self.p.get(id::MIX));
             for ch in 0..2 {
-                if update {
-                    // Sweep ±2 octaves around the center at full depth.
-                    let m = sin_turns(self.lfo + p.get(id::SPREAD) * 0.5 * ch as f32);
-                    let f = (center * (2.0 * depth * m).exp2()).clamp(20.0, sr * 0.45);
-                    let t = (std::f32::consts::PI * f / sr).tan();
-                    self.coef[ch] = (t - 1.0) / (t + 1.0);
-                }
                 let x = io.input(ch).get(i).copied().unwrap_or(0.0);
                 let a = self.coef[ch];
                 let mut v = x + self.last[ch] * fb;

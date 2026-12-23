@@ -514,6 +514,21 @@ impl Wavetable {
 }
 
 impl AudioNode for Wavetable {
+    fn is_idle(&self) -> bool {
+        !self.voices.sounding()
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        self.p
+            .skip_lfo(&mut self.lfo, id::LFO_RATE, ctx.frames, self.sample_rate);
+        self.counter = self.counter.wrapping_add(ctx.frames as u32);
+        let table = self.p.index(id::TABLE).min(TABLES.len() - 1);
+        let step = 1.0 / (TABLE_FADE * self.sample_rate).max(1.0);
+        for _ in 0..ctx.frames {
+            fade_tables(&mut self.table_mix, table, step);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }

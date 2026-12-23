@@ -5,6 +5,7 @@
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
 use musiton_dsp::filter::Ladder;
+use musiton_dsp::no_denormal;
 use musiton_dsp::osc::{BlepOsc, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
@@ -93,6 +94,9 @@ pub struct Acid {
     fenv: f32,
     accent: bool,
     counter: u32,
+    slide: Last,
+    decay: Last,
+    hz: Last,
 }
 
 impl Default for Acid {
@@ -113,6 +117,9 @@ impl Default for Acid {
             fenv: 0.0,
             accent: false,
             counter: 0,
+            slide: Last::default(),
+            decay: Last::default(),
+            hz: Last::default(),
         }
     }
 }
@@ -181,40 +188,67 @@ impl Acid {
         self.gate = false;
     }
 
-    fn render(&mut self, io: &mut AudioIo, from: usize, to: usize) {
+    /// One sample out of the filter; moves everything on. Also runs while the synth sleeps:
+    /// oscillator and filter never stop, so a note starts the same after any silence.
+    #[inline]
+    fn step(&mut self, c: &Coefs) -> f32 {
         let sr = self.sample_rate;
-        let wave = if self.p.index(id::WAVE) == 1 {
-            Wave::Square
+        self.p.tick();
+        let p = &self.p;
+        let slide = self.slide.of(p.get(id::SLIDE), |s| (-4.6 / (s * sr)).exp());
+        self.pitch = self.target + (self.pitch - self.target) * slide;
+        let decay = self.decay.of(p.get(id::DECAY), |s| (-4.6 / (s * sr)).exp());
+        self.fenv = no_denormal(self.fenv * decay);
+        let accent = self.accent();
+        if self.counter.is_multiple_of(FILTER_UPDATE) {
+            let sweep = p.get(id::ENV_MOD) * (1.0 + accent) * self.fenv;
+            let cutoff = p.get(id::CUTOFF) * (sweep * 5.0).exp2();
+            self.filter
+                .set(cutoff, p.get(id::RESONANCE) * (1.0 - 0.3 * accent), sr);
+        }
+        self.counter = self.counter.wrapping_add(1);
+        let (target_amp, coef) = if self.gate {
+            (1.0, c.attack)
         } else {
-            Wave::Saw
+            (0.0, c.release)
         };
+        self.amp = no_denormal(self.amp + (target_amp - self.amp) * coef);
+        let hz = self.hz.of(self.pitch + p.get(id::TUNE), note_hz);
+        let x = self.osc.next_sample(c.wave, hz / sr);
+        self.filter.process(x)
+    }
+
+    /// Extra level and sweep of an accented note.
+    fn accent(&self) -> f32 {
+        if self.accent {
+            self.p.get(id::ACCENT)
+        } else {
+            0.0
+        }
+    }
+
+    fn coefs(&self) -> Coefs {
+        let sr = self.sample_rate;
+        Coefs {
+            wave: if self.p.index(id::WAVE) == 1 {
+                Wave::Square
+            } else {
+                Wave::Saw
+            },
+            attack: 1.0 - (-1.0 / (0.002 * sr)).exp(),
+            release: 1.0 - (-1.0 / (0.008 * sr)).exp(),
+        }
+    }
+
+    fn render(&mut self, io: &mut AudioIo, from: usize, to: usize) {
         let gain = self.controllers.gain();
-        let attack = 1.0 - (-1.0 / (0.002 * sr)).exp();
-        let release = 1.0 - (-1.0 / (0.008 * sr)).exp();
+        let coefs = self.coefs();
         for i in from..to {
-            self.p.tick();
+            let y = self.step(&coefs);
             let p = &self.p;
-            let slide = (-4.6 / (p.get(id::SLIDE) * sr)).exp();
-            self.pitch = self.target + (self.pitch - self.target) * slide;
-            let decay = (-4.6 / (p.get(id::DECAY) * sr)).exp();
-            self.fenv *= decay;
-            let accent = if self.accent { p.get(id::ACCENT) } else { 0.0 };
-            if self.counter.is_multiple_of(FILTER_UPDATE) {
-                let sweep = p.get(id::ENV_MOD) * (1.0 + accent) * self.fenv;
-                let cutoff = p.get(id::CUTOFF) * (sweep * 5.0).exp2();
-                self.filter
-                    .set(cutoff, p.get(id::RESONANCE) * (1.0 - 0.3 * accent), sr);
-            }
-            self.counter = self.counter.wrapping_add(1);
-            let target_amp = if self.gate { 1.0 } else { 0.0 };
-            let coef = if self.gate { attack } else { release };
-            self.amp += (target_amp - self.amp) * coef;
-            let hz = note_hz(self.pitch + p.get(id::TUNE));
-            let x = self.osc.next_sample(wave, hz / sr);
             let drive = 1.0 + 6.0 * p.get(id::DRIVE);
-            let y = self.filter.process(x);
             let shaped = (y * drive).tanh() / drive.sqrt();
-            let level = p.get(id::VOLUME) * gain * HEADROOM * (1.0 + 0.6 * accent);
+            let level = p.get(id::VOLUME) * gain * HEADROOM * (1.0 + 0.6 * self.accent());
             let s = shaped * self.amp * level;
             for ch in 0..2 {
                 if let Some(o) = io.output(ch).get_mut(i) {
@@ -225,7 +259,43 @@ impl Acid {
     }
 }
 
+/// The last result of a slow function: knobs and pitch stand still most of the time.
+#[derive(Debug, Default)]
+struct Last(Option<(f32, f32)>);
+
+impl Last {
+    #[inline]
+    fn of(&mut self, x: f32, f: impl FnOnce(f32) -> f32) -> f32 {
+        match self.0 {
+            Some((at, y)) if at == x => y,
+            _ => {
+                let y = f(x);
+                self.0 = Some((x, y));
+                y
+            }
+        }
+    }
+}
+
+/// What stays the same between two events.
+struct Coefs {
+    wave: Wave,
+    attack: f32,
+    release: f32,
+}
+
 impl AudioNode for Acid {
+    fn is_idle(&self) -> bool {
+        !self.gate && self.amp < 1e-7
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        let coefs = self.coefs();
+        for _ in 0..ctx.frames {
+            self.step(&coefs);
+        }
+    }
+
     fn num_inputs(&self) -> usize {
         0
     }
@@ -236,6 +306,8 @@ impl AudioNode for Acid {
 
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
         self.sample_rate = sample_rate;
+        // They depend on the sample rate.
+        (self.slide, self.decay) = (Last::default(), Last::default());
         self.p.prepare(sample_rate);
     }
 

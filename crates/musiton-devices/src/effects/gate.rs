@@ -4,6 +4,7 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::no_denormal;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 use super::db;
@@ -57,9 +58,51 @@ impl Default for Gate {
     }
 }
 
+impl Gate {
+    /// How fast the detector falls (per sample).
+    fn detect_release(&self) -> f32 {
+        (-1.0 / (0.01 * self.sample_rate)).exp()
+    }
+
+    /// Moves the knobs, the detector (hearing `peak`) and the gain on by one sample; also
+    /// while asleep.
+    #[inline]
+    fn move_on(&mut self, peak: f32, detect_release: f32) {
+        let sr = self.sample_rate;
+        self.p.tick();
+        let p = &self.p;
+        self.level = peak.max(no_denormal(self.level * detect_release));
+        let open = self.level > db(p.get(id::THRESHOLD));
+        if open {
+            self.hold = (p.get(id::HOLD) * sr) as u32;
+        } else {
+            self.hold = self.hold.saturating_sub(1);
+        }
+        if open || self.hold > 0 {
+            let step = 1.0 / (p.get(id::ATTACK) * sr).max(1.0);
+            self.gain = (self.gain + step).min(1.0);
+        } else {
+            let k = (-4.6 / (p.get(id::RELEASE) * sr)).exp();
+            self.gain = no_denormal(self.gain * k);
+        }
+    }
+}
+
 impl AudioNode for Gate {
     fn sleeps_in_silence(&self) -> bool {
         true
+    }
+
+    fn skip(&mut self, ctx: &ProcessContext) {
+        let detect_release = self.detect_release();
+        for done in 0..ctx.frames {
+            if self.level == 0.0 && self.hold == 0 && self.gain == 0.0 {
+                // Closed for good: only the knobs may still move.
+                self.p.skip(ctx.frames - done);
+                break;
+            }
+            self.move_on(0.0, detect_release);
+        }
     }
 
     fn num_inputs(&self) -> usize {
@@ -76,12 +119,9 @@ impl AudioNode for Gate {
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
-        let sr = self.sample_rate;
         let side = self.p.target(id::SIDECHAIN) > 0.5;
-        let detect_release = (-1.0 / (0.01 * sr)).exp();
+        let detect_release = self.detect_release();
         for i in 0..io.frames() {
-            self.p.tick();
-            let p = &self.p;
             let x = [0, 1].map(|ch| io.input(ch).get(i).copied().unwrap_or(0.0));
             let key = if side {
                 [2, 3].map(|ch| io.input(ch).get(i).copied().unwrap_or(0.0))
@@ -89,21 +129,8 @@ impl AudioNode for Gate {
                 x
             };
             let peak = key[0].abs().max(key[1].abs());
-            self.level = peak.max(self.level * detect_release);
-            let open = self.level > db(p.get(id::THRESHOLD));
-            if open {
-                self.hold = (p.get(id::HOLD) * sr) as u32;
-            } else {
-                self.hold = self.hold.saturating_sub(1);
-            }
-            let floor = db(p.get(id::RANGE));
-            if open || self.hold > 0 {
-                let step = 1.0 / (p.get(id::ATTACK) * sr).max(1.0);
-                self.gain = (self.gain + step).min(1.0);
-            } else {
-                let k = (-4.6 / (p.get(id::RELEASE) * sr)).exp();
-                self.gain *= k;
-            }
+            self.move_on(peak, detect_release);
+            let floor = db(self.p.get(id::RANGE));
             let g = floor + (1.0 - floor) * self.gain;
             for (ch, s) in x.into_iter().enumerate() {
                 if let Some(o) = io.output(ch).get_mut(i) {

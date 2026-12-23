@@ -114,6 +114,11 @@ impl<V: Voice> Voices<V> {
         self.slots.iter().any(|s| s.key.is_some())
     }
 
+    /// Whether any voice sounds.
+    pub fn sounding(&self) -> bool {
+        self.slots.iter().any(|s| s.voice.is_active())
+    }
+
     /// Every voice that sounds.
     pub fn active(&mut self) -> impl Iterator<Item = &mut V> {
         self.slots
@@ -186,6 +191,25 @@ impl<const N: usize> Params<N> {
         self.value.get(id as usize).copied().unwrap_or(0.0)
     }
 
+    /// Goes on by `frames` samples (for a device that sleeps).
+    pub fn skip(&mut self, frames: usize) {
+        for _ in 0..frames {
+            if self.value == self.target {
+                return;
+            }
+            self.tick();
+        }
+    }
+
+    /// Like [`Self::skip`], and moves an LFO `phase` on with the rate (Hz) in parameter
+    /// `rate`, sample by sample as in `process`.
+    pub fn skip_lfo(&mut self, phase: &mut f32, rate: u64, frames: usize, sample_rate: f32) {
+        for _ in 0..frames {
+            self.tick();
+            *phase = (*phase + self.get(rate) / sample_rate).fract();
+        }
+    }
+
     /// Target value of `id` (what the knob shows).
     #[inline]
     pub fn target(&self, id: u64) -> f32 {
@@ -236,6 +260,17 @@ pub fn handle_event<V: Voice, const N: usize>(
         EventKind::Cc { cc, val, .. } => voices.controller(cc, val),
     }
     None
+}
+
+/// Phase (0..1) after `frames` more samples at `hz`. Added up sample by sample as in
+/// `process`: one jump would round differently, and the sound would depend on when a
+/// device fell asleep, so on the size of the audio blocks (R-5).
+pub fn advance_phase(mut phase: f32, hz: f32, frames: usize, sample_rate: f32) -> f32 {
+    let step = hz / sample_rate;
+    for _ in 0..frames {
+        phase = (phase + step).fract();
+    }
+    phase
 }
 
 /// Frequency of MIDI note `pitch` (fractional) in Hz.
