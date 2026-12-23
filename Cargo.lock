@@ -2549,6 +2549,7 @@ dependencies = [
  "musiton-dsp",
  "rtrb",
  "thiserror 2.0.21",
+ "trace-core",
  "tracing",
 ]
 

@@ -146,7 +146,7 @@ mod on {
     pub fn running() -> Option<(ProfileTarget, bool)> {
         let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
         let (session, target) = session.as_ref()?;
-        Some((target.clone(), session.is_connected()))
+        Some((target.clone(), session.handle().is_connected()))
     }
 
     /// Number of the latest started recording (0 = none yet). Real-time safe.

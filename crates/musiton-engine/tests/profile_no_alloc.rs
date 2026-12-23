@@ -2,9 +2,10 @@
 //! it renders, and every node shows up in the trace under its type's name.
 
 use musiton_core::profile::{self, ProfileTarget};
+use musiton_engine::graph::GraphBuilder;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 use musiton_engine::rt::{no_alloc, AllocDisabler};
-use musiton_engine::{create, deliver, EngineCommand, GraphBuilder};
+use musiton_engine::{create, deliver, EngineCommand};
 
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
