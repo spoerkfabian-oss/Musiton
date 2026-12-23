@@ -195,6 +195,7 @@ impl StepSequencer {
                     )
                     .shrink(1.5)
                 };
+                let shades = crate::look::shades(ui.visuals());
                 for (row, (key, name)) in rows.iter().enumerate() {
                     let y = area.top() + row as f32 * ROW_HEIGHT;
                     painter.text(
@@ -211,23 +212,23 @@ impl StepSequencer {
                         }
                         let beat = (step / steps_per_beat) % 2 == 0;
                         let mut fill = if beat {
-                            Color32::from_gray(42)
+                            shades.cap.gamma_multiply(0.9)
                         } else {
-                            Color32::from_gray(32)
+                            shades.raised
                         };
                         if let Some(v) = lit.get(&(*key, step)) {
                             fill = if *v >= ACCENT_VELOCITY {
-                                Color32::from_rgb(255, 170, 70)
+                                crate::look::BRIGHT
                             } else {
-                                Color32::from_rgb(90, 170, 255)
+                                crate::look::ACCENT
                             };
                         }
-                        painter.rect_filled(r, 2.0, fill);
+                        painter.rect_filled(r, 4.0, fill);
                         if playing_step == Some(step) {
                             painter.rect_stroke(
                                 r,
-                                2.0,
-                                Stroke::new(1.5, Color32::WHITE),
+                                4.0,
+                                Stroke::new(1.5, shades.cap_line),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -237,7 +238,7 @@ impl StepSequencer {
                 let per_bar = (project.time_sig.ticks_per_bar() / self.step).max(1);
                 for step in (0..=steps).step_by(per_bar as usize) {
                     let x = area.left() + LABEL_WIDTH + step as f32 * CELL_WIDTH;
-                    painter.vline(x, area.y_range(), Stroke::new(1.0, Color32::from_gray(90)));
+                    painter.vline(x, area.y_range(), Stroke::new(1.0, Color32::from_gray(110)));
                 }
 
                 let hit = |p: Pos2| {

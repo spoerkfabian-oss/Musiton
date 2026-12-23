@@ -443,7 +443,7 @@ impl PianoRoll {
                 ui.painter_at(ruler.union(vel_rect)).vline(
                     x,
                     area.y_range(),
-                    Stroke::new(1.5, Color32::from_rgb(255, 210, 80)),
+                    Stroke::new(1.5, crate::look::BRIGHT),
                 );
             }
         }
@@ -1166,8 +1166,8 @@ impl PianoRoll {
             let pressed = self.preview_key == Some(k as u8);
             let hovered = self.hover_key == Some(k);
             let fill = match (pressed, hovered, black) {
-                (true, _, _) => Color32::from_rgb(255, 210, 80),
-                (_, true, _) => Color32::from_rgb(150, 185, 235),
+                (true, _, _) => crate::look::BRIGHT,
+                (_, true, _) => crate::look::ACCENT,
                 (_, _, true) => Color32::from_gray(30),
                 _ => Color32::from_gray(200),
             };
@@ -1234,7 +1234,7 @@ impl PianoRoll {
             );
             for (a, b, scale) in &self.scale_spans {
                 let color = match scale {
-                    Some(sc) if sc.is_root(k as u8) => Color32::from_rgb(44, 56, 88),
+                    Some(sc) if sc.is_root(k as u8) => Color32::from_rgb(20, 58, 74),
                     Some(sc) if sc.contains(k as u8) => Color32::from_gray(38),
                     Some(_) => Color32::from_gray(16),
                     None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => Color32::from_gray(18),
@@ -1322,13 +1322,13 @@ impl PianoRoll {
             }
             let selected = self.selected.contains(&i);
             let fill = note_color(self.color, n.velocity, selected);
-            painter.rect_filled(r, 2.0, fill);
+            painter.rect_filled(r, 3.0, fill);
             let (width, edge) = if selected {
                 (2.0, Color32::WHITE)
             } else {
                 (1.0, blend(fill, Color32::BLACK, 0.45))
             };
-            painter.rect_stroke(r, 2.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
+            painter.rect_stroke(r, 3.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
             if r.width() >= NAMED_WIDTH {
                 let dark = fill.intensity() > 0.45;
                 painter.with_clip_rect(r.intersect(grid)).text(
