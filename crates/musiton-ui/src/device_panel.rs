@@ -1832,4 +1832,39 @@ mod tests {
         t.automation[0].mode = AutoMode::Off;
         assert_eq!(automated_value(&t, device, &p, 480.0), None);
     }
+
+    #[test]
+    fn only_a_preset_with_a_key_of_its_own_stops_following_the_song() {
+        static PARAMS: [ParamInfo; 3] = [
+            ParamInfo::new(0, "Key", 0.0, 11.0, 0.0),
+            ParamInfo::new(1, "Scale", 0.0, 9.0, 0.0),
+            ParamInfo::toggle(7, "Follow song key", false),
+        ];
+        let ty = DeviceType {
+            type_id: "scale",
+            name: "Scale",
+            params: &PARAMS,
+            uses_samples: false,
+            listed: true,
+            sfz: false,
+            presets: Vec::new(),
+            quick: &[],
+            drum_param: None,
+            root_param: None,
+            sidechain_param: None,
+            pads: None,
+            layers: None,
+        };
+        let mut d = DeviceSlot::builtin(DeviceId(1), "scale");
+        d.set_param(7, Some(1.0));
+        let after = |d: &DeviceSlot, preset: &[(u64, f32)]| {
+            let mut values = preset.to_vec();
+            keep_following(&ty, d, &mut values);
+            values
+        };
+        assert_eq!(after(&d, &[(5, 2.0)]), [(5, 2.0), (7, 1.0)]);
+        assert_eq!(after(&d, &[(1, 1.0)]), [(1, 1.0)]);
+        d.set_param(7, None);
+        assert_eq!(after(&d, &[(5, 2.0)]), [(5, 2.0)]);
+    }
 }

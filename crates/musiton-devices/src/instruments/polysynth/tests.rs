@@ -430,8 +430,20 @@ fn a_fixed_root_key_turns_dynamic_retuning_off() {
 }
 
 #[test]
+fn automation_of_the_just_root_in_old_songs_keeps_its_meaning() {
+    // Lanes store 0..1: another number of options would move their points.
+    let info = &PARAMS[id::JUST_ROOT as usize];
+    let options = [0.0, 0.5, 1.0].map(|v| info.from_normalized(v).round());
+    assert_eq!(options, [0.0, 1.0, 2.0]);
+}
+
+#[test]
 fn the_root_can_be_the_song_key() {
-    let mut s = sine_just(&[(id::JUST_ROOT, 3.0), (id::JUST_KEY, 0.0)]);
+    let mut s = sine_just(&[
+        (id::SONG_ROOT, 1.0),
+        (id::JUST_ROOT, 2.0),
+        (id::JUST_KEY, 0.0),
+    ]);
     let key = |root| Scale {
         root,
         kind: SCALES[0],

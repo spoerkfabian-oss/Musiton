@@ -111,7 +111,13 @@ impl Scale {
     /// each step of the scale becomes the same step of the other one (when both have as
     /// many), other notes keep their distance to the root.
     pub fn transpose(&self, pitch: u8, to: &Scale) -> u8 {
-        let way = (i16::from(to.root % 12) - i16::from(self.root % 12) + 6).rem_euclid(12) - 6;
+        let up = i16::from(to.root % 12) - i16::from(self.root % 12);
+        // Half an octave is as far up as down: the way back is the other one.
+        let way = if up.abs() == 6 {
+            up
+        } else {
+            (up + 6).rem_euclid(12) - 6
+        };
         let class = self.degree_class(pitch);
         let step = self.kind.steps.iter().position(|s| *s == class);
         let bend = match step.and_then(|i| to.kind.steps.get(i)) {
@@ -342,6 +348,10 @@ mod tests {
         assert_eq!(c_major.transpose(66, &scale(2, 0)), 68);
         // Fewer steps: only the root moves.
         assert_eq!(c_major.transpose(65, &scale(2, 7)), 67);
+        // There and back again is where it was, from every key to every other.
+        for (a, b) in (0..12).flat_map(|a| (0..12).map(move |b| (scale(a, 1), scale(b, 1)))) {
+            assert_eq!(b.transpose(a.transpose(60, &b), &a), 60, "{a:?} {b:?}");
+        }
         for p in 0..=127 {
             for to in 0..12 {
                 assert!(c_major.transpose(p, &scale(to, 1)) <= 127);

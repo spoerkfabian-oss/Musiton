@@ -444,24 +444,21 @@ impl Transport {
         }
         let bar = meter.bar_index(here);
         let start = meter.bar_tick(bar);
-        match mark {
-            Some(m) if m.tick.0 > 0 => {
-                ui.weak(format!("from bar {}", meter.bar_index(m.tick) + 1));
-                let remove = ui.small_button("×").on_hover_text("Remove this key change");
-                if remove.clicked() {
-                    out.keys = Some(keys.without(m.tick));
-                }
+        if let Some(m) = mark.filter(|m| m.tick.0 > 0) {
+            ui.weak(format!("from bar {}", meter.bar_index(m.tick) + 1));
+            let remove = ui.small_button("×").on_hover_text("Remove this key change");
+            if remove.clicked() {
+                out.keys = Some(keys.without(m.tick));
             }
-            Some(_) if bar > 0 => {
-                let add = ui.small_button("+").on_hover_text(format!(
-                    "Change the key at bar {} (the playhead's bar)",
-                    bar + 1
-                ));
-                if add.clicked() {
-                    self.key_popup.open(keys, start, add.rect.left_bottom());
-                }
+        }
+        if mark.is_some_and(|m| m.tick < start) {
+            let add = ui.small_button("+").on_hover_text(format!(
+                "Change the key at bar {} (the playhead's bar)",
+                bar + 1
+            ));
+            if add.clicked() {
+                self.key_popup.open(keys, start, add.rect.left_bottom());
             }
-            _ => {}
         }
         if let Some(new) = self.key_popup.show(ui, keys) {
             out.keys = Some(new);
@@ -670,5 +667,51 @@ mod record_tests {
         ));
         // While playing, recording just starts.
         assert_eq!(record_commands(&p, 0, 48_000.0, true, 2).len(), 1);
+    }
+
+    #[test]
+    fn the_engine_gets_the_key_of_the_song() {
+        use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
+        struct Root;
+        impl AudioNode for Root {
+            fn num_inputs(&self) -> usize {
+                0
+            }
+            fn num_outputs(&self) -> usize {
+                1
+            }
+            fn prepare(&mut self, _: f32, _: usize) {}
+            fn process(&mut self, ctx: &ProcessContext, io: &mut AudioIo, _: &[Event]) {
+                let root = ctx.key.map_or(-1.0, |k| f32::from(k.root));
+                for ch in io.outputs() {
+                    ch.fill(root);
+                }
+            }
+            fn reset(&mut self) {}
+        }
+        let (mut h, mut e) = musiton_engine::create(48_000.0, 256);
+        let mut b = musiton_engine::graph::GraphBuilder::new();
+        let n = b.add(Box::new(Root));
+        b.set_output(n);
+        let graph = b.build(48_000.0, 256).unwrap();
+        h.send(EngineCommand::SwapGraph(Box::new(graph)));
+        let mut p = Project::default();
+        let mut sync = EngineSync::default();
+        let mut heard = |p: &Project, h: &mut EngineHandle| {
+            sync.sync(p, h);
+            musiton_engine::render_offline(&mut e, 2_048, 2, 256)
+                .last()
+                .copied()
+        };
+        assert_eq!(heard(&p, &mut h), Some(-1.0));
+        p.keys = vec![musiton_core::scale::KeyMark {
+            tick: Tick(0),
+            root: 9,
+            scale: 1,
+        }]
+        .into();
+        assert_eq!(heard(&p, &mut h), Some(9.0));
+        p.keys = Default::default();
+        assert_eq!(heard(&p, &mut h), Some(-1.0));
     }
 }

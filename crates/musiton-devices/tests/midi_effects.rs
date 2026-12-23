@@ -880,7 +880,7 @@ fn scale_and_chord_follow_the_song_key_on_the_exact_sample() {
     };
     let mut s = Setup::playing(4_000);
     s.keys = vec![(0, key(9, 1)), (1_000, key(0, 1))];
-    // C sharp: down to C in A minor, still down to C in C minor; E: stays, then to D sharp.
+    // E is in A minor; in C minor it goes down to D sharp.
     let events = [on(0, 64), off(999, 64), on(1_000, 64), off(3_000, 64)];
     let keys = |out: &[Timed]| -> Vec<(u64, u8)> {
         out.iter()

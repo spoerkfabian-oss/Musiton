@@ -103,7 +103,7 @@ const WIDTH_DELAY: f32 = 0.0005;
 const WIDTH_HZ: f32 = 1_500.0;
 /// Ring buffer for the widener's delay (enough for 0.5 ms at 192 kHz).
 const WIDTH_BUF: usize = 128;
-const ROOTS: &[&str] = &["Lowest note", "Most played", "Fixed key", "Song key"];
+const ROOTS: &[&str] = &["Lowest note", "Most played", "Fixed key"];
 const KEYS: &[&str] = &[
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
@@ -200,10 +200,13 @@ pub mod id {
     pub const BEND_FROM: u64 = 46;
     /// First of eleven interval ratios (minor second … major seventh above the root).
     pub const INTERVAL_M2: u64 = 47;
+    /// The root is that of the song's key, when it has one. (Not a fourth "Just root": more
+    /// options would change what automation of that choice in old songs means.)
+    pub const SONG_ROOT: u64 = 58;
 }
 
 /// All parameters (index = id).
-pub const PARAMS: [ParamInfo; 58] = [
+pub const PARAMS: [ParamInfo; 59] = [
     ParamInfo::choice(id::OSC1_WAVE, "Osc 1", WAVES, 0),
     ParamInfo::new(id::OSC1_LEVEL, "Osc 1 level", 0.0, 1.0, 0.8),
     ParamInfo::choice(id::OSC2_WAVE, "Osc 2", WAVES, 1),
@@ -287,6 +290,7 @@ pub const PARAMS: [ParamInfo; 58] = [
         INTERVAL_NAMES[10],
         0,
     ),
+    ParamInfo::toggle(id::SONG_ROOT, "Root from song key", false),
 ];
 
 #[derive(Debug, Clone)]
@@ -682,10 +686,12 @@ impl Polysynth {
         let held = self.voices.iter().filter(|v| v.key.is_some()).count();
         let lowest = self.voices.iter().filter_map(|v| v.key).min();
         // With no key held the last root stays (a melody after a chord is tuned to it).
-        if mode >= 2 {
-            // Fixed or song key: no dynamic retuning. A song without a key: the fixed one.
-            let fixed = self.v(id::JUST_KEY).round().clamp(0.0, 11.0) as u8;
-            self.root = Some(self.song_root.filter(|_| mode == 3).unwrap_or(fixed));
+        let song = self.song_root.filter(|_| self.v(id::SONG_ROOT) > 0.5);
+        if song.is_some() {
+            self.root = song;
+        } else if mode == 2 {
+            // Fixed key: no dynamic retuning.
+            self.root = Some(self.v(id::JUST_KEY).round().clamp(0.0, 11.0) as u8);
         } else if held > 0
             && (held >= self.v(id::JUST_KEYS).round().max(1.0) as usize || self.root.is_none())
         {
@@ -1030,7 +1036,7 @@ impl AudioNode for Polysynth {
         let song_root = ctx.key.map(|k| k.root);
         if self.song_root != song_root {
             self.song_root = song_root;
-            if self.v(id::JUST_ROOT).round() as u8 == 3 {
+            if self.v(id::SONG_ROOT) > 0.5 {
                 self.retune(None);
             }
         }

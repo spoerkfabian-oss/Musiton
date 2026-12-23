@@ -1194,16 +1194,30 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             bar,
             move_notes,
         } => {
-            let bar = bar.unwrap_or(1);
-            if bar < 1 {
+            if bar.is_some_and(|b| b < 1) {
                 return Err("bars start at 1".into());
             }
-            let tick = p.meter().bar_tick(bar - 1);
+            let first = bar.unwrap_or(1) - 1;
+            let tick = p.meter().bar_tick(first);
             let keys = if key.trim().eq_ignore_ascii_case("none") {
-                match bar {
-                    1 => Default::default(),
-                    _ => p.keys.without(tick),
+                // Marks can also be inside a bar (set with a finer grid).
+                let end = p.meter().bar_tick(first + 1);
+                let mut keys = p.keys.clone();
+                if bar.is_none() {
+                    keys = Default::default();
                 }
+                for m in p.keys.marks().iter().filter(|_| bar.is_some()) {
+                    if m.tick >= tick && m.tick < end {
+                        keys = keys.without(m.tick);
+                    }
+                }
+                if keys == p.keys {
+                    return Err(match bar {
+                        Some(b) => format!("there is no key change in bar {b}"),
+                        None => "the song has no key".into(),
+                    });
+                }
+                keys
             } else {
                 let wanted = crate::ai_generate::scale_of(Some(&key), scale.as_deref())?;
                 let index = SCALES.iter().position(|s| *s == wanted.kind).unwrap_or(0);
@@ -2724,6 +2738,9 @@ mod tests {
         }
         set(&mut p, json!({"key": "none", "bar": 9}));
         assert_eq!(keys(&p), [(1, "A Minor".into())]);
+        let nothing: SongEdit =
+            serde_json::from_value(json!({"action": "set_key", "key": "none", "bar": 9})).unwrap();
+        assert!(edit_for(&mut p, nothing).is_err());
         set(&mut p, json!({"key": "none"}));
         assert!(p.keys.is_empty());
     }

@@ -90,7 +90,8 @@ impl KeyPopup {
                     });
                 });
             });
-        let outside = area.response.clicked_elsewhere() && !std::mem::take(&mut e.fresh);
+        let fresh = std::mem::take(&mut e.fresh);
+        let outside = !fresh && area.response.clicked_elsewhere();
         if done.is_none() && (outside || ui.input(|i| i.key_pressed(egui::Key::Escape))) {
             done = Some(Choice::Cancel);
         }

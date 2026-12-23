@@ -3,25 +3,42 @@
 use musiton_core::scale::SongKeys;
 use musiton_core::Tick;
 
-use crate::{Clip, Edit, Project, Track, TrackKind};
+use crate::{ChordMark, Clip, Edit, Project, Track, TrackKind};
 
 impl Track {
     /// Whether the track plays drums: its keys are sounds, not pitches.
     pub fn is_drums(&self) -> bool {
         let first = self.devices.first();
-        let drum_mode = |d: &crate::DeviceSlot| {
-            d.type_id() == "sampler" && d.param(SAMPLER_DRUM_MODE).is_some_and(|v| v >= 0.5)
-        };
-        if first.is_some_and(|d| ["drums", "drumrack"].contains(&d.type_id()) || drum_mode(d)) {
-            return true;
-        }
-        let n = self.name.to_lowercase();
-        [
-            "drum", "kick", "snare", "hat", "clap", "perc", "cymbal", "tom",
-        ]
-        .iter()
-        .any(|w| n.contains(w))
+        let by_device = first.is_some_and(|d| match d.type_id() {
+            "drums" | "drumrack" => true,
+            "sampler" => d.param(SAMPLER_DRUM_MODE).is_some_and(|v| v >= 0.5),
+            _ => d.sfz().is_some_and(is_drum_kit),
+        });
+        by_device || names_drums(&self.name)
     }
+}
+
+/// Whether a sample instrument (path of an SFZ file, or "file.sf2#bank:program") is a drum
+/// kit: bank 128 of a SoundFont, or called one.
+fn is_drum_kit(path: &str) -> bool {
+    match path.rsplit_once('#') {
+        Some((_, preset)) if preset.starts_with("128:") => true,
+        _ => names_drums(path.rsplit(['/', '\\']).next().unwrap_or(path)),
+    }
+}
+
+/// Whether a word of `name` is a drum ("Hi-hat", "Kick 2", "DrumKit", but not "Phantom" or
+/// "Chat").
+fn names_drums(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let mut words = lower.split(|c: char| !c.is_alphabetic());
+    words.any(|w| {
+        let one = w.strip_suffix('s').unwrap_or(w);
+        let starts = ["drum", "kick", "snare", "clap", "perc", "cymbal", "hihat"];
+        ["hat", "tom", "openhat", "closedhat"].contains(&one)
+            || starts.iter().any(|d| w.starts_with(d))
+            || one.ends_with("drum")
+    })
 }
 
 /// The sampler's "Drum mode" parameter (`sampler::id::DRUM` of the devices crate).
@@ -54,22 +71,50 @@ pub fn transpose_edits(p: &Project, new: &SongKeys) -> Vec<Edit> {
             }
         }
     }
-    let mut chords = p.chords.clone();
-    for c in &mut chords {
-        // As keys in the middle of the keyboard: no octave to run out of.
-        c.root = moved(c.tick, 60 + c.root % 12) % 12;
-        c.bass = c.bass.map(|b| moved(c.tick, 60 + b % 12) % 12);
-    }
+    let chords = transpose_chords(p, new);
     if chords != p.chords {
         edits.push(Edit::SetChords(chords));
     }
     edits
 }
 
+/// The chord lane moved from the song's keys to `new`. A chord that sounds on over a key
+/// change is written again there when it becomes another one.
+fn transpose_chords(p: &Project, new: &SongKeys) -> Vec<ChordMark> {
+    let at = |c: &ChordMark, tick: Tick| match (p.keys.at(tick), new.at(tick)) {
+        (Some(from), Some(to)) if from != to => c.transposed(&from, &to),
+        _ => c.clone(),
+    };
+    let changes = p.keys.marks().iter().chain(new.marks()).map(|m| m.tick);
+    let mut chords = Vec::with_capacity(p.chords.len());
+    for (i, c) in p.chords.iter().enumerate() {
+        let end = p.chords.get(i + 1).map_or(Tick(i64::MAX), |n| n.tick);
+        let mut within: Vec<Tick> = changes
+            .clone()
+            .filter(|t| *t > c.tick && *t < end)
+            .collect();
+        within.sort_unstable();
+        chords.push(at(c, c.tick));
+        for tick in within {
+            let moved = ChordMark {
+                tick,
+                ..at(c, tick)
+            };
+            let same = |l: &ChordMark| {
+                (l.root, &l.shape, l.bass) == (moved.root, &moved.shape, moved.bass)
+            };
+            if !chords.last().is_some_and(same) {
+                chords.push(moved);
+            }
+        }
+    }
+    chords
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ChordMark, DeviceSlot, MidiClip, Note};
+    use crate::{DeviceSlot, MidiClip, Note};
     use musiton_core::ids::{ClipId, DeviceId, TrackId};
     use musiton_core::scale::KeyMark;
 
@@ -132,5 +177,74 @@ mod tests {
         // A first key has nothing to move from.
         p.keys = SongKeys::default();
         assert!(transpose_edits(&p, &new).is_empty());
+    }
+
+    #[test]
+    fn chords_become_what_their_notes_become() {
+        let chord = |tick, root, shape: &str| ChordMark {
+            tick: Tick(tick),
+            root,
+            shape: shape.into(),
+            bass: None,
+        };
+        let names = |p: &Project, new: &SongKeys| -> Vec<(i64, String)> {
+            let moved = transpose_chords(p, new);
+            moved.iter().map(|c| (c.tick.0, c.name())).collect()
+        };
+        let mut p = Project {
+            keys: vec![key(0, 0, 0)].into(),
+            chords: vec![chord(0, 0, ""), chord(960, 9, "m"), chord(1_920, 7, "7")],
+            ..Project::default()
+        };
+        // C major to C minor: C E G → C Eb G, A C E → Ab C Eb, G B D F → G Bb D F.
+        let c_minor = SongKeys::from(vec![key(0, 0, 1)]);
+        let want = [(0, "Cm"), (960, "G#"), (1_920, "Gm7")].map(|(t, n)| (t, n.to_owned()));
+        assert_eq!(names(&p, &c_minor), want);
+        // One chord sounding on over a key change.
+        p.keys = vec![key(0, 9, 1)].into();
+        p.chords = vec![chord(0, 9, "m")];
+        let later = p.keys.with(key(3_840, 11, 1));
+        let want = [(0, "Am"), (3_840, "Bm")].map(|(t, n)| (t, n.to_owned()));
+        assert_eq!(names(&p, &later), want);
+    }
+
+    #[test]
+    fn drums_are_known_by_their_device_or_a_whole_word() {
+        let track = |name: &str, device: &str| Track {
+            name: name.into(),
+            devices: vec![DeviceSlot::builtin(DeviceId(1), device)],
+            ..Track::default()
+        };
+        for name in [
+            "Hi-hat",
+            "Kick 2",
+            "Toms",
+            "DrumKit",
+            "Steeldrum",
+            "HiHats",
+            "808 Claps",
+        ] {
+            assert!(track(name, "polysynth").is_drums(), "{name}");
+        }
+        for name in [
+            "Phantom Bass",
+            "Bottom",
+            "Custom",
+            "Atom",
+            "Chat",
+            "What",
+            "",
+        ] {
+            assert!(!track(name, "polysynth").is_drums(), "{name}");
+        }
+        let kit = |path: &str| {
+            let mut t = track("Beat", "sfz");
+            if let crate::DeviceKind::Builtin { sfz, .. } = &mut t.devices[0].kind {
+                *sfz = Some(path.into());
+            }
+            t.is_drums()
+        };
+        assert!(kit("C:\\GM.sf2#128:0") && kit("/lib/Drum Kit.sfz"));
+        assert!(!kit("/drums/GM.sf2#0:128") && !kit("/lib/Piano.sfz"));
     }
 }

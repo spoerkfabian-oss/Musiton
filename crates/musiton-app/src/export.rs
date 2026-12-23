@@ -725,4 +725,34 @@ mod tests {
             out[0].len()
         );
     }
+
+    #[test]
+    fn an_export_plays_in_the_key_of_the_song() {
+        use musiton_core::ids::DeviceId;
+        let mut song = sweep_project();
+        let mut fx = musiton_project::DeviceSlot::builtin(DeviceId(8), "scale");
+        fx.set_param(musiton_devices::midi_fx::scale::id::FOLLOW, Some(1.0));
+        song.tracks[0].midi_effects.push(fx);
+        let render = |p: &Project| {
+            let (assets, plugins) = Default::default();
+            let cancel = AtomicBool::new(false);
+            render_project(p, &assets, &plugins, 0, 9_600, &|_| {}, &cancel).unwrap()
+        };
+        // The note is an A: right in the effect's own C major, wrong in C sharp major.
+        let without = render(&song);
+        song.keys = vec![musiton_core::scale::KeyMark {
+            tick: Tick(0),
+            root: 0,
+            scale: 0,
+        }]
+        .into();
+        assert_eq!(render(&song), without);
+        song.keys = vec![musiton_core::scale::KeyMark {
+            tick: Tick(0),
+            root: 1,
+            scale: 0,
+        }]
+        .into();
+        assert_ne!(render(&song), without);
+    }
 }

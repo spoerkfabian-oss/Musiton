@@ -1,5 +1,6 @@
 //! The chord lane: chord symbols on the timeline, and naming chords from keys.
 
+use musiton_core::scale::Scale;
 use musiton_core::Tick;
 use serde::{Deserialize, Serialize};
 
@@ -68,6 +69,29 @@ impl ChordMark {
         match self.bass.filter(|b| *b % 12 != self.root % 12) {
             Some(b) => format!("{root}{}/{}", self.shape, NOTE_NAMES[usize::from(b % 12)]),
             None => format!("{root}{}", self.shape),
+        }
+    }
+
+    /// The chord its notes become when a song goes from one key to another.
+    pub fn transposed(&self, from: &Scale, to: &Scale) -> Self {
+        // In the middle of the keyboard: no octave to run out of.
+        let moved = |class: u8| from.transpose(60 + class % 12, to) % 12;
+        let root = moved(self.root);
+        let shape = SHAPES.iter().find(|(_, s)| *s == self.shape).map(|(i, _)| {
+            let mut above: Vec<u8> = i
+                .iter()
+                .map(|i| (moved(self.root + i) + 12 - root) % 12)
+                .collect();
+            above.sort_unstable();
+            above
+        });
+        let named = SHAPES.iter().find(|(i, _)| Some(*i) == shape.as_deref());
+        Self {
+            tick: self.tick,
+            root,
+            // A chord without a name keeps the old one.
+            shape: named.map_or_else(|| self.shape.clone(), |(_, s)| (*s).to_owned()),
+            bass: self.bass.map(moved),
         }
     }
 
