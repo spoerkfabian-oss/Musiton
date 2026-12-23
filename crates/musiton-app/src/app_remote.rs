@@ -77,6 +77,13 @@ impl App {
             C::Params {
                 track,
                 device,
+                midi: false,
+            } if self.plugin_at(&track, device).is_some() => self
+                .plugin_params_json(&track, device)
+                .map_or_else(fail, Some),
+            C::Params {
+                track,
+                device,
                 midi,
             } => match ai::params_json(&self.doc.project, &track, device, midi) {
                 Ok(mut answer) => {
@@ -193,7 +200,11 @@ impl App {
                     .collect();
                 Some(json!({"ok": true, "text": print_song::describe(p), "tracks": tracks}))
             }
-            C::Catalog => Some(json!({"ok": true, "catalog": ai::catalog()})),
+            C::Catalog => {
+                let mut catalog = ai::catalog();
+                catalog["plugins"] = self.plugin_catalog();
+                Some(json!({"ok": true, "catalog": catalog}))
+            }
             C::Edit { edit } => self.remote_edit(edit),
             C::Undo => {
                 self.undo();
@@ -426,6 +437,9 @@ impl App {
 
     /// [`remote::Command::Edit`].
     fn remote_edit(&mut self, edit: crate::ai::SongEdit) -> Option<serde_json::Value> {
+        if let Some(answer) = self.remote_plugin_edit(&edit) {
+            return answer.map_or_else(fail, Some);
+        }
         let mut project = self.doc.project.clone();
         match ai::edit_for(&mut project, edit) {
             Ok((edit, out)) => {

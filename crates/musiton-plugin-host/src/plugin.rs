@@ -418,6 +418,8 @@ fn silent_block(node: &mut dyn AudioNode) {
         metronome: false,
         inputs: &[],
         recording: false,
+        live_midi: &[],
+        punch: None,
     };
     let ins = vec![vec![0.0; FRAMES]; node.num_inputs()];
     let mut outs = vec![vec![0.0; FRAMES]; node.num_outputs()];

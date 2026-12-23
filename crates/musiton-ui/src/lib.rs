@@ -47,6 +47,8 @@ pub struct DeviceDrop {
     pub role: DeviceRole,
     /// Name for a new track made for it.
     pub name: String,
+    /// For a plugin: the name of the preset it starts with.
+    pub plugin_preset: Option<&'static str>,
 }
 
 /// Something a widget asks the app to do.

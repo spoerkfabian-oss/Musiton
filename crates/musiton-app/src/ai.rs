@@ -104,6 +104,9 @@ pub enum SongEdit {
         /// Instrument type id (default "sfz" when `sfz` is given).
         #[serde(default)]
         instrument: Option<String>,
+        /// An installed instrument plugin instead (see `plugins` in `get_catalog`).
+        #[serde(default)]
+        plugin: Option<String>,
         /// Factory preset name.
         #[serde(default)]
         preset: Option<String>,
@@ -569,7 +572,7 @@ fn device_params(
     } else {
         musiton_devices::effect_type(d.type_id()).map(|x| x.params)
     };
-    Ok((d, params.ok_or("plugin parameters cannot be set by name")?))
+    Ok((d, params.ok_or("this device is a plugin")?))
 }
 
 /// The start of bar `bar` (1 = song start).
@@ -1099,11 +1102,15 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
         SongEdit::SetInstrument {
             track,
             instrument,
+            plugin: None,
             preset,
             sfz,
             bank,
             program,
         } => set_instrument_edit(p, track, instrument, preset, sfz, bank, program)?,
+        SongEdit::SetInstrument {
+            plugin: Some(_), ..
+        } => return Err("plugins need the running app".into()),
         SongEdit::AddChain { track, chain } => add_chain_edit(p, track, chain)?,
         SongEdit::AddEffect {
             track,
@@ -1761,7 +1768,6 @@ fn set_automation_edit(
     param: String,
     points: Vec<AutoSpec>,
 ) -> Result<(Edit, Value), String> {
-    let meter = p.meter();
     let id = find_track(p, &track)?;
     let t = p.track(id).ok_or("no track")?;
     let (target, info): (ParamTarget, &ParamInfo) = match device {
@@ -1792,16 +1798,30 @@ fn set_automation_edit(
         }
         None => return Err("without a device the parameter is \"volume\" or \"pan\"".into()),
     };
+    let value = |v: &Value| param_value(info, v).map(|v| info.to_normalized(v));
+    lane_edit(p, id, target, &points, &value)
+}
+
+/// Replaces the automation lane of `target` on track `id` with `points`; `normalized` turns
+/// a point's value into 0..1.
+pub(crate) fn lane_edit(
+    p: &Project,
+    id: TrackId,
+    target: ParamTarget,
+    points: &[AutoSpec],
+    normalized: &dyn Fn(&Value) -> Result<f32, String>,
+) -> Result<(Edit, Value), String> {
+    let meter = p.meter();
+    let t = p.track(id).ok_or("no track")?;
     let mut pts = Vec::new();
-    for s in &points {
+    for s in points {
         let at = bar_tick(&meter, s.bar)?.0 + (s.beat * PPQ as f64).round() as i64;
         if s.beat < 0.0 {
             return Err("beat cannot be negative".into());
         }
-        let v = param_value(info, &s.value)?;
         pts.push(AutoPoint {
             tick: Tick(at),
-            value: info.to_normalized(v),
+            value: normalized(&s.value)?,
             curve: 0.0,
         });
     }

@@ -14,6 +14,7 @@ mod app_media;
 mod app_menu;
 mod app_midi;
 mod app_pads;
+mod app_plugin_remote;
 mod app_plugins;
 mod app_remote;
 mod audio_dialog;
@@ -325,9 +326,11 @@ struct App {
     was_playing: bool,
 }
 
-/// Installed plugins as choices for the device panel menus.
+/// Installed plugins as choices for the browser and the device panel menus, with Musiton's
+/// presets for them that fit `genre`.
 fn plugin_choices(
     plugins: &[musiton_plugin_host::PluginInfo],
+    genre: Option<&str>,
 ) -> Vec<musiton_ui::device_panel::PluginChoice> {
     plugins
         .iter()
@@ -335,14 +338,12 @@ fn plugin_choices(
             label: format!("{} ({})", p.name, p.format.name()),
             vendor: p.vendor.clone(),
             instrument: p.instrument,
-            kind: musiton_project::DeviceKind::Plugin {
-                format: p.format.name().to_owned(),
-                path: p.path.display().to_string(),
-                plugin_id: p.id.clone(),
-                name: p.name.clone(),
-                instrument: p.instrument,
-                sandbox: false,
-            },
+            kind: app_plugin_remote::plugin_kind(p),
+            presets: musiton_devices::plugin_presets::plugin_presets(&p.id)
+                .iter()
+                .filter(|x| genre.is_none_or(|g| x.has_genre(g)))
+                .map(|x| (x.name, x.about))
+                .collect(),
         })
         .collect()
 }
@@ -750,13 +751,18 @@ impl App {
         drop: musiton_ui::DeviceDrop,
     ) {
         use musiton_project::Edit;
-        let edit = device_edits::drop_device_edit(&mut self.doc.project, track, &drop);
+        let (edit, device) = device_edits::drop_device_edit(&mut self.doc.project, track, &drop);
         let new_track = match &edit {
             Edit::AddTrack { track: Some(t), .. } => Some(t.id),
             _ => None,
         };
         match self.doc.perform(edit, false) {
             Ok(()) => {
+                let presets = musiton_devices::plugin_presets::plugin_presets(drop.slot.type_id());
+                let preset = presets.iter().find(|p| Some(p.name) == drop.plugin_preset);
+                if let Some(p) = preset {
+                    self.plugins.set.start_with(device, p);
+                }
                 if let Some(id) = new_track.or(track) {
                     self.arrange.selected = Some(id);
                 }
@@ -864,14 +870,18 @@ impl App {
             .collect()
     }
 
+    /// The genre whose sounds the menus show (`None`: all sounds).
+    fn shown_genre(&self) -> Option<&str> {
+        (!self.transport.show_all)
+            .then_some(self.doc.project.genre.as_deref())
+            .flatten()
+    }
+
     /// Device types for the device panel (built-ins with factory + user presets).
     /// With a genre set (and "Show all" off) only the genre's instruments are listed and
     /// only its factory presets shown; user presets always are.
     fn device_types(&self) -> Vec<musiton_ui::device_panel::DeviceType> {
-        let genre = (!self.transport.show_all)
-            .then_some(self.doc.project.genre.as_deref())
-            .flatten()
-            .and_then(musiton_devices::genres::genre);
+        let genre = self.shown_genre().and_then(musiton_devices::genres::genre);
         musiton_devices::INSTRUMENTS
             .iter()
             .map(|t| {
@@ -1671,7 +1681,8 @@ impl App {
                 let eq_views = self.eq_views();
                 let spectra = self.spectra();
                 let analyzers = self.analyzer_frames();
-                let plugin_choices = plugin_choices(&self.plugins.installed.cache.plugins);
+                let plugin_choices =
+                    plugin_choices(&self.plugins.installed.cache.plugins, self.shown_genre());
                 let plugin_set = &self.plugins.set;
                 let plugin_view = |id| plugin_set.view(id);
                 let chains = self.chain_choices();
@@ -1883,7 +1894,7 @@ impl App {
         let instruments = self.device_types();
         let effects = effect_types(&self.user_presets);
         let midi_effects = midi_effect_types(&self.user_presets);
-        let plugins = plugin_choices(&self.plugins.installed.cache.plugins);
+        let plugins = plugin_choices(&self.plugins.installed.cache.plugins, self.shown_genre());
         let data = Settings::data_dir();
         let sounds_ok = self.sound_packs_ok.get_or_insert_with(|| {
             Settings::data_dir().is_some_and(|d| sound_packs::is_current(&d))

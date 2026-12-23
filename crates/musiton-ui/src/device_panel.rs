@@ -144,6 +144,8 @@ pub struct PluginChoice {
     pub kind: DeviceKind,
     /// Whether it is an instrument.
     pub instrument: bool,
+    /// Presets it can start with: (name, what it is).
+    pub presets: Vec<(&'static str, &'static str)>,
 }
 
 /// The state of a loaded plugin device, for its panel.

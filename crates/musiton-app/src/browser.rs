@@ -692,6 +692,7 @@ fn devices(
             slot: builtin_slot(t.type_id, preset.map(|(_, v)| v.as_slice()).unwrap_or(&[])),
             role,
             name: preset.map_or(t.name.to_owned(), |(n, _)| n.clone()),
+            plugin_preset: None,
         };
         let id = ui.make_persistent_id(("browser-type", t.type_id));
         let open = !query.is_empty() && !presets.is_empty();
@@ -728,7 +729,11 @@ fn devices(
 fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Option<BrowserAction> {
     let shown: Vec<&&PluginChoice> = plugins
         .iter()
-        .filter(|p| matches(&p.label, query) || matches(&p.vendor, query))
+        .filter(|p| {
+            matches(&p.label, query)
+                || matches(&p.vendor, query)
+                || p.presets.iter().any(|(n, _)| matches(n, query))
+        })
         .collect();
     if shown.is_empty() {
         return None;
@@ -750,7 +755,7 @@ fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Opt
             .default_open(!query.is_empty())
             .show(ui, |ui| {
                 for p in shown.iter().filter(|p| p.vendor == vendor) {
-                    let drop = DeviceDrop {
+                    let drop = |preset: Option<&'static str>| DeviceDrop {
                         slot: DeviceSlot {
                             id: musiton_core::ids::DeviceId(0),
                             bypass: false,
@@ -762,11 +767,20 @@ fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Opt
                         } else {
                             DeviceRole::Effect
                         },
-                        name: p.label.clone(),
+                        name: preset.unwrap_or(&p.label).to_owned(),
+                        plugin_preset: preset,
                     };
-                    if let Some(a) = device_row(ui, ("plugin", &p.label), &p.label, drop) {
+                    if let Some(a) = device_row(ui, ("plugin", &p.label), &p.label, drop(None)) {
                         action = Some(a);
                     }
+                    ui.indent(("plugin-presets", &p.label), |ui| {
+                        for &(name, about) in &p.presets {
+                            let key = ("plugin-preset", &p.label, name);
+                            let row = ui.scope(|ui| device_row(ui, key, name, drop(Some(name))));
+                            row.response.on_hover_text(about);
+                            action = row.inner.or(action.take());
+                        }
+                    });
                 }
             });
     }

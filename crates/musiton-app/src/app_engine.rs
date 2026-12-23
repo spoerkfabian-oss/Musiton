@@ -21,6 +21,8 @@ impl App {
             .notes(&self.doc.project, self.playhead().0.unwrap_or(0.0));
         let capture = self.pads.capture().map(|c| c.track);
         let Some((_, engine)) = &mut self.output else {
+            // Without an audio device the song can still be edited and exported.
+            self.plugins.set.sync(&self.doc.project);
             return;
         };
         // Commands that did not fit into the engine's queue last frame go now.

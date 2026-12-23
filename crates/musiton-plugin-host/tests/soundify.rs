@@ -4,6 +4,7 @@
 //! it the test is skipped, unless `MUSITON_REQUIRE_SOUNDIFY` is set (CI).
 
 use musiton_core::{MeterSegment, TempoMap};
+use musiton_devices::plugin_presets::plugin_presets;
 use musiton_engine::node::{AudioIo, Event, EventKind, ProcessContext};
 use musiton_plugin_host::{scan_file, Plugin};
 
@@ -26,6 +27,8 @@ fn render(plugin: &Plugin, events: &[Event], blocks: usize) -> f32 {
             metronome: false,
             inputs: &[],
             recording: false,
+            live_midi: &[],
+            punch: None,
         };
         let mut io = AudioIo::new(&ins, &mut outs, 256);
         node.process(&ctx, &mut io, if b == 0 { events } else { &[] });
@@ -78,6 +81,28 @@ fn soundify_plays_and_understands_its_own_texts() {
                     .unwrap_or_else(|| panic!("{file}: {} does not read {text}", p.name));
                 assert_eq!(plugin.param_text(p.id, back), text, "{file}: {}", p.name);
             }
+        }
+
+        for preset in plugin_presets(&info.id) {
+            let mut plugin = load();
+            let values: Vec<_> = preset
+                .values
+                .iter()
+                .map(|(name, text)| {
+                    let p = plugin.params().iter().find(|p| p.name == *name);
+                    let p = p.unwrap_or_else(|| panic!("{}: no {name}", preset.name));
+                    let value = plugin.param_from_text(p.id, text);
+                    (p.id, value.unwrap_or_else(|| panic!("{name}: {text}")))
+                })
+                .collect();
+            plugin.set_params_idle(&values);
+            // The plugin has the values at once, so saving or exporting now keeps them.
+            for (id, value) in values {
+                let now = plugin.param_value(id);
+                assert!((now - value).abs() < 1e-3, "{}: {now} {value}", preset.name);
+            }
+            let peak = render(&plugin, &[note], 200);
+            assert!((0.05..1.0).contains(&peak), "{}: peak {peak}", preset.name);
         }
 
         let state = plugin.state().unwrap();

@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use musiton_core::ids::DeviceId;
+use musiton_devices::plugin_presets::PluginPreset;
 use musiton_plugin_host::{Plugin, PluginFormat, PluginInfo};
 use musiton_project::{DeviceKind, Project};
 use musiton_ui::device_panel::PluginView;
@@ -105,6 +106,19 @@ fn instantiate(
     Ok(plugin)
 }
 
+/// Sets the parameters `preset` names in `plugin`, which nothing plays yet.
+fn apply_preset(plugin: &mut Plugin, preset: &PluginPreset) {
+    let mut values = Vec::new();
+    for (name, text) in preset.values {
+        let param = plugin.params().iter().find(|p| p.name == *name);
+        match param.and_then(|p| Some((p.id, plugin.param_from_text(p.id, text)?))) {
+            Some(v) => values.push(v),
+            None => tracing::warn!("preset {}: {name} = {text} is unknown", preset.name),
+        }
+    }
+    plugin.set_params_idle(&values);
+}
+
 /// Plugin instances of the song.
 pub struct PluginSet {
     instances: HashMap<DeviceId, Plugin>,
@@ -122,6 +136,8 @@ pub struct PluginSet {
     kinds: HashMap<DeviceId, DeviceKind>,
     /// Saved states of devices whose plugin did not load, kept so saving does not lose them.
     placeholders: HashMap<DeviceId, Vec<u8>>,
+    /// Presets devices start with once their plugin is loaded.
+    starts: HashMap<DeviceId, &'static PluginPreset>,
     /// The installed plugins from the last scan (to find plugins that moved).
     installed: Vec<PluginInfo>,
 }
@@ -138,6 +154,7 @@ impl Default for PluginSet {
             latencies: HashMap::new(),
             kinds: HashMap::new(),
             placeholders: HashMap::new(),
+            starts: HashMap::new(),
             installed: Vec::new(),
         }
     }
@@ -153,6 +170,7 @@ impl PluginSet {
         self.failed.clear();
         self.kinds.clear();
         self.placeholders.clear();
+        self.starts.clear();
         self.state_dir = state_dir;
     }
 
@@ -235,7 +253,10 @@ impl PluginSet {
                 &self.installed,
             );
             match loaded {
-                Ok(p) => {
+                Ok(mut p) => {
+                    if let Some(preset) = self.starts.remove(&id) {
+                        apply_preset(&mut p, preset);
+                    }
                     self.instances.insert(id, p);
                     added = true;
                 }
@@ -249,6 +270,23 @@ impl PluginSet {
             }
         }
         added
+    }
+
+    /// Lets device `id` (not loaded yet) start with `preset`.
+    pub fn start_with(&mut self, id: DeviceId, preset: &'static PluginPreset) {
+        self.starts.insert(id, preset);
+    }
+
+    /// The running plugin of device `id`, or why there is none.
+    pub fn loaded(&self, id: DeviceId) -> Result<&Plugin, String> {
+        if let Some(e) = self.failed.get(&id) {
+            return Err(e.clone());
+        }
+        let p = self
+            .instances
+            .get(&id)
+            .ok_or("the plugin is still loading; try again")?;
+        p.failure().map_or(Ok(p), Err)
     }
 
     /// Gives device `to` (not loaded yet) the current settings of device `from`, e.g. for a
@@ -340,9 +378,9 @@ impl PluginSet {
     }
 
     /// Shows a new parameter value in the plugin (the engine gets it separately).
-    pub fn set_param(&self, id: DeviceId, param: u32, value: f64) {
-        if let Some(p) = self.instances.get(&id) {
-            p.set_param(param, value);
+    pub fn set_param(&mut self, id: DeviceId, param: u32, value: f64) {
+        if let Some(p) = self.instances.get_mut(&id) {
+            p.set_params_idle(&[(param, value)]);
         }
     }
 

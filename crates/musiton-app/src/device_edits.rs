@@ -29,9 +29,19 @@ pub fn follow_song_key(p: &Project, slot: &mut DeviceSlot) {
 /// the end of any track's chain. Otherwise (no track, or one that cannot take it) a new
 /// track is made for it, after `track`: an instrument track for an instrument or a MIDI
 /// effect (playing the default instrument), an audio track for an effect.
-pub fn drop_device_edit(p: &mut Project, track: Option<TrackId>, drop: &DeviceDrop) -> Edit {
+/// Returns the edit and the new device's id.
+pub fn drop_device_edit(
+    p: &mut Project,
+    track: Option<TrackId>,
+    drop: &DeviceDrop,
+) -> (Edit, DeviceId) {
+    let id = DeviceId(p.alloc_id());
+    (edit_with(p, track, drop, id), id)
+}
+
+fn edit_with(p: &mut Project, track: Option<TrackId>, drop: &DeviceDrop, id: DeviceId) -> Edit {
     let mut slot = drop.slot.clone();
-    slot.id = DeviceId(p.alloc_id());
+    slot.id = id;
     follow_song_key(p, &mut slot);
     let target = track.and_then(|t| p.track(t)).filter(|t| match drop.role {
         DeviceRole::Instrument | DeviceRole::MidiEffect => t.kind == TrackKind::Instrument,
@@ -149,13 +159,14 @@ mod tests {
             slot: DeviceSlot::builtin(DeviceId(0), type_id),
             role,
             name: "Chords".into(),
+            plugin_preset: None,
         }
     }
 
     #[test]
     fn a_dropped_midi_effect_joins_an_instrument_track_or_makes_one() {
         let mut p = song();
-        let mut e = drop_device_edit(
+        let (mut e, _) = drop_device_edit(
             &mut p,
             Some(TrackId(1)),
             &drop(DeviceRole::MidiEffect, "chord"),
@@ -169,7 +180,8 @@ mod tests {
         // On an audio track (or empty space) it gets a new instrument track of its own.
         for target in [Some(TrackId(2)), None] {
             let mut q = song();
-            let mut e = drop_device_edit(&mut q, target, &drop(DeviceRole::MidiEffect, "chord"));
+            let (mut e, _) =
+                drop_device_edit(&mut q, target, &drop(DeviceRole::MidiEffect, "chord"));
             e.apply(&mut q).unwrap();
             let new = q.tracks.last().unwrap();
             assert_eq!(
@@ -182,13 +194,13 @@ mod tests {
         }
 
         // Instruments and effects behave as before.
-        let mut e = drop_device_edit(
+        let (mut e, _) = drop_device_edit(
             &mut p,
             Some(TrackId(1)),
             &drop(DeviceRole::Effect, "reverb"),
         );
         e.apply(&mut p).unwrap();
-        let mut e = drop_device_edit(
+        let (mut e, _) = drop_device_edit(
             &mut p,
             Some(TrackId(1)),
             &drop(DeviceRole::Instrument, "fm"),

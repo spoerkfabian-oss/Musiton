@@ -2572,6 +2572,7 @@ dependencies = [
  "libloading 0.9.1",
  "memmap2",
  "musiton-core",
+ "musiton-devices",
  "musiton-engine",
  "rtrb",
  "serde",
