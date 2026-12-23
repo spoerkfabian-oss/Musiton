@@ -1,6 +1,6 @@
 //! Serializable project data. Every field has a default so newer fields load from older files.
 
-use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
+use musiton_core::ids::{AssetId, ClipId, DeviceId, LinkId, MarkerId, TrackId};
 use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
 use serde::{Deserialize, Serialize};
@@ -140,7 +140,7 @@ impl Project {
     }
 
     /// A copy of track `id` with new ids for the track, its clips and its devices (its
-    /// automation follows the new devices), named "<name> copy" and not armed, plus the
+    /// automation follows the new devices; linked clips stay linked among each other), named "<name> copy" and not armed, plus the
     /// (old, new) id of every device so that plugin settings can be copied too. A folder is
     /// copied without its contents.
     pub fn duplicate_track(&mut self, id: TrackId) -> Option<(Track, Vec<(DeviceId, DeviceId)>)> {
@@ -148,8 +148,11 @@ impl Project {
         t.id = TrackId(self.alloc_id());
         t.name = format!("{} copy", t.name);
         t.record.armed = false;
+        let mut links = crate::links::FreshLinks::default();
         for c in &mut t.clips {
+            let link = links.of(self, c.link());
             c.set_id(ClipId(self.alloc_id()));
+            c.set_link(link);
         }
         let mut devices = Vec::new();
         for d in t.devices.iter_mut().chain(t.midi_effects.iter_mut()) {
@@ -929,8 +932,25 @@ impl Clip {
         Tick(self.start().0 + self.length().0)
     }
 
-    /// Gives the clip a new id (for duplicates).
+    /// The group of linked clips it belongs to (see [`crate::links`]).
+    pub fn link(&self) -> Option<LinkId> {
+        match self {
+            Clip::Audio(c) => c.link,
+            Clip::Midi(c) => c.link,
+        }
+    }
+
+    /// Puts the clip into a group of linked clips, or makes it independent.
+    pub fn set_link(&mut self, link: Option<LinkId>) {
+        match self {
+            Clip::Audio(c) => c.link = link,
+            Clip::Midi(c) => c.link = link,
+        }
+    }
+
+    /// Gives the clip a new id (for duplicates) and makes it independent.
     pub fn set_id(&mut self, id: ClipId) {
+        self.set_link(None);
         match self {
             Clip::Audio(c) => c.id = id,
             Clip::Midi(c) => c.id = id,
@@ -977,6 +997,9 @@ pub struct AudioClip {
     /// Follow the song tempo (time-stretched, pitch kept). `None` plays the file as is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warp: Option<Warp>,
+    /// Clips with the same link share their content (see [`crate::links`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkId>,
 }
 
 fn is_zero_tick(t: &Tick) -> bool {
@@ -1031,6 +1054,7 @@ impl Default for AudioClip {
             sustain_db: 0.0,
             muted: false,
             warp: None,
+            link: None,
         }
     }
 }
@@ -1050,6 +1074,9 @@ pub struct MidiClip {
     /// Controller changes (position relative to the clip).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<CcEvent>,
+    /// Clips with the same link share their content (see [`crate::links`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkId>,
 }
 
 /// A MIDI controller change inside a clip (mod wheel, sustain pedal, …).

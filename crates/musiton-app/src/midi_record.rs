@@ -94,15 +94,20 @@ pub fn to_edit(
             if let Clip::Midi(m) = c {
                 let mut kept = m.clone();
                 kept.notes.retain(|n| {
+                    // Notes behind the clip's end are not heard here (linked copies may
+                    // play them).
                     let abs = m.start.0 + n.start.0;
-                    !(start..end).contains(&abs)
+                    n.start >= m.length || !(start..end).contains(&abs)
                 });
                 kept.cc.retain(|c| {
                     let abs = m.start.0 + c.tick.0;
-                    !((start..end).contains(&abs)
-                        && last_cc.contains_key(&(c.channel, c.controller)))
+                    c.tick >= m.length
+                        || !((start..end).contains(&abs)
+                            && last_cc.contains_key(&(c.channel, c.controller)))
                 });
                 if kept.notes.len() != m.notes.len() || kept.cc.len() != m.cc.len() {
+                    // This place differs from its linked copies now.
+                    kept.link = None;
                     edits.push(Edit::ReplaceClip {
                         track,
                         clip: Clip::Midi(kept),
@@ -138,6 +143,7 @@ pub fn to_edit(
                     channel,
                 })
                 .collect(),
+            link: None,
         })),
     });
     Some(Edit::Batch(edits))
@@ -237,6 +243,37 @@ mod tests {
             .collect();
         assert_eq!(counts, vec![0, 1]);
         assert!(to_edit(&mut p, TrackId(1), &[], 0, 0, 48_000.0, false).is_none());
+    }
+
+    #[test]
+    fn recording_behind_a_shortened_linked_clip_leaves_it_linked() {
+        let mut p = project();
+        let bar = 4 * PPQ;
+        let clip = |id, start, length| MidiClip {
+            id: ClipId(id),
+            start: Tick(start),
+            length: Tick(length),
+            notes: vec![Note {
+                pitch: 50,
+                velocity: 90,
+                start: Tick(bar),
+                length: Tick(PPQ),
+                channel: 0,
+            }],
+            link: Some(musiton_core::ids::LinkId(9)),
+            ..MidiClip::default()
+        };
+        // Two bars long; the first copy is shortened to one, so its note is silent.
+        let clips = [clip(5, 0, bar), clip(6, 8 * bar, 2 * bar)];
+        p.tracks[0].clips = clips.map(Clip::Midi).into();
+        p.next_id = 20;
+        // Bar 2 at 120 BPM.
+        let events = [ev(96_000, true, 60), ev(120_000, false, 60)];
+        let edit = to_edit(&mut p, TrackId(1), &events, 0, 144_000, 48_000.0, false).unwrap();
+        let before = p.tracks[0].clips.clone();
+        UndoStack::new().perform(&mut p, edit, false).unwrap();
+        assert_eq!(p.tracks[0].clips[..2], before[..]);
+        assert_eq!(p.tracks[0].clips.len(), 3);
     }
 
     #[test]

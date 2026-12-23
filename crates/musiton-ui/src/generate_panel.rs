@@ -535,6 +535,7 @@ mod tests {
                 channel: 0,
             }],
             cc: Vec::new(),
+            link: None,
         }
     }
 

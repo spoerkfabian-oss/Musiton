@@ -125,6 +125,18 @@ const ENTRIES: &[Entry] = &[
         "Ctrl+L",
         Key::L,
     ),
+    ctrl_shift(
+        "Duplicate selected clips linked",
+        "copy alias ghost clone",
+        "Ctrl+Shift+L",
+        Key::L,
+    ),
+    ctrl(
+        "Unlink selected clips",
+        "independent unique alias",
+        "Ctrl+U",
+        Key::U,
+    ),
     key(
         "Zoom to fit",
         "zoom whole song selection overview",

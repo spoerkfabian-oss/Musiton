@@ -87,6 +87,7 @@ pub fn load(path: &Path) -> Result<Project, ProjectError> {
     let mut project: Project =
         ron::from_str(&text).map_err(|e| ProjectError::Parse(e.to_string()))?;
     project.version = CURRENT_VERSION;
+    crate::links::repair(&mut project);
     Ok(project)
 }
 

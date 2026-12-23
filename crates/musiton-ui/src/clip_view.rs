@@ -22,6 +22,10 @@ pub struct ClipPaint<'a> {
     pub color: [u8; 3],
     /// Selected clips are highlighted.
     pub selected: bool,
+    /// It has linked copies (shown as a chain in the title).
+    pub linked: bool,
+    /// It is linked to a selected clip.
+    pub partner: bool,
     /// Display name.
     pub name: &'a str,
     /// Peaks of the clip's audio, if loaded.
@@ -32,6 +36,22 @@ pub struct ClipPaint<'a> {
     pub lane_left: f32,
     /// Tempo (for timeline ↔ file position).
     pub tempo: &'a TempoMap,
+}
+
+/// Width of the chain in the title of linked clips.
+const CHAIN_WIDTH: f32 = 13.0;
+
+/// Two links of a chain, from `left` (the middle of the left side) on.
+fn chain(painter: &Painter, left: Pos2) {
+    let link = egui::vec2(8.0, 5.0);
+    for x in [0.0, CHAIN_WIDTH - link.x] {
+        painter.rect_stroke(
+            Rect::from_min_size(left + egui::vec2(x, -link.y / 2.0), link),
+            2.5,
+            Stroke::new(1.3, Color32::BLACK),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Paints a clip.
@@ -50,11 +70,20 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
     painter.rect_filled(title, 3.0, base.gamma_multiply(0.75));
     let stroke = if p.selected {
         Stroke::new(2.0, Color32::WHITE)
+    } else if p.partner {
+        Stroke::new(1.5, Color32::from_white_alpha(150))
     } else {
         Stroke::new(1.0, base)
     };
     painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
-    let text_x = rect.left().max(p.clip_to.left()) + 4.0;
+    let mut text_x = rect.left().max(p.clip_to.left()) + 4.0;
+    if p.linked {
+        chain(
+            &painter.with_clip_rect(rect.intersect(p.clip_to)),
+            Pos2::new(text_x, title.center().y),
+        );
+        text_x += CHAIN_WIDTH + 3.0;
+    }
     painter.with_clip_rect(rect.intersect(p.clip_to)).text(
         Pos2::new(text_x, rect.top() + 1.0),
         egui::Align2::LEFT_TOP,

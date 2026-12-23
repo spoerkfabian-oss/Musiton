@@ -382,6 +382,7 @@ mod tests {
                 length: Tick(8 * PPQ),
                 notes,
                 cc: Vec::new(),
+                link: None,
             })],
             automation: vec![AutomationLane {
                 target: ParamTarget::Device {

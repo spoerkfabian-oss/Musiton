@@ -569,6 +569,7 @@ mod tests {
                 channel: 0,
             }],
             cc: Vec::new(),
+            link: None,
         }));
         let mut set = PluginSet::default();
         set.sync(&project);

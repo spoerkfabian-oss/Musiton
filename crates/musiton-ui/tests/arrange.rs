@@ -308,6 +308,7 @@ fn dragging_on_empty_lane_space_selects_clips_in_the_rectangle() {
                 length: Tick(bar),
                 notes: Vec::new(),
                 cc: Vec::new(),
+                link: None,
             }));
         }
     }
@@ -600,4 +601,125 @@ fn a_key_flag_in_the_ruler_opens_the_key_popup() {
         .map(|m| m.scale().unwrap().name())
         .collect();
     assert_eq!(names, ["A Dorian"]);
+}
+
+#[test]
+fn linked_copies_by_dragging_shortcuts_and_paste() {
+    use egui::{Event, Key, Modifiers};
+    use musiton_core::ids::ClipId;
+    use musiton_core::{Tick, PPQ};
+    use musiton_project::{links, Clip, MidiClip, TrackKind};
+    let ctx = egui::Context::default();
+    let mut p = project_with_tracks(1);
+    let bar = 4 * PPQ;
+    p.tracks[0].kind = TrackKind::Instrument;
+    let id = ClipId(p.alloc_id());
+    p.tracks[0].clips.push(Clip::Midi(MidiClip {
+        id,
+        length: Tick(bar),
+        ..MidiClip::default()
+    }));
+    let mut undo = UndoStack::new();
+    let mut arrange = Arrange::new();
+    arrange.follow = false;
+    // One frame; its edits go into the song.
+    let mut run = |p: &mut Project, arrange: &mut Arrange, mut events: Vec<_>, modifiers| {
+        events.insert(0, Event::ModifiersChanged(modifiers));
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(input(events), |ui| {
+            egui::CentralPanel::default_margins().show(ui, |ui| {
+                let (peaks, targets) = Default::default();
+                let (levels, tempos) = Default::default();
+                let input = ArrangeInput {
+                    playhead: Some(8.0 * bar as f64),
+                    playing: false,
+                    peaks: &peaks,
+                    auto_targets: &targets,
+                    levels: &levels,
+                    file_tempo: &tempos,
+                };
+                actions = arrange.ui(ui, p, &input);
+            });
+        });
+        out.textures_delta.clear();
+        for a in actions {
+            if let UiAction::Edit { edit, merge } = a {
+                undo.perform(p, edit, merge).unwrap();
+            }
+        }
+    };
+    let starts = |p: &Project| -> Vec<i64> {
+        let clips = p.tracks[0].clips.iter();
+        clips.map(|c| c.start().0 / bar).collect()
+    };
+    let linked = |p: &Project| {
+        let clips = p.tracks[0].clips.iter();
+        clips.filter(|c| links::is_linked(p, c)).count()
+    };
+    let button = |pos, pressed, modifiers| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let key = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    let none = Modifiers::NONE;
+    run(&mut p, &mut arrange, vec![], none);
+    let x = 8.0 + musiton_ui::arrange::HEADER_WIDTH + 60.0;
+    let y = (60..160).step_by(4).map(|y| y as f32).find(|y| {
+        let pos = Pos2::new(x, *y);
+        let press = vec![Event::PointerMoved(pos), button(pos, true, none)];
+        run(&mut p, &mut arrange, press, none);
+        run(&mut p, &mut arrange, vec![button(pos, false, none)], none);
+        arrange.selected_clips.contains(&id)
+    });
+    let at = Pos2::new(x, y.expect("the clip"));
+
+    // Alt+drag, two bars to the right. Letting go where it began makes nothing.
+    for (to, expected) in [(at, vec![0]), (at + egui::vec2(240.0, 0.0), vec![0, 2])] {
+        let press = vec![Event::PointerMoved(at), button(at, true, Modifiers::ALT)];
+        run(&mut p, &mut arrange, press, Modifiers::ALT);
+        for pos in [at + egui::vec2(20.0, 0.0), to] {
+            let moved = vec![Event::PointerMoved(pos)];
+            run(&mut p, &mut arrange, moved, Modifiers::ALT);
+        }
+        let release = vec![button(to, false, Modifiers::ALT)];
+        run(&mut p, &mut arrange, release, Modifiers::ALT);
+        run(&mut p, &mut arrange, vec![], none);
+        assert_eq!(starts(&p), expected);
+    }
+    assert_eq!(linked(&p), 2);
+    // The copy is selected; one more after it.
+    let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+    run(&mut p, &mut arrange, vec![key(Key::L, shift)], shift);
+    assert_eq!(starts(&p), [0, 2, 3]);
+    assert_eq!((linked(&p), arrange.selected_clips.len()), (3, 1));
+    // Ctrl+D copies stay independent, Ctrl+Shift+V pastes a linked one at the playhead.
+    let command = Modifiers::COMMAND;
+    run(&mut p, &mut arrange, vec![Event::Copy], command);
+    run(&mut p, &mut arrange, vec![key(Key::V, shift)], shift);
+    assert_eq!((starts(&p), linked(&p)), (vec![0, 2, 3, 8], 4));
+    // Shift+Insert (Windows) is a normal paste.
+    run(
+        &mut p,
+        &mut arrange,
+        vec![Event::Paste("x".into())],
+        Modifiers::SHIFT,
+    );
+    assert_eq!((p.tracks[0].clips.len(), linked(&p)), (5, 4));
+    p.tracks[0].clips.pop();
+    arrange.selected_clips = [p.tracks[0].clips[3].id()].into_iter().collect();
+    run(&mut p, &mut arrange, vec![key(Key::D, command)], command);
+    assert_eq!((starts(&p), linked(&p)), (vec![0, 2, 3, 8, 9], 4));
+    // Unlink one.
+    arrange.selected_clips = [id].into_iter().collect();
+    run(&mut p, &mut arrange, vec![key(Key::U, command)], command);
+    assert_eq!(linked(&p), 3);
+    assert_eq!(p.tracks[0].clips[0].link(), None);
 }

@@ -73,6 +73,7 @@ impl App {
                         channel: c.channel,
                     })
                     .collect(),
+                link: None,
             };
             edits.push(musiton_project::Edit::AddTrack {
                 index: n,

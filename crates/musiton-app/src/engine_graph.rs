@@ -152,6 +152,11 @@ pub fn structure(project: &Project, input_channels: usize) -> Structure {
                     .iter()
                     .filter(|c| matches!(c, Clip::Audio(_)))
                     .cloned()
+                    .map(|mut c| {
+                        // Cannot be heard.
+                        c.set_link(None);
+                        c
+                    })
                     .collect();
                 (
                     t.id,
@@ -1090,6 +1095,7 @@ mod tests {
             sustain_db: 0.0,
             muted: false,
             warp: None,
+            link: None,
         })
     }
 
@@ -1729,6 +1735,7 @@ mod tests {
                     channel: 0,
                 }],
                 cc: Vec::new(),
+                link: None,
             })],
             modulators: vec![lfo, macro_],
             ..Track::default()
@@ -1795,6 +1802,7 @@ mod tests {
                 length: Tick(8 * PPQ),
                 notes,
                 cc: Vec::new(),
+                link: None,
             })],
             automation: vec![AutomationLane {
                 target: ParamTarget::Device {
@@ -1968,6 +1976,7 @@ mod midi_fx_tests {
                 length: Tick(8 * PPQ),
                 notes,
                 cc: Vec::new(),
+                link: None,
             })],
             ..Track::default()
         });

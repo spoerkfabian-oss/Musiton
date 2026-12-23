@@ -33,6 +33,13 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Ctrl+Shift+D", "Duplicate the selected track"),
     ("Ctrl+L", "Loop the selected clips"),
+    (
+        "Ctrl+Shift+L",
+        "Duplicate selected clips as linked copies: a change to one changes all",
+    ),
+    ("Alt+drag clip", "Make a linked copy"),
+    ("Ctrl+Shift+V", "Paste clips as linked copies"),
+    ("Ctrl+U", "Unlink selected clips"),
     ("Z", "Zoom to the selected clips (or the whole song)"),
     ("Left / Right", "Move selected clips by one grid step"),
     ("Alt+drag clip's right edge", "Repeat the clip"),

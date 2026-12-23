@@ -56,7 +56,7 @@ musiton/
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
-│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; keys (notes follow a key change); note generators (generate)
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names, shortcuts
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here

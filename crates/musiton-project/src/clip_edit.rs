@@ -42,7 +42,8 @@ pub fn moved(clip: &Clip, delta: f64, snap: Snap, meter: &Meter) -> Clip {
 }
 
 /// Clip with its left edge moved by `delta` (audio: the file offset moves along, so the
-/// audio stays in place on the timeline).
+/// audio stays in place on the timeline). Its content starts elsewhere now, so it is no
+/// longer linked to other clips.
 pub fn trimmed_start(
     clip: &Clip,
     delta: f64,
@@ -88,6 +89,9 @@ pub fn trimmed_start(
             m.start = Tick(start);
             m.length = Tick(end - start);
         }
+    }
+    if c.start() != clip.start() {
+        c.set_link(None);
     }
     c
 }
@@ -173,7 +177,8 @@ pub fn with_fade_out(clip: &Clip, at: f64) -> Clip {
     c
 }
 
-/// Splits `clip` at `at` into (left, right). `right` gets `right_id`.
+/// Splits `clip` at `at` into (left, right). `right` gets `right_id`. Both are independent
+/// of the clips `clip` was linked to.
 /// `None` if `at` is not inside the clip (with room for both halves).
 pub fn split(
     clip: &Clip,
@@ -187,7 +192,8 @@ pub fn split(
         return None;
     }
     let mut left = clip.clone();
-    let mut right = clip.clone();
+    left.set_link(None);
+    let mut right = left.clone();
     right.set_id(right_id);
     match (&mut left, &mut right) {
         (Clip::Audio(l), Clip::Audio(r)) => {
@@ -299,6 +305,7 @@ pub fn consolidate_midi(clips: &[&MidiClip], id: musiton_core::ids::ClipId) -> O
         length: Tick(end - start),
         notes: Vec::new(),
         cc: Vec::new(),
+        link: None,
     };
     for c in clips {
         let shift = c.start.0 - start;
@@ -474,6 +481,7 @@ mod tests {
             length: Tick(PPQ),
             notes: vec![note(0, 2 * PPQ, 60), note(PPQ, 10, 61)],
             cc: Vec::new(),
+            link: None,
         };
         let b = MidiClip {
             id: ClipId(2),
@@ -481,6 +489,7 @@ mod tests {
             length: Tick(PPQ),
             notes: vec![note(0, 10, 62)],
             cc: Vec::new(),
+            link: None,
         };
         assert!(consolidate_midi(&[&a], ClipId(3)).is_none());
         let c = consolidate_midi(&[&b, &a], ClipId(3)).unwrap();
@@ -510,6 +519,7 @@ mod tests {
             length: Tick(3840),
             notes: Vec::new(),
             cc: vec![pedal(0, 127), pedal(3000, 0)],
+            link: None,
         })
     }
 
@@ -554,6 +564,7 @@ mod tests {
             length: Tick(10),
             notes: Vec::new(),
             cc: Vec::new(),
+            link: None,
         });
         let c = trimmed_start(&tiny, 5.0, Snap::Off, &meter, &tempo, 48_000.0);
         assert_eq!(c, tiny);

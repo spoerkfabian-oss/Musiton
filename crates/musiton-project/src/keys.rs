@@ -1,9 +1,11 @@
 //! Moving a song's notes along when its key changes.
 
+use musiton_core::ids::LinkId;
 use musiton_core::scale::SongKeys;
 use musiton_core::Tick;
+use std::collections::HashMap;
 
-use crate::{ChordMark, Clip, Edit, Project, Track, TrackKind};
+use crate::{ChordMark, Clip, Edit, Note, Project, Track, TrackKind};
 
 impl Track {
     /// Whether the track plays drums: its keys are sounds, not pitches.
@@ -54,21 +56,45 @@ pub fn transpose_edits(p: &Project, new: &SongKeys) -> Vec<Edit> {
         (Some(from), Some(to)) if from != to => from.transpose(pitch, &to),
         _ => pitch,
     };
-    let mut edits = Vec::new();
-    let instruments = p.tracks.iter().filter(|t| t.kind == TrackKind::Instrument);
-    for t in instruments.filter(|t| !t.is_drums()) {
+    let mut clips = Vec::new();
+    for t in &p.tracks {
+        let pitched = t.kind == TrackKind::Instrument && !t.is_drums();
         for c in &t.clips {
             let Clip::Midi(m) = c else { continue };
             let mut clip = m.clone();
-            for n in clip.notes.iter_mut().filter(|n| n.channel != GM_DRUMS) {
-                n.pitch = moved(Tick(m.start.0 + n.start.0), n.pitch);
+            let notes = clip.notes.iter_mut();
+            for n in notes.filter(|n| pitched && n.channel != GM_DRUMS) {
+                // Notes behind the end of the clip are only heard in linked copies: they
+                // go with the end of what is heard here.
+                let at = n.start.0.min(m.length.0 - 1).max(0);
+                n.pitch = moved(Tick(m.start.0 + at), n.pitch);
             }
-            if clip.notes != m.notes {
-                edits.push(Edit::ReplaceClip {
-                    track: t.id,
-                    clip: Clip::Midi(clip),
-                });
-            }
+            clips.push((t.id, m, clip));
+        }
+    }
+    // Linked clips stay linked when they still have the same notes, which depends on the
+    // keys at their places: the most common notes of a group keep the link.
+    let mut groups: HashMap<LinkId, Vec<(Vec<Note>, usize)>> = HashMap::new();
+    for (_, _, clip) in &clips {
+        let Some(link) = clip.link else { continue };
+        let results = groups.entry(link).or_default();
+        match results.iter_mut().find(|(notes, _)| *notes == clip.notes) {
+            Some((_, count)) => *count += 1,
+            None => results.push((clip.notes.clone(), 1)),
+        }
+    }
+    let mut edits = Vec::new();
+    for (track, old, mut clip) in clips {
+        let results = clip.link.and_then(|l| groups.get(&l));
+        let kept = results.and_then(|r| r.iter().rev().max_by_key(|(_, count)| *count));
+        if kept.is_some_and(|(notes, _)| *notes != clip.notes) {
+            clip.link = None;
+        }
+        if clip != *old {
+            edits.push(Edit::ReplaceClip {
+                track,
+                clip: Clip::Midi(clip),
+            });
         }
     }
     let chords = transpose_chords(p, new);
@@ -149,6 +175,7 @@ mod tests {
                     length: Tick(7_680),
                     notes: vec![note(0, 57), note(3_840, 57)],
                     cc: vec![],
+                    link: None,
                 })],
                 ..Track::default()
             });

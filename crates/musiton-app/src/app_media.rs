@@ -771,8 +771,8 @@ fn warp_edits(
     p: &musiton_project::Project,
     clips: &[(musiton_core::ids::ClipId, f64)],
 ) -> Vec<musiton_project::Edit> {
-    let rate = f64::from(p.sample_rate);
     let mut edits = Vec::new();
+    let mut done = Vec::new();
     for t in &p.tracks {
         for c in &t.clips {
             let musiton_project::Clip::Audio(a) = c else {
@@ -781,11 +781,12 @@ fn warp_edits(
             let Some((_, bpm)) = clips.iter().find(|(id, _)| *id == a.id) else {
                 continue;
             };
-            let warped = musiton_project::clip_edit::with_warp(a, Some(*bpm), &p.tempo, rate);
-            edits.push(musiton_project::Edit::ReplaceClip {
-                track: t.id,
-                clip: musiton_project::Clip::Audio(warped),
-            });
+            // Linked clips are warped together.
+            if a.link.is_some_and(|l| done.contains(&l)) {
+                continue;
+            }
+            done.extend(a.link);
+            edits.extend(musiton_project::links::warp(p, t.id, a, Some(*bpm)));
         }
     }
     edits

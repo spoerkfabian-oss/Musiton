@@ -245,6 +245,7 @@ pub fn assemble(
                     length: Tick(bars * BAR),
                     notes: part.notes,
                     cc: Vec::new(),
+                    link: None,
                 })],
                 ..Track::default()
             };

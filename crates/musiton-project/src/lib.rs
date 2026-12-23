@@ -8,6 +8,7 @@ mod edit;
 mod file;
 pub mod generate;
 pub mod keys;
+pub mod links;
 mod model;
 pub mod note_edit;
 pub mod note_tools;

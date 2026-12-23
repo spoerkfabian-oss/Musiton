@@ -10,6 +10,7 @@ use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
 use musiton_core::{TempoMap, Tick, PPQ};
+use musiton_project::links;
 use musiton_project::{
     AutoMode, AutoPoint, AutomationLane, Clip, DeviceSlot, Edit, MidiClip, Note, OutputRoute,
     ParamTarget, Project, SendRoute, Track, TrackKind,
@@ -229,6 +230,20 @@ pub enum SongEdit {
         /// Put the copy on this track (default: the same).
         #[serde(default)]
         to_track: Option<TrackRef>,
+        /// Link the copy to the clip: a change to one changes both.
+        #[serde(default)]
+        linked: bool,
+    },
+    /// Make a linked clip independent of its copies.
+    UnlinkClip {
+        /// The track the clip is on.
+        track: TrackRef,
+        /// Clip id.
+        #[serde(default)]
+        clip: Option<u64>,
+        /// Or: the clip that starts at or covers this bar.
+        #[serde(default)]
+        bar: Option<f64>,
     },
     /// Replace the automation lane of one parameter.
     SetAutomation {
@@ -1156,6 +1171,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 length: Tick(length),
                 notes: notes(&specs, length)?,
                 cc: Vec::new(),
+                link: None,
             };
             (
                 Edit::AddClip {
@@ -1177,6 +1193,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             };
             let mut new = old.clone();
             new.notes = notes(&specs, new.length.0)?;
+            links::keep_hidden_notes(old, &mut new);
             (
                 Edit::ReplaceClip {
                     track: id,
@@ -1339,7 +1356,17 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             bar,
             to_bar,
             to_track,
-        } => duplicate_clip_edit(p, track, clip, bar, to_bar, to_track)?,
+            linked,
+        } => duplicate_clip_edit(p, track, clip, bar, to_bar, to_track, linked)?,
+        SongEdit::UnlinkClip { track, clip, bar } => {
+            let id = find_track(p, &track)?;
+            let clip = find_clip(p, id, clip, bar)?;
+            if !links::is_linked(p, &clip) {
+                return Err(format!("clip {} is not linked", clip.id().0));
+            }
+            let changes = json!({"clip": clip.id().0});
+            (Edit::Batch(links::unlink(p, &[(id, clip)])), changes)
+        }
         SongEdit::SetAutomation {
             track,
             device,
@@ -1518,6 +1545,7 @@ fn duplicate_clip_edit(
     bar: Option<f64>,
     to_bar: f64,
     to_track: Option<TrackRef>,
+    linked: bool,
 ) -> Result<(Edit, Value), String> {
     let meter = p.meter();
     let id = find_track(p, &track)?;
@@ -1528,6 +1556,11 @@ fn duplicate_clip_edit(
         None => id,
     };
     check_clip_target(p, &copy, on)?;
+    if linked {
+        let (edits, ids) = links::linked_copies(p, &[(on, copy)], |c| c.set_start(start));
+        let new = ids.first().map(|c| c.0);
+        return Ok((Edit::Batch(edits), json!({"clip": new, "track": on.0})));
+    }
     let new = ClipId(p.alloc_id());
     copy.set_id(new);
     copy.set_start(start);
@@ -2538,6 +2571,52 @@ mod tests {
             json!({"action": "duplicate_clip", "track": "Lead", "bar": 1, "to_bar": 9}),
         );
         assert_eq!(clips(&p, a).len(), 2);
+    }
+
+    #[test]
+    fn an_assistant_links_and_unlinks_clips() {
+        let mut p = Project::default();
+        let t = apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Lead", "instrument": "polysynth", "preset": null}),
+        )["track"]
+            .as_u64()
+            .unwrap();
+        let note = |pitch: u8| json!([{"pitch": pitch, "beat": 0, "length": 1}]);
+        let clip = apply(
+            &mut p,
+            json!({"action": "add_clip", "track": t, "bar": 1, "bars": 1, "notes": note(60)}),
+        )["clip"]
+            .as_u64()
+            .unwrap();
+        let copy = apply(
+            &mut p,
+            json!({"action": "duplicate_clip", "track": t, "clip": clip, "to_bar": 2, "linked": true}),
+        )["clip"]
+            .as_u64()
+            .unwrap();
+        let pitches = |p: &Project| -> Vec<u8> {
+            let clips = p.tracks[0].clips.iter();
+            clips
+                .filter_map(|c| match c {
+                    Clip::Midi(m) => Some(m.notes[0].pitch),
+                    Clip::Audio(_) => None,
+                })
+                .collect()
+        };
+        let set = |p: &mut Project, pitch: u8| {
+            apply(
+                p,
+                json!({"action": "set_notes", "track": t, "clip": copy, "notes": note(pitch)}),
+            );
+        };
+        set(&mut p, 64);
+        assert_eq!(pitches(&p), [64, 64]);
+        let unlink = json!({"action": "unlink_clip", "track": t, "bar": 2});
+        apply(&mut p, unlink.clone());
+        set(&mut p, 67);
+        assert_eq!(pitches(&p), [64, 67]);
+        assert!(try_apply(&mut p, unlink).is_err());
     }
 
     #[test]

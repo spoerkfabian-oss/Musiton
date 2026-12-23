@@ -28,6 +28,11 @@ id_type!(
 );
 
 id_type!(
+    /// Identifies a group of linked clips (copies that share their content).
+    LinkId
+);
+
+id_type!(
     /// Identifies an audio file in the project's asset pool.
     AssetId
 );

@@ -3,6 +3,7 @@
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, TempoMap, Tick, TimeSig};
 
+use crate::links;
 use crate::{
     Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, Modulator, OutputRoute, Project,
     RecordSetup, Track, Video,
@@ -312,6 +313,18 @@ impl Edit {
         }
     }
 
+    /// Whether its clips have other links than those in `p`.
+    fn changes_links(&self, p: &Project) -> bool {
+        match self {
+            Edit::ReplaceClip { track, clip } => p
+                .track(*track)
+                .and_then(|t| t.clips.iter().find(|c| c.id() == clip.id()))
+                .is_some_and(|c| c.link() != clip.link()),
+            Edit::Batch(edits) => edits.iter().any(|e| e.changes_links(p)),
+            _ => false,
+        }
+    }
+
     /// Applies the edit.
     pub fn apply(&mut self, p: &mut Project) -> Result<(), EditError> {
         match self {
@@ -328,8 +341,11 @@ impl Edit {
             }
             Edit::MoveTrack { from, to } => move_item(&mut p.tracks, *from, *to)?,
             Edit::AddClip { track, clip } => {
+                p.track(*track).ok_or(EditError::NoTrack)?;
+                let mut c = clip.take().ok_or(EditError::State)?;
+                links::check(p, &mut c);
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
-                t.clips.push(clip.take().ok_or(EditError::State)?);
+                t.clips.push(c);
             }
             Edit::RemoveClip {
                 track,
@@ -561,13 +577,28 @@ impl Edit {
                 std::mem::swap(&mut t.output, output);
             }
             Edit::ReplaceClip { track, clip } => {
-                let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
+                let t = p.track(*track).ok_or(EditError::NoTrack)?;
                 let c = t
                     .clips
-                    .iter_mut()
+                    .iter()
+                    .find(|c| c.id() == clip.id())
+                    .ok_or(EditError::NoClip)?;
+                let same_link = c.link() == clip.link();
+                let new_content = !links::same_content(c, clip);
+                if !same_link {
+                    links::check(p, clip);
+                }
+                let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
+                let mut clips = t.clips.iter_mut();
+                let c = clips
                     .find(|c| c.id() == clip.id())
                     .ok_or(EditError::NoClip)?;
                 std::mem::swap(c, clip);
+                // Undoing it writes the old content to all copies in the same way: before
+                // the change they all had it.
+                if same_link && new_content && clip.link().is_some() {
+                    links::update_copies(p, *track, clip.id());
+                }
             }
             _ => return Err(EditError::State),
         }
@@ -610,6 +641,10 @@ impl UndoStack {
         mut edit: Edit,
         merge: bool,
     ) -> Result<(), EditError> {
+        // Linking or unlinking a clip is a step of its own: the step before or after it may
+        // change the clips it was linked to. (The last step holds the links before it.)
+        let links = |e: &Edit| e.changes_links(p);
+        let merge = merge && !links(&edit) && !self.done.last().is_some_and(links);
         edit.apply(p)?;
         self.undone.clear();
         if merge && self.done.last().is_some_and(|last| last.merges_with(&edit)) {

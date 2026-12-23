@@ -1,11 +1,12 @@
 //! Undo/redo and save/load round trips.
 
-use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
+use musiton_core::ids::{AssetId, ClipId, DeviceId, LinkId, MarkerId, TrackId};
 use musiton_core::scale::KeyMark;
 use musiton_core::{SamplePos, TempoMap, TempoPoint, Tick, TimeSig};
+use musiton_project::snap::Snap;
 use musiton_project::{
-    load, project_dir_for, save, AudioClip, ChannelStrip, Clip, DeviceSlot, Edit, Marker, MidiClip,
-    Note, Project, ProjectError, Track, TrackKind, UndoStack,
+    clip_edit, links, load, project_dir_for, save, time_edit, AudioClip, ChannelStrip, Clip,
+    DeviceSlot, Edit, Marker, MidiClip, Note, Project, ProjectError, Track, TrackKind, UndoStack,
 };
 use proptest::prelude::*;
 
@@ -34,6 +35,16 @@ enum Op {
     MidiEffects(usize, Vec<(bool, u64, f32)>),
     MidiEffectParam(usize, usize, u64, Option<f32>),
     Keys(Vec<(i64, u8, u8)>),
+    LinkedCopy(usize, usize, usize, i64),
+    Content(usize, usize, u8),
+    Unlink(usize, usize),
+    /// An old copy with its link comes back with other content.
+    StaleCopy(usize, usize, u8),
+    SplitClip(usize, usize, i64),
+    TrimStart(usize, usize, i64),
+    DuplicateTrack(usize),
+    InsertTime(i64, i64),
+    DuplicateTime(i64, i64),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -76,6 +87,19 @@ fn op() -> impl Strategy<Value = Op> {
             prop::collection::vec((any::<bool>(), 0u64..8, 0.0f32..1.0), 0..4)
         )
             .prop_map(|(t, fx)| Op::MidiEffects(t, fx)),
+        (i.clone(), i.clone(), i.clone(), 0i64..100_000)
+            .prop_map(|(t, c, to, s)| Op::LinkedCopy(t, c, to, s)),
+        (i.clone(), i.clone(), i.clone(), 0i64..100_000)
+            .prop_map(|(t, c, to, s)| Op::LinkedCopy(t, c, to, s)),
+        (i.clone(), i.clone(), 0u8..128).prop_map(|(t, c, v)| Op::Content(t, c, v)),
+        (i.clone(), i.clone(), 0u8..128).prop_map(|(t, c, v)| Op::Content(t, c, v)),
+        (i.clone(), i.clone()).prop_map(|(t, c)| Op::Unlink(t, c)),
+        (i.clone(), i.clone(), 0u8..128).prop_map(|(t, c, v)| Op::StaleCopy(t, c, v)),
+        (i.clone(), i.clone(), 0i64..4000).prop_map(|(t, c, d)| Op::SplitClip(t, c, d)),
+        (i.clone(), i.clone(), 0i64..4000).prop_map(|(t, c, d)| Op::TrimStart(t, c, d)),
+        i.clone().prop_map(Op::DuplicateTrack),
+        (0i64..100_000, 1i64..5000).prop_map(|(a, l)| Op::InsertTime(a, l)),
+        (0i64..100_000, 1i64..20_000).prop_map(|(a, l)| Op::DuplicateTime(a, l)),
         (i.clone(), i, 0u64..8, proptest::option::of(0.0f32..1.0))
             .prop_map(|(t, d, k, v)| Op::MidiEffectParam(t, d, k, v)),
         prop::collection::vec((0i64..50_000, 0u8..12, 0u8..10), 0..4).prop_map(Op::Keys),
@@ -91,9 +115,97 @@ fn clip_id(p: &Project, t: TrackId, c: usize) -> Option<ClipId> {
     (!clips.is_empty()).then(|| clips[c % clips.len()].id())
 }
 
+fn clip_at(p: &Project, t: usize, c: usize) -> Option<(TrackId, Clip)> {
+    let track = track_id(p, t)?;
+    let id = clip_id(p, track, c)?;
+    let clip = p.track(track)?.clips.iter().find(|x| x.id() == id)?;
+    Some((track, clip.clone()))
+}
+
+/// Changes what linked clips share.
+fn change_content(clip: &mut Clip, value: u8) {
+    match clip {
+        Clip::Audio(a) => a.gain_db = -f32::from(value),
+        Clip::Midi(m) => m.notes.push(Note {
+            pitch: value,
+            velocity: 1,
+            start: Tick(i64::from(value)),
+            length: Tick(1),
+            channel: 0,
+        }),
+    }
+}
+
+/// Linked clips always have the same content.
+fn in_sync(p: &Project) -> bool {
+    p.tracks.iter().flat_map(|t| &t.clips).all(|a| {
+        a.link()
+            .is_none_or(|l| links::members(p, l).all(|(_, b)| links::same_content(a, b)))
+    })
+}
+
 /// Builds an edit for `op`, or `None` if it doesn't apply (e.g. no tracks yet).
 fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
     Some(match op {
+        Op::LinkedCopy(t, c, to, start) => {
+            let clip = clip_at(p, t, c)?;
+            let to = track_id(p, to)?;
+            let copy = [(to, clip.1)];
+            let (edits, _) = links::linked_copies(p, &copy, |c| c.set_start(Tick(start)));
+            Edit::Batch(edits)
+        }
+        Op::Content(t, c, value) => {
+            let (track, mut clip) = clip_at(p, t, c)?;
+            change_content(&mut clip, value);
+            Edit::ReplaceClip { track, clip }
+        }
+        Op::Unlink(t, c) => {
+            let clips = [clip_at(p, t, c)?];
+            Edit::Batch(links::unlink(p, &clips))
+        }
+        Op::StaleCopy(t, c, value) => {
+            let (track, mut clip) = clip_at(p, t, c)?;
+            let link = clip.link();
+            clip.set_id(ClipId(p.alloc_id()));
+            clip.set_link(link);
+            change_content(&mut clip, value);
+            let clip = Some(clip);
+            Edit::AddClip { track, clip }
+        }
+        Op::SplitClip(t, c, d) => {
+            let (track, clip) = clip_at(p, t, c)?;
+            let at = Tick(clip.start().0 + d);
+            let id = ClipId(p.alloc_id());
+            let (left, right) = clip_edit::split(&clip, at, id, &p.tempo, 48_000.0)?;
+            Edit::Batch(vec![
+                Edit::ReplaceClip { track, clip: left },
+                Edit::AddClip {
+                    track,
+                    clip: Some(right),
+                },
+            ])
+        }
+        Op::TrimStart(t, c, d) => {
+            let (track, clip) = clip_at(p, t, c)?;
+            let (snap, meter) = (Snap::Off, p.meter());
+            let clip = clip_edit::trimmed_start(&clip, d as f64, snap, &meter, &p.tempo, 48_000.0);
+            Edit::ReplaceClip { track, clip }
+        }
+        Op::DuplicateTrack(t) => {
+            let id = track_id(p, t)?;
+            let index = p.track_index(id)?;
+            let (copy, _) = p.duplicate_track(id)?;
+            let track = Some(copy);
+            Edit::AddTrack { index, track }
+        }
+        Op::InsertTime(at, len) => {
+            Edit::ReplaceProject(Box::new(time_edit::insert_time(p, Tick(at), len)))
+        }
+        Op::DuplicateTime(from, len) => Edit::ReplaceProject(Box::new(time_edit::duplicate_time(
+            p,
+            Tick(from),
+            Tick(from + len),
+        ))),
         Op::Keys(marks) => {
             let marks = marks.into_iter().map(|(t, root, scale)| KeyMark {
                 tick: Tick(t),
@@ -170,6 +282,7 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                     sustain_db: 0.0,
                     muted: false,
                     warp: None,
+                    link: None,
                 })),
             }
         }
@@ -192,6 +305,7 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                         })
                         .collect(),
                     cc: Vec::new(),
+                    link: None,
                 })),
             }
         }
@@ -329,6 +443,7 @@ proptest! {
         for (op, m) in ops.into_iter().zip(merge) {
             if let Some(edit) = to_edit(&mut p, op) {
                 undo.perform(&mut p, edit, m).unwrap();
+                prop_assert!(in_sync(&p));
                 steps += 1;
             }
         }
@@ -342,7 +457,9 @@ proptest! {
         prop_assert_eq!(&load(&path).unwrap(), &edited);
         let _ = std::fs::remove_dir_all(&dir);
 
-        while undo.undo(&mut p).unwrap().is_some() {}
+        while undo.undo(&mut p).unwrap().is_some() {
+            prop_assert!(in_sync(&p));
+        }
         prop_assert!(same_content(&original, &p));
         while undo.redo(&mut p).unwrap().is_some() {}
         prop_assert!(same_content(&edited, &p));
@@ -429,6 +546,38 @@ fn file_layout_and_version_checks() {
     let p = load(&path).unwrap();
     assert!(!p.metronome);
     assert_eq!(p.sample_rate, 48_000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn files_name_links_only_where_there_are_some() {
+    let dir = temp_dir("links");
+    let path = dir.join("song.musiton");
+    let midi = |id, start| {
+        Clip::Midi(MidiClip {
+            id: ClipId(id),
+            start: Tick(start),
+            length: Tick(3840),
+            ..MidiClip::default()
+        })
+    };
+    let mut p = Project::default();
+    p.tracks.push(Track {
+        id: TrackId(1),
+        clips: vec![midi(2, 0), midi(3, 3840), midi(4, 7680)],
+        ..Track::default()
+    });
+    save(&p, &path).unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("link"));
+    // Another program changed one of three linked clips: it is loaded as it is, unlinked.
+    for c in &mut p.tracks[0].clips {
+        c.set_link(Some(LinkId(5)));
+    }
+    change_content(&mut p.tracks[0].clips[1], 60);
+    save(&p, &path).unwrap();
+    let loaded = load(&path).unwrap();
+    let links: Vec<_> = loaded.tracks[0].clips.iter().map(Clip::link).collect();
+    assert_eq!(links, [Some(LinkId(5)), None, Some(LinkId(5))]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -692,6 +841,7 @@ fn duplicated_track_gets_new_ids_and_keeps_its_automation() {
             length: Tick(3840),
             notes: Vec::new(),
             cc: Vec::new(),
+            link: None,
         })],
         automation: vec![AutomationLane {
             target,
@@ -913,6 +1063,7 @@ fn full_song() -> Project {
                 value: 127,
                 channel: 0,
             }],
+            link: None,
         })],
         automation: vec![AutomationLane {
             target: ParamTarget::Volume,
@@ -942,6 +1093,7 @@ fn full_song() -> Project {
             sustain_db: -6.0,
             muted: false,
             warp: Some(Warp { bpm: 100.0 }),
+            link: None,
         })],
         ..Track::default()
     });

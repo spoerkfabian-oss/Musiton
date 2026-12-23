@@ -701,6 +701,7 @@ fn read_clips(
                         length,
                         notes,
                         cc: Vec::new(),
+                        link: None,
                     }));
                 }
                 continue;
@@ -785,6 +786,7 @@ fn read_clips(
                     sustain_db: 0.0,
                     muted: false,
                     warp,
+                    link: None,
                 }));
             }
         }
@@ -848,6 +850,7 @@ mod tests {
                     },
                 ],
                 cc: Vec::new(),
+                link: None,
             })],
             ..Track::default()
         });
@@ -938,6 +941,7 @@ mod tests {
                 sustain_db: 0.0,
                 muted: false,
                 warp: None,
+                link: None,
             })],
             ..Track::default()
         });

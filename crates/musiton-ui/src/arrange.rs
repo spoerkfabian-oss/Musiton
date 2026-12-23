@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use egui::{Align2, Color32, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
 use musiton_core::audio::Peaks;
-use musiton_core::ids::{AssetId, ClipId, TrackId};
+use musiton_core::ids::{AssetId, ClipId, LinkId, TrackId};
 use musiton_core::params::ParamInfo;
 use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
 use musiton_project::{
@@ -19,6 +19,7 @@ use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_project::clip_edit;
 use musiton_project::comp;
+use musiton_project::links;
 use musiton_project::snap::Snap;
 
 /// Width of the track header column.
@@ -102,6 +103,8 @@ enum DragKind {
     FadeOut,
     /// Alt+drag of the right edge: copies of the clip fill the dragged length.
     Repeat,
+    /// Alt+drag of the clips: linked copies of them.
+    LinkedCopy,
 }
 
 /// A clip drag in progress (previewed; committed as one edit on release).
@@ -139,6 +142,12 @@ pub struct Arrange {
     pending_clip: Option<(TrackId, Tick, Tick)>,
     /// "Consolidate selected clips" was chosen in a clip's menu.
     pending_consolidate: bool,
+    /// These clips get linked copies / are unlinked (chosen in a clip's menu).
+    pending_linked_copy: Vec<ClipId>,
+    pending_unlink: Vec<ClipId>,
+    /// Links with more than one clip, and those of the selected clips (updated per frame).
+    links: HashSet<LinkId>,
+    selected_links: HashSet<LinkId>,
     /// Show and edit automation instead of clips.
     pub automation_view: bool,
     /// The lane shown per track in automation view.
@@ -204,6 +213,11 @@ impl Arrange {
         }
         self.shortcuts(ui, project, playhead, &mut actions);
         self.toolbar(ui, project, &mut actions);
+        self.links = links::active(project);
+        let selected = project.tracks.iter().flat_map(|t| &t.clips);
+        let selected = selected.filter(|c| self.selected_clips.contains(&c.id()));
+        let selected = selected.filter_map(Clip::link);
+        self.selected_links = selected.filter(|l| self.links.contains(l)).collect();
 
         let full = ui.available_rect_before_wrap();
         let lane_left = full.left() + HEADER_WIDTH;
@@ -381,6 +395,7 @@ impl Arrange {
                         length,
                         notes: Vec::new(),
                         cc: Vec::new(),
+                        link: None,
                     })),
                 },
                 merge: false,
@@ -392,6 +407,14 @@ impl Arrange {
             let list = self.selected_clip_list(project);
             actions.extend(consolidate(project, &list));
         }
+        let ids = std::mem::take(&mut self.pending_linked_copy);
+        let clips = clip_list(project, |id| ids.contains(&id));
+        self.duplicate_linked(project, &clips, &mut actions);
+        let ids = std::mem::take(&mut self.pending_unlink);
+        let edits = links::unlink(project, &clip_list(project, |id| ids.contains(&id)));
+        if !edits.is_empty() {
+            actions.push(batch(edits));
+        }
         actions.append(&mut self.pending);
         actions
     }
@@ -402,7 +425,6 @@ impl Arrange {
             return Vec::new();
         };
         let meter = project.meter();
-        let last = project.tracks.len().saturating_sub(1) as isize;
         d.items
             .iter()
             .flat_map(|(ti, c)| {
@@ -415,10 +437,16 @@ impl Arrange {
                         .map(|c| (*ti, c))
                         .collect::<Vec<_>>();
                 }
+                if d.kind == DragKind::LinkedCopy {
+                    let copy = clip_edit::moved(c, d.delta_ticks, self.snap, &meter);
+                    return vec![(*ti, c.clone()), (self.drop_row(project, d, *ti), copy)];
+                }
                 let tempo = &project.tempo;
                 let at = c.start().0 as f64 + d.delta_ticks;
                 let clip = match d.kind {
-                    DragKind::Move => clip_edit::moved(c, d.delta_ticks, self.snap, &meter),
+                    DragKind::Move | DragKind::LinkedCopy => {
+                        clip_edit::moved(c, d.delta_ticks, self.snap, &meter)
+                    }
                     DragKind::TrimStart => {
                         clip_edit::trimmed_start(c, d.delta_ticks, self.snap, &meter, tempo, sr)
                     }
@@ -441,16 +469,26 @@ impl Arrange {
                     }
                 };
                 let row = if d.kind == DragKind::Move {
-                    (*ti as isize + d.delta_rows).clamp(0, last.max(0)) as usize
+                    self.drop_row(project, d, *ti)
                 } else {
                     *ti
                 };
-                // Clips only move between tracks of the same kind.
-                let kind = |i: usize| project.tracks.get(i).map(|t| t.kind);
-                let row = if kind(row) == kind(*ti) { row } else { *ti };
                 vec![(row, clip)]
             })
             .collect()
+    }
+
+    /// The track (index) a clip dragged from track `from` lands on: clips only move between
+    /// tracks of the same kind.
+    fn drop_row(&self, project: &Project, d: &ClipDrag, from: usize) -> usize {
+        let last = project.tracks.len().saturating_sub(1) as isize;
+        let row = (from as isize + d.delta_rows).clamp(0, last) as usize;
+        let kind = |i: usize| project.tracks.get(i).map(|t| t.kind);
+        if kind(row) == kind(from) {
+            row
+        } else {
+            from
+        }
     }
 
     /// Follows the pointer while a clip drag runs and commits it on release.
@@ -470,6 +508,17 @@ impl Arrange {
         let Some(d) = self.drag.take() else {
             return;
         };
+        if d.kind == DragKind::LinkedCopy {
+            // The preview holds each clip followed by its copy.
+            let copies = preview.into_iter().skip(1).step_by(2);
+            let moved = copies.zip(&d.items);
+            let copies: Vec<(TrackId, Clip)> = moved
+                .filter(|((to, copy), (from, c))| to != from || copy != c)
+                .filter_map(|((to, copy), _)| Some((project.tracks.get(to)?.id, copy)))
+                .collect();
+            self.add_linked_copies(project, &copies, |_| {}, actions);
+            return;
+        }
         let mut edits = Vec::new();
         if d.kind == DragKind::Repeat {
             // The preview holds each clip followed by its copies; the copies are new clips.
@@ -525,13 +574,33 @@ impl Arrange {
 
     /// (track id, clip) of every selected clip.
     fn selected_clip_list(&self, project: &Project) -> Vec<(TrackId, Clip)> {
-        project
-            .tracks
-            .iter()
-            .flat_map(|t| t.clips.iter().map(move |c| (t.id, c)))
-            .filter(|(_, c)| self.selected_clips.contains(&c.id()))
-            .map(|(t, c)| (t, c.clone()))
-            .collect()
+        clip_list(project, |id| self.selected_clips.contains(&id))
+    }
+
+    /// Adds linked copies of `clips` (see [`links::linked_copies`]) and selects them.
+    fn add_linked_copies(
+        &mut self,
+        project: &mut Project,
+        clips: &[(TrackId, Clip)],
+        place: impl FnMut(&mut Clip),
+        actions: &mut Vec<UiAction>,
+    ) {
+        if clips.is_empty() {
+            return;
+        }
+        let (edits, ids) = links::linked_copies(project, clips, place);
+        self.selected_clips = ids.into_iter().collect();
+        actions.push(batch(edits));
+    }
+
+    /// Puts a linked copy after each of `clips`.
+    fn duplicate_linked(
+        &mut self,
+        project: &mut Project,
+        clips: &[(TrackId, Clip)],
+        actions: &mut Vec<UiAction>,
+    ) {
+        self.add_linked_copies(project, clips, |c| c.set_start(c.end()), actions);
     }
 
     fn toolbar(&mut self, ui: &mut Ui, project: &mut Project, actions: &mut Vec<UiAction>) {
@@ -655,8 +724,9 @@ impl Arrange {
             let width = (ui.available_width() - HEADER_WIDTH).max(1.0);
             self.zoom_to_fit(project, width);
         }
-        if crate::take_paste(ui) {
-            self.paste(project, playhead, actions);
+        let linked = shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::V);
+        if linked || crate::take_paste(ui) {
+            self.paste(project, playhead, linked, actions);
             return;
         }
         let clips = self.selected_clip_list(project);
@@ -677,6 +747,18 @@ impl Arrange {
                     self.selected_clips.clear();
                 }
                 self.clipboard = clips;
+                return;
+            }
+            // Shift variant first: plain Ctrl+L would also match it.
+            if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::L) {
+                self.duplicate_linked(project, &clips, actions);
+                return;
+            }
+            if shortcut(Modifiers::COMMAND, Key::U) {
+                let edits = links::unlink(project, &clips);
+                if !edits.is_empty() {
+                    actions.push(batch(edits));
+                }
                 return;
             }
             if shortcut(Modifiers::COMMAND, Key::L) {
@@ -803,8 +885,15 @@ impl Arrange {
     }
 
     /// Pastes the copied clips at the playhead: onto the selected track when they all came
-    /// from one track of the same kind, otherwise onto the tracks they came from.
-    fn paste(&mut self, project: &mut Project, playhead: Option<f64>, actions: &mut Vec<UiAction>) {
+    /// from one track of the same kind, otherwise onto the tracks they came from. `linked`:
+    /// as linked copies.
+    fn paste(
+        &mut self,
+        project: &mut Project,
+        playhead: Option<f64>,
+        linked: bool,
+        actions: &mut Vec<UiAction>,
+    ) {
         let Some((first, _)) = clip_span(self.clipboard.iter().map(|(_, c)| c)) else {
             return;
         };
@@ -831,6 +920,11 @@ impl Arrange {
             })
             .filter(|(target, _)| kind(*target).is_some())
             .collect();
+        if linked {
+            let place = |c: &mut Clip| c.set_start(Tick(c.start().0 - first + at));
+            self.add_linked_copies(project, &placed, place, actions);
+            return;
+        }
         let mut edits = Vec::new();
         let mut pasted = HashSet::new();
         for (target, mut c) in placed {
@@ -1459,6 +1553,10 @@ impl Arrange {
                 clip_to: lane,
                 color: track.color,
                 selected: self.selected_clips.contains(&clip.id()),
+                linked: clip.link().is_some_and(|l| self.links.contains(&l)),
+                partner: clip
+                    .link()
+                    .is_some_and(|l| self.selected_links.contains(&l)),
                 name: &name,
                 peaks,
                 view: &self.view,
@@ -1505,7 +1603,10 @@ impl Arrange {
                 DragKind::FadeIn | DragKind::FadeOut => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                 }
-                DragKind::Move | DragKind::Repeat => {}
+                DragKind::Move if ui.input(|i| i.modifiers.alt) => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+                }
+                DragKind::Move | DragKind::Repeat | DragKind::LinkedCopy => {}
             }
         }
         let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
@@ -1528,9 +1629,10 @@ impl Arrange {
                 let alt = ui.input(|i| i.modifiers.alt);
                 let kind = match kind(origin) {
                     DragKind::TrimEnd if alt => DragKind::Repeat,
+                    DragKind::Move if alt => DragKind::LinkedCopy,
                     k => k,
                 };
-                let items = if kind == DragKind::Move {
+                let items = if matches!(kind, DragKind::Move | DragKind::LinkedCopy) {
                     input
                         .project
                         .tracks
@@ -1552,15 +1654,16 @@ impl Arrange {
                 });
             }
         }
-        if matches!(clip, Clip::Midi(_))
-            && self.selected_clips.len() > 1
-            && self.selected_clips.contains(&clip.id())
-        {
+        if matches!(clip, Clip::Midi(_)) {
             resp.context_menu(|ui| {
-                if ui
-                    .button("Consolidate selected clips")
-                    .on_hover_text("Merge the selected clips of each track into one (Ctrl+J)")
-                    .clicked()
+                self.link_menu(ui, clip);
+                let several =
+                    self.selected_clips.len() > 1 && self.selected_clips.contains(&clip.id());
+                if several
+                    && ui
+                        .button("Consolidate selected clips")
+                        .on_hover_text("Merge the selected clips of each track into one (Ctrl+J)")
+                        .clicked()
                 {
                     self.pending_consolidate = true;
                     ui.close();
@@ -1611,6 +1714,8 @@ impl Arrange {
                             .range(20.0..=999.0)
                             .speed(0.1)
                             .max_decimals(2)
+                            // A typed tempo is one step, not one per key.
+                            .update_while_editing(false)
                             .suffix(" BPM"),
                     );
                     let mut octave = false;
@@ -1623,23 +1728,16 @@ impl Arrange {
                     }
                     if toggled || octave || r.changed() {
                         if let Some(t) = track_id {
-                            let c = clip_edit::with_warp(
-                                a,
-                                warped.then_some(bpm),
-                                &input.project.tempo,
-                                f64::from(input.project.sample_rate),
-                            );
+                            let edits = links::warp(input.project, t, a, warped.then_some(bpm));
                             self.pending.push(UiAction::Edit {
-                                edit: Edit::ReplaceClip {
-                                    track: t,
-                                    clip: Clip::Audio(c),
-                                },
-                                merge: r.changed() && !r.drag_started(),
+                                edit: Edit::Batch(edits),
+                                merge: r.dragged() && !r.drag_started(),
                             });
                         }
                     }
                 });
                 envelope_ui(ui, a, track_id, &mut self.pending);
+                self.link_menu(ui, clip);
                 if ui
                     .button("Reverse audio")
                     .on_hover_text("Play the clip backwards (writes a reversed copy of its file)")
@@ -1680,6 +1778,35 @@ impl Arrange {
                 }
                 ui.weak("Ctrl+D duplicate · Ctrl+J consolidate · S split at playhead · Del delete");
             });
+        }
+    }
+
+    /// The entries for linked copies in the menu of `clip` (for all selected clips when it is
+    /// one of them).
+    fn link_menu(&mut self, ui: &mut Ui, clip: &Clip) {
+        let targets = || {
+            if self.selected_clips.contains(&clip.id()) {
+                self.selected_clips.iter().copied().collect()
+            } else {
+                vec![clip.id()]
+            }
+        };
+        let copy = ui.button("Duplicate linked").on_hover_text(
+            "Add a copy that stays linked: changing the notes or sound of one changes all \
+             (Ctrl+Shift+L, or Alt+drag the clip)",
+        );
+        if copy.clicked() {
+            self.pending_linked_copy = targets();
+            ui.close();
+        }
+        if clip.link().is_some_and(|l| self.links.contains(&l)) {
+            let unlink = ui
+                .button("Unlink")
+                .on_hover_text("Make it independent of its linked copies (Ctrl+U)");
+            if unlink.clicked() {
+                self.pending_unlink = targets();
+                ui.close();
+            }
         }
     }
 
@@ -1731,6 +1858,16 @@ fn clip_span<'a>(clips: impl Iterator<Item = &'a Clip>) -> Option<(i64, i64)> {
         let (s, e) = (c.start().0, c.end().0);
         Some(span.map_or((s, e), |(a, b): (i64, i64)| (a.min(s), b.max(e))))
     })
+}
+
+/// (track id, clip) of the clips `wanted`.
+fn clip_list(project: &Project, wanted: impl Fn(ClipId) -> bool) -> Vec<(TrackId, Clip)> {
+    let tracks = project.tracks.iter();
+    let clips = tracks.flat_map(|t| t.clips.iter().map(move |c| (t.id, c)));
+    clips
+        .filter(|(_, c)| wanted(c.id()))
+        .map(|(t, c)| (t, c.clone()))
+        .collect()
 }
 
 fn batch(edits: Vec<Edit>) -> UiAction {

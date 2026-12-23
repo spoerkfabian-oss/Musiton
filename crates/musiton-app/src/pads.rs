@@ -370,10 +370,13 @@ impl Launcher {
                     let Clip::Midi(m) = c else { continue };
                     let mut kept = m.clone();
                     kept.notes.retain(|n| {
+                        // (Notes behind the clip's end are not heard here.)
                         let at = m.start.0 + n.start.0;
-                        !list.iter().any(|r| (r.2..r.3).contains(&at))
+                        n.start >= m.length || !list.iter().any(|r| (r.2..r.3).contains(&at))
                     });
                     if kept.notes.len() != m.notes.len() {
+                        // This place differs from its linked copies now.
+                        kept.link = None;
                         edits.push(Edit::ReplaceClip {
                             track,
                             clip: Clip::Midi(kept),
@@ -658,6 +661,7 @@ mod tests {
                 length: Tick(4 * BAR),
                 notes: (0..4).map(|b| note(b * BAR + 10)).collect(),
                 cc: Vec::new(),
+                link: None,
             }));
         let mut l = Launcher::new();
         l.update(&p, 10.0, true, &ticks);

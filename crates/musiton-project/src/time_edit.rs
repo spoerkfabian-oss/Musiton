@@ -144,6 +144,7 @@ pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
     let mut p = insert_time(project, to, len);
     let sr = f64::from(project.sample_rate);
     let tempo = &project.tempo;
+    let mut links = crate::links::FreshLinks::default();
     for (ti, src) in project.tracks.iter().enumerate() {
         for c in &src.clips {
             if c.end() <= from || c.start() >= to {
@@ -162,7 +163,9 @@ pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
                     part = l;
                 }
             }
+            let link = links.of(&mut p, part.link());
             part.set_id(ClipId(p.alloc_id()));
+            part.set_link(link);
             if let Some(t) = p.tracks.get_mut(ti) {
                 t.clips.push(moved(&part, len));
             }
@@ -285,6 +288,7 @@ mod tests {
                     })
                     .collect(),
                 cc: Vec::new(),
+                link: None,
             })],
             ..Track::default()
         });

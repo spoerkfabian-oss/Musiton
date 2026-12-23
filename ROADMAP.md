@@ -225,7 +225,7 @@ Ideas only: these projects are AGPL / GPL, no code is taken.
 Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026, Bitwig 6, Logic 12, Cubase 16 and the open DAWs Nota and LYNX SHARE (ideas only, no code). In this order:
 - [x] Project key: one key for the song, key changes as markers; piano roll scale, chord tools and devices follow it (Bitwig 6, LYNX key markers)
 - [x] Piano roll tools: paint, line, chord stamp, chopper (split notes into a rhythm), stretch a selection to a new length (Nota, LYNX, Cubase 16)
-- [ ] Linked clips: copies of a clip stay linked, editing one changes all; "Unlink" makes a copy its own (Bitwig clip aliases, Nota)
+- [x] Linked clips: copies of a clip stay linked, editing one changes all; "Unlink" makes a copy its own (Bitwig clip aliases, Nota)
 - [ ] Lyrics under the notes and a notes window in the song (Cubase 16, LYNX)
 - [ ] Shortcut sets: Musiton, FL Studio, Ableton Live or Reaper style key map (LYNX)
 - [ ] Import: M4A / AAC samples; LMMS projects (.mmp, .mmpz) like the DAWproject import (LYNX)

@@ -153,6 +153,7 @@ impl App {
             C::Song => {
                 let p = &self.doc.project;
                 let meter = p.meter();
+                let links = musiton_project::links::active(p);
                 let tracks: Vec<_> = p
                     .tracks
                     .iter()
@@ -166,6 +167,8 @@ impl App {
                                     "bar": meter.bars_at(c.start()) + 1.0,
                                     "bars": meter.bars_at(c.end()) - meter.bars_at(c.start()),
                                     "midi": matches!(c, musiton_project::Clip::Midi(_)),
+                                    // Clips with the same number are linked.
+                                    "link": c.link().filter(|l| links.contains(l)),
                                 })
                             })
                             .collect();

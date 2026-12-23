@@ -18,6 +18,7 @@ fn project() -> Project {
             length: Tick(4 * PPQ),
             notes: Vec::new(),
             cc: Vec::new(),
+            link: None,
         })],
         ..Track::default()
     });

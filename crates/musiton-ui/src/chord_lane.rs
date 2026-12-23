@@ -330,6 +330,7 @@ mod tests {
                 length: Tick(4 * bar),
                 notes: keys,
                 cc: Vec::new(),
+                link: None,
             })],
             ..Track::default()
         });
@@ -345,6 +346,7 @@ mod tests {
                 length: Tick(bar),
                 notes: vec![note(0, 100, 36), note(0, 100, 38), note(0, 100, 42)],
                 cc: Vec::new(),
+                link: None,
             })],
             ..Track::default()
         });
