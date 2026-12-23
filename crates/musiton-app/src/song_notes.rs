@@ -1,5 +1,6 @@
 //! Edit → Song notes: the text the user keeps with the song (ideas, to-do list, credits).
 
+use eframe::egui;
 use musiton_project::Edit;
 
 /// The window and whether it is being typed in.

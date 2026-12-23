@@ -514,19 +514,9 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
     let (ctx, mut roll) = opened(&p);
     roll.show_lyrics();
     frame(&ctx, &mut roll, &p, vec![]);
-    let field = Pos2::new(400.0, 75.0);
     let mut undo = musiton_project::UndoStack::default();
-    let mut steps = vec![
-        vec![egui::Event::PointerMoved(field), button(field, LEFT, true)],
-        vec![button(field, LEFT, false)],
-    ];
-    steps.extend(
-        "la-la oh"
-            .chars()
-            .map(|c| vec![egui::Event::Text(c.into())]),
-    );
-    for events in steps {
-        for a in frame(&ctx, &mut roll, &p, events) {
+    for c in "la-la oh".chars() {
+        for a in frame(&ctx, &mut roll, &p, vec![egui::Event::Text(c.into())]) {
             if let UiAction::Edit { edit, merge } = a {
                 undo.perform(&mut p, edit, merge).unwrap();
             }

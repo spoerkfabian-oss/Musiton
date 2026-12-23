@@ -163,6 +163,8 @@ pub struct PianoRoll {
 #[derive(Debug, Default)]
 struct LyricsField {
     open: bool,
+    /// Just opened: the field takes the keyboard.
+    focus: bool,
     text: String,
     /// The clip and selection the text belongs to.
     of: Option<(ClipId, Vec<usize>)>,
@@ -582,7 +584,11 @@ impl PianoRoll {
             .on_hover_text("Write words under the notes, one syllable per note")
             .clicked()
         {
-            self.lyrics.open = !self.lyrics.open;
+            if self.lyrics.open {
+                self.lyrics.open = false;
+            } else {
+                self.show_lyrics();
+            }
             ui.close();
         }
         if ui
@@ -804,6 +810,7 @@ impl PianoRoll {
     /// Opens the lyrics field.
     pub fn show_lyrics(&mut self) {
         self.lyrics.open = true;
+        self.lyrics.focus = true;
     }
 
     /// The field with the lyrics of the selected notes (or all). Every change goes under the
@@ -860,6 +867,9 @@ impl PianoRoll {
                 )
             })
             .inner;
+        if std::mem::take(&mut field.focus) {
+            resp.request_focus();
+        }
         if resp.changed() {
             let mut notes = clip.notes.clone();
             field.left_over = lyrics::set(&mut notes, &idx, &field.text);
