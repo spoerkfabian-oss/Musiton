@@ -72,7 +72,7 @@ before-packaging-command = "cargo build --release -p musiton-app -p musiraw"
 binaries-dir = "../../target/release"
 out-dir = "../../target/packages"
 # ffmpeg.exe, its licence and the bundled plugins are downloaded into target/release by
-# installer.yml.
+# installer.yml, which also writes build.txt (the build number, read by Creative Hub).
 binaries = [
     { path = "musiton", main = true },
     { path = "musiraw", main = false },
@@ -81,6 +81,7 @@ binaries = [
 ]
 resources = [
     { src = "../../target/release/FFMPEG-LICENSE.txt", target = "FFMPEG-LICENSE.txt" },
+    { src = "../../target/release/build.txt", target = "build.txt" },
     { src = "../../target/release/plugins", target = "plugins" },
 ]
 

@@ -33,6 +33,8 @@ stage() {
     install -Dm755 "$bin/musiton" "$dest/opt/musiton/musiton"
     install -Dm755 "$bin/musiraw" "$dest/opt/musiton/musiraw"
     install -Dm755 "$bin/musiton-mcp" "$dest/opt/musiton/musiton-mcp"
+    # The build number, read by Creative Hub.
+    printf '%s\n' "$build" | install -Dm644 /dev/stdin "$dest/opt/musiton/build.txt"
     mkdir -p "$dest/usr/bin"
     for f in musiton musiraw musiton-mcp; do
         ln -sf "/opt/musiton/$f" "$dest/usr/bin/$f"
@@ -139,6 +141,7 @@ cp "$bin/musiton" "$bin/musiraw" "$bin/musiton-mcp" "$port/"
 cp packaging/linux/musiton.desktop packaging/linux/musiraw.desktop "$port/"
 cp crates/musiton-app/assets/icon-256.png "$port/musiton.png"
 cp LICENSE-MIT LICENSE-APACHE "$port/"
+printf '%s\n' "$build" > "$port/build.txt"
 tar_file="$out/Musiton-linux-x86_64.tar.gz"
 tar -czf "$tar_file" -C "$work" Musiton
 echo "built $tar_file"
