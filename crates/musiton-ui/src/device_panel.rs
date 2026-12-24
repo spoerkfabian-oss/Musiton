@@ -882,6 +882,16 @@ enum Rack {
     Audio,
 }
 
+/// What the panel remembers for the devices of a rack: picture sizes, chosen presets,
+/// analyzers, A/B comparisons and which devices are folded.
+type RackMemory<'a> = (
+    &'a mut PerDevice<PicSize>,
+    &'a mut PerDevice<usize>,
+    &'a mut PerDevice<AnalyzerState>,
+    &'a mut PerDevice<crate::compare::Compare>,
+    &'a mut HashSet<DeviceId>,
+);
+
 /// A rack of track `t`: its MIDI effects or its audio effects.
 fn rack(
     ui: &mut Ui,
@@ -889,13 +899,7 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at, analyzers, compare, folds): (
-        &mut PerDevice<PicSize>,
-        &mut PerDevice<usize>,
-        &mut PerDevice<AnalyzerState>,
-        &mut PerDevice<crate::compare::Compare>,
-        &mut HashSet<DeviceId>,
-    ),
+    (sizes, preset_at, analyzers, compare, folds): RackMemory,
     actions: &mut Vec<UiAction>,
 ) {
     let midi = which == Rack::Midi;

@@ -2376,7 +2376,7 @@ impl Arrange {
                 painter.rect_stroke(
                     r,
                     0.0,
-                    Stroke::new(1.0, Color32::WHITE),
+                    Stroke::new(1.0, ui.visuals().strong_text_color()),
                     egui::StrokeKind::Inside,
                 );
             }

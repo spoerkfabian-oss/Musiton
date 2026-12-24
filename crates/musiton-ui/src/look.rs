@@ -26,10 +26,10 @@ pub struct Shades {
     pub raised: Color32,
     /// A hole in an area (the track of a fader, a number display).
     pub sunken: Color32,
-    /// The cap of knobs and faders.
-    pub cap: Color32,
-    /// The line on a cap.
-    pub cap_line: Color32,
+    /// The empty part of a knob.
+    pub ring: Color32,
+    /// The pointer of a knob.
+    pub pointer: Color32,
 }
 
 /// The shades that go with `visuals`.
@@ -39,17 +39,31 @@ pub fn shades(visuals: &Visuals) -> Shades {
             back: Color32::from_gray(12),
             raised: Color32::from_gray(35),
             sunken: Color32::from_gray(14),
-            cap: Color32::from_gray(58),
-            cap_line: Color32::WHITE,
+            ring: Color32::from_gray(58),
+            pointer: Color32::WHITE,
         }
     } else {
         Shades {
             back: Color32::from_gray(222),
             raised: Color32::from_gray(243),
             sunken: Color32::from_gray(214),
-            cap: Color32::WHITE,
-            cap_line: Color32::from_gray(40),
+            ring: Color32::from_gray(200),
+            pointer: Color32::from_gray(40),
         }
+    }
+}
+
+/// The gray `dark` of a drawing on dark ground, turned around in the light theme.
+pub fn gray(visuals: &Visuals, dark: u8) -> Color32 {
+    Color32::from_gray(if visuals.dark_mode { dark } else { 255 - dark })
+}
+
+/// Lines and marks on top of clips and notes: white on dark, black in the light theme.
+pub fn mark(dark: bool, alpha: u8) -> Color32 {
+    if dark {
+        Color32::from_white_alpha(alpha)
+    } else {
+        Color32::from_black_alpha(alpha)
     }
 }
 
@@ -150,7 +164,8 @@ fn set_style(style: &mut Style, theme: Theme) {
         (&mut w.active, gray(70, 205), gray(255, 0)),
         (&mut w.open, gray(52, 222), gray(255, 0)),
     ] {
-        state.bg_fill = fill;
+        // Buttons use the weak one, the boxes of checkboxes the other.
+        state.bg_fill = fill.lerp_to_gamma(text, 0.12);
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::NONE;
         state.fg_stroke = Stroke::new(1.0, text);
@@ -230,13 +245,13 @@ pub fn paint_knob(ui: &Ui, center: Pos2, radius: f32, x: f32, color: Color32) {
     };
     let shades = shades(ui.visuals());
     let a = start + span * x.clamp(0.0, 1.0);
-    arc(start + span, shades.cap);
+    arc(start + span, shades.ring);
     if x > 0.0 {
         arc(a, color);
     }
     ui.painter().line_segment(
         [center, at(a, radius + 1.5)],
-        Stroke::new(2.0, shades.cap_line),
+        Stroke::new(2.0, shades.pointer),
     );
 }
 
@@ -282,8 +297,10 @@ pub fn fader(
     let cap = Rect::from_center_size(Pos2::new(rect.center().x, y), vec2(rect.width(), CAP));
     let color = if resp.dragged() || resp.hovered() {
         BRIGHT
-    } else {
+    } else if ui.visuals().dark_mode {
         Color32::from_gray(212)
+    } else {
+        Color32::from_gray(150)
     };
     painter.rect_filled(cap, 0.0, color);
     painter.hline(cap.x_range(), y, Stroke::new(1.5, Color32::from_gray(40)));

@@ -211,11 +211,7 @@ impl StepSequencer {
                             continue;
                         }
                         let beat = (step / steps_per_beat) % 2 == 0;
-                        let mut fill = if beat {
-                            shades.cap.gamma_multiply(0.9)
-                        } else {
-                            shades.raised
-                        };
+                        let mut fill = if beat { shades.ring } else { shades.raised };
                         if let Some(v) = lit.get(&(*key, step)) {
                             fill = if *v >= ACCENT_VELOCITY {
                                 crate::look::BRIGHT
@@ -228,7 +224,7 @@ impl StepSequencer {
                             painter.rect_stroke(
                                 r,
                                 0.0,
-                                Stroke::new(1.5, shades.cap_line),
+                                Stroke::new(1.5, shades.pointer),
                                 egui::StrokeKind::Inside,
                             );
                         }
