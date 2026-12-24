@@ -74,7 +74,7 @@ musiton/
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
-│                           # `clip_tools.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`, thread
 │                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates

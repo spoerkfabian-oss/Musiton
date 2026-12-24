@@ -54,6 +54,15 @@ pub struct DeviceDrop {
     pub plugin_preset: Option<&'static str>,
 }
 
+/// What plays the slices of a clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SliceTo {
+    /// A drum rack: every slice has its own pad with level, pan, tune and decay.
+    DrumRack,
+    /// One sampler: every slice has its own key.
+    Sampler,
+}
+
 /// Something a widget asks the app to do.
 #[derive(Debug)]
 pub enum UiAction {
@@ -166,6 +175,15 @@ pub enum UiAction {
         track: musiton_core::ids::TrackId,
         /// The clip.
         clip: musiton_core::ids::ClipId,
+    },
+    /// Cut an audio clip at its hits onto a new track that plays it as before.
+    SliceClip {
+        /// Track of the clip.
+        track: musiton_core::ids::TrackId,
+        /// The clip.
+        clip: musiton_core::ids::ClipId,
+        /// What plays the slices.
+        to: SliceTo,
     },
     /// Mix audio clips of one track into one new file and one clip in their place.
     ConsolidateAudio {

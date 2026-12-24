@@ -129,6 +129,20 @@ pub enum Command {
         #[serde(default)]
         mode: FreezeMode,
     },
+    /// Cut an audio clip at its hits onto a new track.
+    SliceClip {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// The clip's id.
+        #[serde(default)]
+        clip: Option<u64>,
+        /// Instead of `clip`: a bar it starts at or covers.
+        #[serde(default)]
+        bar: Option<f64>,
+        /// A sampler instead of a drum rack.
+        #[serde(default)]
+        sampler: bool,
+    },
     /// Tempo, key or note of an audio file.
     AnalyzeSample {
         /// The audio file.

@@ -43,6 +43,7 @@ mod relink;
 mod remote;
 mod session;
 mod settings_dialog;
+mod slicing;
 mod song_notes;
 mod sound_packs;
 mod start;
@@ -1529,6 +1530,11 @@ impl App {
                     }
                 }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
+                UiAction::SliceClip { track, clip, to } => {
+                    if let Err(e) = self.slice_clip(track, clip, to) {
+                        self.set_status(e);
+                    }
+                }
                 UiAction::ConsolidateAudio { track, clips } => {
                     self.consolidate_audio(track, &clips);
                 }

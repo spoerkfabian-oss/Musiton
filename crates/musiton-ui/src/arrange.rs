@@ -18,7 +18,7 @@ use crate::clip_view::{paint_clip, ClipPaint, TITLE_HEIGHT};
 use crate::icons::{Icon, IconButton};
 use crate::keymap::{self, Command};
 use crate::view::TimelineView;
-use crate::UiAction;
+use crate::{SliceTo, UiAction};
 use musiton_project::clip_edit;
 use musiton_project::comp;
 use musiton_project::links;
@@ -1819,6 +1819,32 @@ impl Arrange {
                 });
                 envelope_ui(ui, a, track_id, &mut self.pending);
                 self.link_menu(ui, clip);
+                ui.menu_button("Slice at hits", |ui| {
+                    for (to, text, hover) in [
+                        (
+                            SliceTo::DrumRack,
+                            "Drum rack",
+                            "Every hit on its own pad with its own level, pan and tune \
+                             (the 16 strongest hits)",
+                        ),
+                        (
+                            SliceTo::Sampler,
+                            "Sampler",
+                            "Every hit on its own key of one sampler (up to 64)",
+                        ),
+                    ] {
+                        if ui.button(text).on_hover_text(hover).clicked() {
+                            if let Some(track) = track_id {
+                                self.pending.push(UiAction::SliceClip {
+                                    track,
+                                    clip: a.id,
+                                    to,
+                                });
+                            }
+                            ui.close();
+                        }
+                    }
+                });
                 if ui
                     .button("Reverse audio")
                     .on_hover_text("Play the clip backwards (writes a reversed copy of its file)")
