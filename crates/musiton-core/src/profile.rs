@@ -1,15 +1,16 @@
-//! Optional profiling with Timesaver (cargo feature `profiling`).
+//! Watching Musiton with Timesaver (cargo feature `profiling`, part of every release).
 //!
 //! The macros [`zone!`](crate::zone), [`frame_mark!`](crate::frame_mark) and
 //! [`counter!`](crate::counter) and the functions here are the only way Musiton talks to
 //! the profiler. Without the feature they expand to nothing and the functions are empty,
-//! so normal builds pay nothing. Every Musiton crate depends on this one, so turning the
+//! so such builds pay nothing. Every Musiton crate depends on this one, so turning the
 //! feature on here turns it on everywhere.
 //!
 //! With the feature the macros never allocate, lock, wait or panic, also not on the audio
 //! thread. They only record on threads that were registered for the running recording
 //! ([`register_this_thread`] / [`sync_thread`]); registering allocates and is done at safe
-//! points only (thread start, between audio callbacks outside `no_alloc`).
+//! points only (thread start, between two blocks of a helper thread). The audio callback,
+//! which must never allocate, uses a [`Guest`]: its buffers are made by other threads.
 
 use std::path::PathBuf;
 
@@ -79,12 +80,19 @@ pub use off::*;
 #[cfg(feature = "profiling")]
 mod on {
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::{Mutex, PoisonError, TryLockError};
+    use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
+
+    use trace_client::{ThreadScope, ThreadToken};
 
     use super::{short_type_name, ProfileError, ProfileTarget};
 
     /// The running recording and where it goes.
     static SESSION: Mutex<Option<(trace_client::Session, ProfileTarget)>> = Mutex::new(None);
+    /// Where a guest finds its token for the next recording.
+    type NextToken = Mutex<Option<ThreadToken>>;
+
+    /// The guests that exist. Locked only while `SESSION` is.
+    static GUESTS: Mutex<Vec<(&'static str, Weak<NextToken>)>> = Mutex::new(Vec::new());
     /// Counts started recordings; threads compare it with the one they registered for.
     static GENERATION: AtomicU64 = AtomicU64::new(0);
 
@@ -121,6 +129,20 @@ mod on {
             ProfileTarget::Live => trace_client::Session::live(),
         }
         .map_err(|e| failed(&target, &e))?;
+        // Every guest finds a buffer for this recording when it looks next.
+        let mut guests = GUESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        guests.retain(|(name, next)| {
+            let next = next.upgrade();
+            if let Some(next) = &next {
+                let token = started.handle().prepare_thread(name);
+                let old = {
+                    let mut next = next.lock().unwrap_or_else(PoisonError::into_inner);
+                    next.replace(token)
+                };
+                drop(old);
+            }
+            next.is_some()
+        });
         *session = Some((started, target));
         GENERATION.fetch_add(1, Ordering::Release);
         Ok(())
@@ -182,6 +204,51 @@ mod on {
         }
     }
 
+    /// Lets a thread record that Musiton does not start itself and that must never
+    /// allocate: the audio callback. Made and dropped by other threads.
+    #[derive(Debug)]
+    pub struct Guest {
+        /// The recording the token belongs to.
+        seen: u64,
+        token: Option<ThreadToken>,
+        /// Filled by [`start`]; gets the used token back in exchange.
+        next: Arc<NextToken>,
+    }
+
+    impl Guest {
+        /// A guest that records under `name`, also into recordings that start later.
+        /// **Not real-time safe**, and neither is dropping it.
+        pub fn new(name: &'static str) -> Self {
+            let session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
+            let token = session
+                .as_ref()
+                .map(|(session, _)| session.handle().prepare_thread(name));
+            let next = Arc::new(Mutex::new(None));
+            let mut guests = GUESTS.lock().unwrap_or_else(PoisonError::into_inner);
+            guests.push((name, Arc::downgrade(&next)));
+            Self {
+                seen: generation(),
+                token,
+                next,
+            }
+        }
+
+        /// The current thread records until the returned scope is dropped. Real-time safe:
+        /// never allocates, frees or waits.
+        #[inline]
+        pub fn enter(&mut self) -> Option<ThreadScope<'_>> {
+            let now = generation();
+            if now != self.seen {
+                // Busy only for a moment while a recording starts: then the next block does it.
+                if let Ok(mut next) = self.next.try_lock() {
+                    std::mem::swap(&mut self.token, &mut next);
+                    self.seen = now;
+                }
+            }
+            self.token.as_mut().map(ThreadToken::enter)
+        }
+    }
+
     /// A zone name for a node of type `type_name` (module paths dropped). Each different
     /// name is kept for the rest of the program. **Allocates**: build graphs, not audio.
     pub fn node_label(type_name: &str) -> NodeLabel {
@@ -208,6 +275,29 @@ mod off {
     #[derive(Debug)]
     #[must_use = "the zone ends as soon as the guard is dropped"]
     pub struct ZoneGuard;
+
+    /// Stands for the audio callback (nothing without the `profiling` feature).
+    #[derive(Debug)]
+    pub struct Guest;
+
+    /// The time a thread spends as a [`Guest`] (nothing without the `profiling` feature).
+    #[derive(Debug)]
+    #[must_use = "the thread records only until the scope is dropped"]
+    pub struct GuestScope;
+
+    impl Guest {
+        /// Does nothing.
+        #[inline(always)]
+        pub fn new(_name: &'static str) -> Self {
+            Self
+        }
+
+        /// Does nothing.
+        #[inline(always)]
+        pub fn enter(&mut self) -> GuestScope {
+            GuestScope
+        }
+    }
 
     /// Always fails: this build has no profiler.
     #[inline(always)]

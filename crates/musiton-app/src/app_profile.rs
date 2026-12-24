@@ -1,5 +1,5 @@
-//! Profiling with Timesaver (builds with the cargo feature `profiling`): the `--profile`
-//! switch and the entries in the Options menu.
+//! Timesaver, the monitoring tool (cargo feature `profiling`, on by default): Musiton offers
+//! its measurements as long as it runs, `--profile` and the entries in the Options menu.
 
 use std::path::{Path, PathBuf};
 
@@ -14,18 +14,20 @@ pub const LIVE_ARG: &str = "--profile";
 /// Records them into a `.trace` file from the start until Musiton is closed.
 pub const FILE_ARG: &str = "--profile=file";
 
-/// Starts the profile asked for on the command line, if any.
-pub fn start_from_args(args: &[String]) {
+/// Starts the recording asked for on the command line. Without one Musiton waits for
+/// Timesaver, unless `watch` is off: nothing is recorded until its window is open.
+pub fn start_from_args(args: &[String], watch: bool) {
     let asked = args.iter().find_map(|a| match a.as_str() {
         LIVE_ARG => Some(Some(ProfileTarget::Live)),
         FILE_ARG => Some(new_file()),
         _ => None,
     });
-    let Some(target) = asked else {
+    let default = (watch && profile::BUILT_IN).then_some(Some(ProfileTarget::Live));
+    let Some(target) = asked.or(default) else {
         return;
     };
     match target.map(profile::start) {
-        Some(Ok(())) => tracing::info!("profiling started"),
+        Some(Ok(())) => tracing::info!("ready for Timesaver"),
         Some(Err(e)) => tracing::error!("profiling: {e}"),
         None => tracing::error!("profiling: there is no data folder"),
     }
@@ -73,15 +75,19 @@ impl App {
             None => (false, false),
         };
         let text = match running {
-            Some((ProfileTarget::Live, true)) => "Send live to Timesaver (connected)",
-            Some((ProfileTarget::Live, false)) => "Send live to Timesaver (waiting for it)",
-            _ => "Send live to Timesaver",
+            Some((ProfileTarget::Live, true)) => "Timesaver may watch (connected)",
+            _ => "Timesaver may watch",
         };
         if ui
             .checkbox(&mut live, text)
-            .on_hover_text("Shows in Timesaver what Musiton is doing: open it and click \"Live\"")
+            .on_hover_text(
+                "For finding stutters and bugs: open Timesaver and click \"Live\". \
+                 The data stays on this computer; nothing is recorded while Timesaver is closed",
+            )
             .changed()
         {
+            self.settings.ui.timesaver = live;
+            self.save_settings();
             self.switch_profile(live.then_some(ProfileTarget::Live));
         }
         if ui
@@ -89,7 +95,8 @@ impl App {
             .on_hover_text("Writes a .trace file for Timesaver until you switch it off")
             .changed()
         {
-            self.switch_profile(file.then(new_file).flatten());
+            let watch = self.settings.ui.timesaver.then_some(ProfileTarget::Live);
+            self.switch_profile(if file { new_file() } else { watch });
         }
     }
 

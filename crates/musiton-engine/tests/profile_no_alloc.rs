@@ -33,9 +33,10 @@ fn a_profiled_engine_does_not_allocate() {
     }
     let dir = std::env::temp_dir().join(format!("musiton-engine-{}", std::process::id()));
     let path = dir.join("engine.trace");
+    // Like in the app: the audio callback is there before the recording starts.
+    let mut guest = profile::Guest::new("Audio");
+    no_alloc(|| drop(guest.enter()));
     profile::start(ProfileTarget::File(path.clone())).unwrap();
-    let mut seen = 0;
-    profile::sync_thread(&mut seen, "Audio");
 
     let (mut handle, mut engine) = create(48_000.0, 256);
     let mut graph = GraphBuilder::new();
@@ -47,6 +48,7 @@ fn a_profiled_engine_does_not_allocate() {
     let mut out = vec![0.0; 512];
     no_alloc(|| {
         for _ in 0..200 {
+            let _watched = guest.enter();
             engine.process(&mut out, 2);
         }
     });

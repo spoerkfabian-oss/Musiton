@@ -65,10 +65,8 @@ pub fn solo_song(p: &Project, track: TrackId) -> Option<Project> {
     for m in &mut t.modulators {
         m.targets.retain(is_device_target);
     }
-    // Other tracks are only needed when they steer a sidechain.
-    if t.devices.iter().all(|d| d.sidechain.is_none()) {
-        song.tracks.retain(|t| t.id == track);
-    }
+    let needed = steering(&song, track);
+    song.tracks.retain(|t| needed.contains(&t.id));
     for t in &mut song.tracks {
         let own = t.id == track;
         t.strip = ChannelStrip {
@@ -85,13 +83,34 @@ pub fn solo_song(p: &Project, track: TrackId) -> Option<Project> {
 }
 
 fn is_device_target(t: &ModTarget) -> bool {
-    matches!(t.target, ParamTarget::Device { .. })
+    !is_mixer_target(&t.target)
+}
+
+/// `track` and the tracks that steer its sidechains, with all that feeds them.
+fn steering(p: &Project, track: TrackId) -> HashSet<TrackId> {
+    let mut needed = HashSet::from([track]);
+    let mut open = vec![track];
+    while let Some(t) = open.pop().and_then(|id| p.track(id)) {
+        let sidechains = t.devices.iter().filter_map(|d| d.sidechain);
+        let sources = p.tracks.iter().map(|s| s.id);
+        let sources = sources.filter(|s| t.kind == TrackKind::Bus && p.feeds(*s, t.id));
+        for id in sidechains.chain(sources) {
+            if needed.insert(id) {
+                open.push(id);
+            }
+        }
+    }
+    needed
+}
+
+/// Whether `target` belongs to the mixer, which stays free (volume and pan).
+pub fn is_mixer_target(target: &ParamTarget) -> bool {
+    !matches!(target, ParamTarget::Device { .. })
 }
 
 /// The lanes that move instrument and effects.
 fn device_lanes(lanes: &[AutomationLane]) -> impl Iterator<Item = &AutomationLane> {
-    let is_device = |l: &&AutomationLane| matches!(l.target, ParamTarget::Device { .. });
-    lanes.iter().filter(is_device)
+    lanes.iter().filter(|l| !is_mixer_target(&l.target))
 }
 
 /// The first frozen track whose locked part `edit` would change.
@@ -295,6 +314,19 @@ mod tests {
         assert_eq!(solo.master, ChannelStrip::default());
         p.tracks[0].devices[0].sidechain = Some(TrackId(2));
         assert_eq!(solo_song(&p, TrackId(1)).unwrap().tracks.len(), 2);
+        // A bus as the source needs the tracks that play into it, but no others.
+        for (id, kind) in [(3, TrackKind::Bus), (4, TrackKind::Instrument)] {
+            p.tracks.push(Track {
+                id: TrackId(id),
+                kind,
+                ..Track::default()
+            });
+        }
+        p.tracks[0].devices[0].sidechain = Some(TrackId(3));
+        p.tracks[1].output = OutputRoute::Bus(TrackId(3));
+        let solo = solo_song(&p, TrackId(1)).unwrap();
+        let ids: Vec<u64> = solo.tracks.iter().map(|t| t.id.0).collect();
+        assert_eq!(ids, [1, 2, 3]);
         p.tracks[0].clips.clear();
         assert!(solo_song(&p, TrackId(1)).is_none());
     }

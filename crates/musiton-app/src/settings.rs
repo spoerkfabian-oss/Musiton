@@ -56,6 +56,8 @@ pub struct UiSettings {
     pub count_in_bars: u8,
     /// Keep the computer on full power while a song plays (Linux).
     pub full_power: bool,
+    /// Timesaver may watch Musiton whenever it is open.
+    pub timesaver: bool,
     /// The browser on the left is hidden (more room for the song).
     pub hide_browser: bool,
     /// The set of keyboard shortcuts and the user's own keys.
@@ -74,6 +76,7 @@ impl Default for UiSettings {
             controller_knobs: None,
             count_in_bars: 0,
             full_power: true,
+            timesaver: true,
             hide_browser: false,
             keys: Default::default(),
         }

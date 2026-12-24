@@ -195,6 +195,12 @@ pub enum UiAction {
     },
     /// Add a copy of a track (devices, clips and automation) right after it.
     DuplicateTrack(musiton_core::ids::TrackId),
+    /// Render a track and let it play the rendering.
+    Freeze(musiton_core::ids::TrackId),
+    /// Let a frozen track play its instrument and effects again.
+    Unfreeze(musiton_core::ids::TrackId),
+    /// Render a track to a new audio track.
+    Bounce(musiton_core::ids::TrackId),
     /// Import audio files as clips.
     Import {
         /// Files to import.

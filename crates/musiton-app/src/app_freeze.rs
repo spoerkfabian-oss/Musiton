@@ -1,0 +1,279 @@
+//! Freezing and bouncing tracks: a track is rendered in the background, then it plays the
+//! rendering (freeze), or the rendering becomes an audio track of its own (bounce).
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{mpsc, Arc};
+
+use musiton_core::ids::{AssetId, ClipId, DeviceId, TrackId};
+use musiton_core::Tick;
+use musiton_project::freeze::is_mixer_target;
+use musiton_project::{Asset, AudioClip, Clip, Edit, Frozen, Project, Track, TrackKind};
+
+use super::*;
+
+/// A track being rendered.
+pub(crate) struct FreezeJob {
+    track: TrackId,
+    bounce: bool,
+    /// The song as it is rendered.
+    song: Project,
+    /// Which song that is.
+    serial: u64,
+    progress: Arc<AtomicU32>,
+    cancel: Arc<AtomicBool>,
+    rx: mpsc::Receiver<Result<musiton_io::file::Imported, String>>,
+    /// Plugin instances of the rendering.
+    plugins: Vec<musiton_plugin_host::Plugin>,
+}
+
+impl App {
+    /// Starts to freeze `track`, or to bounce it to a new audio track.
+    pub(crate) fn freeze_track(&mut self, track: TrackId, bounce: bool) {
+        if self.freeze.is_some() || self.export.task.is_some() {
+            self.set_status("Another rendering is still running.");
+            return;
+        }
+        if self.doc.dir().is_none() {
+            self.set_status("Save the song first: the rendered audio goes into its folder.");
+            if !self.save_as() {
+                return;
+            }
+        }
+        let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        let song = self.doc.project.clone();
+        let Some(t) = song.track(track).filter(|t| t.can_freeze()) else {
+            self.set_status("Only audio and instrument tracks with clips can be frozen.");
+            return;
+        };
+        let file = format!("{} {}", t.name, if bounce { "bounce" } else { "frozen" });
+        let rate = song.sample_rate;
+        let (keep, plugins) = self
+            .plugins
+            .set
+            .for_export(&song, f64::from(rate), export::BLOCK);
+        let progress = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let (p, c) = (progress.clone(), cancel.clone());
+        let (assets, copy) = (self.assets.clone(), song.clone());
+        std::thread::spawn(move || {
+            let report = |x: f32| p.store((x * 1000.0) as u32, Ordering::Relaxed);
+            let audio = export::render_track(&copy, &assets, &plugins, track, &report, &c);
+            let result = match audio {
+                Some(audio) => musiton_io::file::store_audio(audio, &file, &dir, rate)
+                    .map_err(|e| e.to_string()),
+                None if c.load(Ordering::Relaxed) => Err("cancelled".to_owned()),
+                None => Err("the track could not be rendered".to_owned()),
+            };
+            let _ = tx.send(result);
+        });
+        self.freeze = Some(FreezeJob {
+            track,
+            bounce,
+            song,
+            serial: self.doc.serial,
+            progress,
+            cancel,
+            rx,
+            plugins: keep,
+        });
+    }
+
+    /// Lets `track` play its instrument and effects again.
+    pub(crate) fn unfreeze_track(&mut self, track: TrackId) {
+        let frozen = None;
+        match self.doc.perform(Edit::SetFrozen { track, frozen }, false) {
+            Ok(()) => self.set_status("Track unfrozen"),
+            Err(e) => self.set_status(format!("Unfreezing failed: {e}")),
+        }
+    }
+
+    /// Takes over a finished rendering.
+    pub(crate) fn finish_freeze(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.freeze else {
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(50));
+        let result = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the rendering stopped".to_owned()),
+        };
+        let Some(job) = self.freeze.take() else {
+            return;
+        };
+        self.plugins.set.retire(job.plugins);
+        let what = if job.bounce { "Bouncing" } else { "Freezing" };
+        let done = match result {
+            Ok(done) => done,
+            Err(e) => {
+                self.set_status(format!("{what} the track: {e}"));
+                return;
+            }
+        };
+        // The remote control may have changed the song in the meantime.
+        let p = &mut self.doc.project;
+        let same = job.serial == self.doc.serial
+            && p.track(job.track) == job.song.track(job.track)
+            && p.tempo == job.song.tempo;
+        if !same {
+            self.set_status(format!("{what} stopped: the track has changed meanwhile."));
+            return;
+        }
+        let asset = AssetId(p.alloc_id());
+        let length = done.audio.frames() as f64;
+        let edit = if job.bounce {
+            bounce_edit(p, job.track, asset, length)
+        } else {
+            Some(Edit::SetFrozen {
+                track: job.track,
+                frozen: Some(Frozen::new(p, asset)),
+            })
+        };
+        let Some(edit) = edit else {
+            return;
+        };
+        let add = Edit::AddAsset(Some(Asset {
+            id: asset,
+            file: done.rel_path,
+        }));
+        match self.doc.perform(Edit::Batch(vec![add, edit]), false) {
+            Ok(()) => {
+                self.assets.insert(asset, done.audio);
+                self.set_status(if job.bounce {
+                    "Bounced: the original track is muted"
+                } else {
+                    "Track frozen"
+                });
+            }
+            Err(e) => self.set_status(format!("{what} failed: {e}")),
+        }
+    }
+
+    /// The progress window.
+    pub(crate) fn freeze_ui(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.freeze else {
+            return;
+        };
+        let progress = job.progress.load(Ordering::Relaxed) as f32 / 1000.0;
+        let name = job.song.track(job.track).map_or("", |t| t.name.as_str());
+        egui::Modal::new(egui::Id::unique("freeze_progress")).show(ctx, |ui| {
+            let what = if job.bounce { "Bouncing" } else { "Freezing" };
+            ui.heading(format!("{what} {name}…"));
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .corner_radius(0.0)
+                    .show_percentage()
+                    .desired_width(300.0),
+            );
+            if ui.button("Cancel").clicked() {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+
+    /// A line above the editors of a frozen track. Returns whether it is frozen.
+    pub(crate) fn frozen_bar(
+        &self,
+        ui: &mut egui::Ui,
+        track: Option<TrackId>,
+        actions: &mut Vec<UiAction>,
+    ) -> bool {
+        let p = &self.doc.project;
+        let Some(t) = track
+            .and_then(|t| p.track(t))
+            .filter(|t| t.frozen.is_some())
+        else {
+            return false;
+        };
+        ui.horizontal(|ui| {
+            ui.label(format!("\"{}\" is frozen: it cannot be changed.", t.name));
+            if ui.button("Unfreeze").clicked() {
+                actions.push(UiAction::Unfreeze(t.id));
+            }
+        });
+        true
+    }
+
+    /// Whether `device` sits on a frozen track; says so.
+    pub(crate) fn device_is_frozen(&mut self, device: DeviceId) -> bool {
+        let has = |t: &&Track| t.frozen.is_some() && t.devices.iter().any(|d| d.id == device);
+        let frozen = self.doc.project.tracks.iter().any(|t| has(&t));
+        if frozen {
+            self.set_status(format!("{}", musiton_project::EditError::Frozen));
+        }
+        frozen
+    }
+}
+
+/// An audio track with the rendering after `track`, which is muted.
+fn bounce_edit(p: &mut Project, track: TrackId, asset: AssetId, frames: f64) -> Option<Edit> {
+    let index = p.track_index(track)?;
+    let (id, clip) = (TrackId(p.alloc_id()), ClipId(p.alloc_id()));
+    let end = p.tempo.sample_to_tick(frames, f64::from(p.sample_rate));
+    let source = p.track(track)?;
+    let mut automation = source.automation.clone();
+    automation.retain(|l| is_mixer_target(&l.target));
+    let new = Track {
+        id,
+        name: format!("{} bounce", source.name),
+        kind: TrackKind::Audio,
+        color: source.color,
+        strip: source.strip.clone(),
+        output: source.output,
+        parent: source.parent,
+        automation,
+        clips: vec![Clip::Audio(AudioClip {
+            id: clip,
+            asset,
+            start: Tick(0),
+            length: Tick(end.ceil() as i64),
+            ..AudioClip::default()
+        })],
+        ..Track::default()
+    };
+    let mut muted = source.strip.clone();
+    muted.mute = true;
+    Some(Edit::Batch(vec![
+        Edit::AddTrack {
+            index: index + 1,
+            track: Some(new),
+        },
+        Edit::SetStrip {
+            track: Some(track),
+            strip: muted,
+        },
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bouncing_adds_an_audio_track_and_mutes_the_source() {
+        let mut p = Project::default();
+        p.tracks.push(Track {
+            id: TrackId(1),
+            name: "Bass".into(),
+            kind: TrackKind::Instrument,
+            ..Track::default()
+        });
+        p.tracks[0].strip.gain_db = -4.0;
+        p.next_id = 10;
+        let rate = f64::from(p.sample_rate);
+        // Two seconds at 120 BPM are four beats.
+        p.tempo = musiton_core::TempoMap::constant(120.0);
+        let mut edit = bounce_edit(&mut p, TrackId(1), AssetId(5), 2.0 * rate).unwrap();
+        edit.apply(&mut p).unwrap();
+        assert_eq!(p.tracks.len(), 2);
+        assert!(p.tracks[0].strip.mute && !p.tracks[1].strip.mute);
+        assert_eq!(p.tracks[1].strip.gain_db, -4.0);
+        assert_eq!(p.tracks[1].clips[0].end(), Tick(4 * musiton_core::PPQ));
+        edit.revert(&mut p).unwrap();
+        assert_eq!(p.tracks.len(), 1);
+        assert!(!p.tracks[0].strip.mute);
+    }
+}
