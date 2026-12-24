@@ -230,7 +230,7 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Piano roll tools: paint, line, chord stamp, chopper (split notes into a rhythm), stretch a selection to a new length (Nota, LYNX, Cubase 16)
 - [x] Linked clips: copies of a clip stay linked, editing one changes all; "Unlink" makes a copy its own (Bitwig clip aliases, Nota)
 - [x] Lyrics under the notes and a notes window in the song (Cubase 16, LYNX)
-- [ ] Shortcut sets: Musiton, FL Studio, Ableton Live or Reaper style key map (LYNX)
+- [x] Shortcut sets: Musiton, FL Studio, Ableton Live or Reaper style key map, single keys can be changed (LYNX)
 - [ ] Import: M4A / AAC samples; LMMS projects (.mmp, .mmpz) like the DAWproject import (LYNX)
 - [ ] Freeze / bounce: render a track with its instrument and effects to audio (CPU saving), unfreeze returns it (Ableton, Nota)
 - [ ] Sampler slicing: cut a loop at its hits into pads / keys, warp markers (Nota, Bitwig 6.1)

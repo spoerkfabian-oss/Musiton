@@ -14,6 +14,7 @@ pub mod generate_panel;
 pub mod gm;
 pub mod icons;
 pub mod key_edit;
+pub mod keymap;
 pub mod layers;
 pub mod look;
 pub mod midi_picture;

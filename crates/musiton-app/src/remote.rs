@@ -415,8 +415,8 @@ impl Injector {
         });
     }
 
-    /// Queues a key press with `modifiers` (used by the command search too).
-    pub fn press(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+    /// Queues a key press with `modifiers`.
+    fn press(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
         for pressed in [true, false] {
             let event = egui::Event::Key {
                 key,

@@ -1,8 +1,8 @@
-//! Command search: Ctrl+K opens a search field over every menu command, keyboard
-//! shortcut and setting. Arrow keys pick an entry, Enter runs it, Escape closes.
+//! Command search: a search field over every menu command, keyboard shortcut and setting. Arrow keys pick an entry, Enter runs it, Escape closes.
 
 use eframe::egui;
 use egui::{Key, Modifiers};
+use musiton_ui::keymap::{self, Command};
 
 use crate::settings::Theme;
 
@@ -11,25 +11,19 @@ use crate::settings::Theme;
 pub enum Action {
     /// A command the app runs itself.
     App(AppCommand),
-    /// Presses a keyboard shortcut (for commands that live in the editors).
-    Key(Key, Modifiers),
+    /// A command that also has a keyboard shortcut.
+    Press(Command),
 }
 
 /// Commands the app runs directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub enum AppCommand {
-    New,
-    Open,
-    Save,
-    SaveAs,
     ExportAudio,
     ImportMidi,
     ExportMidi,
     ImportVideo,
     ShowVideo,
-    Undo,
-    Redo,
     CaptureAutomation,
     Settings,
     AudioSettings,
@@ -43,252 +37,185 @@ pub enum AppCommand {
     Quit,
 }
 
-/// One searchable entry: name, extra search words, shown keys, action.
+/// One searchable entry: name, extra search words, action.
 struct Entry {
     name: &'static str,
     words: &'static str,
-    keys: &'static str,
     action: Action,
 }
 
-const fn app(name: &'static str, words: &'static str, keys: &'static str, c: AppCommand) -> Entry {
+const fn app(name: &'static str, words: &'static str, c: AppCommand) -> Entry {
     Entry {
         name,
         words,
-        keys,
         action: Action::App(c),
     }
 }
 
-const fn key(name: &'static str, words: &'static str, keys: &'static str, k: Key) -> Entry {
+const fn press(name: &'static str, words: &'static str, command: Command) -> Entry {
     Entry {
         name,
         words,
-        keys,
-        action: Action::Key(k, Modifiers::NONE),
-    }
-}
-
-const fn ctrl(name: &'static str, words: &'static str, keys: &'static str, k: Key) -> Entry {
-    Entry {
-        name,
-        words,
-        keys,
-        action: Action::Key(k, Modifiers::COMMAND),
-    }
-}
-
-const fn ctrl_shift(name: &'static str, words: &'static str, keys: &'static str, k: Key) -> Entry {
-    Entry {
-        name,
-        words,
-        keys,
-        action: Action::Key(
-            k,
-            Modifiers {
-                shift: true,
-                ..Modifiers::COMMAND
-            },
-        ),
+        action: Action::Press(command),
     }
 }
 
 /// Every entry, in the order shown for an empty search.
 const ENTRIES: &[Entry] = &[
-    key("Play / stop", "start transport", "Space", Key::Space),
-    key(
-        "Return to start",
-        "home rewind beginning",
-        "Home",
-        Key::Home,
+    press("Play / stop", "start transport", Command::Play),
+    press("Return to start", "home rewind beginning", Command::ToStart),
+    press("Loop on/off", "cycle repeat", Command::Loop),
+    press("Record", "recording armed", Command::Record),
+    press("Tap tempo", "bpm beat", Command::TapTempo),
+    press(
+        "Automation view on/off",
+        "envelope lanes",
+        Command::Automation,
     ),
-    key("Loop on/off", "cycle repeat", "L", Key::L),
-    key("Record", "recording armed", "R", Key::R),
-    key("Tap tempo", "bpm beat", "T", Key::T),
-    key("Automation view on/off", "envelope lanes", "A", Key::A),
-    ctrl("Add audio track", "new track", "Ctrl+T", Key::T),
-    ctrl_shift(
+    press("Add audio track", "new track", Command::AddAudioTrack),
+    press(
         "Add instrument track",
         "new track midi synth",
-        "Ctrl+Shift+T",
-        Key::T,
+        Command::AddInstrumentTrack,
     ),
-    ctrl("Duplicate selected clips", "copy", "Ctrl+D", Key::D),
-    ctrl_shift(
+    press("Duplicate selected clips", "copy", Command::Duplicate),
+    press(
         "Duplicate selected track",
         "copy clone",
-        "Ctrl+Shift+D",
-        Key::D,
+        Command::DuplicateTrack,
     ),
-    ctrl(
+    press(
         "Loop the selected clips",
         "loop range selection cycle",
-        "Ctrl+L",
-        Key::L,
+        Command::LoopClips,
     ),
-    ctrl_shift(
+    press(
         "Duplicate selected clips linked",
         "copy alias ghost clone",
-        "Ctrl+Shift+L",
-        Key::L,
+        Command::DuplicateLinked,
     ),
-    ctrl(
+    press(
         "Unlink selected clips",
         "independent unique alias",
-        "Ctrl+U",
-        Key::U,
+        Command::Unlink,
     ),
-    key(
+    press(
         "Zoom to fit",
         "zoom whole song selection overview",
-        "Z",
-        Key::Z,
+        Command::ZoomToFit,
     ),
-    key("Split clips at the playhead", "cut", "S", Key::S),
-    key(
-        "Delete selected clips or track",
-        "remove",
-        "Delete",
-        Key::Delete,
+    press("Split clips at the playhead", "cut", Command::Split),
+    press("Delete selected clips or track", "remove", Command::Delete),
+    press("Rename selected track", "name", Command::RenameTrack),
+    press("Undo", "", Command::Undo),
+    press("Redo", "", Command::Redo),
+    press(
+        "Merge selected clips",
+        "consolidate glue join",
+        Command::Consolidate,
     ),
-    key("Rename selected track", "name", "F2", Key::F2),
-    app("Undo", "", "Ctrl+Z", AppCommand::Undo),
-    app("Redo", "", "Ctrl+Y", AppCommand::Redo),
     app(
         "Capture automation",
         "knob fader moves last playback record afterwards",
-        "",
         AppCommand::CaptureAutomation,
     ),
-    app("New project", "song file", "Ctrl+N", AppCommand::New),
-    app(
-        "Open project…",
-        "song file load",
-        "Ctrl+O",
-        AppCommand::Open,
-    ),
-    app("Save", "song file", "Ctrl+S", AppCommand::Save),
-    app(
-        "Save as…",
-        "song file copy",
-        "Ctrl+Shift+S",
-        AppCommand::SaveAs,
-    ),
+    press("New project", "song file", Command::New),
+    press("Open project…", "song file load", Command::Open),
+    press("Save", "song file", Command::Save),
+    press("Save as…", "song file copy", Command::SaveAs),
     app(
         "Export audio…",
         "render bounce mixdown wav flac mp3 ogg stems",
-        "",
         AppCommand::ExportAudio,
     ),
-    app("Import MIDI file…", "mid", "", AppCommand::ImportMidi),
-    app("Export MIDI file…", "mid", "", AppCommand::ExportMidi),
-    app("Import video…", "film movie", "", AppCommand::ImportVideo),
-    app("Show video window", "film movie", "", AppCommand::ShowVideo),
-    app(
-        "Plugins…",
-        "vst3 clap scan installed",
-        "",
-        AppCommand::Plugins,
-    ),
+    app("Import MIDI file…", "mid", AppCommand::ImportMidi),
+    app("Export MIDI file…", "mid", AppCommand::ExportMidi),
+    app("Import video…", "film movie", AppCommand::ImportVideo),
+    app("Show video window", "film movie", AppCommand::ShowVideo),
+    app("Plugins…", "vst3 clap scan installed", AppCommand::Plugins),
     app(
         "Settings…",
         "options preferences interface size zoom autosave",
-        "",
         AppCommand::Settings,
     ),
     app(
         "Audio and MIDI settings…",
         "device output input sample rate buffer size latency midi keyboard",
-        "",
         AppCommand::AudioSettings,
     ),
     app(
         "Theme: dark",
         "colours colors appearance",
-        "",
         AppCommand::Theme(Theme::Dark),
     ),
     app(
         "Theme: light",
         "colours colors appearance",
-        "",
         AppCommand::Theme(Theme::Light),
     ),
     app(
         "Theme: follow the system",
         "colours colors appearance",
-        "",
         AppCommand::Theme(Theme::System),
     ),
-    app("Open demo song", "example", "", AppCommand::Demo),
+    app("Open demo song", "example", AppCommand::Demo),
     app(
         "New from template: Raw",
         "genre just intonation aloboi raw",
-        "",
         AppCommand::Template(0),
     ),
     app(
         "New from template: Raw slowed",
         "genre just intonation aloboi glide slow raw",
-        "",
         AppCommand::Template(1),
     ),
     app(
         "New from template: Raw flow",
         "genre just intonation aloboi glide long short chords raw",
-        "",
         AppCommand::Template(2),
     ),
     app(
         "New from template: Trap",
         "genre hip-hop 808 hi-hat phonk & trap",
-        "",
         AppCommand::Template(3),
     ),
     app(
         "New from template: House",
         "genre four on the floor dance",
-        "",
         AppCommand::Template(4),
     ),
     app(
         "New from template: Techno",
         "genre acid dance",
-        "",
         AppCommand::Template(5),
     ),
     app(
         "New from template: Tekk",
         "genre hardtekk kick hard dance",
-        "",
         AppCommand::Template(6),
     ),
     app(
         "New from template: Hardstyle",
         "genre kick supersaw hard dance",
-        "",
         AppCommand::Template(7),
     ),
     app(
         "New from template: Hyperpop",
         "genre supersaw pop",
-        "",
         AppCommand::Template(8),
     ),
     app(
         "New from template: Epic orchestral",
         "genre orchestra strings film orchestral",
-        "",
         AppCommand::Template(9),
     ),
     app(
         "Song notes",
         "text ideas to-do credits lyrics",
-        "",
         AppCommand::SongNotes,
     ),
-    app("Keyboard shortcuts", "help keys", "", AppCommand::Shortcuts),
-    app("Quit", "exit close", "", AppCommand::Quit),
+    app("Keyboard shortcuts", "help keys", AppCommand::Shortcuts),
+    app("Quit", "exit close", AppCommand::Quit),
 ];
 
 /// Whether every word of `query` appears in the entry's name or search words.
@@ -316,9 +243,9 @@ impl CommandSearch {
         self.selected = 0;
     }
 
-    /// Opens on Ctrl+K, draws the window and returns the action chosen this frame.
+    /// Opens on its key, draws the window and returns the action chosen this frame.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Action> {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)) {
+        if keymap::pressed(ctx, Command::Search) {
             self.open();
         }
         if !self.open {
@@ -373,7 +300,9 @@ impl CommandSearch {
                                     |ui| {
                                         // Room for the scroll bar.
                                         ui.add_space(14.0);
-                                        ui.weak(e.keys)
+                                        if let Action::Press(command) = e.action {
+                                            ui.weak(keymap::text(ui.ctx(), command));
+                                        }
                                     },
                                 );
                                 r

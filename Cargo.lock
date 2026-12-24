@@ -2611,6 +2611,8 @@ dependencies = [
  "egui",
  "musiton-core",
  "musiton-project",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -63,6 +63,7 @@ use musiton_engine::EngineHandle;
 use musiton_io::audio::{self, AudioOutput, OutputRequest};
 use musiton_project::EXTENSION;
 use musiton_ui::arrange::{Arrange, ArrangeInput};
+use musiton_ui::keymap::{self, Command};
 use musiton_ui::UiAction;
 use tracing_subscriber::EnvFilter;
 
@@ -169,6 +170,7 @@ fn main() -> anyhow::Result<()> {
             app_profile::start_from_args(&all);
             musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
+            keymap::install(&cc.egui_ctx, &app.settings.ui.keys);
             if remote_on {
                 // Automated tests click by position; no window in the way.
                 app.win.start.open = false;
@@ -1312,26 +1314,42 @@ impl App {
     // ---- UI ----------------------------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        let cmd = Modifiers::COMMAND;
-        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-        // Shift variants first: plain Ctrl+S would also match Ctrl+Shift+S.
-        if pressed(cmd_shift, Key::S) {
+        let pressed = |command| keymap::pressed(ctx, command);
+        if pressed(Command::SaveAs) {
             self.save_as();
-        } else if pressed(cmd, Key::S) {
+        } else if pressed(Command::Save) {
             self.save();
         }
-        if pressed(cmd_shift, Key::Z) || pressed(cmd, Key::Y) {
+        if pressed(Command::Redo) {
             self.redo();
-        } else if pressed(cmd, Key::Z) {
+        } else if pressed(Command::Undo) {
             self.undo();
         }
-        if pressed(cmd, Key::N) {
+        if pressed(Command::New) {
             self.request(Pending::New);
         }
-        if pressed(cmd, Key::O) {
+        if pressed(Command::Open) {
             self.request(Pending::Open(None));
+        }
+    }
+
+    /// Help → Keyboard shortcuts: the set of keys and the user's own ones.
+    fn shortcuts_window(&mut self, ctx: &egui::Context) {
+        if !self.win.shortcuts {
+            self.win.shortcut_editor.stop();
+            return;
+        }
+        let mut keys = self.settings.ui.keys.clone();
+        let editor = &mut self.win.shortcut_editor;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut self.win.shortcuts)
+            .collapsible(false)
+            .default_size([620.0, 560.0])
+            .show(ctx, |ui| editor.ui(ui, &mut keys));
+        if keys != self.settings.ui.keys {
+            keymap::install(ctx, &keys);
+            self.settings.ui.keys = keys;
+            self.save_settings();
         }
     }
 
@@ -1354,29 +1372,19 @@ impl App {
     fn run_command(&mut self, ctx: &egui::Context, action: command_search::Action) {
         use command_search::{Action, AppCommand as C};
         let command = match action {
-            Action::Key(key, modifiers) => {
-                self.remote.injector.press(key, modifiers);
+            Action::Press(command) => {
+                keymap::run(ctx, command);
                 return;
             }
             Action::App(c) => c,
         };
         match command {
-            C::New => self.request(Pending::New),
-            C::Open => self.request(Pending::Open(None)),
-            C::Save => {
-                self.save();
-            }
-            C::SaveAs => {
-                self.save_as();
-            }
             C::ExportAudio => self.win.export_dialog.open = true,
             C::ImportMidi => self.import_midi(),
             C::ExportMidi => self.export_midi(),
             C::ImportVideo => self.import_video(),
             C::ShowVideo => self.video.open = true,
-            C::Undo => self.undo(),
             C::CaptureAutomation => self.capture_automation(),
-            C::Redo => self.redo(),
             C::Settings => self.win.settings_dialog.open = true,
             C::AudioSettings => self.win.audio_dialog.open(&self.settings.audio),
             C::Plugins => self.plugins.installed.open = true,
@@ -1820,7 +1828,7 @@ impl App {
             // Saving, undo and Space work here as in the main window.
             if self.pending.is_none() && !musiton_ui::text_input_focused(&ctx) {
                 self.shortcuts(&ctx);
-                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+                if keymap::pressed(&ctx, Command::Play) {
                     self.transport.toggle_play = true;
                 }
             }
@@ -1866,6 +1874,7 @@ impl App {
         let mut bottom_actions = Vec::new();
         if self.editor_max
             && !egui::Popup::is_any_open(&ctx)
+            && !keymap::choosing(&ctx)
             // Esc has already taken the keyboard from a field by now.
             && !std::mem::take(&mut self.was_typing)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -2192,10 +2201,7 @@ impl App {
         if self.win.plugin_downloads.take_rescan() {
             self.plugins.installed.scan(false);
         }
-        egui::Window::new("Keyboard shortcuts")
-            .open(&mut self.win.shortcuts)
-            .collapsible(false)
-            .show(ctx, musiton_ui::shortcuts::shortcuts_table);
+        self.shortcuts_window(ctx);
 
         self.history_window(ctx);
         self.song_notes_window(ctx);
@@ -2231,6 +2237,7 @@ impl App {
             Some(settings_dialog::SettingsAction::OpenAudio) => {
                 self.win.audio_dialog.open(&self.settings.audio)
             }
+            Some(settings_dialog::SettingsAction::OpenShortcuts) => self.win.shortcuts = true,
             None => {}
         }
         self.unsaved_dialog(ctx);

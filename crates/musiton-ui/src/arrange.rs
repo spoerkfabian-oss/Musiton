@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use egui::{Align2, Color32, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
+use egui::{Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
 use musiton_core::audio::Peaks;
 use musiton_core::ids::{AssetId, ClipId, LinkId, TrackId};
 use musiton_core::params::ParamInfo;
@@ -15,6 +15,7 @@ use musiton_project::{
 };
 
 use crate::clip_view::{paint_clip, ClipPaint, TITLE_HEIGHT};
+use crate::keymap::{self, Command};
 use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_project::clip_edit;
@@ -209,9 +210,7 @@ impl Arrange {
         } = *input;
         let mut actions = Vec::new();
         self.targets.clone_from(input.auto_targets);
-        if !crate::text_input_focused(ui.ctx())
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::A))
-        {
+        if keymap::pressed(ui.ctx(), Command::Automation) {
             self.automation_view = !self.automation_view;
         }
         self.shortcuts(ui, project, playhead, &mut actions);
@@ -665,7 +664,11 @@ impl Arrange {
     /// What the arrangement shows (the "View" menu).
     fn view_menu(&mut self, ui: &mut Ui) {
         ui.checkbox(&mut self.automation_view, "Automation")
-            .on_hover_text("Show and edit automation (A)");
+            .on_hover_text(keymap::hint(
+                ui.ctx(),
+                "Show and edit automation",
+                Command::Automation,
+            ));
         ui.checkbox(&mut self.show_chords, "Chords")
             .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
         ui.checkbox(&mut self.show_tempo, "Tempo")
@@ -728,25 +731,24 @@ impl Arrange {
         if crate::text_input_focused(ui.ctx()) {
             return;
         }
-        let shortcut =
-            |m, k| ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(m, k)));
-        if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::T) {
+        let ctx = ui.ctx().clone();
+        let shortcut = |command| keymap::pressed(&ctx, command);
+        if shortcut(Command::AddInstrumentTrack) {
             actions.push(self.add_track(project, TrackKind::Instrument));
-        } else if shortcut(Modifiers::COMMAND, Key::T) {
+        } else if shortcut(Command::AddAudioTrack) {
             actions.push(self.add_track(project, TrackKind::Audio));
         }
-        // Shift variant first: plain Ctrl+D would also match Ctrl+Shift+D.
-        if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::D) {
+        if shortcut(Command::DuplicateTrack) {
             if let Some(sel) = self.selected.filter(|s| project.track(*s).is_some()) {
                 actions.push(UiAction::DuplicateTrack(sel));
             }
             return;
         }
-        if shortcut(Modifiers::NONE, Key::Z) {
+        if shortcut(Command::ZoomToFit) {
             let width = (ui.available_width() - HEADER_WIDTH).max(1.0);
             self.zoom_to_fit(project, width);
         }
-        let linked = shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::V);
+        let linked = shortcut(Command::PasteLinked);
         if linked || crate::take_paste(ui) {
             self.paste(project, playhead, linked, actions);
             return;
@@ -771,19 +773,18 @@ impl Arrange {
                 self.clipboard = clips;
                 return;
             }
-            // Shift variant first: plain Ctrl+L would also match it.
-            if shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::L) {
+            if shortcut(Command::DuplicateLinked) {
                 self.duplicate_linked(project, &clips, actions);
                 return;
             }
-            if shortcut(Modifiers::COMMAND, Key::U) {
+            if shortcut(Command::Unlink) {
                 let edits = links::unlink(project, &clips);
                 if !edits.is_empty() {
                     actions.push(batch(edits));
                 }
                 return;
             }
-            if shortcut(Modifiers::COMMAND, Key::L) {
+            if shortcut(Command::LoopClips) {
                 if let Some((a, b)) = clip_span(clips.iter().map(|(_, c)| c)) {
                     project.loop_enabled = true;
                     actions.push(UiAction::Edit {
@@ -795,9 +796,9 @@ impl Arrange {
             }
             let sig = project.time_sig;
             let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat());
-            let nudge = if shortcut(Modifiers::NONE, Key::ArrowLeft) {
+            let nudge = if shortcut(Command::MoveLeft) {
                 -step
-            } else if shortcut(Modifiers::NONE, Key::ArrowRight) {
+            } else if shortcut(Command::MoveRight) {
                 step
             } else {
                 0
@@ -817,7 +818,7 @@ impl Arrange {
                 }
                 return;
             }
-            if shortcut(Modifiers::NONE, Key::Delete) {
+            if shortcut(Command::Delete) {
                 let edits = clips
                     .iter()
                     .map(|(t, c)| Edit::RemoveClip {
@@ -830,7 +831,7 @@ impl Arrange {
                 self.selected_clips.clear();
                 return;
             }
-            if shortcut(Modifiers::COMMAND, Key::D) {
+            if shortcut(Command::Duplicate) {
                 self.selected_clips.clear();
                 let edits = clips
                     .into_iter()
@@ -849,11 +850,11 @@ impl Arrange {
                 actions.push(batch(edits));
                 return;
             }
-            if shortcut(Modifiers::COMMAND, Key::J) {
+            if shortcut(Command::Consolidate) {
                 actions.extend(consolidate(project, &clips));
                 return;
             }
-            if shortcut(Modifiers::NONE, Key::S) {
+            if shortcut(Command::Split) {
                 let at = Tick(playhead.unwrap_or(0.0).round() as i64);
                 let sr = f64::from(project.sample_rate);
                 let mut edits = Vec::new();
@@ -877,7 +878,7 @@ impl Arrange {
         let Some(sel) = self.selected.filter(|s| project.track(*s).is_some()) else {
             return;
         };
-        if shortcut(Modifiers::NONE, Key::Delete) {
+        if shortcut(Command::Delete) {
             actions.push(UiAction::Edit {
                 edit: Edit::RemoveTrack {
                     id: sel,
@@ -887,7 +888,7 @@ impl Arrange {
             });
             self.selected = None;
         }
-        if shortcut(Modifiers::NONE, Key::F2) {
+        if shortcut(Command::RenameTrack) {
             if let Some(t) = project.track(sel) {
                 self.renaming = Some((sel, t.name.clone()));
             }
@@ -1362,7 +1363,9 @@ impl Arrange {
         track: &Track,
         actions: &mut Vec<UiAction>,
     ) {
-        if ui.button("Duplicate track (Ctrl+Shift+D)").clicked() {
+        let keys = keymap::text(ui.ctx(), Command::DuplicateTrack);
+        let duplicate = egui::Button::new("Duplicate track").shortcut_text(keys);
+        if ui.add(duplicate).clicked() {
             actions.push(UiAction::DuplicateTrack(track.id));
             ui.close();
         }
@@ -1692,7 +1695,11 @@ impl Arrange {
                 if several
                     && ui
                         .button("Consolidate selected clips")
-                        .on_hover_text("Merge the selected clips of each track into one (Ctrl+J)")
+                        .on_hover_text(keymap::hint(
+                            ui.ctx(),
+                            "Merge the selected clips of each track into one",
+                            Command::Consolidate,
+                        ))
                         .clicked()
                 {
                     self.pending_consolidate = true;
@@ -1785,7 +1792,11 @@ impl Arrange {
                     && self.selected_clips.contains(&a.id)
                     && ui
                         .button("Consolidate selected clips")
-                        .on_hover_text("Mix the selected clips of each track into one (Ctrl+J)")
+                        .on_hover_text(keymap::hint(
+                            ui.ctx(),
+                            "Mix the selected clips of each track into one",
+                            Command::Consolidate,
+                        ))
                         .clicked()
                 {
                     self.pending_consolidate = true;
@@ -1806,7 +1817,16 @@ impl Arrange {
                     }
                     ui.close();
                 }
-                ui.weak("Ctrl+D duplicate · Ctrl+J consolidate · S split at playhead · Del delete");
+                let keys = [
+                    (Command::Duplicate, "duplicate"),
+                    (Command::Consolidate, "consolidate"),
+                    (Command::Split, "split at playhead"),
+                    (Command::Delete, "delete"),
+                ]
+                .map(|(c, what)| (keymap::text(ui.ctx(), c), what));
+                let keys = keys.iter().filter(|(k, _)| !k.is_empty());
+                let keys: Vec<_> = keys.map(|(k, what)| format!("{k} {what}")).collect();
+                ui.weak(keys.join(" · "));
             });
         }
     }
@@ -1821,18 +1841,22 @@ impl Arrange {
                 vec![clip.id()]
             }
         };
-        let copy = ui.button("Duplicate linked").on_hover_text(
-            "Add a copy that stays linked: changing the notes or sound of one changes all \
-             (Ctrl+Shift+L, or Alt+drag the clip)",
-        );
+        let copy = ui.button("Duplicate linked").on_hover_text(keymap::hint(
+            ui.ctx(),
+            "Add a copy that stays linked: changing the notes or sound of one changes all. \
+             Alt+drag the clip does it too",
+            Command::DuplicateLinked,
+        ));
         if copy.clicked() {
             self.pending_linked_copy = targets();
             ui.close();
         }
         if clip.link().is_some_and(|l| self.links.contains(&l)) {
-            let unlink = ui
-                .button("Unlink")
-                .on_hover_text("Make it independent of its linked copies (Ctrl+U)");
+            let unlink = ui.button("Unlink").on_hover_text(keymap::hint(
+                ui.ctx(),
+                "Make it independent of its linked copies",
+                Command::Unlink,
+            ));
             if unlink.clicked() {
                 self.pending_unlink = targets();
                 ui.close();
