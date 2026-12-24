@@ -166,6 +166,7 @@ pub fn note(pitch: u8, velocity: u8, start: i64, length: i64) -> Note {
         length: Tick(length),
         channel: 0,
         lyric: Default::default(),
+        bend: Default::default(),
     }
 }
 

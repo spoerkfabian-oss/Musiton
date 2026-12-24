@@ -4583,9 +4583,9 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 [[package]]
 name = "trace-client"
 version = "0.1.0"
-source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=dda23d2e8819e92fb97a9c59f67a395a7c04d35c#dda23d2e8819e92fb97a9c59f67a395a7c04d35c"
+source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=8e5ef93c31b5173d7fe63ba3683424a43b31c3a9#8e5ef93c31b5173d7fe63ba3683424a43b31c3a9"
 dependencies = [
- "trace-format 0.1.0 (git+https://github.com/spoerkfabian-oss/Timesaver?rev=dda23d2e8819e92fb97a9c59f67a395a7c04d35c)",
+ "trace-format 0.1.0 (git+https://github.com/spoerkfabian-oss/Timesaver?rev=8e5ef93c31b5173d7fe63ba3683424a43b31c3a9)",
 ]
 
 [[package]]
@@ -4610,7 +4610,7 @@ dependencies = [
 [[package]]
 name = "trace-format"
 version = "0.1.0"
-source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=dda23d2e8819e92fb97a9c59f67a395a7c04d35c#dda23d2e8819e92fb97a9c59f67a395a7c04d35c"
+source = "git+https://github.com/spoerkfabian-oss/Timesaver?rev=8e5ef93c31b5173d7fe63ba3683424a43b31c3a9#8e5ef93c31b5173d7fe63ba3683424a43b31c3a9"
 dependencies = [
  "crc32fast",
  "lz4_flex",

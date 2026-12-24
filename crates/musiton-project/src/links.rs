@@ -220,6 +220,7 @@ mod tests {
             length: Tick(240),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }
     }
 

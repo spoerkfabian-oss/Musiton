@@ -625,6 +625,7 @@ mod tests {
                 velocity: 100,
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             }],
             cc: Vec::new(),
             link: None,

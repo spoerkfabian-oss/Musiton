@@ -604,6 +604,7 @@ mod tests {
                 length: Tick(PPQ),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             }],
             cc: Vec::new(),
             link: None,

@@ -169,7 +169,7 @@ cargo test --workspace
 ### Timesaver
 For finding stutters, slow devices and bugs. [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) is a separate program that shows what a running program spends its time on. Every Musiton and MusiRaw is ready for it.
 
-- **Watch live:** open Timesaver and click "Live" while Musiton runs. Nothing is recorded before that. The data stays on this computer (127.0.0.1, port 47800). Timesaver shows one program at a time, the first that reaches it: close your other apps if it shows the wrong one.
+- **Watch live:** open Timesaver and click "Live" while Musiton runs. Nothing is recorded before that. The data stays on this computer (127.0.0.1, port 47800). Timesaver lists every program that runs, by name and build.
 - **Switch it off:** Options → "Timesaver may watch" (also counts for MusiRaw from its next start).
 - **Record:** Options → "Record a profile" writes `profiles/profile-N.trace` in the data folder until it is switched off (or `--profile=file`: until Musiton is closed). Open the file in Timesaver.
 - **What you see:** the threads "Audio" (each block, with every device in it), `musiton-live-N` (its helpers), "UI" (each picture), "Export" and "Plugin scan"; the values "Buffer frames" and "Audio load %".

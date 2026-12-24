@@ -1132,6 +1132,9 @@ pub struct Note {
     /// What is sung on it.
     #[serde(default, skip_serializing_if = "Syllable::is_empty")]
     pub lyric: Syllable,
+    /// How its pitch moves (slides, bends, vibrato).
+    #[serde(default, skip_serializing_if = "NoteBend::is_plain")]
+    pub bend: NoteBend,
 }
 
 /// An audio file in the project.

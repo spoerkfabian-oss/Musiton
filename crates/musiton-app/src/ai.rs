@@ -530,6 +530,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 length: Tick(len.min(length - start)),
                 channel: 0,
                 lyric: n.lyric.as_deref().map(Syllable::new).unwrap_or_default(),
+                bend: Default::default(),
             })
         })
         .collect()

@@ -1758,6 +1758,7 @@ mod tests {
                     length: Tick(8 * PPQ),
                     channel: 0,
                     lyric: Default::default(),
+                    bend: Default::default(),
                 }],
                 cc: Vec::new(),
                 link: None,
@@ -1817,6 +1818,7 @@ mod tests {
             length: Tick(8 * PPQ),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }];
         project.tracks.push(Track {
             id: TrackId(1),
@@ -1990,6 +1992,7 @@ mod midi_fx_tests {
                 length: Tick(8 * PPQ),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             })
             .collect();
         p.tracks.push(Track {

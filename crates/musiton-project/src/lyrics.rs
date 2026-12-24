@@ -233,6 +233,7 @@ mod tests {
             length: Tick(100),
             channel: 0,
             lyric: Syllable::NONE,
+            bend: Default::default(),
         };
         starts.iter().map(note).collect()
     }

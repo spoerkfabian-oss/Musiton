@@ -96,6 +96,7 @@ mod tests {
             length: Tick(length),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }
     }
 
