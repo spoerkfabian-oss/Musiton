@@ -5,7 +5,7 @@ from PIL import Image
 def crop(src,dst,box=None):
     im=Image.open(src).convert('RGB'); im=im.crop(box) if box else im; im.save(f'{S}/{dst}'); return dst
 ui='/tmp/claude-0/s/538097521529/scratchpad/ui/'
-crop(ui+'pdf_song4.png','m1.png',(0,0,1600,874))
+crop(ui+'pdf_new.png','m1.png')
 apps=[
  dict(n='Musiton',k='Musikstudio',c='#1f7ea3',icon='/home/user/Musiton/crates/musiton-app/assets/icon-256.png',img=['m1.png'],repo='Musiton',
   one='Ein komplettes Musikprogramm: Songs aufnehmen, komponieren, mischen und als Datei ausgeben.',
@@ -36,7 +36,7 @@ apps=[
   one='Zeigt, was die Festplatte füllt und wie es dem Computer gerade geht.',
   what=['Speicherplatz als Karte: je größer eine Datei, desto größer ihr Rechteck','Nach Videos, Bildern oder Zwischenspeichern filtern','Auslastung, Temperatur, Lüfter, Grafikkarte und Akku live mit Verlauf','Löscht nie von selbst: Dateien kommen nur nach Rückfrage in den Papierkorb'],
   who='Alle mit einem Linux-Computer, die Platz schaffen oder Probleme finden wollen.',
-  state='Funktioniert, aber noch nicht als Paket zum Herunterladen. Nur für Linux.'),
+  state='Erste Version veröffentlicht, nur für Linux. Aktualisiert sich selbst.'),
  dict(n='Knowlify',k='Notizbuch',c='#8a7a2c',icon=None,img=['knowlify.png'],repo='Knowlify',
   one='Ein schnelles Notizbuch für Wissen und Projekte, das ganz auf dem eigenen Computer bleibt.',
   what=['Notizen sind einfache Textdateien in einem Ordner, den man selbst wählt','Kein Konto, keine Cloud, keine Bindung an das Programm','Sofortige Suche, auch bei Tausenden Notizen, und Filter nach Schlagworten','Speichert so, dass auch bei Problemen kein Text verloren geht'],
@@ -46,7 +46,7 @@ apps=[
   one='Ein kleines Programm, das alle anderen installiert, startet und aktuell hält.',
   what=['Eine Karte pro App mit installierter und neuester Version','Installieren, starten und aktualisieren mit einem Klick, auch alle auf einmal','Prüft jeden Download, bevor er benutzt wird','Ersetzt nie eine App, die gerade läuft'],
   who='Alle, die mehr als eine App der Reihe benutzen. Der beste Einstieg.',
-  state='Veröffentlicht. Apps ohne Paket (SysMon und Knowlify) zeigt der Hub schon an, installiert sie aber noch nicht.'),
+  state='Veröffentlicht. Timesaver, SysMon und Knowlify zeigt der Hub schon an, installiert sie aber noch nicht.'),
 ]
 e=html.escape
 def ico(a,s):
@@ -60,7 +60,7 @@ h1{font-size:25pt;line-height:1.12;letter-spacing:-.4pt}h2{font-size:10.6pt;marg
 P=[]
 P.append(f'''<div class="pg" style="background:#14171c;color:#f1f3f6;padding-top:62mm"><h1 style="font-size:40pt">Acht Apps<br>für Musik, Spiele<br>und Ordnung</h1><p style="font-size:14pt;line-height:1.45;margin-top:9mm;color:#b9c0cb;max-width:140mm">Was sie können, für wen sie sind und wie sie zusammenspielen</p>
 <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:9mm 6mm;margin-top:32mm">{''.join(f'<div>{ico(a,58)}<div style="margin-top:2.5mm;font-weight:600">{a["n"]}</div><div style="font-size:9pt;color:#9aa3b0">{a["k"]}</div></div>' for a in apps)}</div><div class="ft" style="color:#8a93a0"><span>Stand: Dezember 2026</span></div></div>''')
-rows=''.join(f'<tr><td style="padding:2.3mm 4mm 2.3mm 0">{ico(a,26)}</td><td style="font-weight:600;padding-right:6mm;white-space:nowrap">{a["n"]}</td><td>{e(a["one"])}</td><td style="text-align:right;padding-left:6mm;white-space:nowrap" class="k">{"noch kein Paket" if a["n"] in("SysMon","Knowlify") else "zum Herunterladen"}</td></tr>' for a in apps)
+rows=''.join(f'<tr><td style="padding:2.3mm 4mm 2.3mm 0">{ico(a,26)}</td><td style="font-weight:600;padding-right:6mm;white-space:nowrap">{a["n"]}</td><td>{e(a["one"])}</td><td style="text-align:right;padding-left:6mm;white-space:nowrap" class="k">{"noch kein Paket" if a["n"]=="Knowlify" else "zum Herunterladen"}</td></tr>' for a in apps)
 P.append(f'''<div class="pg"><h1>Alle auf einen Blick</h1><p class="one">Jede App funktioniert für sich allein. Alle sind kostenlos, ihr Quellcode ist offen, und sie laufen ohne Anmeldung.</p>
 <table style="border-collapse:collapse;width:100%;font-size:9.8pt;line-height:1.4">{rows}</table>
 <h2 style="font-size:14pt;margin:9mm 0 3mm">So spielen sie zusammen</h2><ul>
@@ -71,10 +71,10 @@ P.append(f'''<div class="pg"><h1>Alle auf einen Blick</h1><p class="one">Jede Ap
 <h2 style="font-size:14pt;margin:8mm 0 3mm">So geht es los</h2><p>Am einfachsten zuerst den Creative Hub laden: <a href="{G}Creative-Hub/releases/latest">github.com/spoerkfabian-oss/Creative-Hub</a>. Unter „Releases“ liegt eine Datei für Windows 10 und 11 und eine für Linux. Windows warnt beim ersten Start vor einem unbekannten Herausgeber, weil die Dateien nicht kostenpflichtig signiert sind. Mit „Weitere Informationen“ und „Trotzdem ausführen“ geht es weiter.</p><div class="ft"><span>Übersicht</span><span>2</span></div></div>''')
 for i,a in enumerate(apps):
     ims=[x for x in a['img'] if os.path.exists(f'{S}/{x}')]
-    if len(ims)==2: pic=f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:4mm">{"".join(f"<img class=im src={x}>" for x in ims)}</div>'
+    if len(ims)==2: pic=f'<div style="display:grid;gap:4mm">{"".join(f"<img class=im src={x}>" for x in ims)}</div>'
     elif ims: pic=f'<img class="im" src="{ims[0]}">'
     else: pic=f'<div style="height:88mm;border-radius:2.5mm;background:{a["c"]}1c;display:flex;align-items:center;justify-content:center">{ico(a,150)}</div>'
-    has=a['n'] not in('SysMon','Knowlify')
+    has=a['n']!='Knowlify'
     P.append(f'''<div class="pg"><div style="display:flex;align-items:center;gap:5mm">{ico(a,52)}<div><h1>{a["n"]}</h1><div class="k">{a["k"]}</div></div></div><p class="one">{e(a["one"])}</p>{pic}
 <div class="two"><div><h2>Das kann die App</h2><ul>{''.join(f'<li>{e(w)}</li>' for w in a["what"])}</ul></div><div class="sd"><div><h2>Für wen</h2>{e(a["who"])}</div><div><h2>Stand</h2>{e(a["state"])}</div><div><h2>{"Herunterladen" if has else "Quellcode"}</h2><a href="{G}{a["repo"]}{"/releases/latest" if has else ""}">github.com/spoerkfabian-oss/<wbr>{a["repo"]}</a></div></div></div><div class="ft"><span>{a["n"]}</span><span>{i+3}</span></div></div>''')
 open(f'{S}/apps.html','w').write(f'<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>Acht Apps für Musik, Spiele und Ordnung</title><style>{css}</style></head><body>{"".join(P)}</body></html>')
