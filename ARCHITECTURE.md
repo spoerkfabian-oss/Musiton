@@ -58,14 +58,15 @@ musiton/
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
 │  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
-│  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names, shortcuts;
+│  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
+│  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
 │  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
 │  └─ musiton-app/          # the `musiton` binary: wires everything; settings, autosave, crash recovery,
 │                           # (`lib.rs` shares engine_graph, assets, export, templates, library,
-│                           # settings, warp, midi_record, dawproject, control and mcp with MusiRaw
+│                           # settings, warp, midi_record, dawproject, lmms, control and mcp with MusiRaw
 │                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`,
@@ -112,7 +113,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | MIDI files | `midly` | .mid import/export |
 | GUI | `egui` + `eframe` (wgpu backend) | immediate mode; custom painters for timeline, piano roll, meters |
 | File dialogs | `rfd` | |
-| Decoding | `symphonia` | WAV, FLAC, MP3, OGG, AIFF |
+| Decoding | `symphonia` | WAV, FLAC, MP3, OGG, AIFF, AAC / ALAC (`mp4.rs` reads where the sound begins: encoders put silence in front) |
 | Writing | `hound` (WAV), `flacenc` (FLAC) | |
 | Resampling | `rubato` + `audioadapter-buffers` | import at project rate; background conversion to the device rate |
 | RT messaging | `rtrb` | SPSC rings (commands, live MIDI, recording chunks, GC) |

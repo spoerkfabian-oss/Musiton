@@ -110,7 +110,11 @@ impl App {
 
     /// The "File" menu.
     fn file_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button("New            Ctrl+N").clicked() {
+        let ctx = ui.ctx().clone();
+        let item = |name: &str, command| {
+            egui::Button::new(name).shortcut_text(keymap::text(&ctx, command))
+        };
+        if ui.add(item("New", Command::New)).clicked() {
             self.request(Pending::New);
         }
         if ui
@@ -122,7 +126,7 @@ impl App {
             ui.close();
         }
         ui.menu_button("New from template", |ui| self.template_menu(ui));
-        if ui.button("Open…          Ctrl+O").clicked() {
+        if ui.add(item("Open…", Command::Open)).clicked() {
             self.request(Pending::Open(None));
         }
         ui.menu_button("Open recent", |ui| self.recent_menu(ui));
@@ -146,10 +150,10 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if ui.button("Save           Ctrl+S").clicked() {
+        if ui.add(item("Save", Command::Save)).clicked() {
             self.save();
         }
-        if ui.button("Save as…       Ctrl+Shift+S").clicked() {
+        if ui.add(item("Save as…", Command::SaveAs)).clicked() {
             self.save_as();
         }
         if ui
@@ -191,6 +195,14 @@ impl App {
             ui.close();
         }
         if ui
+            .button("Import LMMS song…")
+            .on_hover_text("Tracks, notes, beats and samples of an LMMS song (.mmp, .mmpz)")
+            .clicked()
+        {
+            self.import_lmms();
+            ui.close();
+        }
+        if ui
             .button("Export DAWproject…")
             .on_hover_text("Tracks, clips, notes, audio, tempo and markers for other DAWs")
             .clicked()
@@ -210,9 +222,9 @@ impl App {
         if ui
             .add_enabled(
                 undo.is_some(),
-                egui::Button::new(format!("Undo {}", undo.unwrap_or(""))),
+                egui::Button::new(format!("Undo {}", undo.unwrap_or("")))
+                    .shortcut_text(keymap::text(ui.ctx(), Command::Undo)),
             )
-            .on_hover_text("Ctrl+Z")
             .clicked()
         {
             self.undo();
@@ -221,9 +233,9 @@ impl App {
         if ui
             .add_enabled(
                 redo.is_some(),
-                egui::Button::new(format!("Redo {}", redo.unwrap_or(""))),
+                egui::Button::new(format!("Redo {}", redo.unwrap_or("")))
+                    .shortcut_text(keymap::text(ui.ctx(), Command::Redo)),
             )
-            .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
             .clicked()
         {
             self.redo();
@@ -340,15 +352,18 @@ impl App {
 
     /// The "Help" menu.
     fn help_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Command search…   Ctrl+K").clicked() {
+        let keys = keymap::text(ui.ctx(), Command::Search);
+        let search = egui::Button::new("Command search…").shortcut_text(keys);
+        if ui.add(search).clicked() {
             self.win.command_search.open();
             ui.close();
         }
         if ui.button("Open demo song").clicked() {
             self.open_demo();
         }
-        if ui.button("Keyboard shortcuts").clicked() {
+        if ui.button("Keyboard shortcuts…").clicked() {
             self.win.shortcuts = true;
+            ui.close();
         }
         if ui.button("Check for updates…").clicked() {
             self.win.updater.check(true);
@@ -403,7 +418,9 @@ impl App {
 /// Dialogs and tool windows and whether they are open.
 #[derive(Default)]
 pub(crate) struct Windows {
+    /// Help → Keyboard shortcuts.
     pub(crate) shortcuts: bool,
+    pub(crate) shortcut_editor: musiton_ui::shortcuts::ShortcutEditor,
     /// Show the undo history window.
     pub(crate) history: bool,
     /// Edit → Song notes.

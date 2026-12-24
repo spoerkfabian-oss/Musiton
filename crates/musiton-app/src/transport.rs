@@ -7,6 +7,7 @@ use musiton_engine::{EngineCommand, EngineHandle};
 use musiton_project::{Edit, Project};
 use musiton_ui::icons::{Icon, IconButton};
 use musiton_ui::key_edit::KeyPopup;
+use musiton_ui::keymap::{self, Command};
 
 /// Keeps the engine's transport settings in step with the project (sends only changes).
 #[derive(Default)]
@@ -217,23 +218,21 @@ impl Transport {
         });
         let mut cmds = Vec::new();
 
-        // Consumed here so a focused button doesn't also react to the same key press.
-        // Ignored while a text field has keyboard focus.
-        let typing = musiton_ui::text_input_focused(ui.ctx());
-        let none = egui::Modifiers::NONE;
-        let key = |k| !typing && ui.input_mut(|i| i.consume_key(none, k));
-        let space = key(egui::Key::Space) || std::mem::take(&mut self.toggle_play);
-        let home = key(egui::Key::Home);
-        let rec_key = key(egui::Key::R);
-        let tap_key = key(egui::Key::T);
-        if key(egui::Key::L) {
+        // Used up here so a focused button doesn't also react to the same key press.
+        let ctx = ui.ctx().clone();
+        let key = |command| keymap::pressed(&ctx, command);
+        let play_key = key(Command::Play) || std::mem::take(&mut self.toggle_play);
+        let home = key(Command::ToStart);
+        let rec_key = key(Command::Record);
+        let tap_key = key(Command::TapTempo);
+        if key(Command::Loop) {
             project.loop_enabled = !project.loop_enabled;
             out.settings_changed = true;
         }
         ui.horizontal(|ui| {
             if ui
                 .add(IconButton::new(Icon::ToStart, "Return to start"))
-                .on_hover_text("Return to start (Home)")
+                .on_hover_text(keymap::hint(&ctx, "Return to start", Command::ToStart))
                 .clicked()
                 || home
             {
@@ -252,9 +251,13 @@ impl Transport {
             };
             if ui
                 .add(IconButton::new(icon, name))
-                .on_hover_text("Play / pause where it is (Space)")
+                .on_hover_text(keymap::hint(
+                    &ctx,
+                    "Play / pause where it is",
+                    Command::Play,
+                ))
                 .clicked()
-                || space
+                || play_key
             {
                 if busy {
                     cmds.push(EngineCommand::Stop);
@@ -286,7 +289,11 @@ impl Transport {
             let record = IconButton::new(Icon::Record, "Record");
             if ui
                 .add(record.selected(recording).color(red))
-                .on_hover_text("Record on armed tracks (R)")
+                .on_hover_text(keymap::hint(
+                    &ctx,
+                    "Record on armed tracks",
+                    Command::Record,
+                ))
                 .clicked()
                 || rec_key
             {
@@ -593,7 +600,11 @@ fn loop_punch_ui(
     }
     if ui
         .add(IconButton::new(Icon::Loop, "Loop").selected(project.loop_enabled))
-        .on_hover_text("Loop: repeat the loop range (L)")
+        .on_hover_text(keymap::hint(
+            ui.ctx(),
+            "Loop: repeat the loop range",
+            Command::Loop,
+        ))
         .clicked()
     {
         project.loop_enabled = !project.loop_enabled;

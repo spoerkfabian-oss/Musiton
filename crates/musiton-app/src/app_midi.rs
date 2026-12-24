@@ -103,8 +103,28 @@ impl App {
     /// File → Import DAWproject…: converts the file into a new song folder next to it (in
     /// the background) and then opens it.
     pub(crate) fn import_dawproject(&mut self) {
+        let types = [musiton_app::dawproject::EXTENSION];
+        self.import_song("DAWproject", "", &types, musiton_app::dawproject::import);
+    }
+
+    /// File → Import LMMS song….
+    pub(crate) fn import_lmms(&mut self) {
+        let types = musiton_app::lmms::EXTENSIONS;
+        let hint = "What is missing or sounds different is listed under Edit → Song notes.";
+        self.import_song("LMMS song", hint, &types, musiton_app::lmms::import);
+    }
+
+    /// Asks for a song of another program (`what`) and turns it into a new song beside it, in
+    /// the background. `hint` is shown when it is done.
+    fn import_song(
+        &mut self,
+        what: &'static str,
+        hint: &'static str,
+        extensions: &[&str],
+        import: fn(&Path, &Path, u32) -> Result<musiton_project::Project, String>,
+    ) {
         let Some(src) = rfd::FileDialog::new()
-            .add_filter("DAWproject", &[musiton_app::dawproject::EXTENSION])
+            .add_filter(what, extensions)
             .pick_file()
         else {
             return;
@@ -122,33 +142,39 @@ impl App {
         let rate = self.doc.project.sample_rate;
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let result = musiton_app::dawproject::import(&src, &dir, rate).and_then(|p| {
+            let result = import(&src, &dir, rate).and_then(|p| {
                 let song = dir.join(format!("{stem}.{}", musiton_project::EXTENSION));
                 musiton_project::save(&p, &song).map_err(|e| e.to_string())?;
-                Ok(song)
+                Ok((song, hint))
             });
-            let _ = tx.send(result);
+            let _ = tx.send(result.map_err(|e| format!("The {what} could not be imported:\n{e}")));
         });
-        self.jobs.dawproject_import = Some(rx);
-        self.set_status("Importing the DAWproject…".to_owned());
+        self.jobs.song_import = Some(rx);
+        self.set_status(format!("Importing the {what}…"));
     }
 
-    /// Opens an imported DAWproject song once it is ready.
-    pub(crate) fn update_dawproject_import(&mut self) {
-        let Some(rx) = &self.jobs.dawproject_import else {
+    /// Opens an imported song once it is ready.
+    pub(crate) fn update_song_import(&mut self) {
+        let Some(rx) = &self.jobs.song_import else {
             return;
         };
         match rx.try_recv() {
-            Ok(Ok(song)) => {
-                self.jobs.dawproject_import = None;
+            Ok(Ok((song, hint))) => {
+                self.jobs.song_import = None;
+                if !hint.is_empty() {
+                    self.win.notices.info(hint, None);
+                }
                 self.request(Pending::Open(Some(song)));
             }
             Ok(Err(e)) => {
-                self.jobs.dawproject_import = None;
-                self.error = Some(format!("The DAWproject could not be imported:\n{e}"));
+                self.jobs.song_import = None;
+                self.error = Some(e);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.jobs.dawproject_import = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.jobs.song_import = None;
+                self.error = Some("The song could not be imported.".to_owned());
+            }
         }
     }
 

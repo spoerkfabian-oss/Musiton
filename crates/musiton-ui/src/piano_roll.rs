@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use egui::{Color32, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
 use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{stacked, CcEvent, Clip, Edit, MidiClip, Note, Project, SHAPES};
 
 use crate::generate_panel::{GeneratePanel, Inputs};
+use crate::keymap::{self, Command};
 use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
@@ -525,20 +526,36 @@ impl PianoRoll {
         actions: &mut Vec<UiAction>,
     ) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tool, Tool::Draw, "Draw")
-                .on_hover_text(
-                    "D — click to add notes, drag to set their length (right-click deletes)",
-                );
-            ui.selectable_value(&mut self.tool, Tool::Paint, "Paint")
-                .on_hover_text(
-                    "P — drag to fill every grid step you pass; notes already there stay",
-                );
-            ui.selectable_value(&mut self.tool, Tool::Line, "Line")
-                .on_hover_text(
-                "N — drag a line: it is filled with notes of the scale (Scale off: every semitone)",
-            );
-            ui.selectable_value(&mut self.tool, Tool::Select, "Select")
-                .on_hover_text("E — drag a rectangle to select");
+            for (tool, name, command, what) in [
+                (
+                    Tool::Draw,
+                    "Draw",
+                    Command::ToolDraw,
+                    "Click to add notes, drag to set their length, right-click deletes",
+                ),
+                (
+                    Tool::Paint,
+                    "Paint",
+                    Command::ToolPaint,
+                    "Drag to fill every grid step you pass; notes already there stay",
+                ),
+                (
+                    Tool::Line,
+                    "Line",
+                    Command::ToolLine,
+                    "Drag a line: it is filled with notes of the scale, or every semitone \
+                     when the scale is off",
+                ),
+                (
+                    Tool::Select,
+                    "Select",
+                    Command::ToolSelect,
+                    "Drag a rectangle to select",
+                ),
+            ] {
+                ui.selectable_value(&mut self.tool, tool, name)
+                    .on_hover_text(keymap::hint(ui.ctx(), what, command));
+            }
             ui.separator();
             ui.label("Grid");
             egui::ComboBox::from_id_salt("pr_snap")
@@ -593,7 +610,9 @@ impl PianoRoll {
         } else {
             "Selected notes"
         });
-        if ui.button("Quantize").on_hover_text("Q").clicked() {
+        let keys = keymap::text(ui.ctx(), Command::Quantize);
+        let quantize = egui::Button::new("Quantize").shortcut_text(keys);
+        if ui.add(quantize).clicked() {
             self.quantize(track, clip, sig, actions);
             ui.close();
         }
@@ -1000,11 +1019,12 @@ impl PianoRoll {
         if !pointer_here || crate::text_input_focused(ui.ctx()) {
             return;
         }
-        let sc = |m, k| ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(m, k)));
-        if sc(Modifiers::COMMAND, Key::A) {
+        let ctx = ui.ctx().clone();
+        let sc = |command| keymap::pressed(&ctx, command);
+        if sc(Command::SelectAllNotes) {
             self.selected = (0..clip.notes.len()).collect();
         }
-        if sc(Modifiers::NONE, Key::Delete) && !self.selected.is_empty() {
+        if sc(Command::DeleteNotes) && !self.selected.is_empty() {
             let notes = clip
                 .notes
                 .iter()
@@ -1054,13 +1074,13 @@ impl PianoRoll {
         }
         if !self.selected.is_empty() {
             let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat());
-            let dt = if sc(Modifiers::SHIFT, Key::ArrowLeft) {
+            let dt = if sc(Command::NotesBarLeft) {
                 -sig.ticks_per_bar()
-            } else if sc(Modifiers::SHIFT, Key::ArrowRight) {
+            } else if sc(Command::NotesBarRight) {
                 sig.ticks_per_bar()
-            } else if sc(Modifiers::NONE, Key::ArrowLeft) {
+            } else if sc(Command::NotesLeft) {
                 -step
-            } else if sc(Modifiers::NONE, Key::ArrowRight) {
+            } else if sc(Command::NotesRight) {
                 step
             } else {
                 0
@@ -1080,35 +1100,35 @@ impl PianoRoll {
                 return;
             }
         }
-        if sc(Modifiers::COMMAND, Key::D) && !self.selected.is_empty() {
+        if sc(Command::DuplicateNotes) && !self.selected.is_empty() {
             let mut notes = clip.notes.clone();
             let new = note_edit::duplicate(&mut notes, &self.sel());
             self.selected = new.into_iter().collect();
             actions.push(Self::commit(track, clip, notes));
         }
-        if sc(Modifiers::NONE, Key::Q) {
+        if sc(Command::Quantize) {
             self.quantize(track, clip, sig, actions);
         }
-        for (key, tool) in [
-            (Key::D, Tool::Draw),
-            (Key::P, Tool::Paint),
-            (Key::N, Tool::Line),
-            (Key::E, Tool::Select),
+        for (command, tool) in [
+            (Command::ToolDraw, Tool::Draw),
+            (Command::ToolPaint, Tool::Paint),
+            (Command::ToolLine, Tool::Line),
+            (Command::ToolSelect, Tool::Select),
         ] {
-            if sc(Modifiers::NONE, key) {
+            if sc(command) {
                 self.tool = tool;
             }
         }
-        if sc(Modifiers::NONE, Key::C) {
+        if sc(Command::Chop) {
             self.chop(track, clip, sig, self.rhythm, actions);
         }
-        for (m, k, st) in [
-            (Modifiers::SHIFT, Key::ArrowUp, 12),
-            (Modifiers::SHIFT, Key::ArrowDown, -12),
-            (Modifiers::NONE, Key::ArrowUp, 1),
-            (Modifiers::NONE, Key::ArrowDown, -1),
+        for (command, st) in [
+            (Command::NotesOctaveUp, 12),
+            (Command::NotesOctaveDown, -12),
+            (Command::NotesUp, 1),
+            (Command::NotesDown, -1),
         ] {
-            if sc(m, k) {
+            if sc(command) {
                 self.transpose(track, clip, st, actions);
             }
         }

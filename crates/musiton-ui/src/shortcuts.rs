@@ -1,49 +1,24 @@
-//! Keyboard shortcut reference.
+//! The window with every shortcut: choose a set, change single keys, look up what the mouse
+//! does.
 
-use egui::Ui;
+use egui::{Align, Button, Event, Key, Layout, RichText, ScrollArea, Ui};
 
-/// All keyboard shortcuts: (keys, action).
-pub const SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+K", "Command search (every command and setting)"),
-    ("Space", "Play / stop"),
-    ("Home", "Return to start"),
-    ("L", "Loop on/off"),
-    ("R", "Record on armed tracks"),
-    ("T", "Tap tempo (tap the beat a few times)"),
-    ("A", "Automation view on/off"),
+use crate::keymap::{self, Chord, Command, KeySet, KeySettings, Scope, COMMANDS};
+
+/// What the mouse does, and the keys that cannot be changed: (action of the hand, result).
+const MOUSE: &[(&str, &str)] = &[
     ("Click (automation view)", "Add automation point"),
     ("Right-click point", "Delete automation point"),
     (
         "Alt+drag (automation view)",
         "Bend the curve between two points",
     ),
-    ("Ctrl+N", "New project"),
-    ("Ctrl+O", "Open project"),
-    ("Ctrl+S", "Save"),
-    ("Ctrl+Shift+S", "Save as"),
-    ("Ctrl+Z", "Undo"),
-    ("Ctrl+Y / Ctrl+Shift+Z", "Redo"),
-    ("Ctrl+T", "Add audio track"),
-    ("Ctrl+Shift+T", "Add instrument track"),
-    ("Delete", "Delete selected clips (or the selected track)"),
-    ("Ctrl+D", "Duplicate selected clips"),
     (
         "Ctrl+C / Ctrl+X / Ctrl+V",
         "Copy / cut / paste clips (pasted at the playhead, onto the selected track)",
     ),
-    ("Ctrl+Shift+D", "Duplicate the selected track"),
-    ("Ctrl+L", "Loop the selected clips"),
-    (
-        "Ctrl+Shift+L",
-        "Duplicate selected clips as linked copies: a change to one changes all",
-    ),
     ("Alt+drag clip", "Make a linked copy"),
-    ("Ctrl+Shift+V", "Paste clips as linked copies"),
-    ("Ctrl+U", "Unlink selected clips"),
-    ("Z", "Zoom to the selected clips (or the whole song)"),
-    ("Left / Right", "Move selected clips by one grid step"),
     ("Alt+drag clip's right edge", "Repeat the clip"),
-    ("S", "Split selected clips at the playhead"),
     ("Shift/Ctrl+click", "Add a clip to the selection"),
     (
         "Drag on empty lane space",
@@ -53,7 +28,6 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Drag clip edge", "Trim"),
     ("Drag white handle", "Fade in / fade out"),
     ("Right-click clip", "Clip gain"),
-    ("F2", "Rename selected track"),
     ("Ctrl+mouse wheel", "Zoom timeline"),
     ("Shift+mouse wheel", "Scroll timeline sideways"),
     ("Mouse wheel", "Scroll tracks"),
@@ -68,40 +42,16 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Ramp to the next tempo on/off",
     ),
     ("Tempo lane: right-click point", "Delete a tempo change"),
-    ("Piano roll: Ctrl+A", "Select all notes"),
-    ("Piano roll: Delete", "Delete selected notes"),
-    ("Piano roll: Ctrl+D", "Duplicate selected notes"),
     (
         "Piano roll: Ctrl+C / Ctrl+X / Ctrl+V",
         "Copy / cut / paste notes (pasted at the mouse)",
     ),
     ("Piano roll: Alt+drag note", "Copy the selected notes"),
     (
-        "Piano roll: Left / Right",
-        "Move selected notes by a grid step (Shift: a bar)",
-    ),
-    (
         "Piano roll: Shift/Ctrl+drag on empty space",
         "Select notes in a rectangle (also in the drawing tools)",
     ),
-    ("Piano roll: Q", "Quantize notes to the grid"),
-    (
-        "Piano roll: Up / Down",
-        "Transpose selected notes by a semitone",
-    ),
-    (
-        "Piano roll: Shift+Up / Shift+Down",
-        "Transpose selected notes by an octave",
-    ),
     ("Piano roll: click (Draw tool)", "Add a note"),
-    (
-        "Piano roll: D / P / N / E",
-        "Tool: Draw, Paint, Line, Select",
-    ),
-    (
-        "Piano roll: C",
-        "Chop the selected notes (or all) into the last rhythm",
-    ),
     (
         "Piano roll: Alt+drag note end",
         "Stretch the selected notes as one phrase",
@@ -118,17 +68,201 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Piano roll lane: right-drag", "Erase controller values"),
 ];
 
-/// Draws the shortcut table.
-pub fn shortcuts_table(ui: &mut Ui) {
-    egui::Grid::new("shortcuts")
-        .num_columns(2)
-        .striped(true)
-        .spacing([24.0, 4.0])
-        .show(ui, |ui| {
-            for (keys, action) in SHORTCUTS {
-                ui.monospace(*keys);
-                ui.label(*action);
-                ui.end_row();
+/// A key press that was refused or needs an answer.
+enum Notice {
+    /// The key has a fixed meaning.
+    Reserved(&'static str),
+    /// Other commands use the key.
+    Taken(Chord, Vec<Command>),
+}
+
+/// The content of the shortcuts window.
+#[derive(Default)]
+pub struct ShortcutEditor {
+    /// The command whose key is being chosen.
+    choosing: Option<Command>,
+    notice: Option<Notice>,
+}
+
+impl ShortcutEditor {
+    /// Draws the lists; changes go into `settings`.
+    pub fn ui(&mut self, ui: &mut Ui, settings: &mut KeySettings) {
+        if self.choosing.is_some() {
+            keymap::rest(ui.ctx());
+            self.read_key(ui, settings);
+        }
+        ui.horizontal(|ui| {
+            ui.label("Keys like in");
+            for set in KeySet::ALL {
+                let chosen = settings.set == set;
+                if ui.selectable_label(chosen, set.name()).clicked() && !chosen {
+                    settings.set = set;
+                    self.stop();
+                }
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let all = Button::new("Restore the set");
+                if ui
+                    .add_enabled(settings.any_changed(), all)
+                    .on_hover_text("Forget your own keys in this set")
+                    .clicked()
+                {
+                    settings.restore_set();
+                    self.stop();
+                }
+            });
         });
+        ui.weak("Click a key to change it. Copy, cut and paste are always Ctrl+C, Ctrl+X, Ctrl+V.");
+        ui.separator();
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for (scope, title) in [
+                (Scope::Everywhere, "Everywhere"),
+                (Scope::Song, "Tracks and clips"),
+                (Scope::PianoRoll, "Piano roll (mouse over it)"),
+            ] {
+                ui.add_space(6.0);
+                ui.label(crate::look::title(title));
+                for info in COMMANDS.iter().filter(|i| i.scope == scope) {
+                    self.row(ui, settings, info.command);
+                }
+            }
+            ui.add_space(10.0);
+            ui.label(crate::look::title("Mouse"));
+            egui::Grid::new("mouse")
+                .num_columns(2)
+                .spacing([24.0, 4.0])
+                .show(ui, |ui| {
+                    for (hand, action) in MOUSE {
+                        ui.label(*hand);
+                        ui.weak(*action);
+                        ui.end_row();
+                    }
+                });
+        });
+    }
+
+    /// One command: its name, its keys and what can be done with them.
+    fn row(&mut self, ui: &mut Ui, settings: &mut KeySettings, command: Command) {
+        let choosing = self.choosing == Some(command);
+        ui.horizontal(|ui| {
+            ui.label(command.info().name);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Room for the scroll bar.
+                ui.add_space(12.0);
+                if choosing {
+                    if ui.button("Cancel").clicked() {
+                        self.stop();
+                    }
+                    if ui.button("No key").clicked() {
+                        settings.assign(command, None);
+                        self.stop();
+                    }
+                    if self.notice.is_none() {
+                        ui.colored_label(crate::look::BRIGHT, "Press the new key…");
+                    }
+                    return;
+                }
+                if settings.is_changed(command)
+                    && ui
+                        .small_button("Undo")
+                        .on_hover_text("Back to the key of the set")
+                        .clicked()
+                {
+                    settings.restore(command);
+                }
+                let names: Vec<_> = settings.chords(command);
+                let names: Vec<_> = names.iter().map(Chord::to_string).collect();
+                let text = match names.join(" / ") {
+                    none if none.is_empty() => RichText::new("none").weak(),
+                    keys if settings.is_changed(command) => RichText::new(keys).strong(),
+                    keys => RichText::new(keys),
+                };
+                let button = ui.push_id(command.info().id, |ui| {
+                    ui.add(Button::new(text).min_size(egui::vec2(90.0, 0.0)))
+                });
+                if button.inner.clicked() {
+                    // Without the keyboard: Space would press the button again.
+                    button.inner.surrender_focus();
+                    self.choosing = Some(command);
+                    self.notice = None;
+                }
+            });
+        });
+        if choosing {
+            self.answer(ui, settings, command);
+        }
+    }
+
+    /// Says why a key was not taken, and asks when it is in use.
+    fn answer(&mut self, ui: &mut Ui, settings: &mut KeySettings, command: Command) {
+        let mut take = None;
+        match &self.notice {
+            Some(Notice::Reserved(why)) => {
+                ui.colored_label(ui.visuals().warn_fg_color, *why);
+            }
+            Some(Notice::Taken(chord, others)) => {
+                let names: Vec<_> = others.iter().map(|c| c.info().name).collect();
+                ui.horizontal_wrapped(|ui| {
+                    let text = format!("{chord} is already used: {}.", names.join(", "));
+                    ui.colored_label(ui.visuals().warn_fg_color, text);
+                    if ui.button(format!("Use {chord} here instead")).clicked() {
+                        take = Some(*chord);
+                    }
+                });
+            }
+            None => {}
+        }
+        if let Some(chord) = take {
+            settings.assign(command, Some(chord));
+            self.stop();
+        }
+    }
+
+    /// Takes the next key press as the new key.
+    fn read_key(&mut self, ui: &Ui, settings: &mut KeySettings) {
+        let Some(command) = self.choosing else {
+            return;
+        };
+        let mut chord = None;
+        ui.input_mut(|i| {
+            i.events.retain(|e| {
+                match e {
+                    Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    } => chord = Some(Chord::new(*key, *modifiers)),
+                    // Ctrl+C, Ctrl+X and Ctrl+V arrive like this.
+                    Event::Copy => chord = Chord::parse("Ctrl+C"),
+                    Event::Cut => chord = Chord::parse("Ctrl+X"),
+                    Event::Paste(_) => chord = Chord::parse("Ctrl+V"),
+                    _ => return true,
+                }
+                false
+            });
+        });
+        let Some(chord) = chord else {
+            return;
+        };
+        if chord.key == Key::Escape {
+            self.stop();
+            return;
+        }
+        let others = settings.clashes(command, chord);
+        if let Some(why) = chord.reserved() {
+            self.notice = Some(Notice::Reserved(why));
+        } else if !others.is_empty() {
+            self.notice = Some(Notice::Taken(chord, others));
+        } else {
+            settings.assign(command, Some(chord));
+            self.stop();
+        }
+    }
+
+    /// Ends choosing a key.
+    pub fn stop(&mut self) {
+        *self = Self::default();
+    }
 }
