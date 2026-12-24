@@ -6,9 +6,10 @@ use std::sync::{mpsc, Arc};
 
 use musiton_core::ids::{AssetId, ClipId, DeviceId, TrackId};
 use musiton_core::Tick;
-use musiton_project::freeze::is_mixer_target;
+use musiton_project::freeze::{is_mixer_target, solo_song};
 use musiton_project::{Asset, AudioClip, Clip, Edit, Frozen, Project, Track, TrackKind};
 
+use crate::plugin_set::PluginSet;
 use serde_json::json;
 
 use super::*;
@@ -68,10 +69,21 @@ impl App {
         };
         let file = format!("{} {}", t.name, if bounce { "bounce" } else { "frozen" });
         let rate = song.sample_rate;
-        let (keep, plugins) = self
-            .plugins
-            .set
-            .for_export(&song, f64::from(rate), export::BLOCK);
+        // Everything must be there: a silent rendering would pass for a good one.
+        let needed = solo_song(&song, track).ok_or("The track cannot be rendered.")?;
+        if !self.assets.missing_sfz(&needed).is_empty() {
+            return Err("An instrument is still loading (or its file is missing).".into());
+        }
+        let mut files = needed.used_assets().into_iter();
+        if files.any(|a| self.assets.original(a).is_none()) {
+            return Err("An audio file of the track is missing.".into());
+        }
+        let set = &mut self.plugins.set;
+        let (keep, plugins) = set.for_export(&needed, f64::from(rate), export::BLOCK);
+        if !PluginSet::complete(&needed, &plugins) {
+            set.retire(keep);
+            return Err("A plugin of the track could not be loaded.".into());
+        }
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
@@ -167,12 +179,23 @@ impl App {
             let (track, frozen) = (job.track, Some(Frozen::new(p, asset)));
             (Edit::SetFrozen { track, frozen }, track)
         };
-        let add = Edit::AddAsset(Some(Asset {
+        let mut edits = vec![Edit::AddAsset(Some(Asset {
             id: asset,
             file: done.rel_path,
-        }));
-        let edited = self.doc.perform(Edit::Batch(vec![add, edit]), false);
+        }))];
+        // A frozen track cannot take a recording.
+        let source = p.track(job.track).filter(|_| !job.bounce);
+        if let Some(t) = source.filter(|t| t.record.armed) {
+            let mut record = t.record.clone();
+            record.armed = false;
+            edits.push(Edit::SetRecord { id: t.id, record });
+        }
+        edits.push(edit);
+        let edited = self.doc.perform(Edit::Batch(edits), false);
         edited.map_err(|e| format!("{what} failed: {e}"))?;
+        if let Some(t) = self.doc.project.track(job.track).filter(|_| !job.bounce) {
+            self.plugins.set.close_editors(t);
+        }
         self.assets.insert(asset, done.audio);
         Ok(plays)
     }
@@ -246,8 +269,14 @@ fn bounce_edit(
     let source = p.track(track)?;
     let mut automation = source.automation.clone();
     automation.retain(|l| is_mixer_target(&l.target));
+    let mut modulators = source.modulators.clone();
+    for m in &mut modulators {
+        m.targets.retain(|t| is_mixer_target(&t.target));
+    }
+    modulators.retain(|m| !m.targets.is_empty());
     let new = Track {
         id,
+        modulators,
         name: format!("{} bounce", source.name),
         kind: TrackKind::Audio,
         color: source.color,

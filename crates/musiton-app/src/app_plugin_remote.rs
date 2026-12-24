@@ -140,6 +140,9 @@ impl App {
         let p = find_param(plugin.params(), param)?;
         let (id, v) = (p.id, plugin_value(plugin, p, value)?);
         let text = plugin.param_text(id, v);
+        if self.device_is_frozen(device) {
+            return Err(musiton_project::EditError::Frozen.to_string());
+        }
         self.set_plugin_param(device, id, v);
         Ok(json!({"ok": true, "value": v, "text": text}))
     }

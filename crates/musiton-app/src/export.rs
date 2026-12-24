@@ -466,6 +466,76 @@ mod tests {
         assert!(g.latency > 0);
     }
 
+    /// A compressor that listens to a bus, which only gets its sound from a send, ducks the
+    /// frozen track like the live one.
+    #[test]
+    fn a_frozen_track_keeps_its_ducking() {
+        use musiton_core::ids::{AssetId, ClipId, DeviceId, TrackId};
+        use musiton_devices::effects::compressor::id;
+        use musiton_project::{AudioClip, DeviceSlot, SendRoute, Track};
+        let mut p = sweep_project();
+        let sr = p.sample_rate as usize;
+        let mut assets = AssetStore::default();
+        let hits = (0..4 * sr).map(|i| if i % (sr / 2) < sr / 10 { 1.0 } else { 0.0 });
+        assets.insert(
+            AssetId(2),
+            musiton_core::audio::AudioData {
+                sample_rate: p.sample_rate,
+                channels: vec![hits.collect()],
+            },
+        );
+        let (kick, bus) = (TrackId(21), TrackId(22));
+        let mut comp = DeviceSlot::builtin(DeviceId(9), "compressor");
+        comp.set_param(id::THRESHOLD, Some(-50.0));
+        comp.set_param(id::RATIO, Some(20.0));
+        comp.sidechain = Some(bus);
+        let synth = p.tracks[0].id;
+        p.tracks[0].devices.push(comp);
+        let mut source = Track {
+            id: kick,
+            clips: vec![Clip::Audio(AudioClip {
+                id: ClipId(30),
+                asset: AssetId(2),
+                start: Tick(0),
+                length: Tick(8 * musiton_core::PPQ),
+                ..AudioClip::default()
+            })],
+            ..Track::default()
+        };
+        source.strip.gain_db = -200.0;
+        source.strip.sends = vec![SendRoute {
+            target: bus,
+            level_db: 0.0,
+            pre_fader: true,
+        }];
+        let mut middle = Track {
+            id: bus,
+            kind: TrackKind::Bus,
+            ..Track::default()
+        };
+        middle.strip.gain_db = -200.0;
+        p.tracks.extend([source, middle]);
+        p.next_id = p.next_id.max(100);
+        let plugins = engine_graph::PluginNodes::default();
+        let go = AtomicBool::new(false);
+        let frozen = |p: &Project| {
+            let audio = render_track(p, &assets, &plugins, synth, &|_| (), &go).unwrap();
+            audio.channels[0].clone()
+        };
+        let live = render_project(&p, &assets, &plugins, 0, 4 * sr, &|_| (), &go).unwrap();
+        // Rendered without the two −3 dB pan laws of strip and master.
+        let ducked = frozen(&p);
+        let worst = live[0].iter().zip(&ducked);
+        let worst = worst.map(|(l, f)| (l - f * 0.5).abs()).fold(0.0, f32::max);
+        let peak = live[0].iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.02 && worst < peak * 1.0e-3, "{worst} of {peak}");
+        // Without the send there is no ducking, so the test hears the difference.
+        p.tracks[1].strip.sends.clear();
+        let plain = frozen(&p);
+        let differs = ducked.iter().zip(&plain).any(|(a, b)| (a - b).abs() > 0.02);
+        assert!(differs);
+    }
+
     /// The filter-sweep project of the automation acceptance test.
     fn sweep_project() -> Project {
         use musiton_core::ids::{ClipId, DeviceId, TrackId};

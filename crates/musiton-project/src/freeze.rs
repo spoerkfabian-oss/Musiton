@@ -39,12 +39,13 @@ impl Frozen {
 
 impl Track {
     /// Its rendering, if it is frozen and the rendering still fits the song. After a change
-    /// of tempo (or of the key, with MIDI effects that may follow it) the track plays its
-    /// instrument and effects again until it is frozen anew.
+    /// of tempo (or of the key, which instruments and MIDI effects may follow) the track
+    /// plays its instrument and effects again until it is frozen anew.
     pub fn plays_frozen<'a>(&'a self, p: &Project) -> Option<&'a Frozen> {
         self.frozen
             .as_ref()
-            .filter(|f| f.tempo == p.tempo && (self.midi_effects.is_empty() || f.keys == p.keys))
+            .filter(|f| f.tempo == p.tempo)
+            .filter(|f| self.kind != TrackKind::Instrument || f.keys == p.keys)
     }
 
     /// Whether it can be frozen: it makes a sound of its own.
@@ -54,7 +55,8 @@ impl Track {
 }
 
 /// The song to render for freezing `track`: only this track is heard, before its fader.
-/// `None` if it cannot be frozen.
+/// The tracks that steer its sidechains play as always, but into a muted bus. `None` if it
+/// cannot be frozen.
 pub fn solo_song(p: &Project, track: TrackId) -> Option<Project> {
     let mut song = p.clone();
     let t = song.track_mut(track).filter(|t| t.can_freeze())?;
@@ -67,15 +69,29 @@ pub fn solo_song(p: &Project, track: TrackId) -> Option<Project> {
     }
     let needed = steering(&song, track);
     song.tracks.retain(|t| needed.contains(&t.id));
+    let unheard = TrackId(song.alloc_id());
     for t in &mut song.tracks {
-        let own = t.id == track;
-        t.strip = ChannelStrip {
-            solo: own,
-            mute: !own && t.strip.mute,
-            gain_db: if own { 0.0 } else { t.strip.gain_db },
-            ..ChannelStrip::default()
-        };
         t.record = crate::RecordSetup::default();
+        if t.id == track {
+            t.strip = ChannelStrip::default();
+            continue;
+        }
+        t.strip.solo = false;
+        t.strip.sends.retain(|s| needed.contains(&s.target));
+        if !matches!(t.output, OutputRoute::Bus(b) if needed.contains(&b)) {
+            t.output = OutputRoute::Bus(unheard);
+        }
+    }
+    if song.tracks.len() > 1 {
+        song.tracks.push(Track {
+            id: unheard,
+            kind: TrackKind::Bus,
+            strip: ChannelStrip {
+                mute: true,
+                ..ChannelStrip::default()
+            },
+            ..Track::default()
+        });
     }
     song.master = ChannelStrip::default();
     song.metronome = false;
@@ -295,6 +311,18 @@ mod tests {
         assert!(p.tracks[0].plays_frozen(&p).is_none());
         p.tempo = old;
         assert!(p.tracks[0].plays_frozen(&p).is_some());
+        // Instruments can follow the song's key.
+        let free = std::mem::replace(
+            &mut p.keys,
+            vec![musiton_core::scale::KeyMark {
+                tick: Tick(0),
+                root: 2,
+                scale: 0,
+            }]
+            .into(),
+        );
+        assert!(p.tracks[0].plays_frozen(&p).is_none());
+        p.keys = free;
         // It survives saving; songs without frozen tracks do not mention it.
         let text = ron::to_string(&p).unwrap();
         assert_eq!(ron::from_str::<Project>(&text).unwrap(), p);
@@ -313,7 +341,8 @@ mod tests {
         assert_eq!(solo.tracks[0].strip.gain_db, 0.0);
         assert_eq!(solo.master, ChannelStrip::default());
         p.tracks[0].devices[0].sidechain = Some(TrackId(2));
-        assert_eq!(solo_song(&p, TrackId(1)).unwrap().tracks.len(), 2);
+        // The source plays into a muted bus of its own.
+        assert_eq!(solo_song(&p, TrackId(1)).unwrap().tracks.len(), 3);
         // A bus as the source needs the tracks that play into it, but no others.
         for (id, kind) in [(3, TrackKind::Bus), (4, TrackKind::Instrument)] {
             p.tracks.push(Track {
@@ -323,10 +352,18 @@ mod tests {
             });
         }
         p.tracks[0].devices[0].sidechain = Some(TrackId(3));
-        p.tracks[1].output = OutputRoute::Bus(TrackId(3));
+        p.tracks[1].strip.sends = vec![crate::SendRoute {
+            target: TrackId(3),
+            ..Default::default()
+        }];
         let solo = solo_song(&p, TrackId(1)).unwrap();
         let ids: Vec<u64> = solo.tracks.iter().map(|t| t.id.0).collect();
-        assert_eq!(ids, [1, 2, 3]);
+        let unheard = TrackId(p.next_id);
+        assert_eq!(ids, [1, 2, 3, unheard.0]);
+        assert_eq!(solo.tracks[1].strip.sends, p.tracks[1].strip.sends);
+        assert_eq!(solo.tracks[1].output, OutputRoute::Bus(unheard));
+        assert_eq!(solo.tracks[2].output, OutputRoute::Bus(unheard));
+        assert!(!solo.audible(unheard));
         p.tracks[0].clips.clear();
         assert!(solo_song(&p, TrackId(1)).is_none());
     }
