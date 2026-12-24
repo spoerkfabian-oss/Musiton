@@ -192,6 +192,20 @@ impl Project {
         out
     }
 
+    /// The audio files that something in the song plays. A file stays listed when its last
+    /// user goes (e.g. the rendering of a track that is not frozen any more).
+    pub fn used_assets(&self) -> std::collections::HashSet<AssetId> {
+        let clips = self.tracks.iter().flat_map(|t| &t.clips);
+        let clips = clips.filter_map(|c| match c {
+            Clip::Audio(a) => Some(a.asset),
+            Clip::Midi(_) => None,
+        });
+        let devices = self.tracks.iter().flat_map(|t| &t.devices);
+        let zones = devices.flat_map(|d| d.samples()).map(|z| z.asset);
+        let frozen = self.tracks.iter().filter_map(|t| t.frozen.as_ref());
+        clips.chain(zones).chain(frozen.map(|f| f.asset)).collect()
+    }
+
     /// `true` if `to` can be reached from `from` through outputs and sends
     /// (so a new connection `to → from` would create a feedback loop).
     pub fn feeds(&self, from: TrackId, to: TrackId) -> bool {
@@ -409,6 +423,9 @@ pub struct Track {
     /// LFOs, envelopes and macros that move this track's knobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modulators: Vec<Modulator>,
+    /// Plays a rendering instead of its instrument and effects (see [`crate::freeze`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<crate::Frozen>,
 }
 
 /// What a modulator produces.
@@ -841,6 +858,7 @@ impl Default for Track {
             automation: Vec::new(),
             parent: None,
             modulators: Vec::new(),
+            frozen: None,
         }
     }
 }

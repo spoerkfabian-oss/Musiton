@@ -19,6 +19,8 @@ pub enum Icon {
     Metronome,
     /// Loop.
     Loop,
+    /// A frozen track.
+    Snowflake,
 }
 
 /// A button with an icon. Its name is for screen readers; add a hover text for the mouse.
@@ -111,6 +113,19 @@ fn draw(painter: &Painter, icon: Icon, c: Pos2, color: Color32) {
             painter.add(Shape::closed_line(body, line));
             painter.line_segment([at(0.0, 3.0), at(5.5, -5.0)], line);
             painter.circle_filled(at(3.4, -2.0), 1.8, color);
+        }
+        Icon::Snowflake => {
+            for i in 0..6 {
+                let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+                // Along the arm and across it.
+                let on = |along: f32, across: f32| {
+                    at(sin * along + cos * across, sin * across - cos * along)
+                };
+                let line = Stroke::new(1.2, color);
+                painter.line_segment([c, on(6.0, 0.0)], line);
+                painter.line_segment([on(3.2, 0.0), on(5.2, 1.8)], line);
+                painter.line_segment([on(3.2, 0.0), on(5.2, -1.8)], line);
+            }
         }
         Icon::Loop => {
             let path = vec![

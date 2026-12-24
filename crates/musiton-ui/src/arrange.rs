@@ -15,9 +15,10 @@ use musiton_project::{
 };
 
 use crate::clip_view::{paint_clip, ClipPaint, TITLE_HEIGHT};
+use crate::icons::{Icon, IconButton};
 use crate::keymap::{self, Command};
 use crate::view::TimelineView;
-use crate::UiAction;
+use crate::{SliceTo, UiAction};
 use musiton_project::clip_edit;
 use musiton_project::comp;
 use musiton_project::links;
@@ -52,6 +53,20 @@ pub fn new_track(project: &mut Project, name: String, kind: TrackKind, n: usize)
         color: TRACK_COLORS[n % TRACK_COLORS.len()],
         ..Track::default()
     }
+}
+
+/// The snowflake of a frozen track; `fits` = its rendering is played.
+fn frozen_mark(ui: &mut Ui, fits: bool) -> egui::Response {
+    let (color, text) = if fits {
+        let text = "Frozen: plays a rendering to save CPU. Click to unfreeze";
+        (Color32::from_rgb(120, 200, 255), text)
+    } else {
+        let text = "Frozen, but tempo or key have changed since: it plays its devices. \
+                    Click to unfreeze, then freeze it again";
+        (crate::MUTE_COLOR, text)
+    };
+    let button = IconButton::new(Icon::Snowflake, "Unfreeze").color(color);
+    ui.add(button).on_hover_text(text)
 }
 
 /// One vertical grid line in the timeline.
@@ -1347,6 +1362,12 @@ impl Arrange {
                     }
                     // The rest of the row, left of the buttons.
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if track.frozen.is_some() {
+                            let fits = track.plays_frozen(project).is_some();
+                            if frozen_mark(ui, fits).clicked() {
+                                actions.push(UiAction::Unfreeze(track.id));
+                            }
+                        }
                         ui.add(egui::Label::new(egui::RichText::new(&kind).small()).truncate())
                             .on_hover_text(kind.as_str());
                     });
@@ -1403,6 +1424,29 @@ impl Arrange {
             }
         });
         ui.separator();
+        if track.frozen.is_some() {
+            if ui.button("Unfreeze").clicked() {
+                actions.push(UiAction::Unfreeze(track.id));
+                ui.close();
+            }
+        } else if track.can_freeze() {
+            let freeze = ui.button("Freeze").on_hover_text(
+                "Renders the track to audio: saves CPU. Notes and devices are locked until you unfreeze it",
+            );
+            if freeze.clicked() {
+                actions.push(UiAction::Freeze(track.id));
+                ui.close();
+            }
+        }
+        if track.can_freeze() {
+            let bounce = ui
+                .button("Bounce to audio track")
+                .on_hover_text("Renders the track to a new audio track and mutes this one");
+            if bounce.clicked() {
+                actions.push(UiAction::Bounce(track.id));
+                ui.close();
+            }
+        }
         self.folder_menu(ui, project, track, actions);
         if ui.button("Delete track (Del)").clicked() {
             actions.push(UiAction::Edit {
@@ -1775,6 +1819,32 @@ impl Arrange {
                 });
                 envelope_ui(ui, a, track_id, &mut self.pending);
                 self.link_menu(ui, clip);
+                ui.menu_button("Slice at hits", |ui| {
+                    for (to, text, hover) in [
+                        (
+                            SliceTo::DrumRack,
+                            "Drum rack",
+                            "Every hit on its own pad with its own level, pan and tune \
+                             (the 16 strongest hits)",
+                        ),
+                        (
+                            SliceTo::Sampler,
+                            "Sampler",
+                            "Every hit on its own key of one sampler (up to 64)",
+                        ),
+                    ] {
+                        if ui.button(text).on_hover_text(hover).clicked() {
+                            if let Some(track) = track_id {
+                                self.pending.push(UiAction::SliceClip {
+                                    track,
+                                    clip: a.id,
+                                    to,
+                                });
+                            }
+                            ui.close();
+                        }
+                    }
+                });
                 if ui
                     .button("Reverse audio")
                     .on_hover_text("Play the clip backwards (writes a reversed copy of its file)")

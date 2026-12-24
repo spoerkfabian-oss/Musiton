@@ -21,6 +21,8 @@ pub enum Action {
 pub enum AppCommand {
     ExportAudio,
     ImportMidi,
+    Freeze,
+    Bounce,
     ExportMidi,
     ImportVideo,
     ShowVideo,
@@ -129,6 +131,16 @@ const ENTRIES: &[Entry] = &[
         AppCommand::ExportAudio,
     ),
     app("Import MIDI file…", "mid", AppCommand::ImportMidi),
+    app(
+        "Freeze or unfreeze the selected track",
+        "render cpu lock",
+        AppCommand::Freeze,
+    ),
+    app(
+        "Bounce the selected track to audio",
+        "render resample",
+        AppCommand::Bounce,
+    ),
     app("Export MIDI file…", "mid", AppCommand::ExportMidi),
     app("Import video…", "film movie", AppCommand::ImportVideo),
     app("Show video window", "film movie", AppCommand::ShowVideo),

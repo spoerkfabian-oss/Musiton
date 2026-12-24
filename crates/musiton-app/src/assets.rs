@@ -32,7 +32,7 @@ pub struct AssetStore {
 }
 
 impl AssetStore {
-    /// Loads every asset of `project` from `dir`. Returns the assets that failed.
+    /// Loads every asset that `project` plays from `dir`. Returns the assets that failed.
     pub fn load_project(
         &mut self,
         project: &Project,
@@ -43,7 +43,8 @@ impl AssetStore {
             ..Self::default()
         };
         let mut failed = Vec::new();
-        for asset in &project.assets {
+        let used = project.used_assets();
+        for asset in project.assets.iter().filter(|a| used.contains(&a.id)) {
             // Song files only point into their own folder (relative, no `..`).
             let Some(dir) = dir.filter(|_| inside_song(&asset.file)) else {
                 failed.push((asset.id, asset.file.clone()));
@@ -68,10 +69,11 @@ impl AssetStore {
         dir: Option<&Path>,
     ) -> Vec<(AssetId, String)> {
         let mut failed = Vec::new();
+        let used = project.used_assets();
         let missing: Vec<_> = project
             .assets
             .iter()
-            .filter(|a| !self.audio.contains_key(&a.id))
+            .filter(|a| used.contains(&a.id) && !self.audio.contains_key(&a.id))
             .collect();
         for asset in missing {
             let dir = dir.filter(|_| inside_song(&asset.file));

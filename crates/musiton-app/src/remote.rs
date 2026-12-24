@@ -34,6 +34,19 @@ const MAX_REQUEST: u64 = 1 << 20;
 
 use musiton_app::control::{endpoint_file, send, Endpoint};
 
+/// What [`Command::FreezeTrack`] does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreezeMode {
+    /// The track plays a rendering of itself and is locked.
+    #[default]
+    Freeze,
+    /// The track plays its instrument and effects again.
+    Unfreeze,
+    /// The rendering becomes a new audio track; the original is muted.
+    Bounce,
+}
+
 /// One command of the protocol.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -107,6 +120,28 @@ pub enum Command {
         /// Allow writing over an existing file.
         #[serde(default)]
         overwrite: bool,
+    },
+    /// Freeze, unfreeze or bounce a track. Answered when its rendering is finished.
+    FreezeTrack {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// What to do (default: freeze).
+        #[serde(default)]
+        mode: FreezeMode,
+    },
+    /// Cut an audio clip at its hits onto a new track.
+    SliceClip {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// The clip's id.
+        #[serde(default)]
+        clip: Option<u64>,
+        /// Instead of `clip`: a bar it starts at or covers.
+        #[serde(default)]
+        bar: Option<f64>,
+        /// A sampler instead of a drum rack.
+        #[serde(default)]
+        sampler: bool,
     },
     /// Tempo, key or note of an audio file.
     AnalyzeSample {
@@ -640,7 +675,7 @@ mod tests {
             "tracks": ["Bass"], "generator": "euclid", "from_bar": 1, "chain": "Vocal", "midi": true,
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 45);
+        assert_eq!(names.len(), 47);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

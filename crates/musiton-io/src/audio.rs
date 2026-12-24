@@ -527,8 +527,8 @@ where
     // Set once the engine panicked: from then on only silence is output and the device is
     // reported as failed, so the app restarts audio with a fresh engine.
     let mut panicked = false;
-    // The profile recording this thread is registered for (see `profile::sync_thread`).
-    let mut profiled = 0;
+    // Lets Timesaver watch this thread.
+    let mut guest = profile::Guest::new("Audio");
 
     let stream = device.build_output_stream(
         config,
@@ -538,12 +538,11 @@ where
                 data.fill(T::EQUILIBRIUM);
                 return;
             }
-            // Allocates once when a profile recording starts, only in profiling builds.
-            profile::sync_thread(&mut profiled, "Audio");
             // Safety net only: engine code must not panic (see CLAUDE.md). In debug builds
             // the panic's own allocation already aborts inside `no_alloc`.
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 no_alloc(|| {
+                    let _watched = guest.enter();
                     zone!("Audio callback");
                     let start = Instant::now();
                     let chunk_len = scratch.len();

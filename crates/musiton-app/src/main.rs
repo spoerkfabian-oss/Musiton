@@ -9,6 +9,7 @@ mod app_analyzer;
 mod app_audio;
 mod app_engine;
 mod app_export;
+mod app_freeze;
 mod app_key;
 mod app_media;
 mod app_menu;
@@ -42,6 +43,7 @@ mod relink;
 mod remote;
 mod session;
 mod settings_dialog;
+mod slicing;
 mod song_notes;
 mod sound_packs;
 mod start;
@@ -167,9 +169,9 @@ fn main() -> anyhow::Result<()> {
         APP_NAME,
         options,
         Box::new(move |cc| {
-            app_profile::start_from_args(&all);
             musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
+            app_profile::start_from_args(&all, app.settings.ui.timesaver);
             keymap::install(&cc.egui_ctx, &app.settings.ui.keys);
             if remote_on {
                 // Automated tests click by position; no window in the way.
@@ -325,6 +327,8 @@ struct App {
     plugins: app_plugins::PluginState,
     /// The running export and MCP renders waiting for it.
     export: app_export::Exports,
+    /// A track being frozen or bounced.
+    freeze: Option<app_freeze::FreezeJob>,
     graph: GraphState,
     browser: Browser,
     /// Whether the sound packs are made and current (checked once, `None` = not yet).
@@ -587,6 +591,7 @@ impl App {
                 Settings::data_dir().map(|d| d.join("plugins.json")),
             ),
             export: app_export::Exports::default(),
+            freeze: None,
             graph: GraphState::default(),
             browser: Browser::new(),
             sound_packs_ok: None,
@@ -1396,6 +1401,20 @@ impl App {
             C::Template(i) => self.request(Pending::Template(i)),
             C::Shortcuts => self.win.shortcuts = true,
             C::SongNotes => self.win.song_notes.open = true,
+            C::Freeze | C::Bounce => match self.arrange.selected {
+                Some(track) => {
+                    let selected = self.doc.project.track(track);
+                    let frozen = selected.is_some_and(|t| t.frozen.is_some());
+                    if command == C::Freeze && frozen {
+                        if let Err(e) = self.unfreeze_track(track) {
+                            self.set_status(e);
+                        }
+                    } else {
+                        self.freeze_track(track, command == C::Bounce);
+                    }
+                }
+                None => self.set_status("Select a track first."),
+            },
             C::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -1503,7 +1522,24 @@ impl App {
                     }
                 }
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
+                UiAction::Freeze(track) => self.freeze_track(track, false),
+                UiAction::Bounce(track) => self.freeze_track(track, true),
+                UiAction::Unfreeze(track) => {
+                    if let Err(e) = self.unfreeze_track(track) {
+                        self.set_status(e);
+                    }
+                }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
+                UiAction::SliceClip { track, clip, to } => match self.slice_clip(track, clip, to) {
+                    Ok((track, _)) => {
+                        let clips = self.doc.project.track(track).map(|t| &t.clips);
+                        if let Some(clip) = clips.and_then(|c| c.first()).map(|c| c.id()) {
+                            let full = false;
+                            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
+                        }
+                    }
+                    Err(e) => self.set_status(e),
+                },
                 UiAction::ConsolidateAudio { track, clips } => {
                     self.consolidate_audio(track, &clips);
                 }
@@ -1720,7 +1756,10 @@ impl App {
                 if self.playhead().1 {
                     ui.ctx().request_repaint_after(Duration::from_millis(30));
                 }
-                self.steps.ui(ui, &self.doc.project, &input)
+                let mut actions = Vec::new();
+                self.frozen_bar(ui, clip.map(|(t, _)| t), &mut actions);
+                actions.extend(self.steps.ui(ui, &self.doc.project, &input));
+                actions
             }
             BottomTab::Device => {
                 let types = self.device_types();
@@ -1761,9 +1800,14 @@ impl App {
                     plugin_view: &plugin_view,
                 };
                 let project = &self.doc.project;
-                egui::ScrollArea::vertical()
-                    .show(ui, |ui| self.device_panel.ui(ui, project, &input))
-                    .inner
+                let mut actions = Vec::new();
+                let frozen = self.frozen_bar(ui, self.arrange.selected, &mut actions);
+                let panel = egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_enabled_ui(!frozen, |ui| self.device_panel.ui(ui, project, &input))
+                        .inner
+                });
+                actions.extend(panel.inner);
+                actions
             }
             BottomTab::Pads => {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
@@ -1798,7 +1842,11 @@ impl App {
         if playing {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
-        self.piano_roll.ui(ui, &self.doc.project)
+        let mut actions = Vec::new();
+        let track = self.piano_roll.clip.map(|(t, _)| t);
+        self.frozen_bar(ui, track, &mut actions);
+        actions.extend(self.piano_roll.ui(ui, &self.doc.project));
+        actions
     }
 
     /// The piano roll's own window, while it has one.
@@ -2226,6 +2274,7 @@ impl App {
             None => {}
         }
         self.export_ui(ctx);
+        self.freeze_ui(ctx);
         settings_dialog::apply(ctx, &self.settings.ui);
         let full_power_works = self.audio_io.power.available();
         let dialog = &mut self.win.settings_dialog;
@@ -2400,6 +2449,7 @@ impl eframe::App for App {
         zone!("UI logic");
         self.guarded(|app| {
             app.finish_export(ctx);
+            app.finish_freeze(ctx);
             app.serve_remote(ctx);
             app.update_power(ctx);
             musiton_plugin_host::pump();

@@ -23,7 +23,8 @@ pub fn timeout_for(cmd: &Value) -> Duration {
     match cmd.get("cmd").and_then(Value::as_str) {
         Some("render") => render_timeout(cmd),
         // Listening to files takes a while; the search stops by itself after a minute.
-        Some("analyze_sample" | "find_similar_samples") => Duration::from_secs(90),
+        Some("analyze_sample" | "find_similar_samples" | "slice_clip") => Duration::from_secs(90),
+        Some("freeze_track") => render_timeout(cmd),
         Some("set_samples") => {
             let n = cmd
                 .get("zones")
@@ -198,6 +199,7 @@ mod tests {
         let range = serde_json::json!({"cmd": "render", "from_bar": 25, "to_bar": 33});
         assert_eq!(t(range), 180);
         assert_eq!(t(serde_json::json!({"cmd": "render"})), 600);
+        assert_eq!(t(serde_json::json!({"cmd": "freeze_track"})), 600);
         assert_eq!(t(serde_json::json!({"cmd": "find_similar_samples"})), 90);
         let huge = serde_json::json!({"cmd": "render", "from_bar": 1, "to_bar": 100_000});
         assert!(t(huge) <= 1800);

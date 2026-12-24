@@ -53,10 +53,11 @@ musiton-dsp.workspace = true
 musiton-plugin-host.workspace = true
 
 [features]
+default = ["profiling"]
 # Ableton Link tempo / start-stop sync. Link is GPL-2.0-or-later, so a build with this
 # feature is GPL as a whole; the default build (MIT OR Apache-2.0) leaves it out.
 link = ["dep:rusty_link"]
-# Profiling with Timesaver: `--profile` records a `.trace` file (see README "Profiling").
+# Timesaver can watch Musiton (see README "Timesaver"); part of every release.
 profiling = ["musiton-core/profiling"]
 
 [lints]

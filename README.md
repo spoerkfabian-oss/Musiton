@@ -7,6 +7,8 @@ A digital audio workstation (DAW) written in Rust. Windows 10/11 first; it also 
 ## What it can do
 
 - **Arrangement:** audio, instrument, bus and folder tracks; clips can be moved, trimmed, split, duplicated, faded and given their own gain and volume envelope (decay / sustain), reversed and consolidated (Ctrl+J); Edit → Insert time / Duplicate time work on the loop range. Snap grid and rubber-band selection.
+- **Slice a loop:** right-click an audio clip → "Slice at hits" → "Drum rack" (every hit on its own pad, the 16 strongest) or "Sampler" (every hit on its own key, up to 64). A new track plays the loop exactly as before; move its notes in the piano roll to build a new beat. The original clip is muted.
+- **Freeze and bounce:** right-click a track → "Freeze" renders it with its instrument and effects, so it needs almost no processor time. A snowflake shows it; the track is locked until you click "Unfreeze", only volume, pan, mute and solo stay free. An orange snowflake means that the song's tempo or key has changed since: the track plays live again until it is frozen anew. "Bounce to audio track" puts the rendering on a new audio track and mutes the original.
 - **Linked clips:** Alt+drag a clip (or Ctrl+Shift+L, or Ctrl+Shift+V to paste) makes a copy that stays linked: changing the notes or the sound (audio file, warp, gain, envelope) of one changes all. Each copy keeps its own place, length, fades and mute. Linked clips show a chain; selecting one outlines the others. Ctrl+U or "Unlink" in the right-click menu makes a clip independent; splitting it or trimming its start does too.
 - **Processor use:** a song plays on one core until that is more than half busy, then up to three more help: fewer dropouts and less battery use. On Linux the sound goes before other programs, and Options → Settings → "Full power while a song plays" (on by default) keeps the computer on its "Performance" power mode from play until ten seconds after stop.
 - **Song key:** "Key" in the transport bar sets the key of the song (new songs have none until you choose one); "+" next to it, or a right-click on the ruler → "Key change here…", changes it from a bar on. Small flags in the ruler ("Am", "C") show the keys: click one to change or remove it. The piano roll shades the scale of the key at every bar ("Scale: Song key") and builds drawn chords from it, "Generate…" uses it, new Scale and Chord effects follow it ("Follow song key"), and the Polysynth's just intonation can take its root from it ("Root from song key"). When a key change would leave notes behind, Musiton asks whether they move along: the melody keeps its place in the scale, drums and audio stay.
@@ -164,13 +166,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-### Profiling with Timesaver
-For finding stutters and slow devices. [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) is a separate program that shows what a running program spends its time on. Normal builds of Musiton contain nothing of this.
+### Timesaver
+For finding stutters, slow devices and bugs. [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) is a separate program that shows what a running program spends its time on. Every Musiton and MusiRaw is ready for it.
 
-- **Get it:** on GitHub, Actions → "Profiling build" → "Run workflow". The finished run offers `Musiton-profiling-Windows` and `Musiton-profiling-Linux`, each with this Musiton and a matching Timesaver. Or build it: `cargo build --release -p musiton-app --features profiling`.
-- **Watch live:** open Timesaver and click "Live", then in Musiton tick Options → "Send live to Timesaver" (or start it with `--profile`). The data stays on this computer (127.0.0.1, port 47800).
+- **Watch live:** open Timesaver and click "Live" while Musiton runs. Nothing is recorded before that. The data stays on this computer (127.0.0.1, port 47800). Timesaver shows one program at a time, the first that reaches it: close your other apps if it shows the wrong one.
+- **Switch it off:** Options → "Timesaver may watch" (also counts for MusiRaw from its next start).
 - **Record:** Options → "Record a profile" writes `profiles/profile-N.trace` in the data folder until it is switched off (or `--profile=file`: until Musiton is closed). Open the file in Timesaver.
 - **What you see:** the threads "Audio" (each block, with every device in it), `musiton-live-N` (its helpers), "UI" (each picture), "Export" and "Plugin scan"; the values "Buffer frames" and "Audio load %".
+- **Build without it:** `cargo build --release -p musiton-app --no-default-features`.
 
 ### Useful extras
 

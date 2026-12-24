@@ -10,6 +10,9 @@ mod build;
 mod chords;
 mod song;
 
+use musiton_app::settings::Settings;
+use musiton_core::profile::{self, ProfileTarget};
+
 /// Window and program name.
 const APP_NAME: &str = "MusiRaw";
 
@@ -33,10 +36,20 @@ fn main() -> anyhow::Result<()> {
             .with_inner_size([1180.0, 760.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    // Timesaver may watch MusiRaw too, unless it is switched off in Musiton's options.
+    let settings = Settings::default_path().map(|p| Settings::load_from(&p));
+    if profile::BUILT_IN && settings.unwrap_or_default().ui.timesaver {
+        if let Err(e) = profile::start(ProfileTarget::Live) {
+            tracing::error!("profiling: {e}");
+        }
+    }
+    let result = eframe::run_native(
         APP_NAME,
         options,
         Box::new(move |_| Ok(Box::new(app::App::new(open)))),
-    )
-    .map_err(|e| anyhow::anyhow!("{e}"))
+    );
+    if let Some(Err(e)) = profile::finish() {
+        tracing::error!("profiling: {e}");
+    }
+    result.map_err(|e| anyhow::anyhow!("{e}"))
 }

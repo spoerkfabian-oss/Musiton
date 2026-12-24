@@ -69,12 +69,12 @@ musiton/
 │                           # settings, warp, midi_record, dawproject, lmms, control and mcp with MusiRaw
 │                           # and the `musiton-mcp` binary)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
-│                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`,
+│                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`, `app_freeze.rs`,
 │                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`, `app_profile.rs`,
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
-│                           # `clip_tools.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`, thread
 │                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
@@ -124,7 +124,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | Errors/logs | `thiserror` (libraries), `anyhow` (app), `tracing` | |
 | Tests | `proptest`, `criterion`, `approx` | UI tests drive `egui::Context::run_ui` directly |
 | Packaging | `cargo-packager` (NSIS), `winresource` (exe icon) | |
-| Profiling (optional, feature `profiling`) | `trace-client` (Timesaver, git dependency pinned to one commit) | cargo fetches the repository in every build, also without the feature; only `musiton-core` uses it |
+| Timesaver (feature `profiling`, on by default) | `trace-client` (Timesaver, git dependency pinned to one commit) | the repository must stay reachable for every build; only `musiton-core` uses it |
 | VST3 | `vst3` (raw bindings generated from the MIT-licensed SDK headers) with our own host layer | phase 12 |
 | CLAP | `clack-host` | phase 12 |
 | Plugin windows on Linux | `x11rb`, `libc` | `window_x11.rs`: an X11 window the plugin embeds into (XEmbed). Linux plugins have no event loop of their own: `run_loop.rs` (VST3 `IRunLoop`) and `clap_callbacks.rs` (CLAP timers, file descriptors) call them back from the UI thread, in `App::logic` so it also works while Musiton is minimized; `xlib_errors.rs` keeps a plugin's X error from ending Musiton |
@@ -150,7 +150,9 @@ musiraw → app (library part), core, engine, io, project, devices
 | Plugin self-test | `musiton --check-plugins <report.txt>` checks every installed plugin, each in its own `musiton --check-plugin …` process (load, sound, settings round trip, editor, sandbox); for remote checks where nobody can listen | plain-text report file |
 | Remote control | `musiton --remote-control` opens a control port on 127.0.0.1 (token in `remote.json` in the data folder); `musiton --remote '<json>'` sends one command (state, open/save, play/stop/locate, click/drag/key/text into the window, screenshot, log, quit). Each connection gets its own thread; requests are taken in `App::logic`, which eframe runs also while the window is minimized or hidden (`ui` is not called then). After handling a command, `logic` asks eframe for a `ui` pass even while hidden (`RequestPaintWhileHidden`), where playback, the sound graph and fed input take effect. The MCP server waits at most 5 s (`control::MCP_TIMEOUT`) and sends that time along (`within`); the app drops a command whose client stopped waiting, so a retry does not run it twice. Input is injected through `raw_input_hook`, one step per frame (`remote.rs`); the Ctrl+K command search (`command_search.rs`) runs editor shortcuts through the same injector | one JSON line each way |
 
-**Profiling** (`musiton_core::profile`, cargo feature `profiling`; without it every macro and function is empty): `zone!`, `frame_mark!` and `counter!` are real-time safe and only record on threads registered for the running recording. A thread registers with `profile::sync_thread` at a safe point (start of the audio callback outside `no_alloc`, a DSP worker without an item, `App::logic`); that allocates its buffer once per recording. Every node of a graph gets a zone named after its type (`AudioNode::profile_name`). `App` starts and ends recordings (`app_profile.rs`): live to Timesaver's window or into a file.
+**Watching with Timesaver** (`musiton_core::profile`, cargo feature `profiling`, on by default; without it every macro and function is empty): `zone!`, `frame_mark!` and `counter!` are real-time safe and only record on threads registered for the running recording. The audio callback uses a `profile::Guest`: other threads make its buffer when the stream opens or a recording starts, the callback only swaps it in. Musiton's own threads register with `profile::sync_thread` at a safe point (a DSP worker without an item, `App::logic`); that allocates their buffer once per recording. Every node of a graph gets a zone named after its type (`AudioNode::profile_name`). `App` starts and ends recordings (`app_profile.rs`): live from the start of the program (nothing is recorded until Timesaver's window is there) or into a file; MusiRaw starts the live one in `main`.
+
+**Frozen tracks** (`musiton-project/src/freeze.rs`, `app_freeze.rs`): `Track::frozen` holds the rendering (an asset, taken before the fader, without the strip's pan law and the plugins' latency) with the tempo and keys it was made for. `engine_graph` plays it in place of the instrument and effects while `Track::plays_frozen` says that it still fits. `UndoStack::perform` refuses edits that `freeze::locked_track` finds on a frozen track. `freeze::solo_song` is the song that is rendered: the track and all that steers its sidechains.
 
 There is no `EngineEvent` ring. The UI needs only the latest playhead, CPU load, dropout count, meters and recording status, so these are atomics in `EngineShared` and in the meters.
 

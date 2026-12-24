@@ -79,6 +79,47 @@ pub fn render_project(
     )
 }
 
+/// Longest sound after the last clip that a rendered track keeps (seconds).
+const MAX_TAIL: f64 = 20.0;
+/// What is quieter than this at the end is cut off (−100 dB).
+const TAIL_FLOOR: f32 = 1.0e-5;
+
+/// Renders `track` alone, from the start of the song and before its fader, for freezing it.
+/// `None` if it cannot be rendered or was cancelled.
+pub fn render_track(
+    project: &Project,
+    assets: &AssetStore,
+    plugins: &engine_graph::PluginNodes,
+    track: musiton_core::ids::TrackId,
+    progress: &dyn Fn(f32),
+    cancel: &AtomicBool,
+) -> Option<musiton_core::audio::AudioData> {
+    let mut song = musiton_project::freeze::solo_song(project, track)?;
+    // The strips of the track and of the master each turn a centred sound down by 3 dB.
+    song.track_mut(track)?.strip.gain_db = 20.0 * 2.0_f32.log10();
+    let clips = &song.track(track)?.clips;
+    let end = clips.iter().map(|c| c.end().0).max()?.max(0);
+    let sr = f64::from(song.sample_rate);
+    let end = song.tempo.tick_to_sample(end as f64, sr) as usize;
+    let built = playing_engine_late(&song, assets, plugins, 0)?;
+    let late = built.2 as usize;
+    let frames = late + end + (MAX_TAIL * sr) as usize;
+    let mut channels = render_engine(built.1, sr, frames, progress, cancel, false)?;
+    let heard = channels
+        .iter()
+        .filter_map(|c| c.iter().rposition(|v| v.abs() > TAIL_FLOOR))
+        .max()
+        .map_or(0, |i| i + 1);
+    for c in &mut channels {
+        c.truncate(heard.max(late + 1));
+        c.drain(..late);
+    }
+    Some(musiton_core::audio::AudioData {
+        channels,
+        sample_rate: song.sample_rate,
+    })
+}
+
 /// An engine of its own that plays `project` from sample `start`, past the settling of its
 /// graph and plugins; the handle keeps it alive. `None` if the song cannot be built.
 pub fn playing_engine(
@@ -87,12 +128,23 @@ pub fn playing_engine(
     plugins: &engine_graph::PluginNodes,
     start: u64,
 ) -> Option<(musiton_engine::EngineHandle, musiton_engine::Engine)> {
+    playing_engine_late(project, assets, plugins, start).map(|(h, e, _)| (h, e))
+}
+
+/// [`playing_engine`] and how many frames late its sound comes.
+fn playing_engine_late(
+    project: &Project,
+    assets: &AssetStore,
+    plugins: &engine_graph::PluginNodes,
+    start: u64,
+) -> Option<(musiton_engine::EngineHandle, musiton_engine::Engine, u32)> {
     let mut project = project.clone();
     project.metronome = false;
     let sr = project.sample_rate as f32;
     let mut assets = assets.clone();
     crate::warp::render_missing(&project, &mut assets, project.sample_rate);
     let built = engine_graph::build(&project, &assets, plugins, sr, BLOCK, 0).ok()?;
+    let latency = built.latency;
     let params = built.info.params(&project, None);
     let automation = built.info.automation(&project, &[]);
     let (mut h, mut e) = create(sr, BLOCK);
@@ -117,7 +169,7 @@ pub fn playing_engine(
     };
     render_offline(&mut e, pre_roll, 2, BLOCK);
     h.send(EngineCommand::Play);
-    Some((h, e))
+    Some((h, e, latency))
 }
 
 /// [`render_project`], with `realtime`: the song part is rendered no faster than it plays.
@@ -133,7 +185,19 @@ fn render_paced(
     realtime: bool,
 ) -> Option<Vec<Vec<f32>>> {
     let sr = project.sample_rate as f32;
-    let (_handle, mut e) = playing_engine(project, assets, plugins, start)?;
+    let (_handle, e) = playing_engine(project, assets, plugins, start)?;
+    render_engine(e, f64::from(sr), frames, progress, cancel, realtime)
+}
+
+/// Lets a playing engine render `frames` frames (planar stereo).
+fn render_engine(
+    mut e: musiton_engine::Engine,
+    sr: f64,
+    frames: usize,
+    progress: &dyn Fn(f32),
+    cancel: &AtomicBool,
+    realtime: bool,
+) -> Option<Vec<Vec<f32>>> {
     let began = std::time::Instant::now();
     let mut left = Vec::with_capacity(frames);
     let mut right = Vec::with_capacity(frames);
@@ -152,7 +216,7 @@ fn render_paced(
         done += n;
         progress(done as f32 / frames as f32);
         if realtime {
-            let due = std::time::Duration::from_secs_f64(done as f64 / f64::from(sr));
+            let due = std::time::Duration::from_secs_f64(done as f64 / sr);
             if let Some(wait) = due.checked_sub(began.elapsed()) {
                 std::thread::sleep(wait);
             }
@@ -352,6 +416,125 @@ fn run(
 mod tests {
     use super::*;
     use musiton_io::export::ExportFormat;
+
+    /// A frozen track sounds like the live one: instrument with look-ahead effect, device
+    /// automation, volume and pan (which stay live).
+    #[test]
+    fn a_frozen_track_sounds_the_same() {
+        use musiton_core::ids::{AssetId, DeviceId};
+        use musiton_project::{DeviceSlot, Frozen};
+        let mut p = sweep_project();
+        let t = &mut p.tracks[0];
+        t.devices.push(DeviceSlot::builtin(DeviceId(8), "limiter"));
+        t.strip.gain_db = -7.0;
+        t.strip.pan = 0.4;
+        let id = t.id;
+        let mut assets = AssetStore::default();
+        let plugins = engine_graph::PluginNodes::default();
+        let go = AtomicBool::new(false);
+        let audio = render_track(&p, &assets, &plugins, id, &|_| (), &go).unwrap();
+        // The release after the last note is kept, silence is not.
+        let secs = audio.frames() as f64 / f64::from(audio.sample_rate);
+        assert!(secs > 4.0 && secs < 8.0, "{secs}");
+        assets.insert(AssetId(9), audio);
+
+        let latency = {
+            let sr = p.sample_rate as f32;
+            let g = engine_graph::build(&p, &assets, &plugins, sr, BLOCK, 0).unwrap();
+            g.latency as usize
+        };
+        assert!(latency > 0);
+        let frames = 5 * p.sample_rate as usize;
+        let render = |p: &Project, frames| {
+            render_project(p, &assets, &plugins, 0, frames, &|_| (), &go).unwrap()
+        };
+        let live = render(&p, frames + latency);
+        p.tracks[0].frozen = Some(Frozen::new(&p, AssetId(9)));
+        let frozen = render(&p, frames);
+        let worst = live
+            .iter()
+            .zip(&frozen)
+            .flat_map(|(l, f)| l[latency..].iter().zip(f).map(|(a, b)| (a - b).abs()))
+            .fold(0.0, f32::max);
+        let peak = frozen.iter().flatten().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.02, "{peak}");
+        assert!(worst < peak * 1.0e-3, "{worst} of {peak}");
+        // Another tempo: the devices play again.
+        p.tempo = musiton_core::TempoMap::constant(90.0);
+        let sr = p.sample_rate as f32;
+        let g = engine_graph::build(&p, &assets, &plugins, sr, BLOCK, 0).unwrap();
+        assert!(g.latency > 0);
+    }
+
+    /// A compressor that listens to a bus, which only gets its sound from a send, ducks the
+    /// frozen track like the live one.
+    #[test]
+    fn a_frozen_track_keeps_its_ducking() {
+        use musiton_core::ids::{AssetId, ClipId, DeviceId, TrackId};
+        use musiton_devices::effects::compressor::id;
+        use musiton_project::{AudioClip, DeviceSlot, SendRoute, Track};
+        let mut p = sweep_project();
+        let sr = p.sample_rate as usize;
+        let mut assets = AssetStore::default();
+        let hits = (0..4 * sr).map(|i| if i % (sr / 2) < sr / 10 { 1.0 } else { 0.0 });
+        assets.insert(
+            AssetId(2),
+            musiton_core::audio::AudioData {
+                sample_rate: p.sample_rate,
+                channels: vec![hits.collect()],
+            },
+        );
+        let (kick, bus) = (TrackId(21), TrackId(22));
+        let mut comp = DeviceSlot::builtin(DeviceId(9), "compressor");
+        comp.set_param(id::THRESHOLD, Some(-50.0));
+        comp.set_param(id::RATIO, Some(20.0));
+        comp.sidechain = Some(bus);
+        let synth = p.tracks[0].id;
+        p.tracks[0].devices.push(comp);
+        let mut source = Track {
+            id: kick,
+            clips: vec![Clip::Audio(AudioClip {
+                id: ClipId(30),
+                asset: AssetId(2),
+                start: Tick(0),
+                length: Tick(8 * musiton_core::PPQ),
+                ..AudioClip::default()
+            })],
+            ..Track::default()
+        };
+        source.strip.gain_db = -200.0;
+        source.strip.sends = vec![SendRoute {
+            target: bus,
+            level_db: 0.0,
+            pre_fader: true,
+        }];
+        let mut middle = Track {
+            id: bus,
+            kind: TrackKind::Bus,
+            ..Track::default()
+        };
+        middle.strip.gain_db = -200.0;
+        p.tracks.extend([source, middle]);
+        p.next_id = p.next_id.max(100);
+        let plugins = engine_graph::PluginNodes::default();
+        let go = AtomicBool::new(false);
+        let frozen = |p: &Project| {
+            let audio = render_track(p, &assets, &plugins, synth, &|_| (), &go).unwrap();
+            audio.channels[0].clone()
+        };
+        let live = render_project(&p, &assets, &plugins, 0, 4 * sr, &|_| (), &go).unwrap();
+        // Rendered without the two −3 dB pan laws of strip and master.
+        let ducked = frozen(&p);
+        let worst = live[0].iter().zip(&ducked);
+        let worst = worst.map(|(l, f)| (l - f * 0.5).abs()).fold(0.0, f32::max);
+        let peak = live[0].iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.02 && worst < peak * 1.0e-3, "{worst} of {peak}");
+        // Without the send there is no ducking, so the test hears the difference.
+        p.tracks[1].strip.sends.clear();
+        let plain = frozen(&p);
+        let differs = ducked.iter().zip(&plain).any(|(a, b)| (a - b).abs() > 0.02);
+        assert!(differs);
+    }
 
     /// The filter-sweep project of the automation acceptance test.
     fn sweep_project() -> Project {

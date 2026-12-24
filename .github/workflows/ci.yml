@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           if ! git ls-remote https://github.com/spoerkfabian-oss/Timesaver > /dev/null; then
-            echo "::error::Cannot reach https://github.com/spoerkfabian-oss/Timesaver. Musiton's optional profiler (trace-client) is a git dependency from that repository, and cargo needs it even without the 'profiling' feature. Is the repository public and online?"
+            echo "::error::Cannot reach https://github.com/spoerkfabian-oss/Timesaver. Musiton's profiler (trace-client) is a git dependency from that repository, and cargo needs it even without the 'profiling' feature. Is the repository public and online?"
             exit 1
           fi
       - uses: Swatinem/rust-cache@v2
@@ -58,14 +58,14 @@ jobs:
           # 7-Zip is on both systems; Windows has no unzip.
           7z x -y -otarget/soundify soundify.zip > /dev/null
           rm soundify.zip
-      - name: Clippy with profiling (Timesaver)
-        run: cargo clippy -p musiton-app --all-targets --features profiling -- -D warnings
+      - name: Clippy without Timesaver
+        run: cargo clippy -p musiton-app --all-targets --no-default-features -- -D warnings
       - name: Test
         env:
           MUSITON_SOUNDIFY_DIR: ${{ github.workspace }}/target/soundify
           MUSITON_REQUIRE_SOUNDIFY: 1
         run: cargo test --workspace
-      - name: Test with profiling (Timesaver)
-        run: cargo test -p musiton-core -p musiton-engine --features musiton-core/profiling
+      - name: Test without Timesaver
+        run: cargo test -p musiton-core -p musiton-engine
       - name: Release build check
         run: cargo check --workspace --all-targets --release
