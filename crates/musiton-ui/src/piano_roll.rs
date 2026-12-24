@@ -171,8 +171,9 @@ struct LyricsField {
     /// What the notes had after the last change here. While that is so, the text stays as
     /// typed, with the words that found no note.
     written: String,
-    /// Being typed in: further changes join the undo step of the first one.
-    typing: bool,
+    /// The clip's notes after the last change typed here; while they are still the same,
+    /// further typing joins its undo step.
+    typed: Option<Vec<Note>>,
     /// Syllables that found no note.
     left_over: usize,
 }
@@ -836,8 +837,8 @@ impl PianoRoll {
             field.written = now;
             field.of = of;
             field.left_over = 0;
-            field.typing = false;
         }
+        let mut place = false;
         ui.horizontal(|ui| {
             ui.label(if self.selected.is_empty() {
                 "Lyrics"
@@ -853,6 +854,10 @@ impl PianoRoll {
                         n => format!("{n} syllables have no note"),
                     },
                 );
+                place = ui
+                    .small_button("Place again")
+                    .on_hover_text("Put the words under the notes again, after adding notes")
+                    .clicked();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
@@ -875,20 +880,23 @@ impl PianoRoll {
         if std::mem::take(&mut field.focus) {
             resp.request_focus();
         }
-        if resp.changed() {
+        if !resp.has_focus() {
+            field.typed = None;
+        }
+        if resp.changed() || place {
             let mut notes = clip.notes.clone();
             field.left_over = lyrics::set(&mut notes, &idx, &field.text);
             if notes != clip.notes {
                 field.written = lyrics::text(&notes, &idx);
+                let same_step = field.typed.as_ref() == Some(&clip.notes);
+                field.typed = Some(notes.clone());
                 let mut action = Self::commit(track, clip, notes);
                 if let UiAction::Edit { merge, .. } = &mut action {
-                    *merge = field.typing;
+                    *merge = same_step;
                 }
                 actions.push(action);
-                field.typing = true;
             }
         }
-        field.typing &= resp.has_focus();
     }
 
     fn quantize(
@@ -1221,7 +1229,7 @@ impl PianoRoll {
             let r = self.note_rect(grid, n);
             if r.intersects(grid) {
                 let font = egui::FontId::proportional(11.0);
-                let text = painter.layout_no_wrap(n.lyric.shown().to_owned(), font, Color32::WHITE);
+                let text = painter.layout_no_wrap(n.lyric.shown(), font, Color32::WHITE);
                 let at = Pos2::new(r.left() + 1.0, r.bottom());
                 // Readable on the notes and lines below.
                 let back = Rect::from_min_size(at, text.size()).expand2(egui::vec2(1.0, 0.0));

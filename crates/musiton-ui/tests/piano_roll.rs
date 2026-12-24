@@ -524,7 +524,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
     }
     let shown = |p: &Project| match &p.tracks[0].clips[0] {
         Clip::Midi(m) => (m.notes.iter())
-            .map(|n| n.lyric.shown().to_owned())
+            .map(|n| n.lyric.shown())
             .collect::<Vec<_>>(),
         Clip::Audio(_) => Vec::new(),
     };
