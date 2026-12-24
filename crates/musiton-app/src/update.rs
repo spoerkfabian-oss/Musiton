@@ -523,7 +523,12 @@ impl Updater {
                             format!("Downloading… {} MB", done / 1_000_000),
                         ),
                     };
-                    ui.add(egui::ProgressBar::new(frac).text(text).desired_width(300.0));
+                    ui.add(
+                        egui::ProgressBar::new(frac)
+                            .corner_radius(0.0)
+                            .text(text)
+                            .desired_width(300.0),
+                    );
                     if ui.button("Cancel").clicked() {
                         job.cancel.store(true, Ordering::Relaxed);
                     }

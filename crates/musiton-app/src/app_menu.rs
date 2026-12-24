@@ -39,6 +39,7 @@ impl App {
                     let load = shared.cpu_load();
                     ui.add(
                         egui::ProgressBar::new(load.clamp(0.0, 1.0))
+                            .corner_radius(0.0)
                             .desired_width(80.0)
                             .text(format!("CPU {:.0} %", load * 100.0)),
                     );
