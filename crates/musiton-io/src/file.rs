@@ -113,7 +113,7 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
             out.channels = vec![Vec::new(); ch];
             if let Some(s) = seconds {
                 wanted = (s * f64::from(spec.rate())) as usize;
-                limit = wanted + span.map_or(0, |s| s.frames(spec.rate()).0);
+                limit = wanted.saturating_add(span.map_or(0, |s| s.frames(spec.rate()).0));
             }
         }
         interleaved.resize(buf.samples_interleaved(), 0.0);

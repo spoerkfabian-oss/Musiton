@@ -45,13 +45,13 @@ pub(crate) fn sound_span(path: &Path) -> Option<Span> {
     let (rate, media_length) = times(find(trak, &[b"mdia", b"mdhd"])?)?;
     let edited = find(trak, &[b"edts", b"elst"]).and_then(|e| {
         let (movie_rate, _) = times(find(&moov, &[b"mvhd"])?)?;
-        let (duration, start) = first_edit(e)?;
+        let (duration, start, only) = first_edit(e)?;
         let left = media_length.checked_sub(start)?;
         // The duration counts in the coarser units of the whole film (often 1 ms): where it
         // says "to the end", the exact end is the one of the track.
         let unit = f64::from(rate) / f64::from(movie_rate.max(1));
         let length = duration as f64 * unit;
-        let to_the_end = duration == 0 || (length - left as f64).abs() <= unit + 1.0;
+        let to_the_end = !only || duration == 0 || (length - left as f64).abs() <= unit + 1.0;
         let length = if to_the_end {
             left
         } else {
@@ -138,18 +138,21 @@ fn times(header: &[u8]) -> Option<(u32, u64)> {
     Some((rate, number(header, at + 4, wide)?))
 }
 
-/// Duration and start of the first part of an `elst` box that is not a pause.
-fn first_edit(list: &[u8]) -> Option<(u64, u64)> {
+/// Duration and start of the first part of an `elst` box that is not a pause, and whether it
+/// is the only one (the parts of an edited file are read in one piece from there on).
+fn first_edit(list: &[u8]) -> Option<(u64, u64, bool)> {
     let wide = *list.first()? == 1;
     let (field, entry) = if wide { (8, 20) } else { (4, 12) };
     let pause = if wide { u64::MAX } else { u64::from(u32::MAX) };
     let count = number(list, 4, false)? as usize;
-    (0..count)
+    let mut parts = (0..count)
         .map_while(|i| {
             let at = 8 + i * entry;
             Some((number(list, at, wide)?, number(list, at + field, wide)?))
         })
-        .find(|(_, start)| *start != pause)
+        .filter(|(_, start)| *start != pause);
+    let (duration, start) = parts.next()?;
+    Some((duration, start, parts.next().is_none()))
 }
 
 /// The note of iTunes about the same: " 00000000 00000840 000001CA 00000000003F31F6 …"
@@ -239,6 +242,7 @@ mod tests {
             span("pause", &[(9, u32::MAX), (50, 1024)], ""),
             is(1024, 2400)
         );
+        assert_eq!(span("parts", &[(20, 1024), (20, 3000)], ""), is(1024, 3976));
         let note = " 00000000 00000840 00000048 0000000000000B00 00000000";
         assert_eq!(span("note", &[], note), is(0x840, 0xB00));
         assert_eq!(span("both", &[(50, 1024)], note), is(1024, 2400));

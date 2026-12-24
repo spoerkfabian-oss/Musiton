@@ -32,6 +32,8 @@ const MAX_POS: f64 = 1_920_000.0;
 const MAX_XML: u64 = 512 * 1024 * 1024;
 /// Length of a drum hit that rings on by itself.
 const HIT: i64 = PPQ / 4;
+/// Most notes a song may have once its beats are written out.
+const MAX_NOTES: usize = 2_000_000;
 
 /// Reads the LMMS song at `path` into a new song in `song_dir` (its samples are converted
 /// into `song_dir/audio/` at `rate`).
@@ -65,8 +67,12 @@ fn import_with(
         mixer: read_mixer(song),
         master_pitch: pos(head, "masterpitch").unwrap_or(0),
         left_out: LeftOut::default(),
+        room: MAX_NOTES,
     };
     import.tracks(song);
+    if import.room == 0 {
+        return Err("the song has too many notes".to_owned());
+    }
     import.left_out.count(song, head);
     let Import {
         mut p, left_out, ..
@@ -213,36 +219,43 @@ fn read_mixer(song: &Node) -> HashMap<i64, f64> {
     let channels: HashMap<i64, &Node> = mixer_channels(song)
         .filter_map(|c| Some((pos(c, "num")?, c)))
         .collect();
-    fn gain(channels: &HashMap<i64, &Node>, num: i64, depth: usize) -> f64 {
-        let Some(c) = channels.get(&num) else {
+    type Gains = HashMap<i64, f64>;
+    fn gain(channels: &HashMap<i64, &Node>, known: &mut Gains, num: i64, depth: usize) -> f64 {
+        // The volume of the master is the one of the song.
+        let Some(c) = channels.get(&num).filter(|_| num != 0) else {
             return 1.0;
         };
-        // The volume of the master is the one of the song.
-        if num == 0 {
-            return 1.0;
+        if let Some(gain) = known.get(&num) {
+            return *gain;
         }
-        if depth > 8 || is_on(c, "muted") {
+        // Counts while the ways behind it are followed: a circle leads nowhere.
+        known.insert(num, 0.0);
+        if depth > 64 || is_on(c, "muted") {
             return 0.0;
         }
+        let gain = value(c, "volume").unwrap_or(1.0) * sent(channels, known, c, depth);
+        known.insert(num, gain);
+        gain
+    }
+    fn sent(channels: &HashMap<i64, &Node>, known: &mut Gains, c: &Node, depth: usize) -> f64 {
         // Before version 1.0 every channel went to the master.
         if c.child("send").is_none() {
-            return value(c, "volume").unwrap_or(1.0);
+            return 1.0;
         }
         // Parallel ways are there for their effects, which are left out: only the loudest
         // counts, or the same sound would play several times.
-        let sends = c
-            .all("send")
+        c.all("send")
             .map(|s| {
                 let to = pos(s, "channel").unwrap_or(0);
-                value(s, "amount").unwrap_or(1.0) * gain(channels, to, depth + 1)
+                value(s, "amount").unwrap_or(1.0) * gain(channels, known, to, depth + 1)
             })
-            .fold(0.0, f64::max);
-        value(c, "volume").unwrap_or(1.0) * sends
+            .fold(0.0, f64::max)
     }
-    channels
-        .keys()
-        .map(|n| (*n, gain(&channels, *n, 0)))
-        .collect()
+    let mut known = Gains::new();
+    for num in channels.keys() {
+        gain(&channels, &mut known, *num, 0);
+    }
+    known
 }
 
 /// How a track turns LMMS notes into its own.
@@ -251,6 +264,8 @@ struct Sound {
     keys: Keys,
     /// Length of the notes of the beat editor, which have none.
     step: i64,
+    /// Volume of the sample.
+    gain: f64,
 }
 
 enum Keys {
@@ -277,6 +292,8 @@ struct Import<'a> {
     mixer: HashMap<i64, f64>,
     master_pitch: i64,
     left_out: LeftOut,
+    /// How many notes may still be added.
+    room: usize,
 }
 
 impl Import<'_> {
@@ -330,10 +347,25 @@ impl Import<'_> {
     fn instrument_track(&mut self, t: &Node, beats: Option<&[&Node]>) {
         let empty = Node::default();
         let settings = t.child("instrumenttrack").unwrap_or(&empty);
+        let patterns: Vec<&Node> = either(t, ["pattern", "midiclip"]).collect();
+        if let Some(beats) = beats {
+            let has_notes = |p: &&Node| p.child("note").is_some();
+            let played = beats.iter().zip(&patterns).any(|(beat, pattern)| {
+                let mut clips = either(beat, ["bbtco", "patternclip"]);
+                has_notes(pattern) && !is_on(beat, "muted") && clips.any(|c| !is_on(c, "muted"))
+            });
+            if !played {
+                if patterns.iter().any(has_notes) {
+                    let name = t.attr("name").unwrap_or("Track");
+                    self.left_out.unused.push(name.to_owned());
+                }
+                return;
+            }
+        }
         let mut track = self.track(t, settings, TrackKind::Instrument);
         let (device, sound) = self.instrument(settings, &track.name);
+        track.strip.gain_db = (track.strip.gain_db + gain_db(sound.gain)).clamp(-96.0, 12.0);
         let bar = self.p.time_sig.ticks_per_bar();
-        let patterns: Vec<&Node> = either(t, ["pattern", "midiclip"]).collect();
         let parts: Vec<Part> = match beats {
             None => patterns
                 .iter()
@@ -366,6 +398,9 @@ impl Import<'_> {
                             .map(|c| {
                                 let clip = pos(c, "len").unwrap_or(BAR) * TICK;
                                 let offset = pos(c, "off").unwrap_or(0) * TICK;
+                                let times = (clip / length.max(1)).max(0) as usize + 2;
+                                self.room = self.room.saturating_sub(times * once.len());
+                                let clip = if self.room == 0 { 0 } else { clip };
                                 Part {
                                     start: pos(c, "pos").unwrap_or(0) * TICK,
                                     length: clip,
@@ -378,9 +413,6 @@ impl Import<'_> {
                     .collect()
             }
         };
-        if beats.is_some() && parts.is_empty() {
-            return;
-        }
         track.clips = self.clips(parts);
         track.devices.push(device);
         self.p.tracks.push(track);
@@ -427,9 +459,11 @@ impl Import<'_> {
                     .and_then(|b| Some((b, longest.get(&b).filter(|l| l.1 > 1)?)));
                 let (notes, link) = match shared {
                     Some((beat, (_, _, notes))) => {
+                        self.room = self.room.saturating_sub(notes.len());
                         let link = *links
                             .entry(beat)
                             .or_insert_with(|| LinkId(self.p.alloc_id()));
+                        let notes = if self.room == 0 { &Vec::new() } else { notes };
                         (notes.clone(), Some(link))
                     }
                     None => (part.notes, None),
@@ -463,7 +497,14 @@ impl Import<'_> {
         let base = pos(settings, "basenote").unwrap_or(57);
         let shift = 69 - base + master;
         let cents = value(settings, "pitch").unwrap_or(0.0);
-        let plain = |keys| Sound { keys, step: HIT };
+        let cents = cents.clamp(-12_000.0, 12_000.0);
+        let gain = value(own, "amp").filter(|_| name == "audiofileprocessor");
+        let gain = gain.unwrap_or(100.0) / 100.0;
+        let plain = |keys| Sound {
+            keys,
+            step: HIT,
+            gain,
+        };
         match name {
             "audiofileprocessor" => {
                 let src = own.attr("src").unwrap_or("");
@@ -502,6 +543,7 @@ impl Import<'_> {
                     let sound = Sound {
                         keys: Keys::Shift(shift),
                         step: step.clamp(HIT / 4, 64 * PPQ),
+                        gain,
                     };
                     return (slot, sound);
                 }
@@ -552,7 +594,7 @@ impl Import<'_> {
         if !shown.is_empty() {
             self.left_out.replaced(shown, track);
             // A synth that made a drum: its track is mostly named after it.
-            if let Some(key) = drum_key(track) {
+            if let Some(key) = drum_named(track) {
                 return (self.device("drums"), plain(Keys::Drum(key)));
             }
         }
@@ -775,9 +817,9 @@ fn drum_key(src: &str) -> Option<u8> {
         38
     } else if has(&["clap"]) {
         39
-    } else if has(&["rim", "stick"]) {
+    } else if word("rim") || has(&["rimshot", "stick"]) {
         37
-    } else if has(&["crash", "cym", "ride"]) {
+    } else if has(&["crash", "cymbal"]) || word("cym") || word("ride") {
         49
     } else if has(&["cowbell"]) {
         56
@@ -789,6 +831,27 @@ fn drum_key(src: &str) -> Option<u8> {
         45
     } else {
         return None;
+    })
+}
+
+/// The drum a synth track is named after. Only whole words count, and nothing that also
+/// names a tone: "Prime Lead" is no rim, and its melody must stay.
+fn drum_named(track: &str) -> Option<u8> {
+    let name = track.to_lowercase();
+    if is_tone(&name) {
+        return None;
+    }
+    let mut words = name.split(|c: char| !c.is_alphabetic());
+    words.find_map(|w| match w {
+        "kick" | "kicks" | "bd" => Some(36),
+        "snare" | "snares" | "sd" => Some(38),
+        "clap" | "claps" => Some(39),
+        "rim" | "rimshot" => Some(37),
+        "hat" | "hats" | "hihat" | "hihats" | "hh" if name.contains("open") => Some(46),
+        "hat" | "hats" | "hihat" | "hihats" | "hh" | "shaker" => Some(42),
+        "tom" | "toms" => Some(45),
+        "crash" | "cymbal" | "cymbals" | "ride" => Some(49),
+        _ => None,
     })
 }
 
@@ -874,9 +937,9 @@ fn repeat(once: &[Note], length: i64, clip: i64, offset: i64) -> Vec<Note> {
         .flat_map(|at| {
             once.iter().filter_map(move |n| {
                 let start = at + n.start.0;
-                (start >= 0 && start < clip).then(|| Note {
+                (start >= 0 && start < clip).then_some(Note {
                     start: Tick(start),
-                    ..n.clone()
+                    ..*n
                 })
             })
         })
@@ -890,6 +953,8 @@ struct LeftOut {
     replaced: BTreeMap<String, Vec<String>>,
     /// Missing file → tracks.
     missing: BTreeMap<String, Vec<String>>,
+    /// Instruments of the beat editor that the song never plays.
+    unused: Vec<String>,
     muted: usize,
     effects: usize,
     automation: usize,
@@ -941,6 +1006,9 @@ impl LeftOut {
         }
         for (file, tracks) in &self.missing {
             let _ = writeln!(out, "- Missing file {file}: {}", list(tracks));
+        }
+        if !self.unused.is_empty() {
+            let _ = writeln!(out, "- Left out, never played: {}", list(&self.unused));
         }
         for (count, what) in [
             (self.effects, "effects"),
@@ -1011,7 +1079,7 @@ mod tests {
      </track>
      <track type="0" name="Blip" muted="0">
       <instrumenttrack vol="100" pan="-50" basenote="57" fxch="0"><instrument name="audiofileprocessor">
-       <audiofileprocessor src="usersample:blip.wav" sframe="0.5" eframe="1" reversed="1"/></instrument></instrumenttrack>
+       <audiofileprocessor src="usersample:blip.wav" sframe="0.5" eframe="1" reversed="1" amp="50"/></instrument></instrumenttrack>
       <pattern type="0" steps="32" pos="0" len="384"><note pos="48" len="-192" key="69" vol="100"/></pattern>
       <pattern type="0" steps="16" pos="192" len="192"><note pos="0" len="-192" key="57" vol="100"/></pattern>
      </track></trackcontainer></bbtrack>
@@ -1117,6 +1185,7 @@ mod tests {
         assert_eq!(slot.type_id(), musiton_devices::SAMPLER);
         assert_eq!(slot.param(sampler::id::ROOT), Some(69.0));
         assert_eq!(p.tracks[1].strip.pan, -0.5);
+        assert!((p.tracks[1].strip.gain_db + 6.02).abs() < 0.01);
         assert_eq!(p.assets.len(), 2);
     }
 
@@ -1189,6 +1258,38 @@ mod tests {
             .replace("basenote=\"57\"", "basenote=\"-9e99\"")
             .replace("steps=\"32\"", "steps=\"0\"");
         assert!(song("odd", odd.as_bytes()).is_ok());
+        let odd = SONG.replace(
+            "basenote=\"57\" fxch=\"3\"",
+            "basenote=\"57\" pitch=\"1e300\"",
+        );
+        assert!(song("pitch", odd.as_bytes()).is_ok());
+
+        // Mixer channels that feed each other many times over.
+        let sends = |to: usize| format!("<send channel=\"{to}\" amount=\"1\"/>").repeat(40);
+        let channel = |n: usize, to| format!("<fxchannel num=\"{n}\">{}</fxchannel>", sends(to));
+        let circle = format!("<fxmixer>{}{}", channel(1, 2), channel(2, 1));
+        let circle = SONG.replace("<fxmixer>", &circle);
+        assert!(song("circle", circle.as_bytes()).is_ok());
+
+        // Beats that would fill the memory.
+        let notes = "<note pos=\"0\" len=\"9\" key=\"57\"/>".repeat(1000);
+        let many = SONG
+            .replace(
+                "<note pos=\"0\" len=\"-192\" key=\"57\" vol=\"100\"/>",
+                &notes,
+            )
+            .replace("len=\"768\"", "len=\"1920000\"");
+        assert_eq!(
+            song("many", many.as_bytes()).err().as_deref(),
+            Some("the song has too many notes")
+        );
+
+        // A beat that is nowhere in the song is named.
+        let unused = SONG.replace("<bbtco pos=\"960\" len=\"192\"/>", "");
+        let unused = unused.replace("<bbtco pos", "<gone pos");
+        let p = song("unused", unused.as_bytes()).unwrap();
+        assert_eq!(p.tracks.len(), 3);
+        assert!(p.notepad.contains("- Left out, never played: Kick, Blip"));
     }
 
     #[test]
@@ -1203,8 +1304,20 @@ mod tests {
             ("instruments/e_piano_accord01.ogg", None),
             ("effects/hit01.ogg", None),
             ("Bass", None),
+            ("overriden.wav", None),
         ] {
             assert_eq!(drum_key(name), key, "{name}");
+        }
+        for (name, key) in [
+            ("Hardstyle Kick", Some(36)),
+            ("Open Hihat 2", Some(46)),
+            ("Grime Bass", None),
+            ("Prime Lead", None),
+            ("Stride Piano", None),
+            ("Cymatics", None),
+            ("Kick Bass", None),
+        ] {
+            assert_eq!(drum_named(name), key, "{name}");
         }
         assert!(is_tone("factorysample:basses/bass01.ogg"));
         assert!(!is_tone("factorysample:beats/jungle01.ogg"));

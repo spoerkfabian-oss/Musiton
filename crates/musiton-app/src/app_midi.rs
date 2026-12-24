@@ -171,7 +171,10 @@ impl App {
                 self.error = Some(e);
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.jobs.song_import = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.jobs.song_import = None;
+                self.error = Some("The song could not be imported.".to_owned());
+            }
         }
     }
 

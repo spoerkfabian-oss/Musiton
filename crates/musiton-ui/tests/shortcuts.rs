@@ -87,6 +87,44 @@ fn plain_keys_rest_while_text_is_typed() {
     typed(vec![]);
     assert_eq!(typed(vec![key("L")]), [false, false]);
     assert_eq!(typed(vec![key("Ctrl+S")]), [false, true]);
+    // The transport never starts from a text field, whatever its key.
+    let mut keys = KeySettings::default();
+    keys.assign(Command::Loop, Chord::parse("Ctrl+R"));
+    keymap::install(&ctx, &keys);
+    assert_eq!(typed(vec![key("Ctrl+R")]), [false, false]);
+}
+
+/// The piano roll's own window counts its frames from zero.
+#[test]
+fn a_window_opened_later_has_working_keys() {
+    let mut w = Window {
+        ctx: Context::default(),
+        editor: ShortcutEditor::default(),
+        keys: KeySettings::default(),
+    };
+    for _ in 0..50 {
+        w.frame(vec![]);
+    }
+    w.click("Space", 0);
+    w.frame(vec![key("Escape")]);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let id = egui::ViewportId::from_hash_of("roll");
+    let info = |id| (id, egui::ViewportInfo::default());
+    let input = RawInput {
+        viewport_id: id,
+        viewports: [info(egui::ViewportId::ROOT), info(id)]
+            .into_iter()
+            .collect(),
+        events: vec![key("Space")],
+        ..RawInput::default()
+    };
+    let mut played = false;
+    let mut out = w.ctx.run_ui(input, |ui| {
+        played |= keymap::pressed(ui.ctx(), Command::Play);
+    });
+    out.textures_delta.clear();
+    assert!(played);
 }
 
 /// The shortcuts window without an app around it.
@@ -101,7 +139,7 @@ impl Window {
         let (editor, keys) = (&mut self.editor, &mut self.keys);
         // Like in the app: the commands are asked for before the window is drawn.
         frame(&self.ctx, events, |ui| {
-            let played = keymap::pressed(ui.ctx(), Command::Play);
+            let played = keymap::pressed(ui.ctx(), Command::Play) || musiton_ui::take_copy(ui);
             editor.ui(ui, keys);
             played
         })

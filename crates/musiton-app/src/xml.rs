@@ -1,5 +1,8 @@
 //! A small XML tree for reading songs of other programs.
 
+/// Deepest nesting that is read: walking the tree must not overflow the stack.
+const MAX_DEPTH: usize = 200;
+
 /// An XML element.
 #[derive(Debug, Default)]
 pub(crate) struct Node {
@@ -72,7 +75,12 @@ pub(crate) fn parse(xml: &str, root_name: &str) -> Result<Node, String> {
     let mut stack: Vec<Node> = vec![Node::default()];
     loop {
         match reader.read_event().map_err(|e| e.to_string())? {
-            Event::Start(e) => stack.push(element(&e)?),
+            Event::Start(e) => {
+                if stack.len() > MAX_DEPTH {
+                    return Err("the file is damaged (nested too deeply)".to_owned());
+                }
+                stack.push(element(&e)?);
+            }
             Event::Empty(e) => {
                 let node = element(&e)?;
                 if let Some(top) = stack.last_mut() {
@@ -101,4 +109,16 @@ pub(crate) fn parse(xml: &str, root_name: &str) -> Result<Node, String> {
         .pop()
         .filter(|n| n.name == root_name)
         .ok_or_else(|| format!("wrong kind of file (no <{root_name}>)"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deep_nesting_is_an_error_and_not_a_crash() {
+        let nested = |n: usize| format!("<a>{}{}</a>", "<b>".repeat(n), "</b>".repeat(n));
+        assert!(parse(&nested(100), "a").is_ok());
+        assert!(parse(&nested(100_000), "a").is_err());
+    }
 }

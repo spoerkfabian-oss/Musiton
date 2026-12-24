@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use egui::{Context, Event, Id, Key, Modifiers};
+use egui::{Context, Event, Id, Key, Modifiers, ViewportId};
 use serde::{Deserialize, Serialize};
 
 /// A ready-made set of shortcuts.
@@ -388,6 +388,11 @@ fn bindings(settings: &KeySettings) -> Arc<Vec<(Command, Chord)>> {
     Arc::new(keys.collect())
 }
 
+/// Number of the main window's frame. Every window counts its own, but all share the state.
+fn frame(ctx: &Context) -> u64 {
+    ctx.cumulative_pass_nr_for(ViewportId::ROOT)
+}
+
 fn state(ctx: &Context) -> State {
     static MUSITON: OnceLock<Arc<Vec<(Command, Chord)>>> = OnceLock::new();
     ctx.data(|d| d.get_temp(Id::NULL)).unwrap_or_else(|| State {
@@ -415,7 +420,7 @@ pub fn install(ctx: &Context, settings: &KeySettings) {
 /// Runs `command` as if its key had been pressed (also when it has none).
 pub fn run(ctx: &Context, command: Command) {
     let state = State {
-        asked: Some((command, ctx.cumulative_pass_nr())),
+        asked: Some((command, frame(ctx))),
         ..state(ctx)
     };
     set_state(ctx, state);
@@ -424,23 +429,24 @@ pub fn run(ctx: &Context, command: Command) {
 
 /// Whether a new key is being chosen: every key press belongs to that.
 pub fn choosing(ctx: &Context) -> bool {
-    ctx.cumulative_pass_nr() < state(ctx).resting_until
+    frame(ctx) < state(ctx).resting_until
 }
 
 /// Keeps shortcuts quiet for this frame and the next.
 pub(crate) fn rest(ctx: &Context) {
     let state = State {
-        resting_until: ctx.cumulative_pass_nr() + 2,
+        resting_until: frame(ctx) + 2,
         ..state(ctx)
     };
     set_state(ctx, state);
 }
 
 /// Whether the user asked for `command`, by key or in the command search. The key press is
-/// used up. Keys without Ctrl do nothing while a text field has the keyboard.
+/// used up. While a text field has the keyboard, keys without Ctrl and those of the transport
+/// do nothing.
 pub fn pressed(ctx: &Context, command: Command) -> bool {
     let now = state(ctx);
-    let pass = ctx.cumulative_pass_nr();
+    let pass = frame(ctx);
     if let Some((asked, at)) = now.asked {
         if asked == command && pass <= at + 1 {
             set_state(ctx, State { asked: None, ..now });
@@ -451,9 +457,10 @@ pub fn pressed(ctx: &Context, command: Command) -> bool {
         return false;
     }
     let typing = crate::text_input_focused(ctx);
+    let transport = matches!(command, Command::Play | Command::Record | Command::Loop);
     let mut hit = false;
     for (_, chord) in now.keys.iter().filter(|(c, _)| *c == command) {
-        if typing && !chord.ctrl {
+        if typing && (!chord.ctrl || transport) {
             continue;
         }
         // Exact modifiers, so that Ctrl+S does not react to Ctrl+Shift+S.

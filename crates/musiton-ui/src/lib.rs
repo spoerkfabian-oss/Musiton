@@ -232,6 +232,10 @@ pub fn mark_clipboard(ctx: &egui::Context, what: &str) {
 }
 
 fn take_event(ui: &egui::Ui, wanted: impl Fn(&egui::Event) -> bool) -> bool {
+    // The shortcuts window waits for a key and answers itself.
+    if keymap::choosing(ui.ctx()) {
+        return false;
+    }
     ui.input_mut(|i| {
         let before = i.events.len();
         i.events.retain(|e| !wanted(e));
