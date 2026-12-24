@@ -1,5 +1,6 @@
 //! Serializable project data. Every field has a default so newer fields load from older files.
 
+use musiton_core::bend::NoteBend;
 use musiton_core::ids::{AssetId, ClipId, DeviceId, LinkId, MarkerId, TrackId};
 use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
@@ -1135,6 +1136,17 @@ pub struct Note {
     /// How its pitch moves (slides, bends, vibrato).
     #[serde(default, skip_serializing_if = "NoteBend::is_plain")]
     pub bend: NoteBend,
+}
+
+impl Note {
+    /// Ends the note after `len` ticks at the latest; its pitch moves as before until then.
+    pub fn cut(&mut self, len: Tick) {
+        if len.0 < self.length.0 {
+            let part = len.0.max(0) as f32 / self.length.0.max(1) as f32;
+            self.bend = self.bend.part(0.0, part);
+            self.length = len;
+        }
+    }
 }
 
 /// An audio file in the project.

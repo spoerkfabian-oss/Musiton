@@ -1072,12 +1072,15 @@ fn midi_data(t: &musiton_project::Track) -> MidiNotes {
             if n.start.0 < 0 || start >= clip_end || end <= start {
                 continue;
             }
+            let mut played = *n;
+            played.cut(Tick(end - start));
             out.push(MidiNote {
                 start: Tick(start),
                 end: Tick(end),
                 key: n.pitch.min(127),
                 vel: f32::from(n.velocity.min(127)) / 127.0,
                 ch: n.channel.min(15),
+                bend: played.bend,
             });
         }
     }

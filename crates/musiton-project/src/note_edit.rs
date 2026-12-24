@@ -122,6 +122,7 @@ pub fn arpeggiate(
                     start: Tick(t),
                     length: Tick(step.min(start + len - t).max(MIN_NOTE)),
                     lyric: sung.filter(|_| t == start).unwrap_or_default(),
+                    bend: Default::default(),
                     ..**n
                 });
             }

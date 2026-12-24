@@ -1,5 +1,6 @@
 //! A MIDI track: turns clip notes and live MIDI into events for its instrument.
 
+use musiton_core::bend::NoteBend;
 use musiton_core::ids::ParamId;
 use musiton_core::Tick;
 
@@ -17,6 +18,11 @@ pub const MIDI_TRACK_LIVE: ParamId = ParamId(100);
 pub const MIDI_TRACK_CAPTURE: ParamId = ParamId(101);
 /// Most events passed to the instrument per block.
 const MAX_EVENTS: usize = 1024;
+/// Samples between two pitch changes of a note that bends (about 1.3 ms). Counted from the
+/// start of the song, so the block size does not change the sound.
+const TUNE_STEP: u64 = 64;
+/// Events pitch changes leave free for notes and controllers.
+const TUNE_ROOM: usize = 256;
 
 const PARAMS: [ParamInfo; 2] = [
     ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false),
@@ -36,6 +42,8 @@ pub struct MidiNote {
     pub vel: f32,
     /// Channel 0..15.
     pub ch: u8,
+    /// How its pitch moves.
+    pub bend: NoteBend,
 }
 
 /// A controller change on the timeline.
@@ -416,6 +424,7 @@ fn rank(kind: &EventKind) -> u8 {
         EventKind::AllNotesOff => 0,
         EventKind::NoteOff { .. } => 2,
         EventKind::NoteOn { .. } => 3,
+        EventKind::Tune { .. } => 4,
         _ => 1,
     }
 }
@@ -555,6 +564,31 @@ impl AudioNode for MidiTrack {
                     if let Some(b) = self.sounding.get_mut(usize::from(note.key)) {
                         *b |= bit;
                     }
+                }
+            }
+            for i in first_note..self.notes.len() {
+                let Some(note) = self.notes.get(i).filter(|n| n.start.0 <= end_tick) else {
+                    break;
+                };
+                if note.bend.is_plain() {
+                    continue;
+                }
+                let (note, s, e) = (*note, at(note.start), at(note.end));
+                let length = e.saturating_sub(s) as f32 / ctx.sample_rate;
+                let mut t = s.max(pos);
+                while t < e.min(pos + n) && self.events.len() + TUNE_ROOM < MAX_EVENTS {
+                    let secs = (t - s) as f32 / ctx.sample_rate;
+                    if t == s || t.is_multiple_of(TUNE_STEP) || (t == pos && !continuous) {
+                        self.push(
+                            (t - pos) as usize,
+                            EventKind::Tune {
+                                ch: note.ch,
+                                key: note.key,
+                                semis: note.bend.semitones(secs, length),
+                            },
+                        );
+                    }
+                    t = (t / TUNE_STEP + 1) * TUNE_STEP;
                 }
             }
         }

@@ -214,7 +214,7 @@ pub fn split(
             l.length = Tick(cut);
             l.notes.retain(|n| n.start.0 < cut);
             for n in &mut l.notes {
-                n.length = Tick(n.length.0.min(cut - n.start.0));
+                n.cut(Tick(cut - n.start.0));
             }
             r.start = at;
             r.length = Tick(end - at.0);
@@ -313,7 +313,7 @@ pub fn consolidate_midi(clips: &[&MidiClip], id: musiton_core::ids::ClipId) -> O
         out.notes
             .extend(c.notes.iter().filter(|n| n.start.0 < len).map(|n| {
                 let mut n = *n;
-                n.length = Tick(n.length.0.min(len - n.start.0));
+                n.cut(Tick(len - n.start.0));
                 n.start = Tick(n.start.0 + shift);
                 n
             }));

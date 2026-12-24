@@ -131,6 +131,7 @@ pub fn chop(notes: &[Note], idx: &[usize], step: i64, rhythm: &[i64]) -> (Vec<No
     for n in idx.iter().filter_map(|&i| notes.get(i)) {
         let end = n.start.0 + n.length.0;
         let mut at = n.start.0;
+        let share = |t: i64| (t - n.start.0) as f32 / n.length.0.max(1) as f32;
         for part in rhythm.iter().cycle() {
             let mut next = at + part.max(&1) * step;
             // No crumb shorter than a note can be.
@@ -146,6 +147,7 @@ pub fn chop(notes: &[Note], idx: &[usize], step: i64, rhythm: &[i64]) -> (Vec<No
                 } else {
                     Syllable::NONE
                 },
+                bend: n.bend.part(share(at), share(next)),
                 ..*n
             });
             at = next;
