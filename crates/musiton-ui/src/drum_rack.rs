@@ -1,7 +1,7 @@
 //! Drum rack pads in the device panel: a 4 × 4 grid (pad 1 bottom left, like hardware
 //! pads). Clicking a pad selects it and plays it; the panel then shows only its knobs.
 
-use egui::{Color32, Sense, Stroke, Ui};
+use egui::{Sense, Stroke, Ui};
 use musiton_core::ids::AssetId;
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_project::{key_name, DeviceKind, DeviceSlot, SampleZone};
@@ -145,11 +145,11 @@ fn pad_button(
     };
     let (strong, weak) = (v.strong_text_color(), v.weak_text_color());
     let p = ui.painter();
-    p.rect_filled(rect, 6.0, fill);
+    p.rect_filled(rect, 0.0, fill);
     if pad == selected {
         p.rect_stroke(
             rect,
-            6.0,
+            0.0,
             Stroke::new(1.5, crate::look::ACCENT),
             egui::StrokeKind::Inside,
         );

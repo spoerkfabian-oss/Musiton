@@ -14,10 +14,6 @@ pub const BRIGHT: Color32 = Color32::from_rgb(255, 210, 80);
 /// Controls that automation moves.
 pub const AUTOMATED: Color32 = Color32::from_rgb(110, 210, 130);
 
-/// Corner radius of the window's areas.
-const CARD_RADIUS: u8 = 8;
-/// Corner radius of buttons and fields.
-const RADIUS: u8 = 6;
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
 
@@ -120,8 +116,8 @@ fn set_style(style: &mut Style, theme: Theme) {
     v.panel_fill = gray(27, 252);
     v.window_fill = gray(33, 252);
     v.window_stroke = Stroke::new(1.0, gray(62, 200));
-    v.window_corner_radius = CornerRadius::same(CARD_RADIUS);
-    v.menu_corner_radius = CornerRadius::same(RADIUS);
+    v.window_corner_radius = CornerRadius::ZERO;
+    v.menu_corner_radius = CornerRadius::ZERO;
     v.extreme_bg_color = gray(16, 236);
     v.faint_bg_color = gray(31, 244);
     v.popup_shadow = Shadow {
@@ -158,16 +154,16 @@ fn set_style(style: &mut Style, theme: Theme) {
         state.weak_bg_fill = fill;
         state.bg_stroke = Stroke::NONE;
         state.fg_stroke = Stroke::new(1.0, text);
-        state.corner_radius = CornerRadius::same(RADIUS);
+        state.corner_radius = CornerRadius::ZERO;
         state.expansion = 0.0;
     }
     // Lines between things, and the border of boxes.
     w.noninteractive.bg_stroke = Stroke::new(1.0, gray(44, 218));
     let s = &mut style.spacing;
-    s.item_spacing = vec2(7.0, 6.0);
-    s.button_padding = vec2(9.0, 4.0);
-    s.interact_size.y = 24.0;
-    s.menu_margin = Margin::same(7);
+    s.item_spacing = vec2(6.0, 5.0);
+    s.button_padding = vec2(8.0, 3.0);
+    s.interact_size.y = 22.0;
+    s.menu_margin = Margin::same(5);
     for (text, size) in [
         (TextStyle::Small, 10.5),
         (TextStyle::Body, 12.5),
@@ -183,13 +179,12 @@ fn set_style(style: &mut Style, theme: Theme) {
     }
 }
 
-/// The frame of one of the window's areas: a rounded card with a gap to its neighbours.
+/// The frame of one of the window's areas: a flat box with a thin gap to its neighbours.
 pub fn card(style: &Style) -> Frame {
     Frame::new()
         .fill(style.visuals.panel_fill)
-        .corner_radius(CARD_RADIUS)
-        .inner_margin(Margin::symmetric(9, 7))
-        .outer_margin(Margin::same(3))
+        .inner_margin(Margin::symmetric(8, 6))
+        .outer_margin(Margin::same(1))
 }
 
 /// The frame of rows that lie directly on the background (the menu, the status line).
@@ -203,19 +198,11 @@ pub fn bare(style: &Style) -> Frame {
 pub fn device_box<R>(ui: &mut Ui, color: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
     let shown = Frame::new()
         .fill(shades(ui.visuals()).raised)
-        .corner_radius(CARD_RADIUS)
         .inner_margin(Margin::symmetric(10, 9))
         .show(ui, add);
     let r = shown.response.rect;
-    let line = Rect::from_min_size(r.min, vec2(r.width(), CARD_RADIUS.into()));
-    // Clipped, so that it follows the rounded corners.
-    ui.painter()
-        .with_clip_rect(Rect::from_min_size(r.min, vec2(r.width(), 3.0)).intersect(ui.clip_rect()))
-        .rect_filled(
-            line.expand2(vec2(0.0, 8.0)).translate(vec2(0.0, 8.0)),
-            CARD_RADIUS,
-            color,
-        );
+    let line = Rect::from_min_size(r.min, vec2(r.width(), 3.0));
+    ui.painter().rect_filled(line, 0.0, color);
     shown.inner
 }
 
@@ -223,44 +210,38 @@ pub fn device_box<R>(ui: &mut Ui, color: Color32, add: impl FnOnce(&mut Ui) -> R
 pub fn display(ui: &mut Ui, text: impl Into<egui::RichText>) -> Response {
     Frame::new()
         .fill(shades(ui.visuals()).sunken)
-        .corner_radius(RADIUS)
         .inner_margin(Margin::symmetric(11, 3))
         .show(ui, |ui| ui.monospace(text.into().size(16.0).strong()))
         .response
 }
 
-/// Paints a knob around `center`; `x` is its value from 0 to 1.
+/// Paints a knob around `center`: an arc filled up to `x` (0 to 1) and a pointer.
 pub fn paint_knob(ui: &Ui, center: Pos2, radius: f32, x: f32, color: Color32) {
     use std::f32::consts::PI;
     let (start, span) = (PI * 0.75, PI * 1.5);
     let at = |a: f32, r: f32| center + vec2(a.cos(), a.sin()) * r;
-    let arc = |from: f32, to: f32, color: Color32| {
-        let steps = 28;
+    let arc = |to: f32, color: Color32| {
+        let steps = 32;
         let points = (0..=steps)
-            .map(|i| at(from + (to - from) * i as f32 / steps as f32, radius))
+            .map(|i| at(start + (to - start) * i as f32 / steps as f32, radius))
             .collect();
         ui.painter()
-            .add(egui::Shape::line(points, Stroke::new(4.0, color)));
-        for end in [from, to] {
-            ui.painter().circle_filled(at(end, radius), 2.0, color);
-        }
+            .add(egui::Shape::line(points, Stroke::new(3.0, color)));
     };
     let shades = shades(ui.visuals());
     let a = start + span * x.clamp(0.0, 1.0);
-    arc(start, start + span, shades.sunken);
+    arc(start + span, shades.cap);
     if x > 0.0 {
-        arc(start, a, color);
+        arc(a, color);
     }
-    ui.painter()
-        .circle_filled(center, radius * 0.64, shades.cap);
     ui.painter().line_segment(
-        [at(a, radius * 0.2), at(a, radius * 0.56)],
-        Stroke::new(2.2, shades.cap_line),
+        [center, at(a, radius + 1.5)],
+        Stroke::new(2.0, shades.cap_line),
     );
 }
 
 /// Height of a fader's cap.
-const CAP: f32 = 14.0;
+const CAP: f32 = 12.0;
 
 /// A vertical fader of `size` for `value` in `range`. Dragging moves it from where it is
 /// (Shift = fine), so a click on it changes nothing.
@@ -292,10 +273,10 @@ pub fn fader(
     let y = rect.bottom() - CAP / 2.0 - x * travel;
     let slot = Rect::from_center_size(rect.center(), vec2(5.0, rect.height()));
     let painter = ui.painter();
-    painter.rect_filled(slot, 2.0, shades.sunken);
+    painter.rect_filled(slot, 0.0, shades.sunken);
     painter.rect_filled(
         Rect::from_min_max(Pos2::new(slot.left(), y), slot.max),
-        2.0,
+        0.0,
         ACCENT,
     );
     let cap = Rect::from_center_size(Pos2::new(rect.center().x, y), vec2(rect.width(), CAP));
@@ -304,11 +285,7 @@ pub fn fader(
     } else {
         Color32::from_gray(212)
     };
-    painter.rect_filled(cap, 3.0, color);
-    painter.hline(
-        cap.shrink(3.0).x_range(),
-        y,
-        Stroke::new(1.5, Color32::from_gray(40)),
-    );
+    painter.rect_filled(cap, 0.0, color);
+    painter.hline(cap.x_range(), y, Stroke::new(1.5, Color32::from_gray(40)));
     resp
 }

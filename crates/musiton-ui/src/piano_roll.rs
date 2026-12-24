@@ -1312,7 +1312,7 @@ impl PianoRoll {
             };
             let r = self.note_rect(grid, &ghost);
             if r.intersects(grid) {
-                painter.rect_filled(r, 2.0, Color32::from_white_alpha(28));
+                painter.rect_filled(r, 0.0, Color32::from_white_alpha(28));
             }
         }
         for (i, n) in notes.iter().enumerate() {
@@ -1322,13 +1322,13 @@ impl PianoRoll {
             }
             let selected = self.selected.contains(&i);
             let fill = note_color(self.color, n.velocity, selected);
-            painter.rect_filled(r, 3.0, fill);
+            painter.rect_filled(r, 0.0, fill);
             let (width, edge) = if selected {
                 (2.0, Color32::WHITE)
             } else {
                 (1.0, blend(fill, Color32::BLACK, 0.45))
             };
-            painter.rect_stroke(r, 3.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
+            painter.rect_stroke(r, 0.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
             if r.width() >= NAMED_WIDTH {
                 let dark = fill.intensity() > 0.45;
                 painter.with_clip_rect(r.intersect(grid)).text(
@@ -1349,7 +1349,7 @@ impl PianoRoll {
                 let at = Pos2::new(r.left() + 1.0, r.bottom());
                 // Readable on the notes and lines below.
                 let back = Rect::from_min_size(at, text.size()).expand2(egui::vec2(1.0, 0.0));
-                painter.rect_filled(back, 2.0, Color32::from_black_alpha(170));
+                painter.rect_filled(back, 0.0, Color32::from_black_alpha(170));
                 painter.galley(at, text, Color32::WHITE);
             }
         }

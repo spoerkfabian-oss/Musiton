@@ -264,7 +264,7 @@ pub fn toggle_chip(
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
         ui.spacing_mut().interact_size.y = 19.0;
-        ui.add(button.corner_radius(4).min_size(egui::vec2(21.0, 19.0)))
+        ui.add(button.min_size(egui::vec2(21.0, 19.0)))
     })
     .inner
 }

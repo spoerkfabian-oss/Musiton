@@ -35,11 +35,22 @@ const PEAK_FALL_DB_PER_S: f32 = 20.0;
 pub type Levels = HashMap<Option<TrackId>, ([f32; 2], [f32; 2])>;
 
 /// Displayed meter state of one strip.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 struct MeterState {
     peak_db: [f32; 2],
     rms_db: [f32; 2],
     clipped: bool,
+}
+
+impl Default for MeterState {
+    /// Silence.
+    fn default() -> Self {
+        Self {
+            peak_db: [FADER_MIN_DB; 2],
+            rms_db: [FADER_MIN_DB; 2],
+            clipped: false,
+        }
+    }
 }
 
 /// Mixer view state (meter ballistics).
@@ -189,16 +200,16 @@ impl Mixer {
         };
         let card = egui::Frame::new()
             .fill(fill)
-            .corner_radius(7.0)
             .inner_margin(egui::Margin::symmetric(7, 6));
-        card.show(ui, |ui| {
+        // The frame alone would go on in the row's direction.
+        let content = |ui: &mut Ui| {
             ui.set_width(STRIP_WIDTH);
             let (name, color) = track.map_or(("Master".to_owned(), [200, 200, 200]), |t| {
                 (t.name.clone(), t.color)
             });
             let (r, _) = ui.allocate_exact_size(egui::vec2(STRIP_WIDTH, 4.0), Sense::hover());
             ui.painter()
-                .rect_filled(r, 2.0, Color32::from_rgb(color[0], color[1], color[2]));
+                .rect_filled(r, 0.0, Color32::from_rgb(color[0], color[1], color[2]));
             ui.add(egui::Label::new(crate::look::title(name)).truncate());
 
             // Fixed-height routing area so all faders line up.
@@ -310,7 +321,9 @@ impl Mixer {
             let db = if edited.gain_db <= FADER_MIN_DB {
                 "−∞ dB".to_owned()
             } else {
-                format!("{:+.1} dB", edited.gain_db)
+                // Rounded first: a hair below 0 would read "-0.0".
+                let db = (edited.gain_db * 10.0).round() / 10.0 + 0.0;
+                format!("{db:+.1} dB")
             };
             ui.monospace(db);
             if let Some(t) = track.filter(|_| gain_locked || pan_locked) {
@@ -337,7 +350,8 @@ impl Mixer {
                     });
                 }
             }
-        });
+        };
+        card.show(ui, |ui| ui.vertical(content));
         if changed {
             // Automated values that were only displayed keep their static setting.
             if auto_gain.is_some() && !gain_moved {
@@ -533,7 +547,7 @@ fn routing_rows(project: &Project, t: &Track) -> f32 {
 fn meter(ui: &mut Ui, m: &MeterState, height: f32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, height), Sense::click());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, crate::look::shades(ui.visuals()).sunken);
+    painter.rect_filled(rect, 0.0, crate::look::shades(ui.visuals()).sunken);
     let y = |db: f32| {
         let t = (db - FADER_MIN_DB) / (FADER_MAX_DB - FADER_MIN_DB);
         rect.bottom() - t.clamp(0.0, 1.0) * (rect.height() - 6.0)

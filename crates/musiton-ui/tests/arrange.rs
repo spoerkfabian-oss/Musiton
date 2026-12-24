@@ -57,6 +57,42 @@ fn frame(
     actions
 }
 
+/// The track whose header is at height `y` (found by clicking on it).
+fn track_at(ctx: &egui::Context, a: &mut Arrange, p: &mut Project, y: f32) -> Option<TrackId> {
+    let pos = Pos2::new(60.0, y);
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    a.selected = None;
+    frame(
+        ctx,
+        a,
+        p,
+        vec![egui::Event::PointerMoved(pos), button(true)],
+    );
+    frame(ctx, a, p, vec![button(false)]);
+    a.selected
+}
+
+#[test]
+fn rows_are_exactly_one_row_height_apart() {
+    let mut p = project_with_tracks(12);
+    let (ctx, mut a) = (egui::Context::default(), Arrange::default());
+    frame(&ctx, &mut a, &mut p, vec![]);
+    let first = Some(p.tracks[0].id);
+    let top = (0..200)
+        .map(|y| y as f32)
+        .find(|y| track_at(&ctx, &mut a, &mut p, *y) == first)
+        .expect("the first track is there");
+    for (k, id) in p.clone().tracks.iter().enumerate() {
+        let y = top + (k as f32 + 0.1) * musiton_ui::arrange::ROW_HEIGHT;
+        assert_eq!(track_at(&ctx, &mut a, &mut p, y), Some(id.id), "row {k}");
+    }
+}
+
 #[test]
 fn fifty_tracks_render_well_within_a_60fps_frame() {
     let ctx = egui::Context::default();

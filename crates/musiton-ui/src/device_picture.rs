@@ -603,7 +603,7 @@ pub fn show(ui: &mut Ui, pictures: &[Picture], extras: &Extras) {
         for (i, pic) in pictures.iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let painter = ui.painter_at(rect);
-            painter.rect_filled(rect, 4.0, bg);
+            painter.rect_filled(rect, 0.0, bg);
             let inner = rect.shrink(4.0);
             let to = |[x, y]: [f32; 2]| {
                 Pos2::new(

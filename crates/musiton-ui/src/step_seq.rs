@@ -223,11 +223,11 @@ impl StepSequencer {
                                 crate::look::ACCENT
                             };
                         }
-                        painter.rect_filled(r, 4.0, fill);
+                        painter.rect_filled(r, 0.0, fill);
                         if playing_step == Some(step) {
                             painter.rect_stroke(
                                 r,
-                                4.0,
+                                0.0,
                                 Stroke::new(1.5, shades.cap_line),
                                 egui::StrokeKind::Inside,
                             );

@@ -195,7 +195,7 @@ fn pad_button<'a>(
     } else {
         fill
     };
-    painter.rect_filled(rect, 8.0, fill);
+    painter.rect_filled(rect, 0.0, fill);
     // Blink while waiting for the bar.
     let blink = (ui.input(|inp| inp.time) * 4.0) as i64 % 2 == 0;
     let width = match state {
@@ -204,7 +204,7 @@ fn pad_button<'a>(
     };
     painter.rect_stroke(
         rect,
-        8.0,
+        0.0,
         Stroke::new(width, border),
         egui::StrokeKind::Inside,
     );
@@ -213,7 +213,7 @@ fn pad_button<'a>(
             egui::pos2(rect.left() + 4.0, rect.bottom() - 6.0),
             egui::vec2((rect.width() - 8.0) * x.clamp(0.0, 1.0), 3.0),
         );
-        painter.rect_filled(bar, 1.0, border);
+        painter.rect_filled(bar, 0.0, border);
     }
     let (title, sub) = match pad {
         Some(p) => (

@@ -283,6 +283,9 @@ impl Arrange {
         let rows = self.rows(project);
         self.clip_rects.clear();
         let mut new_track_drop = None;
+        // Rows touch each other (each leaves a thin gap itself), so that a drag over n rows
+        // is n times the row height.
+        let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
         egui::ScrollArea::vertical()
             .id_salt("tracks")
             .auto_shrink([false, false])
@@ -364,6 +367,7 @@ impl Arrange {
                     }
                 }
             });
+        ui.spacing_mut().item_spacing.y = gap;
         if let Some((files, pos)) = new_track_drop {
             let tick = pos.map_or(0.0, |p| self.view.tick(p.x - lane_left).max(0.0));
             actions.push(UiAction::Import {
@@ -1176,15 +1180,11 @@ impl Arrange {
         };
         let painter = ui.painter_at(rect);
         let row = rect.shrink2(egui::vec2(0.0, 1.0));
-        painter.rect_filled(row, 5.0, bg);
+        painter.rect_filled(row, 0.0, bg);
         let [r, g, b] = track.color;
         painter.rect_filled(
             Rect::from_min_size(row.min, egui::vec2(5.0, row.height())),
-            egui::CornerRadius {
-                nw: 5,
-                sw: 5,
-                ..egui::CornerRadius::ZERO
-            },
+            0.0,
             Color32::from_rgb(r, g, b),
         );
 
@@ -1234,7 +1234,7 @@ impl Arrange {
         {
             painter.rect_stroke(
                 rect,
-                2.0,
+                0.0,
                 Stroke::new(2.0, visuals.selection.stroke.color),
                 egui::StrokeKind::Inside,
             );
@@ -1259,7 +1259,7 @@ impl Arrange {
         resp.context_menu(|ui| self.header_menu(ui, project, track, actions));
 
         let inner = rect.shrink2(egui::vec2(12.0, 6.0));
-        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+        let content = |ui: &mut Ui| {
             ui.horizontal(|ui| {
                 if track.kind == TrackKind::Folder {
                     let open = !self.collapsed.contains(&track.id);
@@ -1347,7 +1347,8 @@ impl Arrange {
                     });
                 });
             });
-        });
+        };
+        in_row(ui, inner, content);
     }
 
     fn header_menu(
@@ -1382,7 +1383,7 @@ impl Arrange {
             for c in TRACK_COLORS {
                 let (r, swatch) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
                 ui.painter()
-                    .rect_filled(r, 2.0, Color32::from_rgb(c[0], c[1], c[2]));
+                    .rect_filled(r, 0.0, Color32::from_rgb(c[0], c[1], c[2]));
                 if swatch.clicked() {
                     actions.push(UiAction::Edit {
                         edit: Edit::SetTrackColor {
@@ -2098,7 +2099,7 @@ impl Arrange {
         let painter = ui.painter_at(row);
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         painter.rect_filled(
@@ -2317,7 +2318,7 @@ impl Arrange {
         let painter = ui.painter_at(header.union(rect));
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         let [r, g, b] = track.color;
@@ -2370,11 +2371,11 @@ impl Arrange {
             } else {
                 color.gamma_multiply(0.2)
             };
-            painter.rect_filled(r, 3.0, fill);
+            painter.rect_filled(r, 0.0, fill);
             if active {
                 painter.rect_stroke(
                     r,
-                    3.0,
+                    0.0,
                     Stroke::new(1.0, Color32::WHITE),
                     egui::StrokeKind::Inside,
                 );
@@ -2448,7 +2449,7 @@ impl Arrange {
         let painter = ui.painter_at(header);
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         let [r, g, b] = track.color;
@@ -2463,34 +2464,31 @@ impl Arrange {
             .and_then(|v| v.iter().find(|t| t.0 == target))
             .map_or("?".to_owned(), |t| t.1.clone());
         let lane = track.automation.iter().find(|l| l.target == target);
-        ui.scope_builder(
-            UiBuilder::new().max_rect(header.shrink2(egui::vec2(16.0, 6.0))),
-            |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(name).small()).truncate());
-                ui.horizontal(|ui| {
-                    let mut mode = lane.map_or(AutoMode::Read, |l| l.mode);
-                    let before = mode;
-                    egui::ComboBox::from_id_salt(("auto_mode", track.id, target))
-                        .width(54.0)
-                        .selected_text(AUTO_MODES.iter().find(|m| m.0 == mode).map_or("", |m| m.1))
-                        .show_ui(ui, |ui| {
-                            for (m, n) in AUTO_MODES {
-                                ui.selectable_value(&mut mode, m, n);
-                            }
-                        });
-                    if mode != before {
-                        actions.push(Self::auto_edit(track, target, |l| l.mode = mode));
-                    }
-                    if ui
-                        .small_button("Show")
-                        .on_hover_text("Show this lane over the clips")
-                        .clicked()
-                    {
-                        self.auto_target.insert(track.id, target);
-                    }
-                });
-            },
-        );
+        in_row(ui, header.shrink2(egui::vec2(16.0, 6.0)), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(name).small()).truncate());
+            ui.horizontal(|ui| {
+                let mut mode = lane.map_or(AutoMode::Read, |l| l.mode);
+                let before = mode;
+                egui::ComboBox::from_id_salt(("auto_mode", track.id, target))
+                    .width(54.0)
+                    .selected_text(AUTO_MODES.iter().find(|m| m.0 == mode).map_or("", |m| m.1))
+                    .show_ui(ui, |ui| {
+                        for (m, n) in AUTO_MODES {
+                            ui.selectable_value(&mut mode, m, n);
+                        }
+                    });
+                if mode != before {
+                    actions.push(Self::auto_edit(track, target, |l| l.mode = mode));
+                }
+                if ui
+                    .small_button("Show")
+                    .on_hover_text("Show this lane over the clips")
+                    .clicked()
+                {
+                    self.auto_target.insert(track.id, target);
+                }
+            });
+        });
         let painter = ui.painter_at(rect);
         painter.rect_filled(
             rect.shrink2(egui::vec2(0.0, 1.0)),
@@ -2698,8 +2696,14 @@ fn header_meter(ui: &Ui, header: Rect, level: [f32; 2]) {
     }
 }
 
+/// Puts widgets into `rect` of a row that is already allocated. A scope would move the
+/// place of the next row to the end of the widgets.
+fn in_row<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    add(&mut ui.new_child(UiBuilder::new().max_rect(rect)))
+}
+
 /// Open/close triangle of a folder header.
-fn folder_toggle(ui: &mut Ui, open: bool) -> egui::Response {
+pub(crate) fn folder_toggle(ui: &mut Ui, open: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::click());
     let c = rect.center();
     let color = if resp.hovered() {

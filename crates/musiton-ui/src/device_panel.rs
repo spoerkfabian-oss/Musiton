@@ -287,13 +287,12 @@ pub struct DevicePanel {
 /// The arrow that folds device `id` to its title or opens it again; whether it is folded.
 fn fold_button(ui: &mut Ui, folded: &mut HashSet<DeviceId>, id: DeviceId) -> bool {
     let is = folded.contains(&id);
-    let (label, tip) = if is {
-        ("⏵", "Show its controls")
+    let tip = if is {
+        "Show its controls"
     } else {
-        ("⏷", "Fold it to its title")
+        "Fold it to its title"
     };
-    let clicked = ui
-        .add(egui::Button::new(label).small().frame(false))
+    let clicked = crate::arrange::folder_toggle(ui, !is)
         .on_hover_text(tip)
         .clicked();
     if clicked && !folded.remove(&id) {
@@ -374,13 +373,14 @@ pub fn knob_with_text(
         crate::look::ACCENT
     };
     crate::look::paint_knob(ui, center, 16.0, info.to_normalized(*value), color);
-    painter.text(
-        Pos2::new(rect.center().x, rect.top()),
-        egui::Align2::CENTER_TOP,
-        info.name,
-        egui::FontId::proportional(10.0),
-        visuals.text_color(),
-    );
+    let font = egui::FontId::proportional(9.5);
+    let mut name =
+        egui::text::LayoutJob::simple_singleline(info.name.to_owned(), font, visuals.text_color());
+    name.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let name = ui.fonts_mut(|f| f.layout_job(name));
+    let name_cut = name.elided;
+    let left = rect.center().x - name.size().x / 2.0;
+    painter.galley(Pos2::new(left, rect.top()), name, visuals.text_color());
     painter.text(
         Pos2::new(rect.center().x, rect.bottom()),
         egui::Align2::CENTER_BOTTOM,
@@ -388,11 +388,16 @@ pub fn knob_with_text(
         egui::FontId::monospace(10.0),
         visuals.weak_text_color(),
     );
-    let resp = resp.on_hover_text(if automated {
+    let tip = if automated {
         "Automated – the value follows the automation lane"
     } else {
         "Drag up/down (Shift = fine), double-click = default"
-    });
+    };
+    let resp = if name_cut {
+        resp.on_hover_text(format!("{}\n{tip}", info.name))
+    } else {
+        resp.on_hover_text(tip)
+    };
     (resp, changed)
 }
 
@@ -1373,7 +1378,7 @@ fn param_knobs(
             if resp.dnd_hover_payload::<ModDrag>().is_some() {
                 ui.painter().rect_stroke(
                     resp.rect,
-                    4.0,
+                    0.0,
                     Stroke::new(2.0, MOD_COLOR),
                     egui::StrokeKind::Outside,
                 );
@@ -1872,7 +1877,7 @@ fn eq_display(ui: &mut Ui, view: &EqView) {
         Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, Color32::from_gray(16));
+    painter.rect_filled(rect, 0.0, Color32::from_gray(16));
     let n = view.freqs.len().max(2);
     let x = |i: usize| rect.left() + rect.width() * i as f32 / (n - 1) as f32;
     // ±24 dB for the curve, −90…0 dB for the spectrum.

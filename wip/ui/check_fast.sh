@@ -1,6 +1,6 @@
 #!/bin/bash
 # Same checks as check.sh; after the build, clippy and the test groups run side by side.
-cd /home/user/Musiton || exit 1
+cd ${DIR:-/home/user/Musiton} || exit 1
 T=$(mktemp -d); export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=${JOBS:-3}
 cargo fmt --all -- --check >$T/fmt 2>&1 || { tail -20 $T/fmt; echo "FMT FAILED"; exit 1; }
 cargo test --workspace --no-run -q >$T/build 2>&1 || { grep -E "^error" -A8 $T/build | head -40; echo "BUILD FAILED"; exit 1; }

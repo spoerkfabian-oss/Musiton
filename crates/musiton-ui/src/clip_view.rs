@@ -38,8 +38,6 @@ pub struct ClipPaint<'a> {
     pub tempo: &'a TempoMap,
 }
 
-/// Corner radius of a clip.
-const RADIUS: f32 = 5.0;
 /// Width of the chain in the title of linked clips.
 const CHAIN_WIDTH: f32 = 13.0;
 
@@ -67,14 +65,9 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
     };
     let body = base.gamma_multiply(0.32);
     let rect = p.rect;
-    painter.rect_filled(rect, RADIUS, body);
+    painter.rect_filled(rect, 0.0, body);
     let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + TITLE_HEIGHT));
-    let round = egui::CornerRadius {
-        nw: RADIUS as u8,
-        ne: RADIUS as u8,
-        ..egui::CornerRadius::ZERO
-    };
-    painter.rect_filled(title, round, base.gamma_multiply(0.92));
+    painter.rect_filled(title, 0.0, base.gamma_multiply(0.92));
     let stroke = if p.selected {
         Stroke::new(2.0, Color32::WHITE)
     } else if p.partner {
@@ -82,7 +75,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
     } else {
         Stroke::new(1.0, base.gamma_multiply(0.6))
     };
-    painter.rect_stroke(rect, RADIUS, stroke, egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
     let mut text_x = rect.left().max(p.clip_to.left()) + 4.0;
     if p.linked {
         chain(
@@ -133,7 +126,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
                     Pos2::new(x0, y),
                     Pos2::new(x1.max(x0 + 1.0), y + row.max(1.5)),
                 ),
-                1.0,
+                0.0,
                 Color32::from_white_alpha(215),
             );
         }
@@ -172,7 +165,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
         ] {
             painter.rect_filled(
                 Rect::from_center_size(Pos2::new(x, title.bottom()), egui::vec2(7.0, 7.0)),
-                1.0,
+                0.0,
                 Color32::WHITE,
             );
         }
