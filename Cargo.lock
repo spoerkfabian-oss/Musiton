@@ -2482,6 +2482,7 @@ dependencies = [
  "anyhow",
  "directories",
  "eframe",
+ "flate2",
  "hound",
  "musiton-core",
  "musiton-devices",

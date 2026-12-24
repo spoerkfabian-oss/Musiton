@@ -195,6 +195,14 @@ impl App {
             ui.close();
         }
         if ui
+            .button("Import LMMS song…")
+            .on_hover_text("Tracks, notes, beats and samples of an LMMS song (.mmp, .mmpz)")
+            .clicked()
+        {
+            self.import_lmms();
+            ui.close();
+        }
+        if ui
             .button("Export DAWproject…")
             .on_hover_text("Tracks, clips, notes, audio, tempo and markers for other DAWs")
             .clicked()

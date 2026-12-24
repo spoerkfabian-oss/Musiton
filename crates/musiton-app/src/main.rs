@@ -2114,10 +2114,10 @@ impl App {
         self.poll_preview();
         self.update_conversion();
         self.midi_controls();
-        self.update_dawproject_import();
+        self.update_song_import();
         #[cfg(feature = "link")]
         self.update_link(ctx);
-        if self.jobs.dawproject_import.is_some() {
+        if self.jobs.song_import.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.update_warps();

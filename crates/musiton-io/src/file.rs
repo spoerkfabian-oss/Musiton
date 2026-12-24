@@ -213,13 +213,24 @@ pub fn import_audio(
     project_dir: &Path,
     project_rate: u32,
 ) -> Result<Imported, AudioFileError> {
-    let audio = resample(decode_file(src)?, project_rate)?;
-    let dir = project_dir.join("audio");
-    std::fs::create_dir_all(&dir)?;
     let stem = src
         .file_stem()
         .map_or("audio".to_owned(), |s| s.to_string_lossy().into_owned());
-    let target = free_name(&dir, &stem);
+    store_audio(decode_file(src)?, &stem, project_dir, project_rate)
+}
+
+/// Converts `audio` to `project_rate` and stores it as `<project_dir>/audio/<stem>.wav`
+/// (a free file name is chosen if the name is taken).
+pub fn store_audio(
+    audio: AudioData,
+    stem: &str,
+    project_dir: &Path,
+    project_rate: u32,
+) -> Result<Imported, AudioFileError> {
+    let audio = resample(audio, project_rate)?;
+    let dir = project_dir.join("audio");
+    std::fs::create_dir_all(&dir)?;
+    let target = free_name(&dir, stem);
     write_wav(&audio, &target)?;
     let file = target
         .file_name()
