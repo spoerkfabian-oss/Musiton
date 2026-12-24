@@ -293,6 +293,8 @@ struct App {
     bottom_tab: BottomTab,
     /// The lower area (editor, device, mixer …) takes the whole height.
     editor_max: bool,
+    /// A text field had the keyboard in the last frame.
+    was_typing: bool,
     /// The piano roll is in a window of its own.
     roll_window: bool,
     /// Bring that window to the front in the next frame.
@@ -563,6 +565,7 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             editor_max: false,
+            was_typing: false,
             roll_window: false,
             focus_roll_window: false,
             pads: pads::Launcher::new(),
@@ -1528,7 +1531,7 @@ impl App {
                     }
                     Err(e) => self.set_status(format!("Saving the preset failed: {e}")),
                 },
-                UiAction::OpenEditor { track, clip } => {
+                UiAction::OpenEditor { track, clip, full } => {
                     self.piano_roll.open(track, clip);
                     self.arrange.selected = Some(track);
                     // Drum tracks open in the step sequencer; others in the piano roll,
@@ -1539,7 +1542,7 @@ impl App {
                         self.focus_roll_window = true;
                     } else if self.bottom_tab != BottomTab::Steps {
                         self.bottom_tab = BottomTab::Editor;
-                        self.editor_max = true;
+                        self.editor_max |= full;
                     }
                 }
                 UiAction::ChangeKeys(keys) => self.change_keys(keys),
@@ -1863,7 +1866,8 @@ impl App {
         let mut bottom_actions = Vec::new();
         if self.editor_max
             && !egui::Popup::is_any_open(&ctx)
-            && !musiton_ui::text_input_focused(&ctx)
+            // Esc has already taken the keyboard from a field by now.
+            && !std::mem::take(&mut self.was_typing)
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             self.editor_max = false;
@@ -1941,6 +1945,7 @@ impl App {
 
     /// The work after drawing a frame: background jobs, engine sync, autosave, title.
     fn after_frame(&mut self, ctx: &egui::Context) {
+        self.was_typing = musiton_ui::text_input_focused(ctx);
         self.poll_background(ctx);
         if let Some((_, engine)) = &self.output {
             if engine.backlog().0 > 0 {

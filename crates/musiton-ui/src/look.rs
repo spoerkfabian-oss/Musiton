@@ -255,6 +255,27 @@ pub fn paint_knob(ui: &Ui, center: Pos2, radius: f32, x: f32, color: Color32) {
     );
 }
 
+/// Where the drag `resp` of a control has got to: `now` at its start plus every `step` since,
+/// inside `range`. It does not start from the shown value each time, because that can be set
+/// back while the mouse moves (a take of automation changes neither song nor lane yet).
+pub(crate) fn drag_to(
+    ui: &Ui,
+    resp: &Response,
+    now: f32,
+    step: f32,
+    range: std::ops::RangeInclusive<f32>,
+) -> f32 {
+    let id = resp.id.with("drag");
+    let from = if resp.drag_started() {
+        now
+    } else {
+        ui.data(|d| d.get_temp(id)).unwrap_or(now)
+    };
+    let at = (from + step).clamp(*range.start(), *range.end());
+    ui.data_mut(|d| d.insert_temp(id, at));
+    at
+}
+
 /// Height of a fader's cap.
 const CAP: f32 = 12.0;
 
@@ -275,8 +296,8 @@ pub fn fader(
         } else {
             1.0
         };
-        let new = *value - resp.drag_delta().y * fine * (hi - lo) / travel;
-        let new = new.clamp(lo, hi);
+        let step = -resp.drag_delta().y * fine * (hi - lo) / travel;
+        let new = drag_to(ui, &resp, *value, step, lo..=hi);
         if new != *value {
             *value = new;
             resp.mark_changed();

@@ -353,7 +353,9 @@ pub fn knob_with_text(
     if resp.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
         let dy = resp.drag_delta().y;
-        let x = info.to_normalized(*value) - dy * if fine { 0.001 } else { 0.005 };
+        let step = -dy * if fine { 0.001 } else { 0.005 };
+        let now = info.to_normalized(*value);
+        let x = crate::look::drag_to(ui, &resp, now, step, 0.0..=1.0);
         let v = info.from_normalized(x);
         changed = v != *value;
         *value = v;

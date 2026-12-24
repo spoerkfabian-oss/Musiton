@@ -164,7 +164,8 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
     };
     let ppq = i64::from(ppq.as_int().max(1));
     let mut bpm = None;
-    let mut out = Vec::new();
+    let mut out: Vec<SmfTrack> = Vec::new();
+    let mut words = Vec::new();
     for track in &smf.tracks {
         let mut t = SmfTrack::default();
         let mut now = 0i64;
@@ -229,9 +230,36 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
             t.notes.sort_by_key(|n| (n.start, n.key));
             t.cc.sort_by_key(|c| c.tick);
             out.push(t);
+        } else if !t.lyrics.is_empty() {
+            words = t.lyrics;
+        }
+    }
+    if !words.is_empty() && out.iter().all(|t| t.lyrics.is_empty()) {
+        if let Some(t) = melody_of(&mut out, &words) {
+            t.lyrics = words;
         }
     }
     Ok((out, bpm))
+}
+
+/// The track that `words` (from a track without notes, as karaoke files have it) belong to:
+/// the one whose notes start where the syllables are, with few others.
+fn melody_of<'a>(tracks: &'a mut [SmfTrack], words: &[(i64, String)]) -> Option<&'a mut SmfTrack> {
+    const NEAR: i64 = 30;
+    let fit = |t: &SmfTrack| {
+        let starts = |tick: i64| {
+            let i = t.notes.partition_point(|n| n.start < tick - NEAR);
+            t.notes.get(i).is_some_and(|n| n.start <= tick + NEAR)
+        };
+        let hits = words.iter().filter(|(tick, _)| starts(*tick)).count();
+        hits as f64 / t.notes.len().max(words.len()) as f64
+    };
+    let (best, i) = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (fit(t), i))
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    tracks.get_mut(i).filter(|_| best >= 0.5)
 }
 
 /// Writes a type-1 .mid file (PPQ 960) with a tempo track and one track per entry.
@@ -388,6 +416,39 @@ mod tests {
         assert!((bpm.unwrap() - 97.0).abs() < 0.01);
         std::fs::write(&path, b"MThd nonsense").unwrap();
         assert!(read_smf(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn words_on_their_own_track_go_to_the_melody() {
+        let dir = std::env::temp_dir().join(format!("musiton-midiwords-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("words.mid");
+        let track = |starts: &[i64], words: &[(i64, &str)]| SmfTrack {
+            notes: (starts.iter())
+                .map(|s| SmfNote {
+                    start: *s,
+                    length: 100,
+                    key: 60,
+                    velocity: 100,
+                    channel: 0,
+                })
+                .collect(),
+            lyrics: words.iter().map(|(t, w)| (*t, (*w).to_owned())).collect(),
+            ..SmfTrack::default()
+        };
+        let hats: Vec<i64> = (0..32).map(|k| k * 240).collect();
+        let words = [(0, "la"), (960, "li"), (1920, "lu")];
+        let tracks = [
+            track(&[], &words),
+            track(&hats, &[]),
+            track(&[0, 960, 1920], &[]),
+        ];
+        write_smf(&path, 120.0, &tracks).unwrap();
+        let (back, _) = read_smf(&path).unwrap();
+        assert_eq!(back.len(), 2);
+        assert!(back[0].lyrics.is_empty());
+        assert_eq!(back[1].lyrics, tracks[0].lyrics);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

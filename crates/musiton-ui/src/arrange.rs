@@ -407,7 +407,11 @@ impl Arrange {
                 },
                 merge: false,
             });
-            actions.push(UiAction::OpenEditor { track, clip });
+            actions.push(UiAction::OpenEditor {
+                track,
+                clip,
+                full: false,
+            });
             self.selected_clips = [clip].into_iter().collect();
         }
         if std::mem::take(&mut self.pending_consolidate) {
@@ -1643,6 +1647,7 @@ impl Arrange {
                 self.pending.push(UiAction::OpenEditor {
                     track: t.id,
                     clip: clip.id(),
+                    full: resp.double_clicked(),
                 });
             }
         }

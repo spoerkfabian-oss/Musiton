@@ -179,6 +179,8 @@ pub enum UiAction {
         track: musiton_core::ids::TrackId,
         /// The clip.
         clip: musiton_core::ids::ClipId,
+        /// Show the piano roll over the full height (a double-click on the clip).
+        full: bool,
     },
     /// Put an instrument, MIDI effect or effect from the browser on a track: an instrument
     /// replaces the track's instrument, a MIDI effect goes to the end of its MIDI effects

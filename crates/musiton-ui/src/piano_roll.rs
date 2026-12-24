@@ -119,7 +119,7 @@ pub struct PianoRoll {
     last_len: i64,
     /// Scroll to the clip's notes on the next frame.
     center: bool,
-    /// Keys that fitted into the view in the last frame.
+    /// Keys that fitted into the view when `top_key` was last moved for its height.
     keys_shown: Option<i32>,
     /// What the lane under the notes shows: velocities (`None`) or a controller.
     pub lane: Option<u8>,
@@ -329,10 +329,13 @@ impl PianoRoll {
         }
         // Another height (full height, own window): the middle stays in the middle.
         let keys = ((ui.available_height() - VELOCITY_HEIGHT - RULER_HEIGHT) / KEY_HEIGHT) as i32;
-        let before = self.keys_shown.replace(keys).unwrap_or(keys);
-        if before != keys && !centered {
-            self.top_key = (self.top_key + (keys - before) / 2).clamp(20, 127);
+        let before = self.keys_shown.filter(|_| !centered).unwrap_or(keys);
+        let shift = (keys - before) / 2;
+        if shift != 0 {
+            self.top_key = (self.top_key + shift).clamp(20, 127);
         }
+        // An odd key is kept for the next frame, else slow dragging would add up nothing.
+        self.keys_shown = Some(before + 2 * shift);
         self.scale_spans = scale_spans(self.scale, &project.keys, clip.start, clip.length);
         self.chord_spans.clear();
         if self.chord_tones {

@@ -59,6 +59,8 @@ pub struct Mixer {
     /// The track selected in the arrangement (its strip is highlighted).
     pub selected: Option<TrackId>,
     meters: HashMap<Option<TrackId>, MeterState>,
+    /// The running drag of a fader has already changed the volume (one undo step).
+    fader_moved: bool,
     /// Size of each strip when it was last drawn.
     sizes: HashMap<Option<TrackId>, egui::Vec2>,
     /// Channels of the audio input device (0 = no input).
@@ -308,10 +310,13 @@ impl Mixer {
                 if r.double_clicked() {
                     edited.gain_db = 0.0;
                 }
+                if r.drag_started() {
+                    self.fader_moved = false;
+                }
                 if r.changed() || r.double_clicked() {
                     gain_moved = true;
                     changed = true;
-                    merge = r.dragged() && !r.drag_started();
+                    merge = r.dragged() && std::mem::replace(&mut self.fader_moved, true);
                 }
                 let m = self.meters.entry(id).or_default();
                 if meter(ui, m, size.fader) {

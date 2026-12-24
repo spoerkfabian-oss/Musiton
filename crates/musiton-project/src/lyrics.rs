@@ -130,13 +130,14 @@ pub fn heard(clip: &MidiClip) -> Vec<usize> {
     notes.filter(|(_, n)| inside(n)).map(|(i, _)| i).collect()
 }
 
-/// Of the notes `idx`, those that are sung, in order: the highest at each start.
+/// Of the notes `idx`, those that are sung, in order: at each start the one that has a
+/// syllable already, else the highest.
 fn sung(notes: &[Note], idx: &[usize]) -> Vec<usize> {
     let mut all: Vec<(usize, &Note)> = idx
         .iter()
         .filter_map(|&i| Some((i, notes.get(i)?)))
         .collect();
-    all.sort_by_key(|(_, n)| (n.start, std::cmp::Reverse(n.pitch)));
+    all.sort_by_key(|(_, n)| (n.start, n.lyric.is_empty(), std::cmp::Reverse(n.pitch)));
     all.dedup_by_key(|(_, n)| n.start);
     all.into_iter().map(|(i, _)| i).collect()
 }
@@ -169,12 +170,12 @@ pub fn text(notes: &[Note], idx: &[usize]) -> String {
 /// Writes `text` under the notes `idx`, one syllable each, in place of what they had.
 /// Returns how many syllables found no note.
 pub fn set(notes: &mut [Note], idx: &[usize], text: &str) -> usize {
+    let order = sung(notes, idx);
     for &i in idx {
         if let Some(n) = notes.get_mut(i) {
             n.lyric = Syllable::NONE;
         }
     }
-    let order = sung(notes, idx);
     let syllables = split(text);
     for (&i, s) in order.iter().zip(&syllables) {
         if let Some(n) = notes.get_mut(i) {
@@ -281,6 +282,11 @@ mod tests {
         assert_eq!(shown(&n), ["yes", "", "oh", ""]);
         set(&mut n, &[0], "no");
         assert_eq!(shown(&n), ["no", "", "oh", ""]);
+        // A higher note added later does not take the syllable away.
+        n.extend(notes(&[(0, 79)]));
+        assert_eq!(text(&n, &[0, 1, 2, 3, 4]), "oh no");
+        set(&mut n, &[0, 1, 2, 3, 4], "ah no");
+        assert_eq!(shown(&n), ["no", "", "ah", "", ""]);
     }
 
     #[test]
