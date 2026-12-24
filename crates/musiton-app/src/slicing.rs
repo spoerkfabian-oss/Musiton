@@ -76,7 +76,7 @@ impl App {
         for (i, &from) in cuts.iter().enumerate() {
             let till = cuts.get(i + 1).copied().unwrap_or(end);
             let part = part(&audio, frame(from), frame(till));
-            let name = free_name(&dir, &format!("{stem} slice {}", i + 1));
+            let name = free_name(&dir, &format!("Slice {} {stem}", i + 1));
             musiton_io::file::write_wav(&part, &dir.join(&name))
                 .map_err(|e| format!("Writing the slices failed: {e}"))?;
             let asset = AssetId(self.doc.project.alloc_id());

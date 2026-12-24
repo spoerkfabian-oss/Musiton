@@ -198,13 +198,17 @@ impl StepSequencer {
                 let shades = crate::look::shades(ui.visuals());
                 for (row, (key, name)) in rows.iter().enumerate() {
                     let y = area.top() + row as f32 * ROW_HEIGHT;
-                    painter.text(
-                        Pos2::new(area.left() + 6.0, y + ROW_HEIGHT / 2.0),
-                        egui::Align2::LEFT_CENTER,
-                        name,
-                        egui::FontId::proportional(12.0),
-                        ui.visuals().text_color(),
-                    );
+                    // A long name ends before the first step.
+                    let names = area.with_max_x(area.left() + LABEL_WIDTH - 4.0);
+                    painter
+                        .with_clip_rect(names.intersect(painter.clip_rect()))
+                        .text(
+                            Pos2::new(area.left() + 6.0, y + ROW_HEIGHT / 2.0),
+                            egui::Align2::LEFT_CENTER,
+                            name,
+                            egui::FontId::proportional(12.0),
+                            ui.visuals().text_color(),
+                        );
                     for step in 0..steps {
                         let r = cell(row, step);
                         if r.right() < ui.clip_rect().left() || r.left() > ui.clip_rect().right() {
