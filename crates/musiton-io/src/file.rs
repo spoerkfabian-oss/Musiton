@@ -1,4 +1,4 @@
-//! Audio files: decode (WAV, FLAC, MP3, OGG via symphonia), resample (rubato), write WAV.
+//! Audio files: decode (WAV, AIFF, FLAC, MP3, OGG, AAC via symphonia), resample (rubato), write WAV.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 
 /// File extensions offered for import.
-pub const AUDIO_EXTENSIONS: [&str; 6] = ["wav", "flac", "mp3", "ogg", "aif", "aiff"];
+pub const AUDIO_EXTENSIONS: [&str; 8] = ["wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a", "aac"];
 
 /// Errors reading, converting or writing audio files.
 #[derive(Debug, thiserror::Error)]
@@ -77,14 +77,17 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(dec)?;
     let track_id = track.id;
+    let span = crate::mp4::sound_span(path);
 
     let mut out = AudioData::default();
     let mut interleaved: Vec<f32> = Vec::new();
-    let mut limit = usize::MAX;
+    // Frames wanted, and frames to decode for them.
+    let (mut wanted, mut limit) = (usize::MAX, usize::MAX);
     loop {
         if out.frames() > limit {
+            cut_to_span(&mut out, span);
             for c in &mut out.channels {
-                c.truncate(limit);
+                c.truncate(wanted);
             }
             return Ok((out, false));
         }
@@ -109,7 +112,8 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
             out.sample_rate = spec.rate();
             out.channels = vec![Vec::new(); ch];
             if let Some(s) = seconds {
-                limit = (s * f64::from(spec.rate())) as usize;
+                wanted = (s * f64::from(spec.rate())) as usize;
+                limit = wanted + span.map_or(0, |s| s.frames(spec.rate()).0);
             }
         }
         interleaved.resize(buf.samples_interleaved(), 0.0);
@@ -120,10 +124,22 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
             }
         }
     }
+    cut_to_span(&mut out, span);
     if out.frames() == 0 {
         return Err(AudioFileError::Decode("file contains no audio".into()));
     }
     Ok((out, true))
+}
+
+/// Cuts off what an encoder added around the sound.
+fn cut_to_span(audio: &mut AudioData, span: Option<crate::mp4::Span>) {
+    let Some((start, length)) = span.map(|s| s.frames(audio.sample_rate)) else {
+        return;
+    };
+    for c in &mut audio.channels {
+        c.drain(..start.min(c.len()));
+        c.truncate(length);
+    }
 }
 
 /// Converts `audio` to `target_rate` (high-quality FFT resampler). No-op if equal.
