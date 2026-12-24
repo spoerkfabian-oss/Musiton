@@ -133,6 +133,7 @@ impl App {
             ui.heading("Exporting…");
             ui.add(
                 egui::ProgressBar::new(progress)
+                    .corner_radius(0.0)
                     .show_percentage()
                     .desired_width(300.0),
             );

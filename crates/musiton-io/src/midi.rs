@@ -138,6 +138,8 @@ pub struct SmfTrack {
     pub notes: Vec<SmfNote>,
     /// Controller changes sorted by position.
     pub cc: Vec<SmfCc>,
+    /// Lyrics: position and syllable, sorted by position.
+    pub lyrics: Vec<(i64, String)>,
 }
 
 /// Errors reading or writing MIDI files.
@@ -162,7 +164,8 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
     };
     let ppq = i64::from(ppq.as_int().max(1));
     let mut bpm = None;
-    let mut out = Vec::new();
+    let mut out: Vec<SmfTrack> = Vec::new();
+    let mut words = Vec::new();
     for track in &smf.tracks {
         let mut t = SmfTrack::default();
         let mut now = 0i64;
@@ -176,6 +179,10 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
                 }
                 TrackEventKind::Meta(MetaMessage::Tempo(us)) if bpm.is_none() => {
                     bpm = Some(60_000_000.0 / f64::from(us.as_int().max(1)));
+                }
+                TrackEventKind::Meta(MetaMessage::Lyric(text)) => {
+                    t.lyrics
+                        .push((tick, String::from_utf8_lossy(text).into_owned()));
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let ch = channel.as_int();
@@ -223,9 +230,36 @@ pub fn read_smf(path: &Path) -> Result<(Vec<SmfTrack>, Option<f64>), MidiFileErr
             t.notes.sort_by_key(|n| (n.start, n.key));
             t.cc.sort_by_key(|c| c.tick);
             out.push(t);
+        } else if !t.lyrics.is_empty() {
+            words = t.lyrics;
+        }
+    }
+    if !words.is_empty() && out.iter().all(|t| t.lyrics.is_empty()) {
+        if let Some(t) = melody_of(&mut out, &words) {
+            t.lyrics = words;
         }
     }
     Ok((out, bpm))
+}
+
+/// The track that `words` (from a track without notes, as karaoke files have it) belong to:
+/// the one whose notes start where the syllables are, with few others.
+fn melody_of<'a>(tracks: &'a mut [SmfTrack], words: &[(i64, String)]) -> Option<&'a mut SmfTrack> {
+    const NEAR: i64 = 30;
+    let fit = |t: &SmfTrack| {
+        let starts = |tick: i64| {
+            let i = t.notes.partition_point(|n| n.start < tick - NEAR);
+            t.notes.get(i).is_some_and(|n| n.start <= tick + NEAR)
+        };
+        let hits = words.iter().filter(|(tick, _)| starts(*tick)).count();
+        hits as f64 / t.notes.len().max(words.len()) as f64
+    };
+    let (best, i) = tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (fit(t), i))
+        .max_by(|a, b| a.0.total_cmp(&b.0))?;
+    tracks.get_mut(i).filter(|_| best >= 0.5)
 }
 
 /// Writes a type-1 .mid file (PPQ 960) with a tempo track and one track per entry.
@@ -246,18 +280,26 @@ pub fn write_smf(path: &Path, bpm: f64, tracks: &[SmfTrack]) -> Result<(), MidiF
         },
     ]);
     for t in tracks {
-        // (tick, order at the same tick: note-offs, controllers, note-ons, message)
-        let mut evs: Vec<(i64, u8, u8, MidiMessage)> = Vec::new();
+        // (tick, order at the same tick: note-offs, controllers, lyrics, note-ons, event)
+        let mut evs: Vec<(i64, u8, TrackEventKind)> = Vec::new();
+        let midi = |channel: u8, message| TrackEventKind::Midi {
+            channel: u4::new(channel.min(15)),
+            message,
+        };
         for n in &t.notes {
             let key = u7::new(n.key.min(127));
             let vel = u7::new(n.velocity.clamp(1, 127));
-            let ch = n.channel.min(15);
-            evs.push((n.start.max(0), 2, ch, MidiMessage::NoteOn { key, vel }));
+            let on = MidiMessage::NoteOn { key, vel };
+            evs.push((n.start.max(0), 3, midi(n.channel, on)));
             let off = MidiMessage::NoteOff {
                 key,
                 vel: u7::new(0),
             };
-            evs.push((n.start.max(0) + n.length.max(1), 0, ch, off));
+            evs.push((n.start.max(0) + n.length.max(1), 0, midi(n.channel, off)));
+        }
+        for (tick, text) in &t.lyrics {
+            let lyric = MetaMessage::Lyric(text.as_bytes());
+            evs.push(((*tick).max(0), 2, TrackEventKind::Meta(lyric)));
         }
         for c in &t.cc {
             let message = if c.controller == PITCH_BEND {
@@ -275,24 +317,18 @@ pub fn write_smf(path: &Path, bpm: f64, tracks: &[SmfTrack]) -> Result<(), MidiF
                     value: u7::new(c.value.min(127)),
                 }
             };
-            evs.push((c.tick.max(0), 1, c.channel.min(15), message));
+            evs.push((c.tick.max(0), 1, midi(c.channel, message)));
         }
-        evs.sort_by_key(|(t, order, _, _)| (*t, *order));
+        evs.sort_by_key(|(t, order, _)| (*t, *order));
         let mut track = vec![TrackEvent {
             delta: u28::new(0),
             kind: TrackEventKind::Meta(MetaMessage::TrackName(t.name.as_bytes())),
         }];
         let mut last = 0i64;
-        for (tick, _, ch, message) in evs {
+        for (tick, _, kind) in evs {
             let delta = u28::new((tick - last).clamp(0, 0x0FFF_FFFF) as u32);
             last = tick;
-            track.push(TrackEvent {
-                delta,
-                kind: TrackEventKind::Midi {
-                    channel: u4::new(ch),
-                    message,
-                },
-            });
+            track.push(TrackEvent { delta, kind });
         }
         track.push(TrackEvent {
             delta: u28::new(0),
@@ -359,6 +395,7 @@ mod tests {
                         channel: 0,
                     },
                 ],
+                lyrics: Default::default(),
             },
             SmfTrack {
                 name: "Bass".into(),
@@ -370,6 +407,7 @@ mod tests {
                     channel: 1,
                 }],
                 cc: Vec::new(),
+                lyrics: vec![(3840, "Bäm".into())],
             },
         ];
         write_smf(&path, 97.0, &tracks).unwrap();
@@ -378,6 +416,39 @@ mod tests {
         assert!((bpm.unwrap() - 97.0).abs() < 0.01);
         std::fs::write(&path, b"MThd nonsense").unwrap();
         assert!(read_smf(&path).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn words_on_their_own_track_go_to_the_melody() {
+        let dir = std::env::temp_dir().join(format!("musiton-midiwords-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("words.mid");
+        let track = |starts: &[i64], words: &[(i64, &str)]| SmfTrack {
+            notes: (starts.iter())
+                .map(|s| SmfNote {
+                    start: *s,
+                    length: 100,
+                    key: 60,
+                    velocity: 100,
+                    channel: 0,
+                })
+                .collect(),
+            lyrics: words.iter().map(|(t, w)| (*t, (*w).to_owned())).collect(),
+            ..SmfTrack::default()
+        };
+        let hats: Vec<i64> = (0..32).map(|k| k * 240).collect();
+        let words = [(0, "la"), (960, "li"), (1920, "lu")];
+        let tracks = [
+            track(&[], &words),
+            track(&hats, &[]),
+            track(&[0, 960, 1920], &[]),
+        ];
+        write_smf(&path, 120.0, &tracks).unwrap();
+        let (back, _) = read_smf(&path).unwrap();
+        assert_eq!(back.len(), 2);
+        assert!(back[0].lyrics.is_empty());
+        assert_eq!(back[1].lyrics, tracks[0].lyrics);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

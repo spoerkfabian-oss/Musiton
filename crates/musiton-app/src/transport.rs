@@ -5,6 +5,7 @@ use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
 use musiton_engine::{EngineCommand, EngineHandle};
 use musiton_project::{Edit, Project};
+use musiton_ui::icons::{Icon, IconButton};
 use musiton_ui::key_edit::KeyPopup;
 
 /// Keeps the engine's transport settings in step with the project (sends only changes).
@@ -231,7 +232,7 @@ impl Transport {
         }
         ui.horizontal(|ui| {
             if ui
-                .button("|<")
+                .add(IconButton::new(Icon::ToStart, "Return to start"))
                 .on_hover_text("Return to start (Home)")
                 .clicked()
                 || home
@@ -244,9 +245,13 @@ impl Transport {
                 .as_ref()
                 .map_or(48_000.0, |e| f64::from(e.sample_rate()));
             let busy = playing || counting;
-            let label = if busy { "Pause" } else { "Play" };
+            let (icon, name) = if busy {
+                (Icon::Pause, "Pause")
+            } else {
+                (Icon::Play, "Play")
+            };
             if ui
-                .add(egui::Button::new(label).min_size(egui::vec2(56.0, 0.0)))
+                .add(IconButton::new(icon, name))
                 .on_hover_text("Play / pause where it is (Space)")
                 .clicked()
                 || space
@@ -260,7 +265,10 @@ impl Transport {
                 }
             }
             if ui
-                .add_enabled(busy || self.play_start.is_some(), egui::Button::new("Stop"))
+                .add_enabled(
+                    busy || self.play_start.is_some(),
+                    IconButton::new(Icon::Stop, "Stop"),
+                )
                 .on_hover_text("Stop and go back to where playing started")
                 .clicked()
             {
@@ -270,13 +278,14 @@ impl Transport {
                     cmds.push(EngineCommand::Locate(SamplePos(p)));
                 }
             }
-            let rec_text = egui::RichText::new("Rec").color(if recording {
+            let red = if recording {
                 egui::Color32::from_rgb(255, 70, 70)
             } else {
-                ui.visuals().text_color()
-            });
+                egui::Color32::from_rgb(205, 80, 80)
+            };
+            let record = IconButton::new(Icon::Record, "Record");
             if ui
-                .add(egui::Button::new(rec_text).selected(recording))
+                .add(record.selected(recording).color(red))
                 .on_hover_text("Record on armed tracks (R)")
                 .clicked()
                 || rec_key
@@ -343,7 +352,7 @@ impl Transport {
                 } else {
                     format!("{bbt}  {:02}:{:06.3}", (secs / 60.0).floor(), secs % 60.0)
                 };
-                ui.monospace(egui::RichText::new(text).size(16.0));
+                musiton_ui::look::display(ui, text);
                 if left > 0 {
                     ui.ctx().request_repaint();
                 }
@@ -575,17 +584,19 @@ fn loop_punch_ui(
     out: &mut TransportOutput,
 ) {
     if ui
-        .toggle_value(&mut project.metronome, "Metronome")
-        .on_hover_text("Click track while playing and recording")
-        .changed()
+        .add(IconButton::new(Icon::Metronome, "Metronome").selected(project.metronome))
+        .on_hover_text("Metronome: click track while playing and recording")
+        .clicked()
     {
+        project.metronome = !project.metronome;
         out.settings_changed = true;
     }
     if ui
-        .toggle_value(&mut project.loop_enabled, "Loop")
-        .on_hover_text("Repeat the loop range (L)")
-        .changed()
+        .add(IconButton::new(Icon::Loop, "Loop").selected(project.loop_enabled))
+        .on_hover_text("Loop: repeat the loop range (L)")
+        .clicked()
     {
+        project.loop_enabled = !project.loop_enabled;
         out.settings_changed = true;
     }
     if let Some((r, merge)) = bar_range(ui, project.loop_range, meter) {

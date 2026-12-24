@@ -12,8 +12,10 @@ pub mod device_picture;
 pub mod drum_rack;
 pub mod generate_panel;
 pub mod gm;
+pub mod icons;
 pub mod key_edit;
 pub mod layers;
+pub mod look;
 pub mod midi_picture;
 pub mod mixer;
 pub mod pads;
@@ -177,6 +179,8 @@ pub enum UiAction {
         track: musiton_core::ids::TrackId,
         /// The clip.
         clip: musiton_core::ids::ClipId,
+        /// Show the piano roll over the full height (a double-click on the clip).
+        full: bool,
     },
     /// Put an instrument, MIDI effect or effect from the browser on a track: an instrument
     /// replaces the track's instrument, a MIDI effect goes to the end of its MIDI effects
@@ -253,11 +257,16 @@ pub fn toggle_chip(
     text: &str,
     on_color: egui::Color32,
 ) -> egui::Response {
-    let text = egui::RichText::new(text).strong();
+    let text = egui::RichText::new(text).font(look::title_font(11.0));
     let button = if on {
         egui::Button::new(text.color(egui::Color32::BLACK)).fill(on_color)
     } else {
-        egui::Button::new(text).frame(false)
+        egui::Button::new(text)
     };
-    ui.add(button.min_size(egui::vec2(18.0, 0.0)))
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
+        ui.spacing_mut().interact_size.y = 19.0;
+        ui.add(button.min_size(egui::vec2(21.0, 19.0)))
+    })
+    .inner
 }

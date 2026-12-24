@@ -147,3 +147,44 @@ fn dragging_the_pan_knob_pans_the_track() {
     assert_eq!(track, Some(TrackId(1)));
     assert!(pan > 0.0, "dragging up pans right: {pan}");
 }
+
+/// While automation is recorded the song keeps its old volume until the take ends.
+#[test]
+fn the_fader_follows_the_mouse_while_the_song_does_not_change() {
+    let mut p = Project::default();
+    p.tracks.push(Track {
+        id: TrackId(1),
+        name: "Lead".into(),
+        ..Track::default()
+    });
+    let ctx = egui::Context::default();
+    let mut mixer = Mixer::default();
+    frame(&ctx, &mut mixer, &p, vec![]);
+    let button = |at, pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::default(),
+    };
+    // Low on the first strip: the fader's slot.
+    let at = Pos2::new(28.0, 500.0);
+    let down = vec![egui::Event::PointerMoved(at), button(at, true)];
+    frame(&ctx, &mut mixer, &p, down);
+    let mut moves = Vec::new();
+    for k in 1..=20 {
+        let to = at + egui::vec2(0.0, 10.0 * k as f32);
+        for a in frame(&ctx, &mut mixer, &p, vec![egui::Event::PointerMoved(to)]) {
+            if let UiAction::Edit {
+                edit: Edit::SetStrip { strip, .. },
+                merge,
+            } = a
+            {
+                moves.push((strip.gain_db, merge));
+            }
+        }
+    }
+    assert!(moves.len() >= 15, "{moves:?}");
+    assert!(moves.windows(2).all(|w| w[1].0 < w[0].0), "{moves:?}");
+    assert!(moves.last().unwrap().0 < -10.0, "{moves:?}");
+    assert!(!moves[0].1 && moves[1..].iter().all(|m| m.1), "{moves:?}");
+}

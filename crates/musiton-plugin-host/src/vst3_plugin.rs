@@ -633,13 +633,14 @@ use vst3::Steinberg::kPlatformTypeHWND as PLATFORM;
 #[cfg(target_os = "linux")]
 use vst3::Steinberg::kPlatformTypeX11EmbedWindowID as PLATFORM;
 
-/// The UI-thread half.
+/// The UI-thread half. `core` comes last: dropping it may unload the plugin's library, which
+/// the view and what it registered with the frame still need.
 struct Vst3Controller {
-    core: Arc<Core>,
     params: Vec<PluginParam>,
     /// The open editor view and the frame it reports size wishes to.
     view: std::cell::RefCell<Option<ComPtr<IPlugView>>>,
     frame: ComWrapper<PlugFrame>,
+    core: Arc<Core>,
 }
 
 impl Vst3Controller {
@@ -791,6 +792,8 @@ impl Controller for Vst3Controller {
             }
             if view.attached(parent, PLATFORM) != kResultOk {
                 view.setFrame(std::ptr::null_mut());
+                // What it registered so far must not outlive the view.
+                self.detach_editor();
                 return Err(failed("the editor could not be opened"));
             }
         }

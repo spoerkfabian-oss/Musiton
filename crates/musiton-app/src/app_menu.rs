@@ -39,6 +39,7 @@ impl App {
                     let load = shared.cpu_load();
                     ui.add(
                         egui::ProgressBar::new(load.clamp(0.0, 1.0))
+                            .corner_radius(0.0)
                             .desired_width(80.0)
                             .text(format!("CPU {:.0} %", load * 100.0)),
                     );
@@ -235,6 +236,14 @@ impl App {
             self.win.history = true;
             ui.close();
         }
+        if ui
+            .button("Song notes…")
+            .on_hover_text("Ideas, to-do list, credits: saved with the song")
+            .clicked()
+        {
+            self.win.song_notes.open = true;
+            ui.close();
+        }
         ui.separator();
         let range = self.doc.project.loop_range.filter(|(a, b)| b > a);
         if ui
@@ -397,6 +406,8 @@ pub(crate) struct Windows {
     pub(crate) shortcuts: bool,
     /// Show the undo history window.
     pub(crate) history: bool,
+    /// Edit → Song notes.
+    pub(crate) song_notes: crate::song_notes::SongNotes,
     /// The MIDI controller window is open.
     pub(crate) controller: bool,
     pub(crate) start: crate::start::StartWindow,

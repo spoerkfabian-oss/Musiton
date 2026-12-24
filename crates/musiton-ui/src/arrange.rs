@@ -283,6 +283,9 @@ impl Arrange {
         let rows = self.rows(project);
         self.clip_rects.clear();
         let mut new_track_drop = None;
+        // Rows touch each other (each leaves a thin gap itself), so that a drag over n rows
+        // is n times the row height.
+        let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
         egui::ScrollArea::vertical()
             .id_salt("tracks")
             .auto_shrink([false, false])
@@ -364,6 +367,7 @@ impl Arrange {
                     }
                 }
             });
+        ui.spacing_mut().item_spacing.y = gap;
         if let Some((files, pos)) = new_track_drop {
             let tick = pos.map_or(0.0, |p| self.view.tick(p.x - lane_left).max(0.0));
             actions.push(UiAction::Import {
@@ -403,7 +407,11 @@ impl Arrange {
                 },
                 merge: false,
             });
-            actions.push(UiAction::OpenEditor { track, clip });
+            actions.push(UiAction::OpenEditor {
+                track,
+                clip,
+                full: false,
+            });
             self.selected_clips = [clip].into_iter().collect();
         }
         if std::mem::take(&mut self.pending_consolidate) {
@@ -628,22 +636,14 @@ impl Arrange {
                         ui.selectable_value(&mut self.snap, s, s.label());
                     }
                 });
-            ui.toggle_value(&mut self.automation_view, "Automation")
-                .on_hover_text("Show and edit automation (A)");
-            ui.toggle_value(&mut self.show_chords, "Chords")
-                .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
-            ui.toggle_value(&mut self.show_tempo, "Tempo")
-                .on_hover_text("Show the tempo lane: tempo changes and ramps");
-            ui.toggle_value(&mut self.show_takes, "Takes")
-                .on_hover_text(
-                    "Show recorded takes under their tracks: drag over a take to use it there",
-                );
-            ui.toggle_value(&mut self.follow, "Follow")
-                .on_hover_text("Scroll with the playhead (right-click: smooth or page by page)")
-                .context_menu(|ui| {
-                    ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
-                    ui.radio_value(&mut self.smooth_follow, false, "Page by page");
-                });
+            egui::containers::menu::MenuButton::new("View")
+                .config(
+                    egui::containers::menu::MenuConfig::new()
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+                )
+                .ui(ui, |ui| self.view_menu(ui))
+                .0
+                .on_hover_text("Automation, chords, tempo, takes and following the playhead");
             ui.separator();
             if ui
                 .button("−")
@@ -659,6 +659,25 @@ impl Arrange {
             {
                 self.view.zoom(2.0, 0.0);
             }
+        });
+    }
+
+    /// What the arrangement shows (the "View" menu).
+    fn view_menu(&mut self, ui: &mut Ui) {
+        ui.checkbox(&mut self.automation_view, "Automation")
+            .on_hover_text("Show and edit automation (A)");
+        ui.checkbox(&mut self.show_chords, "Chords")
+            .on_hover_text("Show the chord lane: chord symbols the piano roll follows");
+        ui.checkbox(&mut self.show_tempo, "Tempo")
+            .on_hover_text("Show the tempo lane: tempo changes and ramps");
+        ui.checkbox(&mut self.show_takes, "Takes").on_hover_text(
+            "Show recorded takes under their tracks: drag over a take to use it there",
+        );
+        ui.separator();
+        ui.checkbox(&mut self.follow, "Follow the playhead");
+        ui.add_enabled_ui(self.follow, |ui| {
+            ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
+            ui.radio_value(&mut self.smooth_follow, false, "Page by page");
         });
     }
 
@@ -1164,10 +1183,11 @@ impl Arrange {
             visuals.faint_bg_color
         };
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect.shrink2(egui::vec2(0.0, 1.0)), 2.0, bg);
+        let row = rect.shrink2(egui::vec2(0.0, 1.0));
+        painter.rect_filled(row, 0.0, bg);
         let [r, g, b] = track.color;
         painter.rect_filled(
-            Rect::from_min_size(rect.min, egui::vec2(6.0, rect.height())),
+            Rect::from_min_size(row.min, egui::vec2(5.0, row.height())),
             0.0,
             Color32::from_rgb(r, g, b),
         );
@@ -1218,7 +1238,7 @@ impl Arrange {
         {
             painter.rect_stroke(
                 rect,
-                2.0,
+                0.0,
                 Stroke::new(2.0, visuals.selection.stroke.color),
                 egui::StrokeKind::Inside,
             );
@@ -1243,7 +1263,7 @@ impl Arrange {
         resp.context_menu(|ui| self.header_menu(ui, project, track, actions));
 
         let inner = rect.shrink2(egui::vec2(12.0, 6.0));
-        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
+        let content = |ui: &mut Ui| {
             ui.horizontal(|ui| {
                 if track.kind == TrackKind::Folder {
                     let open = !self.collapsed.contains(&track.id);
@@ -1276,9 +1296,7 @@ impl Arrange {
                         }
                     }
                     _ => {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&track.name).strong()).truncate(),
-                        );
+                        ui.add(egui::Label::new(crate::look::title(&track.name)).truncate());
                     }
                 }
             });
@@ -1328,12 +1346,13 @@ impl Arrange {
                     }
                     // The rest of the row, left of the buttons.
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(&kind).weak()).truncate())
+                        ui.add(egui::Label::new(egui::RichText::new(&kind).small()).truncate())
                             .on_hover_text(kind.as_str());
                     });
                 });
             });
-        });
+        };
+        in_row(ui, inner, content);
     }
 
     fn header_menu(
@@ -1368,7 +1387,7 @@ impl Arrange {
             for c in TRACK_COLORS {
                 let (r, swatch) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
                 ui.painter()
-                    .rect_filled(r, 2.0, Color32::from_rgb(c[0], c[1], c[2]));
+                    .rect_filled(r, 0.0, Color32::from_rgb(c[0], c[1], c[2]));
                 if swatch.clicked() {
                     actions.push(UiAction::Edit {
                         edit: Edit::SetTrackColor {
@@ -1553,7 +1572,7 @@ impl Arrange {
                     .map_or("audio".to_owned(), |s| s.to_string_lossy().into_owned());
                 (name, input.arrange.peaks.get(&a.asset).map(|p| p.as_ref()))
             }
-            Clip::Midi(_) => ("MIDI".to_owned(), None),
+            Clip::Midi(_) => (track.name.clone(), None),
         };
         paint_clip(
             painter,
@@ -1628,6 +1647,7 @@ impl Arrange {
                 self.pending.push(UiAction::OpenEditor {
                     track: t.id,
                     clip: clip.id(),
+                    full: resp.double_clicked(),
                 });
             }
         }
@@ -2084,7 +2104,7 @@ impl Arrange {
         let painter = ui.painter_at(row);
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         painter.rect_filled(
@@ -2303,7 +2323,7 @@ impl Arrange {
         let painter = ui.painter_at(header.union(rect));
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         let [r, g, b] = track.color;
@@ -2356,12 +2376,12 @@ impl Arrange {
             } else {
                 color.gamma_multiply(0.2)
             };
-            painter.rect_filled(r, 3.0, fill);
+            painter.rect_filled(r, 0.0, fill);
             if active {
                 painter.rect_stroke(
                     r,
-                    3.0,
-                    Stroke::new(1.0, Color32::WHITE),
+                    0.0,
+                    Stroke::new(1.0, ui.visuals().strong_text_color()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -2434,7 +2454,7 @@ impl Arrange {
         let painter = ui.painter_at(header);
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         let [r, g, b] = track.color;
@@ -2449,34 +2469,31 @@ impl Arrange {
             .and_then(|v| v.iter().find(|t| t.0 == target))
             .map_or("?".to_owned(), |t| t.1.clone());
         let lane = track.automation.iter().find(|l| l.target == target);
-        ui.scope_builder(
-            UiBuilder::new().max_rect(header.shrink2(egui::vec2(16.0, 6.0))),
-            |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(name).small()).truncate());
-                ui.horizontal(|ui| {
-                    let mut mode = lane.map_or(AutoMode::Read, |l| l.mode);
-                    let before = mode;
-                    egui::ComboBox::from_id_salt(("auto_mode", track.id, target))
-                        .width(54.0)
-                        .selected_text(AUTO_MODES.iter().find(|m| m.0 == mode).map_or("", |m| m.1))
-                        .show_ui(ui, |ui| {
-                            for (m, n) in AUTO_MODES {
-                                ui.selectable_value(&mut mode, m, n);
-                            }
-                        });
-                    if mode != before {
-                        actions.push(Self::auto_edit(track, target, |l| l.mode = mode));
-                    }
-                    if ui
-                        .small_button("Show")
-                        .on_hover_text("Show this lane over the clips")
-                        .clicked()
-                    {
-                        self.auto_target.insert(track.id, target);
-                    }
-                });
-            },
-        );
+        in_row(ui, header.shrink2(egui::vec2(16.0, 6.0)), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(name).small()).truncate());
+            ui.horizontal(|ui| {
+                let mut mode = lane.map_or(AutoMode::Read, |l| l.mode);
+                let before = mode;
+                egui::ComboBox::from_id_salt(("auto_mode", track.id, target))
+                    .width(54.0)
+                    .selected_text(AUTO_MODES.iter().find(|m| m.0 == mode).map_or("", |m| m.1))
+                    .show_ui(ui, |ui| {
+                        for (m, n) in AUTO_MODES {
+                            ui.selectable_value(&mut mode, m, n);
+                        }
+                    });
+                if mode != before {
+                    actions.push(Self::auto_edit(track, target, |l| l.mode = mode));
+                }
+                if ui
+                    .small_button("Show")
+                    .on_hover_text("Show this lane over the clips")
+                    .clicked()
+                {
+                    self.auto_target.insert(track.id, target);
+                }
+            });
+        });
         let painter = ui.painter_at(rect);
         painter.rect_filled(
             rect.shrink2(egui::vec2(0.0, 1.0)),
@@ -2684,8 +2701,14 @@ fn header_meter(ui: &Ui, header: Rect, level: [f32; 2]) {
     }
 }
 
+/// Puts widgets into `rect` of a row that is already allocated. A scope would move the
+/// place of the next row to the end of the widgets.
+fn in_row<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+    add(&mut ui.new_child(UiBuilder::new().max_rect(rect)))
+}
+
 /// Open/close triangle of a folder header.
-fn folder_toggle(ui: &mut Ui, open: bool) -> egui::Response {
+pub(crate) fn folder_toggle(ui: &mut Ui, open: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), Sense::click());
     let c = rect.center();
     let color = if resp.hovered() {

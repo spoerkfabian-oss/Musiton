@@ -83,6 +83,7 @@ binaries = [
 ]
 resources = [
     { src = "../../target/release/FFMPEG-LICENSE.txt", target = "FFMPEG-LICENSE.txt" },
+    { src = "../musiton-ui/assets/fonts/OFL.txt", target = "FONT-LICENSE.txt" },
     { src = "../../target/release/build.txt", target = "build.txt" },
     { src = "../../target/release/plugins", target = "plugins" },
 ]

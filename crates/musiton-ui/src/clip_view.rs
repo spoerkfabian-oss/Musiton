@@ -57,25 +57,26 @@ fn chain(painter: &Painter, left: Pos2) {
 /// Paints a clip.
 pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
     let [r, g, b] = p.color;
+    let dark = painter.ctx().theme() == egui::Theme::Dark;
     let muted = matches!(p.clip, Clip::Audio(a) if a.muted);
     let base = if muted {
         Color32::from_rgb(r, g, b).gamma_multiply(0.35)
     } else {
         Color32::from_rgb(r, g, b)
     };
-    let body = base.gamma_multiply(0.35);
+    let body = base.gamma_multiply(0.32);
     let rect = p.rect;
-    painter.rect_filled(rect, 3.0, body);
+    painter.rect_filled(rect, 0.0, body);
     let title = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.top() + TITLE_HEIGHT));
-    painter.rect_filled(title, 3.0, base.gamma_multiply(0.75));
+    painter.rect_filled(title, 0.0, base.gamma_multiply(0.92));
     let stroke = if p.selected {
-        Stroke::new(2.0, Color32::WHITE)
+        Stroke::new(2.0, crate::look::mark(dark, 255))
     } else if p.partner {
-        Stroke::new(1.5, Color32::from_white_alpha(150))
+        Stroke::new(1.5, crate::look::mark(dark, 150))
     } else {
-        Stroke::new(1.0, base)
+        Stroke::new(1.0, base.gamma_multiply(0.6))
     };
-    painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
     let mut text_x = rect.left().max(p.clip_to.left()) + 4.0;
     if p.linked {
         chain(
@@ -88,7 +89,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
         Pos2::new(text_x, rect.top() + 1.0),
         egui::Align2::LEFT_TOP,
         p.name,
-        FontId::proportional(11.0),
+        crate::look::title_font(10.5),
         Color32::BLACK,
     );
     if let Clip::Audio(AudioClip { warp: Some(w), .. }) = p.clip {
@@ -127,7 +128,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
                     Pos2::new(x1.max(x0 + 1.0), y + row.max(1.5)),
                 ),
                 0.0,
-                Color32::from_white_alpha(200),
+                crate::look::mark(dark, 215),
             );
         }
     }
@@ -137,7 +138,7 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
             paint_waveform(painter, p, a, peaks, wave, base);
         }
         // Fade lines.
-        let fade_color = Color32::from_white_alpha(180);
+        let fade_color = crate::look::mark(dark, 180);
         if a.fade_in.0 > 0 {
             let x = p.lane_left + p.view.x((a.start.0 + a.fade_in.0) as f64);
             painter.line_segment(
@@ -165,8 +166,8 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
         ] {
             painter.rect_filled(
                 Rect::from_center_size(Pos2::new(x, title.bottom()), egui::vec2(7.0, 7.0)),
-                1.0,
-                Color32::WHITE,
+                0.0,
+                crate::look::mark(dark, 255),
             );
         }
     }

@@ -49,7 +49,7 @@ impl ChordLane {
         let painter = ui.painter_at(row);
         painter.rect_filled(
             header.shrink2(egui::vec2(0.0, 1.0)),
-            2.0,
+            0.0,
             visuals.faint_bg_color,
         );
         painter.rect_filled(
@@ -95,7 +95,7 @@ impl ChordLane {
                 continue;
             }
             let r = Rect::from_x_y_ranges(x0..=x1 - 1.0, rect.top() + 2.0..=rect.bottom() - 2.0);
-            painter.rect_filled(r, 3.0, Color32::from_rgb(52, 74, 62));
+            painter.rect_filled(r, 0.0, Color32::from_rgb(52, 74, 62));
             painter.text(
                 r.left_center() + egui::vec2(5.0, 0.0),
                 Align2::LEFT_CENTER,
@@ -304,6 +304,7 @@ mod tests {
             start: Tick(start),
             length: Tick(len),
             channel: 0,
+            lyric: Default::default(),
         }
     }
 

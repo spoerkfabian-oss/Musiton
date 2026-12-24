@@ -1,7 +1,7 @@
 //! Device panel: the selected track's MIDI effects, instrument (type, presets, samples,
 //! knobs) and effect rack (add, remove, reorder, bypass, drag to another track, EQ display).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Pos2, Sense, Stroke, Ui};
 use musiton_core::ids::{AssetId, DeviceId, TrackId};
@@ -280,6 +280,25 @@ pub struct DevicePanel {
     selected_pad: HashMap<DeviceId, u8>,
     /// The layer shown per A/B instrument (0 = A).
     selected_layer: HashMap<DeviceId, u8>,
+    /// Devices folded to their title.
+    folded: HashSet<DeviceId>,
+}
+
+/// The arrow that folds device `id` to its title or opens it again; whether it is folded.
+fn fold_button(ui: &mut Ui, folded: &mut HashSet<DeviceId>, id: DeviceId) -> bool {
+    let is = folded.contains(&id);
+    let tip = if is {
+        "Show its controls"
+    } else {
+        "Fold it to its title"
+    };
+    let clicked = crate::arrange::folder_toggle(ui, !is)
+        .on_hover_text(tip)
+        .clicked();
+    if clicked && !folded.remove(&id) {
+        folded.insert(id);
+    }
+    is != clicked
 }
 
 impl DevicePanel {
@@ -334,7 +353,9 @@ pub fn knob_with_text(
     if resp.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
         let dy = resp.drag_delta().y;
-        let x = info.to_normalized(*value) - dy * if fine { 0.001 } else { 0.005 };
+        let step = -dy * if fine { 0.001 } else { 0.005 };
+        let now = info.to_normalized(*value);
+        let x = crate::look::drag_to(ui, &resp, now, step, 0.0..=1.0);
         let v = info.from_normalized(x);
         changed = v != *value;
         *value = v;
@@ -345,47 +366,23 @@ pub fn knob_with_text(
     }
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
-    let center = Pos2::new(rect.center().x, rect.top() + 28.0);
-    let r = 18.0;
-    let arc = |from: f32, to: f32, color: Color32, painter: &egui::Painter| {
-        let steps = 24;
-        let pts: Vec<Pos2> = (0..=steps)
-            .map(|i| {
-                let a = from + (to - from) * i as f32 / steps as f32;
-                center + egui::vec2(a.cos(), a.sin()) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(3.0, color)));
-    };
-    let start = std::f32::consts::PI * 0.75;
-    let span = std::f32::consts::PI * 1.5;
-    arc(
-        start,
-        start + span,
-        visuals.widgets.inactive.bg_fill,
-        &painter,
-    );
-    let x = info.to_normalized(*value);
-    let accent = if resp.hovered() || resp.dragged() {
-        Color32::from_rgb(255, 210, 80)
+    let center = Pos2::new(rect.center().x, rect.top() + 31.0);
+    let color = if resp.hovered() || resp.dragged() {
+        crate::look::BRIGHT
     } else if automated {
-        Color32::from_rgb(110, 210, 130)
+        crate::look::AUTOMATED
     } else {
-        Color32::from_rgb(90, 170, 255)
+        crate::look::ACCENT
     };
-    arc(start, start + span * x, accent, &painter);
-    let a = start + span * x;
-    painter.line_segment(
-        [center, center + egui::vec2(a.cos(), a.sin()) * (r - 4.0)],
-        Stroke::new(2.0, visuals.text_color()),
-    );
-    painter.text(
-        Pos2::new(rect.center().x, rect.top()),
-        egui::Align2::CENTER_TOP,
-        info.name,
-        egui::FontId::proportional(10.0),
-        visuals.text_color(),
-    );
+    crate::look::paint_knob(ui, center, 16.0, info.to_normalized(*value), color);
+    let font = egui::FontId::proportional(9.5);
+    let mut name =
+        egui::text::LayoutJob::simple_singleline(info.name.to_owned(), font, visuals.text_color());
+    name.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+    let name = ui.fonts_mut(|f| f.layout_job(name));
+    let name_cut = name.elided;
+    let left = rect.center().x - name.size().x / 2.0;
+    painter.galley(Pos2::new(left, rect.top()), name, visuals.text_color());
     painter.text(
         Pos2::new(rect.center().x, rect.bottom()),
         egui::Align2::CENTER_BOTTOM,
@@ -393,11 +390,16 @@ pub fn knob_with_text(
         egui::FontId::monospace(10.0),
         visuals.weak_text_color(),
     );
-    let resp = resp.on_hover_text(if automated {
+    let tip = if automated {
         "Automated – the value follows the automation lane"
     } else {
         "Drag up/down (Shift = fine), double-click = default"
-    });
+    };
+    let resp = if name_cut {
+        resp.on_hover_text(format!("{}\n{tip}", info.name))
+    } else {
+        resp.on_hover_text(tip)
+    };
     (resp, changed)
 }
 
@@ -433,6 +435,7 @@ impl DevicePanel {
                     &mut self.fx_preset_at,
                     &mut self.analyzers,
                     &mut self.compare,
+                    &mut self.folded,
                 ),
                 &mut actions,
             );
@@ -440,7 +443,7 @@ impl DevicePanel {
             self.instrument(ui, project, t, input, &mut actions);
             ui.separator();
         } else {
-            ui.strong(&t.name);
+            ui.label(crate::look::title(&t.name));
         }
         rack(
             ui,
@@ -453,6 +456,7 @@ impl DevicePanel {
                 &mut self.fx_preset_at,
                 &mut self.analyzers,
                 &mut self.compare,
+                &mut self.folded,
             ),
             &mut actions,
         );
@@ -475,8 +479,10 @@ impl DevicePanel {
             let DeviceKind::Plugin { name, .. } = &d.kind else {
                 return;
             };
+            let mut folded = false;
             ui.horizontal(|ui| {
-                ui.strong(&t.name);
+                folded = fold_button(ui, &mut self.folded, d.id);
+                ui.label(crate::look::title(&t.name));
                 ui.label("Instrument");
                 if let Some(new) = instrument_menu(ui, name, types, input.plugins, d.id) {
                     let mut devices = t.devices.clone();
@@ -487,7 +493,9 @@ impl DevicePanel {
                     });
                 }
             });
-            plugin_body(ui, d, input, actions);
+            if !folded {
+                plugin_body(ui, d, input, actions);
+            }
             return;
         }
         let current = slot
@@ -512,13 +520,18 @@ impl DevicePanel {
             }
         };
         let slot_id = slot.as_ref().map_or(DeviceId(project.next_id), |s| s.id);
+        let mut folded = false;
         ui.horizontal(|ui| {
-            ui.strong(&t.name);
+            folded = fold_button(ui, &mut self.folded, slot_id);
+            ui.label(crate::look::title(&t.name));
             ui.label("Instrument");
             if let Some(new) = instrument_menu(ui, ty.name, types, input.plugins, slot_id) {
                 if new.type_id() != ty.type_id {
                     actions.push(replace_instrument(new));
                 }
+            }
+            if folded {
+                return;
             }
             ui.separator();
             // A new instrument slot with preset `values` (the samples stay).
@@ -607,6 +620,9 @@ impl DevicePanel {
                 self.preset_name.clear();
             }
         });
+        if folded {
+            return;
+        }
 
         let value =
             |id: u64, default: f32| slot.as_ref().and_then(|s| s.param(id)).unwrap_or(default);
@@ -868,6 +884,16 @@ enum Rack {
     Audio,
 }
 
+/// What the panel remembers for the devices of a rack: picture sizes, chosen presets,
+/// analyzers, A/B comparisons and which devices are folded.
+type RackMemory<'a> = (
+    &'a mut PerDevice<PicSize>,
+    &'a mut PerDevice<usize>,
+    &'a mut PerDevice<AnalyzerState>,
+    &'a mut PerDevice<crate::compare::Compare>,
+    &'a mut HashSet<DeviceId>,
+);
+
 /// A rack of track `t`: its MIDI effects or its audio effects.
 fn rack(
     ui: &mut Ui,
@@ -875,12 +901,7 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at, analyzers, compare): (
-        &mut PerDevice<PicSize>,
-        &mut PerDevice<usize>,
-        &mut PerDevice<AnalyzerState>,
-        &mut PerDevice<crate::compare::Compare>,
-    ),
+    (sizes, preset_at, analyzers, compare, folds): RackMemory,
     actions: &mut Vec<UiAction>,
 ) {
     let midi = which == Rack::Midi;
@@ -920,7 +941,7 @@ fn rack(
         } else {
             ("Effects", "+ Add effect")
         };
-        ui.strong(title);
+        ui.label(crate::look::title(title));
         ui.menu_button(add, |ui| {
             for ty in types {
                 if ui.button(ty.name).clicked() {
@@ -1001,8 +1022,11 @@ fn rack(
             (_, Some(ty)) => ty.name,
             _ => continue,
         };
-        ui.group(|ui| {
+        let [r, g, b] = t.color;
+        crate::look::device_box(ui, Color32::from_rgb(r, g, b), |ui| {
+            let mut folded = false;
             ui.horizontal(|ui| {
+                folded = fold_button(ui, folds, d.id);
                 let id = egui::Id::unique(("fx-drag", d.id));
                 ui.dnd_drag_source(
                     id,
@@ -1012,7 +1036,7 @@ fn rack(
                         midi,
                     },
                     |ui| {
-                        ui.strong(name);
+                        ui.label(crate::look::title(name));
                     },
                 );
                 let mut on = !d.bypass;
@@ -1026,6 +1050,9 @@ fn rack(
                         x.bypass = !on;
                     }
                     actions.push(set_chain(c));
+                }
+                if folded {
+                    return;
                 }
                 if ui
                     .add_enabled(i > 0, egui::Button::new("<").small())
@@ -1100,6 +1127,9 @@ fn rack(
                     }
                 }
             });
+            if folded {
+                return;
+            }
             if let Some(view) = input.eq_views.get(&d.id) {
                 eq_display(ui, view);
             }
@@ -1354,7 +1384,7 @@ fn param_knobs(
             if resp.dnd_hover_payload::<ModDrag>().is_some() {
                 ui.painter().rect_stroke(
                     resp.rect,
-                    4.0,
+                    0.0,
                     Stroke::new(2.0, MOD_COLOR),
                     egui::StrokeKind::Outside,
                 );
@@ -1853,7 +1883,7 @@ fn eq_display(ui: &mut Ui, view: &EqView) {
         Sense::hover(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, Color32::from_gray(16));
+    painter.rect_filled(rect, 0.0, Color32::from_gray(16));
     let n = view.freqs.len().max(2);
     let x = |i: usize| rect.left() + rect.width() * i as f32 / (n - 1) as f32;
     // ±24 dB for the curve, −90…0 dB for the spectrum.

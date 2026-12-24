@@ -225,6 +225,8 @@ pub enum Edit {
     SetChords(Vec<crate::ChordMark>),
     /// Replace the song's key and its changes.
     SetKeys(musiton_core::scale::SongKeys),
+    /// Replace the notes about the song.
+    SetNotepad(String),
     /// Replace the whole song (restoring a saved version).
     ReplaceProject(Box<crate::Project>),
     /// Several edits as one undo step (applied in order, reverted in reverse order).
@@ -267,6 +269,7 @@ impl Edit {
             Edit::ReplaceProject(_) => "Whole-song change",
             Edit::SetChords(_) => "Chords",
             Edit::SetKeys(_) => "Key",
+            Edit::SetNotepad(_) => "Song notes",
             Edit::SetMidiMaps(_) => "MIDI controller link",
             Edit::Batch(edits) => edits.last().map_or("Edit", Edit::label),
         }
@@ -308,7 +311,8 @@ impl Edit {
             | (Edit::SetMeterChanges(_), Edit::SetMeterChanges(_))
             | (Edit::SetLoop(_), Edit::SetLoop(_))
             | (Edit::SetPunch(_), Edit::SetPunch(_))
-            | (Edit::SetVideo(_), Edit::SetVideo(_)) => true,
+            | (Edit::SetVideo(_), Edit::SetVideo(_))
+            | (Edit::SetNotepad(_), Edit::SetNotepad(_)) => true,
             _ => false,
         }
     }
@@ -525,6 +529,7 @@ impl Edit {
             Edit::ReplaceProject(other) => std::mem::swap(p, other.as_mut()),
             Edit::SetChords(chords) => std::mem::swap(&mut p.chords, chords),
             Edit::SetKeys(keys) => std::mem::swap(&mut p.keys, keys),
+            Edit::SetNotepad(text) => std::mem::swap(&mut p.notepad, text),
             Edit::SetMidiMaps(maps) => std::mem::swap(&mut p.midi_maps, maps),
             Edit::SetLoop(range) => std::mem::swap(&mut p.loop_range, range),
             Edit::SetRecord { id, record } => {

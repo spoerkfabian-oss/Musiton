@@ -11,6 +11,7 @@ use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_project::links;
+use musiton_project::lyrics::{self, Syllable};
 use musiton_project::{
     AutoMode, AutoPoint, AutomationLane, Clip, DeviceSlot, Edit, MidiClip, Note, OutputRoute,
     ParamTarget, Project, SendRoute, Track, TrackKind,
@@ -63,6 +64,9 @@ pub struct NoteSpec {
     /// Velocity 1..127 (default 100).
     #[serde(default = "velocity")]
     pub velocity: u8,
+    /// Syllable sung on it.
+    #[serde(default)]
+    pub lyric: Option<String>,
 }
 
 /// One automation point: a position and a value in the parameter's own units.
@@ -284,6 +288,20 @@ pub enum SongEdit {
         /// The notes.
         notes: Vec<NoteSpec>,
     },
+    /// Write lyrics under the notes of a MIDI clip.
+    SetLyrics {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// The words (see `musiton_project::lyrics`).
+        text: String,
+    },
+    /// Replace the notes about the song.
+    SetSongNotes {
+        /// The new text.
+        text: String,
+    },
     /// Cut notes into a rhythm.
     ChopNotes {
         /// The track.
@@ -488,6 +506,14 @@ pub(crate) fn find_track(p: &Project, r: &TrackRef) -> Result<TrackId, String> {
     t.map(|t| t.id).ok_or_else(|| format!("no track {r:?}"))
 }
 
+/// The lyrics of a clip as text (`None` = it has none).
+pub fn lyrics_json(clip: &Clip) -> Option<String> {
+    let Clip::Midi(m) = clip else {
+        return None;
+    };
+    Some(lyrics::text(&m.notes, &lyrics::heard(m))).filter(|t| !t.is_empty())
+}
+
 fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
     specs
         .iter()
@@ -503,6 +529,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 start: Tick(start),
                 length: Tick(len.min(length - start)),
                 channel: 0,
+                lyric: n.lyric.as_deref().map(Syllable::new).unwrap_or_default(),
             })
         })
         .collect()
@@ -1209,6 +1236,24 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 json!({}),
             )
         }
+        SongEdit::SetLyrics { track, clip, text } => {
+            let id = find_track(p, &track)?;
+            let t = p.track(id).ok_or("no track")?;
+            let Some(Clip::Midi(old)) = t.clips.iter().find(|c| c.id() == ClipId(clip)) else {
+                return Err(format!("{} has no MIDI clip {clip}", t.name));
+            };
+            let mut new = old.clone();
+            let shown = lyrics::heard(&new);
+            let left_over = lyrics::set(&mut new.notes, &shown, &text);
+            (
+                Edit::ReplaceClip {
+                    track: id,
+                    clip: Clip::Midi(new),
+                },
+                json!({"syllables_without_note": left_over}),
+            )
+        }
+        SongEdit::SetSongNotes { text } => (Edit::SetNotepad(text), json!({})),
         SongEdit::ChopNotes {
             track,
             clip,
@@ -2863,6 +2908,40 @@ mod tests {
         let j = params_json(&p, &track, 0, false).unwrap();
         assert_eq!(j["samples"][1]["pad"], 3);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn lyrics_and_song_notes_are_written() {
+        let mut p = Project::default();
+        apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Voice", "instrument": "polysynth"}),
+        );
+        apply(
+            &mut p,
+            json!({"action": "add_clip", "track": "Voice", "bar": 1, "bars": 1, "notes": [
+                {"pitch": 60, "beat": 0, "lyric": "Twin-"}, {"pitch": 60, "beat": 1, "lyric": "kle"},
+                {"pitch": 67, "beat": 2}]}),
+        );
+        let lyrics = |p: &Project| lyrics_json(&p.tracks[0].clips[0]);
+        assert_eq!(lyrics(&p).as_deref(), Some("Twin-kle"));
+        let clip = p.tracks[0].clips[0].id().0;
+        let set = |p: &mut Project, text: &str| {
+            apply(
+                p,
+                json!({"action": "set_lyrics", "track": "Voice", "clip": clip, "text": text}),
+            )
+        };
+        let out = set(&mut p, "lit-tle star here");
+        assert_eq!(out["syllables_without_note"], 1);
+        assert_eq!(lyrics(&p).as_deref(), Some("lit-tle star"));
+        set(&mut p, "");
+        assert_eq!(lyrics(&p), None);
+        apply(
+            &mut p,
+            json!({"action": "set_song_notes", "text": "louder\nchorus"}),
+        );
+        assert_eq!(p.notepad, "louder\nchorus");
     }
 
     #[test]

@@ -449,6 +449,7 @@ fn pad_from(project: &Project, c: &Capture, to_tick: &dyn Fn(u64) -> Tick) -> Op
                 start: Tick(start),
                 length: Tick((e.0 - s.0).clamp(1, len)),
                 channel,
+                lyric: Default::default(),
             }
         })
         .collect();
@@ -493,6 +494,7 @@ mod tests {
             start: Tick(start),
             length: Tick(240),
             channel: 0,
+            lyric: Default::default(),
         };
         p.pads = vec![None; 16];
         p.pads[0] = Some(Pad {
@@ -650,6 +652,7 @@ mod tests {
             start: Tick(start),
             length: Tick(100),
             channel: 0,
+            lyric: Default::default(),
         };
         p.tracks[0]
             .clips

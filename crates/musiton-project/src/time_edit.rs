@@ -285,6 +285,7 @@ mod tests {
                         start: Tick(i * PPQ),
                         length: Tick(PPQ),
                         channel: 0,
+                        lyric: Default::default(),
                     })
                     .collect(),
                 cc: Vec::new(),

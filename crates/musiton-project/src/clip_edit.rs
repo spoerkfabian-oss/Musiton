@@ -474,6 +474,7 @@ mod tests {
             start: Tick(start),
             length: Tick(len),
             channel: 0,
+            lyric: Default::default(),
         };
         let a = MidiClip {
             id: ClipId(1),

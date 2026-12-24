@@ -143,7 +143,7 @@ pub fn show(ui: &mut Ui, state: &mut AnalyzerState, frame: &AnalyzerFrame, size:
         warn: v.warn_fg_color,
     };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, v.extreme_bg_color);
+    painter.rect_filled(rect, 0.0, v.extreme_bg_color);
     let mouse = resp.hover_pos();
     let inner = rect.shrink2(egui::vec2(6.0, 4.0));
     match &frame.trace {
@@ -395,7 +395,7 @@ fn stereo(p: &Painter, rect: Rect, state: &AnalyzerState, points: &[[f32; 2]], c
         return;
     }
     let bar = bar.with_max_x(bar.right().min(bar.left() + 420.0));
-    p.rect_stroke(bar, 2.0, guide, egui::StrokeKind::Outside);
+    p.rect_stroke(bar, 0.0, guide, egui::StrokeKind::Outside);
     let x = |v: f32| bar.left() + (v + 1.0) / 2.0 * bar.width();
     for (v, name) in [(-1.0, "−1 out of phase"), (0.0, "0 wide"), (1.0, "mono +1")] {
         p.vline(x(v), bar.y_range(), guide);
@@ -417,7 +417,7 @@ fn stereo(p: &Painter, rect: Rect, state: &AnalyzerState, points: &[[f32; 2]], c
         Pos2::new(x(match_.clamp(-1.0, 1.0)), bar.center().y),
         egui::vec2(5.0, bar.height()),
     );
-    p.rect_filled(marker, 2.0, color);
+    p.rect_filled(marker, 0.0, color);
     let text = format!("Stereo match {match_:+.2}: {verdict}");
     label(p, at, Align2::LEFT_BOTTOM, text, color);
 }
