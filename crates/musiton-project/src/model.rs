@@ -409,6 +409,9 @@ pub struct Track {
     /// LFOs, envelopes and macros that move this track's knobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modulators: Vec<Modulator>,
+    /// Plays a rendering instead of its instrument and effects (see [`crate::freeze`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<crate::Frozen>,
 }
 
 /// What a modulator produces.
@@ -841,6 +844,7 @@ impl Default for Track {
             automation: Vec::new(),
             parent: None,
             modulators: Vec::new(),
+            frozen: None,
         }
     }
 }
