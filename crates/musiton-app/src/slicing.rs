@@ -21,8 +21,11 @@ use super::*;
 const FIRST_KEY: u8 = drum_rack::FIRST_KEY;
 /// Most slices of a sampler (up to key 99).
 const MOST_KEYS: usize = 64;
-/// How far before a hit its slice may start (seconds): the quietest moment is taken.
-const BEFORE: f64 = 0.012;
+/// Around the reported time of a hit (seconds) its attack is searched.
+const AROUND: (f64, f64) = (0.012, 0.015);
+/// Time between a cut and the attack after it (seconds): none of the attack is lost, and a
+/// note set on the beat still sounds on it.
+const LEAD: f64 = 0.0015;
 
 impl App {
     /// Cuts the audio clip `clip` at its hits. The slices go onto a new track under
@@ -124,20 +127,8 @@ fn cuts(audio: &AudioData, tempo: &TempoMap, start: Tick, end: Tick, most: usize
     let first = tempo.tick_to_sample(start.0 as f64, sr);
     let mut found: Vec<(Tick, f32)> = Vec::new();
     for &t in &hits.times {
-        // The quietest tick shortly before the hit.
-        let at = f64::from(t) * sr;
-        let tick = |frame: f64| tempo.sample_to_tick(first + frame.max(0.0), sr);
-        let (a, b) = (tick(at - BEFORE * sr).ceil() as i64, tick(at) as i64);
-        let loud = |t: i64| {
-            let i = (tempo.tick_to_sample(t as f64, sr) - first).max(0.0) as usize;
-            let part = mono.get(i.saturating_sub(8)..(i + 8).min(frames));
-            part.unwrap_or(&[])
-                .iter()
-                .fold(0.0_f32, |m, v| m.max(v.abs()))
-        };
-        let Some(best) = (a..=b.max(a)).min_by(|x, y| loud(*x).total_cmp(&loud(*y))) else {
-            continue;
-        };
+        let at = attack(&mono, f64::from(t), sr) - LEAD * sr;
+        let best = tempo.sample_to_tick(first + at.max(0.0), sr) as i64;
         // A hit right at the start belongs to the first slice.
         if f64::from(t) > 0.03 && best > start.0 && best < end.0 {
             let strength = hits.strength.get((t * RATE) as usize).copied();
@@ -151,6 +142,20 @@ fn cuts(audio: &AudioData, tempo: &TempoMap, start: Tick, end: Tick, most: usize
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The frame where the hit reported at `t` seconds begins to be loud.
+fn attack(x: &[f32], t: f64, sr: f64) -> f64 {
+    let frame = |secs: f64| (secs.max(0.0) * sr) as usize;
+    let from = frame(t - AROUND.0);
+    let near = x.get(from..frame(t + AROUND.1).min(x.len()));
+    let near = near.unwrap_or(&[]);
+    let peak = |x: &[f32]| x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    // Louder than what still sounds from before, and a part of the hit's own level.
+    let ringing = peak(near.get(..frame(0.003)).unwrap_or(&[]));
+    let level = (0.15 * peak(near)).max(1.2 * ringing);
+    let i = near.iter().position(|v| v.abs() > level);
+    i.map_or(t * sr, |i| (from + i) as f64)
 }
 
 /// Frames `from` to `to` of `audio`.
@@ -252,6 +257,7 @@ fn rack_params(used: usize) -> Vec<(u64, f32)> {
 mod tests {
     use super::*;
     use musiton_app::assets::AssetStore;
+    use musiton_project::Project;
     use std::sync::atomic::AtomicBool;
 
     const RATE_HZ: u32 = 48_000;
@@ -308,9 +314,9 @@ mod tests {
         let all = cuts(&beat(), &tempo, start, end, 64);
         assert_eq!(all.len(), 16, "{all:?}");
         for (i, t) in all.iter().enumerate().skip(1) {
-            // Hits lie 10 ms (19 ticks) after the eighths; a cut comes shortly before.
+            // Hits lie 10 ms (19 ticks) after the eighths; a cut comes just before.
             let late = t.0 - start.0 - i as i64 * 480;
-            assert!((-8..=20).contains(&late), "cut {i}: {late}");
+            assert!((14..=19).contains(&late), "cut {i}: {late}");
         }
         let few = cuts(&beat(), &tempo, start, end, 4);
         assert_eq!(few.len(), 4);
@@ -335,7 +341,7 @@ mod tests {
             export::render_project(p, assets, &plugins, from, frames, &|_| (), &go).unwrap()
         };
         let before = play(&p, &assets);
-        let end = clip.end();
+        let end = Tick(clip.start.0 + clip.length.0);
         let cuts = cuts(&audio, &p.tempo, clip.start, end, 16);
         let frame = |t: Tick| ((t.0 - clip.start.0) * 25) as usize;
         let mut zones = Vec::new();

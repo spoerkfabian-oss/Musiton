@@ -675,7 +675,7 @@ mod tests {
             "tracks": ["Bass"], "generator": "euclid", "from_bar": 1, "chain": "Vocal", "midi": true,
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 45);
+        assert_eq!(names.len(), 47);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

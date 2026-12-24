@@ -186,7 +186,7 @@ impl App {
         // A frozen track cannot take a recording.
         let source = p.track(job.track).filter(|_| !job.bounce);
         if let Some(t) = source.filter(|t| t.record.armed) {
-            let mut record = t.record.clone();
+            let mut record = t.record;
             record.armed = false;
             edits.push(Edit::SetRecord { id: t.id, record });
         }

@@ -1530,11 +1530,16 @@ impl App {
                     }
                 }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
-                UiAction::SliceClip { track, clip, to } => {
-                    if let Err(e) = self.slice_clip(track, clip, to) {
-                        self.set_status(e);
+                UiAction::SliceClip { track, clip, to } => match self.slice_clip(track, clip, to) {
+                    Ok((track, _)) => {
+                        let clips = self.doc.project.track(track).map(|t| &t.clips);
+                        if let Some(clip) = clips.and_then(|c| c.first()).map(|c| c.id()) {
+                            let full = false;
+                            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
+                        }
                     }
-                }
+                    Err(e) => self.set_status(e),
+                },
                 UiAction::ConsolidateAudio { track, clips } => {
                     self.consolidate_audio(track, &clips);
                 }
