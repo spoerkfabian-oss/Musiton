@@ -141,6 +141,7 @@ impl App {
                 self.apply_actions(vec![UiAction::Locate(tick)]);
                 Some(json!({"ok": true}))
             }
+            C::FreezeTrack { track, mode } => self.remote_freeze(reply, &track, mode),
             C::AnalyzeSample { path } => self.remote_analyze(reply, path),
             C::FindSimilarSamples {
                 path,
@@ -193,6 +194,7 @@ impl App {
                             .collect();
                         json!({"id": t.id.0, "name": t.name, "kind": format!("{:?}", t.kind),
                             "mute": t.strip.mute, "solo": t.strip.solo,
+                            "frozen": t.frozen.is_some(),
                             "output": ai::output_json(p, t), "sends": ai::sends_json(p, t),
                             "automation": ai::automation_json(p, t),
                             "midi_effects": ai::midi_effects_json(t),
@@ -316,6 +318,27 @@ impl App {
         }
         match self.start_remote_render(job, reply) {
             Ok(()) => None,
+            Err(e) => fail(e),
+        }
+    }
+
+    /// [`remote::Command::FreezeTrack`].
+    fn remote_freeze(
+        &mut self,
+        reply: &std::sync::mpsc::Sender<serde_json::Value>,
+        track: &crate::ai::TrackRef,
+        mode: remote::FreezeMode,
+    ) -> Option<serde_json::Value> {
+        use remote::FreezeMode as M;
+        let started = ai::find_track(&self.doc.project, track).and_then(|track| match mode {
+            M::Unfreeze => self.unfreeze_track(track).map(|()| true),
+            M::Freeze | M::Bounce => self
+                .start_freeze(track, mode == M::Bounce, Some(reply.clone()))
+                .map(|()| false),
+        });
+        match started {
+            Ok(true) => Some(json!({"ok": true})),
+            Ok(false) => None,
             Err(e) => fail(e),
         }
     }

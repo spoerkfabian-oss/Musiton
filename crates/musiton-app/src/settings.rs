@@ -213,6 +213,7 @@ mod tests {
                 controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
                 count_in_bars: 1,
                 full_power: false,
+                timesaver: false,
                 hide_browser: true,
                 keys: {
                     use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};

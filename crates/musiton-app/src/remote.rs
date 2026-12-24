@@ -34,6 +34,19 @@ const MAX_REQUEST: u64 = 1 << 20;
 
 use musiton_app::control::{endpoint_file, send, Endpoint};
 
+/// What [`Command::FreezeTrack`] does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FreezeMode {
+    /// The track plays a rendering of itself and is locked.
+    #[default]
+    Freeze,
+    /// The track plays its instrument and effects again.
+    Unfreeze,
+    /// The rendering becomes a new audio track; the original is muted.
+    Bounce,
+}
+
 /// One command of the protocol.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -107,6 +120,14 @@ pub enum Command {
         /// Allow writing over an existing file.
         #[serde(default)]
         overwrite: bool,
+    },
+    /// Freeze, unfreeze or bounce a track. Answered when its rendering is finished.
+    FreezeTrack {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// What to do (default: freeze).
+        #[serde(default)]
+        mode: FreezeMode,
     },
     /// Tempo, key or note of an audio file.
     AnalyzeSample {

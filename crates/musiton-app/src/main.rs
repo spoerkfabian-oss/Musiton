@@ -1404,9 +1404,12 @@ impl App {
                 Some(track) => {
                     let selected = self.doc.project.track(track);
                     let frozen = selected.is_some_and(|t| t.frozen.is_some());
-                    match (command, frozen) {
-                        (C::Freeze, true) => self.unfreeze_track(track),
-                        (c, _) => self.freeze_track(track, c == C::Bounce),
+                    if command == C::Freeze && frozen {
+                        if let Err(e) = self.unfreeze_track(track) {
+                            self.set_status(e);
+                        }
+                    } else {
+                        self.freeze_track(track, command == C::Bounce);
                     }
                 }
                 None => self.set_status("Select a track first."),
@@ -1520,7 +1523,11 @@ impl App {
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
                 UiAction::Freeze(track) => self.freeze_track(track, false),
                 UiAction::Bounce(track) => self.freeze_track(track, true),
-                UiAction::Unfreeze(track) => self.unfreeze_track(track),
+                UiAction::Unfreeze(track) => {
+                    if let Err(e) = self.unfreeze_track(track) {
+                        self.set_status(e);
+                    }
+                }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
                 UiAction::ConsolidateAudio { track, clips } => {
                     self.consolidate_audio(track, &clips);
