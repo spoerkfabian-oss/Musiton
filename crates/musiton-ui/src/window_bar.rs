@@ -14,9 +14,9 @@ use egui::{
 use crate::look;
 
 /// Width of a button.
-const BUTTON: f32 = 38.0;
+const BUTTON: f32 = 42.0;
 /// Size of its picture (a multiple of 4, so that its parts lie on whole points).
-const ICON: f32 = 12.0;
+const ICON: f32 = 16.0;
 /// How close to the window's edge the mouse changes its size.
 const EDGE: f32 = 5.0;
 /// The same along an edge from a corner.
@@ -36,11 +36,11 @@ impl Button {
     fn colors(self, hovered: bool, dark: bool) -> (Color32, Color32) {
         let rgb = Color32::from_rgb;
         match (hovered, self) {
-            (false, _) if dark => (Color32::from_gray(222), Color32::from_gray(112)),
-            (false, _) => (Color32::from_gray(150), Color32::from_gray(64)),
-            (true, Self::Minimize) => (rgb(255, 224, 122), rgb(214, 146, 24)),
-            (true, Self::Maximize) => (rgb(124, 208, 240), rgb(32, 108, 160)),
-            (true, Self::Close) => (rgb(255, 146, 130), rgb(190, 40, 34)),
+            (false, _) if dark => (Color32::from_gray(255), Color32::from_gray(48)),
+            (false, _) => (Color32::from_gray(176), Color32::from_gray(16)),
+            (true, Self::Minimize) => (rgb(255, 242, 150), rgb(184, 84, 0)),
+            (true, Self::Maximize) => (rgb(168, 238, 255), rgb(8, 52, 140)),
+            (true, Self::Close) => (rgb(255, 184, 160), rgb(136, 6, 22)),
         }
     }
 
