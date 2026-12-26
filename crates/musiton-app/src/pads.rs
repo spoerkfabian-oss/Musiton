@@ -428,6 +428,7 @@ impl Launcher {
                     key: n.pitch.min(127),
                     vel: f32::from(n.velocity.min(127)) / 127.0,
                     ch: n.channel.min(15),
+                    bend: n.bend,
                 }));
         }
         out

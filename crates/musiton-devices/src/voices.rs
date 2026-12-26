@@ -439,9 +439,13 @@ mod tests {
     #[derive(Debug, Clone, Default)]
     struct V {
         on: bool,
+        tune: Tune,
     }
 
     impl Voice for V {
+        fn tune(&mut self) -> &mut Tune {
+            &mut self.tune
+        }
         fn release(&mut self) {
             self.on = false;
         }
@@ -464,6 +468,34 @@ mod tests {
         v.controller(crate::controllers::cc::SUSTAIN, 0.0);
         assert_eq!(v.active().count(), 1);
         assert!(v.any_held());
+    }
+
+    #[test]
+    fn the_pitch_of_a_note_starts_at_once_and_glides_afterwards() {
+        let mut v = Voices::<V>::default();
+        v.prepare(2);
+        for key in [60, 64] {
+            v.note_on(key).unwrap().on = true;
+        }
+        let now = |v: &mut Voices<V>| -> Vec<f32> {
+            let tuned = v.active().map(|v| {
+                v.tune.tick();
+                v.tune.now
+            });
+            tuned.collect()
+        };
+        v.tune(60, 2.0);
+        assert_eq!(now(&mut v), [2.0, 0.0]);
+        v.tune(60, 3.0);
+        let first = now(&mut v)[0];
+        assert!(first > 2.0 && first < 2.1, "{first}");
+        for _ in 1..64 {
+            now(&mut v);
+        }
+        assert!((now(&mut v)[0] - 3.0).abs() < 1e-4);
+        // The same key struck again starts on its key.
+        v.note_on(60).unwrap().on = true;
+        assert!(now(&mut v).iter().all(|t| *t == 0.0));
     }
 
     #[test]

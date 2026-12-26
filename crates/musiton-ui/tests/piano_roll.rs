@@ -566,3 +566,126 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
     undo.undo(&mut p).unwrap();
     assert_eq!(shown(&p), ["", ""]);
 }
+
+/// Key and rectangle of a note over the first two beats in a row well inside the view.
+fn long_note(p: &mut Project, ctx: &egui::Context, roll: &mut PianoRoll) -> (u8, Rect) {
+    let at = Pos2::new(400.0, 402.0);
+    let drawn = drag(ctx, roll, p, LEFT, (at, at)).expect("no note");
+    let row = drawn.notes[0].pitch;
+    let top = (380..=402).find(|y| {
+        let at = Pos2::new(400.0, *y as f32);
+        drag(ctx, roll, p, LEFT, (at, at)).is_some_and(|c| c.notes[0].pitch == row)
+    });
+    set_notes(p, &[(0, 2 * PPQ, row)]);
+    // The grid starts right of the keyboard; 0.12 px per tick, 12 px per key.
+    let left_top = Pos2::new(8.0 + 44.0, top.expect("no row") as f32);
+    (
+        row,
+        Rect::from_min_size(left_top, egui::vec2(1_920.0 * 0.12, 12.0)),
+    )
+}
+
+#[test]
+fn a_right_click_on_a_note_offers_shapes_and_shift_deletes_it() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    let (_, note) = long_note(&mut p, &ctx, &mut roll);
+    let right = egui::PointerButton::Secondary;
+    assert!(click_at(&ctx, &mut roll, &p, note.center(), right).is_empty());
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    let find = |texts: &[(String, Pos2)], name: &str| {
+        let found = texts.iter().find(|(t, _)| t == name);
+        found.unwrap_or_else(|| panic!("no {name} in the menu")).1
+    };
+    assert!(!texts.iter().any(|(t, _)| t == "Quantize"));
+    let at = find(&texts, "Slide up into it");
+    let slide = edited(click_at(&ctx, &mut roll, &p, at, LEFT)).expect("no slide");
+    let bend = slide.notes[0].bend;
+    assert_eq!((bend.curve(0.0), bend.curve(1.0)), (-2.0, 0.0));
+    p.tracks[0].clips[0] = Clip::Midi(slide);
+
+    // Vibrato on top keeps the slide; "Straight again" takes both away.
+    frame(&ctx, &mut roll, &p, vec![]);
+    for (name, plain) in [("Vibrato", false), ("Straight again", true)] {
+        click_at(&ctx, &mut roll, &p, note.center(), right);
+        let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+        let clip = edited(click_at(&ctx, &mut roll, &p, find(&texts, name), LEFT));
+        let clip = clip.unwrap_or_else(|| panic!("{name} did nothing"));
+        let bend = clip.notes[0].bend;
+        assert_eq!(bend.is_plain(), plain);
+        assert_eq!(bend.curve(0.0), if plain { 0.0 } else { -2.0 });
+        p.tracks[0].clips[0] = Clip::Midi(clip);
+        frame(&ctx, &mut roll, &p, vec![]);
+    }
+
+    let shift = egui::Modifiers::SHIFT;
+    let press = |pressed| {
+        vec![
+            egui::Event::ModifiersChanged(shift),
+            egui::Event::PointerMoved(note.center()),
+            egui::Event::PointerButton {
+                pos: note.center(),
+                button: right,
+                pressed,
+                modifiers: shift,
+            },
+        ]
+    };
+    frame(&ctx, &mut roll, &p, press(true));
+    let clip = edited(frame(&ctx, &mut roll, &p, press(false))).expect("nothing deleted");
+    assert!(clip.notes.is_empty());
+}
+
+#[test]
+fn the_pitch_tool_draws_moves_and_removes_points_of_a_note() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    let (row, note) = long_note(&mut p, &ctx, &mut roll);
+    press(&ctx, &mut roll, &p, egui::Key::I);
+    let mut commit = |roll: &mut PianoRoll, clip: Option<MidiClip>| {
+        let clip = clip.expect("no edit");
+        assert_eq!(notes(&clip), [(0, 2 * PPQ, row)], "the note itself stays");
+        p.tracks[0].clips[0] = Clip::Midi(clip.clone());
+        frame(&ctx, roll, &p, vec![]);
+        let bend = clip.notes[0].bend;
+        (bend, p.clone())
+    };
+    let points = |b: musiton_core::bend::NoteBend| -> Vec<(u16, i16)> {
+        b.points().iter().map(|p| (p.at, p.cents)).collect()
+    };
+    let p0 = project_with(&[(0, 2 * PPQ, row)]);
+    // From the middle of the note two keys up: a new point there, the ends stay on the key.
+    let up = note.center() - egui::vec2(0.0, 24.0);
+    let clip = drag(&ctx, &mut roll, &p0, LEFT, (note.center(), up));
+    let (bend, p1) = commit(&mut roll, clip);
+    let drawn = points(bend);
+    assert_eq!((drawn[0], drawn[2]), ((0, 0), (1_000, 0)), "{drawn:?}");
+    assert!(
+        (495..=505).contains(&drawn[1].0) && drawn[1].1 == 200,
+        "{drawn:?}"
+    );
+    // The point again, to the right and down below the key.
+    let to = note.center() + egui::vec2(57.6, 12.0);
+    let clip = drag(&ctx, &mut roll, &p1, LEFT, (up, to));
+    let (bend, p2) = commit(&mut roll, clip);
+    let moved = points(bend);
+    assert_eq!(moved.len(), 3, "{moved:?}");
+    assert!(
+        (745..=755).contains(&moved[1].0) && moved[1].1 == -100,
+        "{moved:?}"
+    );
+    // A right-click takes it away again.
+    let right = egui::PointerButton::Secondary;
+    let clip = edited(click_at(&ctx, &mut roll, &p2, to, right));
+    let (bend, p3) = commit(&mut roll, clip);
+    assert!(bend.is_plain());
+    // Beside the notes nothing is drawn.
+    let away = Pos2::new(700.0, 600.0);
+    assert!(drag(&ctx, &mut roll, &p3, LEFT, (away, away)).is_none());
+}
+
+fn project_with(notes: &[(i64, i64, u8)]) -> Project {
+    let mut p = project();
+    set_notes(&mut p, notes);
+    p
+}

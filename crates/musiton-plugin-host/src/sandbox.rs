@@ -1245,4 +1245,20 @@ mod tests {
         assert_eq!(kinds[17], 3, "every note is ended");
         assert_eq!(pending.capacity(), MAX_EVENTS);
     }
+
+    #[test]
+    fn many_pitch_changes_leave_room_for_notes() {
+        let event = |kind| WireEvent {
+            kind,
+            ..WireEvent::default()
+        };
+        let mut pending = Vec::with_capacity(MAX_EVENTS);
+        for _ in 0..2 * MAX_EVENTS {
+            stash(&mut pending, event(TUNE));
+        }
+        let full = pending.len();
+        stash(&mut pending, event(0));
+        assert_eq!(pending.len(), full + 1, "a new note still fits");
+        assert_eq!(pending.last().map(|e| e.kind), Some(0));
+    }
 }

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::ai_notes::Part;
+use musiton_core::bend::{BendPoint, NoteBend, Vibrato, FULL, MAX_POINTS};
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
@@ -67,6 +68,29 @@ pub struct NoteSpec {
     /// Syllable sung on it.
     #[serde(default)]
     pub lyric: Option<String>,
+    /// Points of its pitch curve: position in the note (0..1), semitones from the key.
+    #[serde(default)]
+    pub bend: Vec<(f32, f32)>,
+    /// Wobble of its pitch.
+    #[serde(default)]
+    pub vibrato: Option<VibratoSpec>,
+}
+
+/// Vibrato of a note.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct VibratoSpec {
+    /// Depth up and down.
+    pub semitones: f32,
+    /// Speed (default 5.5).
+    #[serde(default = "vibrato_hz")]
+    pub hz: f32,
+    /// Where in the note it starts, 0..1 (default 0).
+    #[serde(default)]
+    pub from: f32,
+}
+
+fn vibrato_hz() -> f32 {
+    5.5
 }
 
 /// One automation point: a position and a value in the parameter's own units.
@@ -514,6 +538,34 @@ pub fn lyrics_json(clip: &Clip) -> Option<String> {
     Some(lyrics::text(&m.notes, &lyrics::heard(m))).filter(|t| !t.is_empty())
 }
 
+/// How the pitch of a note written over MCP moves.
+fn note_bend(n: &NoteSpec) -> Result<NoteBend, String> {
+    if n.bend.len() > MAX_POINTS {
+        return Err(format!(
+            "the bend of the note at beat {} has more than {MAX_POINTS} points",
+            n.beat
+        ));
+    }
+    let share = |x: f32| (x.clamp(0.0, 1.0) * f32::from(FULL)).round() as u16;
+    let points: Vec<BendPoint> = n
+        .bend
+        .iter()
+        .map(|&(at, semitones)| BendPoint {
+            at: share(at),
+            cents: (semitones * 100.0).round() as i16,
+        })
+        .collect();
+    let mut bend = NoteBend::new(&points);
+    if let Some(v) = n.vibrato {
+        bend.vibrato = Vibrato {
+            cents: (v.semitones.clamp(0.0, 2.0) * 100.0).round() as u16,
+            rate: (v.hz.clamp(1.0, 12.0) * 10.0).round() as u16,
+            from: share(v.from),
+        };
+    }
+    Ok(bend)
+}
+
 fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
     specs
         .iter()
@@ -530,7 +582,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 length: Tick(len.min(length - start)),
                 channel: 0,
                 lyric: n.lyric.as_deref().map(Syllable::one).unwrap_or_default(),
-                bend: Default::default(),
+                bend: note_bend(n)?,
             })
         })
         .collect()
@@ -2914,6 +2966,35 @@ mod tests {
         let j = params_json(&p, &track, 0, false).unwrap();
         assert_eq!(j["samples"][1]["pad"], 3);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn notes_can_bend_and_wobble() {
+        let mut p = Project::default();
+        apply(
+            &mut p,
+            json!({"action": "add_track", "name": "Lead", "instrument": "polysynth"}),
+        );
+        let clip = |notes: Value| json!({"action": "add_clip", "track": "Lead", "bar": 1, "bars": 1, "notes": notes});
+        apply(
+            &mut p,
+            clip(json!([
+                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]]},
+                {"pitch": 62, "beat": 1, "vibrato": {"semitones": 0.3, "from": 0.5}},
+                {"pitch": 64, "beat": 2}
+            ])),
+        );
+        let Clip::Midi(m) = &p.tracks[0].clips[0] else {
+            panic!("no MIDI clip");
+        };
+        let at = |i: usize, x| m.notes[i].bend.curve(x);
+        assert_eq!((at(0, 0.0), at(0, 0.2), at(0, 1.0)), (-2.0, 0.0, 0.0));
+        let v = m.notes[1].bend.vibrato;
+        assert_eq!((v.cents, v.rate, v.from), (30, 55, 500));
+        assert!(m.notes[2].bend.is_plain());
+        let many = clip(json!([{"pitch": 60, "beat": 0, "bend": vec![[0.5, 1.0]; 9]}]));
+        let edit: SongEdit = serde_json::from_value(many).unwrap();
+        assert!(edit_for(&mut p, edit).is_err());
     }
 
     #[test]

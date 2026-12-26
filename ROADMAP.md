@@ -235,10 +235,12 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Freeze / bounce: render a track with its instrument and effects to audio (CPU saving), unfreeze returns it (Ableton, Nota)
 - [x] Sampler slicing: cut a loop at its hits into pads / keys (Nota, Bitwig 6.1)
 - [ ] Warp markers: move single hits of an audio clip in time (Bitwig 6.1)
-- [ ] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
+- [x] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
 - [ ] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
 - [ ] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
 - [ ] Stem separation: split a song into vocals, drums, bass and other (Ableton, FL, Bitwig, Cubase). Needs an owner decision before building: which free model, downloaded on demand like the sound library
+- [ ] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves
+- [ ] Score: an instrument track shown as sheet music, to print or export (perhaps MusicXML)
 **Done when:** each item works from the UI and over MCP where it edits the song, with tests; the owner has tried them.
 
 ## Phase 21 — MusiRaw (owner decision 2026-11-30)

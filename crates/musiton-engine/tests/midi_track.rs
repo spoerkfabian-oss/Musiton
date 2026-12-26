@@ -444,7 +444,11 @@ fn slide() -> NoteBend {
 
 fn tunes(log: &[(u64, EventKind)]) -> Vec<(u64, f32)> {
     let tune = |&(at, kind): &(u64, EventKind)| match kind {
-        EventKind::Tune { ch: 0, key, semis } if key == 60 => Some((at, semis)),
+        EventKind::Tune {
+            ch: 0,
+            key: 60,
+            semis,
+        } => Some((at, semis)),
         _ => None,
     };
     log.iter().filter_map(tune).collect()

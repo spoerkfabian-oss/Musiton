@@ -38,7 +38,23 @@ fn notes() -> Value {
                 "beat": {"type": "number", "description": "Start in beats from the clip start (0 = first beat)"},
                 "length": {"type": "number", "description": "Length in beats (default 1)"},
                 "velocity": {"type": "integer", "description": "1..127 (default 100)"},
-                "lyric": {"type": "string", "description": "Syllable sung on the note; ends with - when the word goes on"}
+                "lyric": {"type": "string", "description": "Syllable sung on the note; ends with - when the word goes on"},
+                "bend": {
+                    "type": "array",
+                    "description": "How the pitch moves: up to 8 points [position in the note 0..1, semitones from the key -24..24], e.g. [[0, -2], [0.2, 0]] slides up into the note",
+                    "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+                    "maxItems": 8
+                },
+                "vibrato": {
+                    "type": "object",
+                    "description": "Wobble of the pitch",
+                    "properties": {
+                        "semitones": {"type": "number", "description": "Depth up and down, 0..2 (gentle 0.3)"},
+                        "hz": {"type": "number", "description": "Speed, 1..12 (default 5.5)"},
+                        "from": {"type": "number", "description": "Where in the note it starts, 0..1 (default 0)"}
+                    },
+                    "required": ["semitones"]
+                }
             },
             "required": ["pitch", "beat"]
         }
