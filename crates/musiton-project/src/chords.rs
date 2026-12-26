@@ -119,7 +119,10 @@ impl ChordMark {
         } else {
             let (shape, bass) = rest.rsplit_once('/')?;
             let (class, len) = class(bass)?;
-            (shape, Some(class).filter(|_| len == bass.len())?.into())
+            if len != bass.len() {
+                return None;
+            }
+            (shape, Some(class))
         };
         known(shape).then(|| Self {
             tick,

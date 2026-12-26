@@ -236,7 +236,7 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Sampler slicing: cut a loop at its hits into pads / keys (Nota, Bitwig 6.1)
 - [ ] Warp markers: move single hits of an audio clip in time (Bitwig 6.1)
 - [x] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
-- [ ] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
+- [x] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
 - [ ] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
 - [ ] Stem separation: split a song into vocals, drums, bass and other (Ableton, FL, Bitwig, Cubase). Needs an owner decision before building: which free model, downloaded on demand like the sound library
 - [ ] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves

@@ -748,14 +748,17 @@ mod tests {
 
     /// Am | F | C G (half a bar each) | C with a clip of four bars for `a`.
     fn song(a: Accompany) -> (Project, UndoStack) {
-        let mut p = Project::default();
-        p.chords = vec![
+        let chords = vec![
             mark(0, 9, "m"),
             mark(BAR, 5, ""),
             mark(2 * BAR, 0, ""),
             mark(2 * BAR + BAR / 2, 7, "7"),
             mark(3 * BAR, 0, ""),
         ];
+        let mut p = Project {
+            chords,
+            ..Project::default()
+        };
         let track = TrackId(p.alloc_id());
         p.tracks.push(Track {
             id: track,
