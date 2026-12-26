@@ -689,3 +689,19 @@ fn project_with(notes: &[(i64, i64, u8)]) -> Project {
     set_notes(&mut p, notes);
     p
 }
+
+#[test]
+fn the_pitch_tool_takes_the_nearest_of_neighbouring_notes() {
+    let mut p = project();
+    let (ctx, mut roll) = opened(&p);
+    let (row, note) = long_note(&mut p, &ctx, &mut roll);
+    press(&ctx, &mut roll, &p, egui::Key::I);
+    let p = project_with(&[(0, 2 * PPQ, row), (0, 2 * PPQ, row + 1)]);
+    frame(&ctx, &mut roll, &p, vec![]);
+    // Near the upper edge of the lower note: its neighbour is in reach too.
+    let at = note.center() - egui::vec2(0.0, 5.0);
+    let clip = drag(&ctx, &mut roll, &p, LEFT, (at, at - egui::vec2(0.0, 24.0)));
+    let clip = clip.expect("no curve");
+    assert!(!clip.notes[0].bend.is_plain());
+    assert!(clip.notes[1].bend.is_plain());
+}

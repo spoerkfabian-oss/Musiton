@@ -83,7 +83,8 @@ const DROPPED: u8 = 2;
 pub struct Random {
     p: Values<6>,
     notes: Box<[[Held; 128]; 16]>,
-    queue: PendingQueue<256>,
+    /// Roomy: a delayed bent note keeps its pitch changes here (about 37 at 50 ms).
+    queue: PendingQueue<1024>,
     ledger: NoteLedger,
 }
 

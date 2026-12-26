@@ -949,3 +949,22 @@ fn the_pitch_of_a_note_moves_what_the_effects_make_of_it() {
         }
     }
 }
+
+#[test]
+fn delayed_bent_notes_of_a_chord_keep_their_whole_pitch() {
+    let keys = [48, 52, 55, 60, 64, 67, 72, 76];
+    let mut input: Vec<Timed> = keys.iter().map(|&k| on(0, k)).collect();
+    for step in 0..200 {
+        input.extend(
+            keys.iter()
+                .map(|&k| tune(step * 64, k, step as f32 / 100.0)),
+        );
+    }
+    input.extend(keys.iter().map(|&k| off(12_800, k)));
+    // No other changes, up to 50 ms late.
+    let params = [(0, 100.0), (1, 0.0), (3, 0.0), (4, 50.0)];
+    let mut late = fx("random", &params);
+    let out = render(&mut *late, &input, &Setup::playing(20_000), 256);
+    assert!(ons(&out).iter().any(|o| o.0 > 1_000), "nothing is late");
+    assert_eq!(tunes(&out).len(), 8 * 200);
+}

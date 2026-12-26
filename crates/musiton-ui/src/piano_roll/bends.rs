@@ -10,6 +10,12 @@ const REACH: f32 = 8.0;
 /// Below this many px per swing, vibrato is drawn as a band instead of a wave.
 const WAVE_WIDTH: f32 = 6.0;
 
+/// What is nearest to the mouse within its reach (each with its distance).
+fn nearest<T>(found: impl Iterator<Item = (T, f32)>) -> Option<T> {
+    let near = found.filter(|(_, d)| *d <= REACH);
+    near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(x, _)| x)
+}
+
 impl PianoRoll {
     /// Length of `n` in seconds.
     fn secs(&self, n: &Note) -> f32 {
@@ -59,7 +65,7 @@ impl PianoRoll {
             return;
         };
         let (mut new_cents, mut hz) = (cents, f32::from(rate) / 10.0);
-        ui.add(egui::Slider::new(&mut new_cents, 5..=200).text("Vibrato depth (ct)"));
+        ui.add(egui::Slider::new(&mut new_cents, 1..=200).text("Vibrato depth (ct)"));
         ui.add(egui::Slider::new(&mut hz, 1.0..=12.0).text("Vibrato speed (Hz)"));
         let new_rate = (hz * 10.0).round() as u16;
         if (new_cents, new_rate) != (cents, rate) {
@@ -90,33 +96,33 @@ impl PianoRoll {
         Pos2::new(r.left() + r.width() * at, r.center().y - semis * KEY_HEIGHT)
     }
 
-    /// The note whose curve is under `p` (else the note itself), and the point of the curve
-    /// there.
+    /// The note whose curve is nearest to `p` (else the note under it), and the point of
+    /// the curve there.
     pub(super) fn bend_hit(
         &self,
         grid: Rect,
         notes: &[Note],
         p: Pos2,
     ) -> Option<(usize, Option<usize>)> {
-        let point = notes.iter().enumerate().rev().find_map(|(i, n)| {
-            let k = n.bend.points().iter().position(|b| {
+        // Of notes on top of each other the last one is seen, so it comes first.
+        let notes_down = || notes.iter().enumerate().rev();
+        let points = notes_down().flat_map(|(i, n)| {
+            n.bend.points().iter().enumerate().map(move |(k, b)| {
                 let at = f32::from(b.at) / f32::from(FULL);
-                self.bend_pos(grid, n, at, f32::from(b.cents) / 100.0)
-                    .distance(p)
-                    <= REACH
-            })?;
-            Some((i, Some(k)))
-        });
-        let on_curve = || {
-            notes.iter().enumerate().rev().find_map(|(i, n)| {
-                let r = self.note_rect(grid, n);
-                let at = (p.x - r.left()) / r.width();
-                let near = (self.bend_pos(grid, n, at, n.bend.curve(at)).y - p.y).abs() <= REACH;
-                ((0.0..=1.0).contains(&at) && near).then_some((i, None))
+                let pos = self.bend_pos(grid, n, at, f32::from(b.cents) / 100.0);
+                ((i, Some(k)), pos.distance(p))
             })
-        };
-        point
-            .or_else(on_curve)
+        });
+        let curves = notes_down().filter_map(|(i, n)| {
+            let r = self.note_rect(grid, n);
+            let at = (p.x - r.left()) / r.width();
+            let y = self.bend_pos(grid, n, at, n.bend.curve(at)).y;
+            (0.0..=1.0)
+                .contains(&at)
+                .then_some(((i, None), (y - p.y).abs()))
+        });
+        nearest(points)
+            .or_else(|| nearest(curves))
             .or_else(|| self.hit(grid, notes, p).map(|(i, _)| (i, None)))
     }
 

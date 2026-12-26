@@ -179,8 +179,9 @@ impl Acid {
         self.stack.copy_within(i + 1..self.held, i);
         self.held -= 1;
         match self.held.checked_sub(1).and_then(|i| self.stack.get(i)) {
-            // Back to the key still held: slide there.
-            Some(&k) => self.go_to(k),
+            // Back to the key still held: slide there (unless an older one ended).
+            Some(&k) if f32::from(k) != self.target => self.go_to(k),
+            Some(_) => {}
             None => self.gate = false,
         }
     }

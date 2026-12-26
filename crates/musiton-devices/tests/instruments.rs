@@ -307,3 +307,16 @@ fn a_moving_pitch_is_smooth_and_independent_of_the_block_size() {
         }
     }
 }
+
+#[test]
+fn a_bent_note_of_the_acid_bass_stays_when_an_older_one_ends() {
+    let acid = synths().find(|t| t.type_id == "acid").unwrap();
+    let render = |old_ends: &[(usize, Event)]| {
+        let mut events = vec![note(0, 57, true), note(4_800, 69, true)];
+        events.extend((0..500).map(|k| tune(4_800 + k * 64, 69, 2.0)));
+        events.extend_from_slice(old_ends);
+        events.sort_by_key(|e| e.0);
+        play(&acid, &[], &events, 36_000)[0].clone()
+    };
+    assert_eq!(render(&[]), render(&[note(20_000, 57, false)]));
+}
