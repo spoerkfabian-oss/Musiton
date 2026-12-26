@@ -186,6 +186,7 @@ mod tests {
                 notes: Vec::new(),
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })
         };
         let track = |id, name: &str| Track {

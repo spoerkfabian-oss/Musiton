@@ -76,6 +76,7 @@ impl App {
                     })
                     .collect(),
                 link: None,
+                accompany: None,
             };
             musiton_project::lyrics::from_midi(&mut clip.notes, &t.lyrics);
             edits.push(musiton_project::Edit::AddTrack {

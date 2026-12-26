@@ -76,6 +76,18 @@ pub struct NoteSpec {
     pub vibrato: Option<VibratoSpec>,
 }
 
+/// A chord on the chord lane; it lasts until the next one.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChordSpec {
+    /// Bar (1 = song start).
+    pub bar: f64,
+    /// Beats after the start of the bar (default 0).
+    #[serde(default)]
+    pub beat: f64,
+    /// Its name, e.g. "Am7" or "C/E".
+    pub chord: String,
+}
+
 /// Vibrato of a note.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct VibratoSpec {
@@ -396,6 +408,29 @@ pub enum SongEdit {
         #[serde(default)]
         params: Value,
     },
+    /// Replace the chord lane.
+    SetChords {
+        /// The chords.
+        chords: Vec<ChordSpec>,
+    },
+    /// Let a MIDI clip follow the chord lane.
+    Accompany {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// Bass, Chords, Arpeggio or none.
+        part: String,
+        /// Name of the style (default: the one that fits the song's genre).
+        #[serde(default)]
+        style: Option<String>,
+        /// Calm, Normal (default) or Lively.
+        #[serde(default)]
+        energy: Option<String>,
+        /// Octaves up or down.
+        #[serde(default)]
+        octave: Option<i8>,
+    },
     /// Delete a clip.
     RemoveClip {
         /// The track.
@@ -656,7 +691,7 @@ fn device_params(
 }
 
 /// The start of bar `bar` (1 = song start).
-fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
+pub(crate) fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     if !bar.is_finite() || bar < 1.0 {
         return Err("bar starts at 1".into());
     }
@@ -1264,6 +1299,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 notes: notes(&specs, length)?,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             };
             (
                 Edit::AddClip {
@@ -1373,6 +1409,23 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 params,
             },
         )?,
+        SongEdit::SetChords { chords } => crate::ai_chords::set_chords(p, &chords)?,
+        SongEdit::Accompany {
+            track,
+            clip,
+            part,
+            style,
+            energy,
+            octave,
+        } => {
+            let settings = crate::ai_chords::Settings {
+                part,
+                style,
+                energy,
+                octave,
+            };
+            crate::ai_chords::accompany(p, &track, clip, &settings)?
+        }
         SongEdit::RemoveClip { track, clip } => (
             Edit::RemoveClip {
                 track: find_track(p, &track)?,

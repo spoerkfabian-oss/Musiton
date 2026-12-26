@@ -571,6 +571,7 @@ mod tests {
                 notes,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             automation: vec![AutomationLane {
                 target: ParamTarget::Device {

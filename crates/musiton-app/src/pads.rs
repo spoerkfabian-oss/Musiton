@@ -667,6 +667,7 @@ mod tests {
                 notes: (0..4).map(|b| note(b * BAR + 10)).collect(),
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             }));
         let mut l = Launcher::new();
         l.update(&p, 10.0, true, &ticks);

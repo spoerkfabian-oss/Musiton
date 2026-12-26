@@ -306,6 +306,7 @@ pub fn consolidate_midi(clips: &[&MidiClip], id: musiton_core::ids::ClipId) -> O
         notes: Vec::new(),
         cc: Vec::new(),
         link: None,
+        accompany: None,
     };
     for c in clips {
         let shift = c.start.0 - start;
@@ -484,6 +485,7 @@ mod tests {
             notes: vec![note(0, 2 * PPQ, 60), note(PPQ, 10, 61)],
             cc: Vec::new(),
             link: None,
+            accompany: None,
         };
         let b = MidiClip {
             id: ClipId(2),
@@ -492,6 +494,7 @@ mod tests {
             notes: vec![note(0, 10, 62)],
             cc: Vec::new(),
             link: None,
+            accompany: None,
         };
         assert!(consolidate_midi(&[&a], ClipId(3)).is_none());
         let c = consolidate_midi(&[&b, &a], ClipId(3)).unwrap();
@@ -522,6 +525,7 @@ mod tests {
             notes: Vec::new(),
             cc: vec![pedal(0, 127), pedal(3000, 0)],
             link: None,
+            accompany: None,
         })
     }
 
@@ -567,6 +571,7 @@ mod tests {
             notes: Vec::new(),
             cc: Vec::new(),
             link: None,
+            accompany: None,
         });
         let c = trimmed_start(&tiny, 5.0, Snap::Off, &meter, &tempo, 48_000.0);
         assert_eq!(c, tiny);

@@ -248,6 +248,7 @@ pub fn assemble(
                     notes: part.notes,
                     cc: Vec::new(),
                     link: None,
+                    accompany: None,
                 })],
                 ..Track::default()
             };

@@ -1765,6 +1765,7 @@ mod tests {
                 }],
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             modulators: vec![lfo, macro_],
             ..Track::default()
@@ -1834,6 +1835,7 @@ mod tests {
                 notes,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             automation: vec![AutomationLane {
                 target: ParamTarget::Device {
@@ -2010,6 +2012,7 @@ mod midi_fx_tests {
                 notes,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             ..Track::default()
         });

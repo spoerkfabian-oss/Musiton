@@ -81,6 +81,7 @@ impl Pad {
                 .collect(),
             cc: Vec::new(),
             link: None,
+            accompany: None,
         }
     }
 }

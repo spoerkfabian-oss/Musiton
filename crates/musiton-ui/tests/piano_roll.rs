@@ -19,6 +19,7 @@ fn project() -> Project {
             notes: Vec::new(),
             cc: Vec::new(),
             link: None,
+            accompany: None,
         })],
         ..Track::default()
     });
@@ -704,4 +705,54 @@ fn the_pitch_tool_takes_the_nearest_of_neighbouring_notes() {
     let clip = clip.expect("no curve");
     assert!(!clip.notes[0].bend.is_plain());
     assert!(clip.notes[1].bend.is_plain());
+}
+
+#[test]
+fn a_clip_follows_the_chords_from_the_notes_menu_and_is_kept_with_a_button() {
+    let mut p = project();
+    let mut undo = musiton_project::UndoStack::new();
+    let (ctx, mut roll) = opened(&p);
+    let find = |texts: &[(String, Pos2)], name: &str| {
+        let found = texts.iter().find(|(t, _)| t == name);
+        found.unwrap_or_else(|| panic!("no {name}")).1
+    };
+    // A second clip has the chord the lane is filled from.
+    if let Clip::Midi(m) = &p.tracks[0].clips[0].clone() {
+        let mut other = m.clone();
+        other.id = ClipId(3);
+        p.tracks[0].clips.push(Clip::Midi(other));
+    }
+    set_notes(&mut p, &[]);
+    let chord = project_with(&[(0, 4 * PPQ, 57), (0, 4 * PPQ, 60), (0, 4 * PPQ, 64)]);
+    if let (Clip::Midi(to), Clip::Midi(from)) =
+        (&mut p.tracks[0].clips[1], &chord.tracks[0].clips[0])
+    {
+        to.notes.clone_from(&from.notes);
+    }
+    for name in ["Notes", "Follow the chords", "Bass"] {
+        let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+        // Submenu buttons have an arrow of their own.
+        let actions = click_at(&ctx, &mut roll, &p, find(&texts, name), LEFT);
+        for a in actions {
+            if let UiAction::Edit { edit, merge } = a {
+                undo.perform(&mut p, edit, merge).unwrap();
+            }
+        }
+    }
+    assert_eq!(p.chords[0].name(), "Am");
+    let clip = |p: &Project| match &p.tracks[0].clips[0] {
+        Clip::Midi(m) => m.clone(),
+        Clip::Audio(_) => panic!("audio"),
+    };
+    assert_eq!(clip(&p).notes[0].pitch % 12, 9);
+    assert!(clip(&p).accompany.is_some());
+    // One undo step for chords and notes.
+    assert_eq!(undo.history().0.len(), 1);
+
+    frame(&ctx, &mut roll, &p, vec![]);
+    let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
+    let at = find(&texts, "Keep as my notes");
+    click_at(&ctx, &mut roll, &p, Pos2::new(1500.0, 5.0), LEFT);
+    let kept = edited(click_at(&ctx, &mut roll, &p, at, LEFT)).expect("not kept");
+    assert_eq!((kept.accompany, kept.notes), (None, clip(&p).notes));
 }

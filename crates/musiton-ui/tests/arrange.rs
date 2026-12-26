@@ -345,6 +345,7 @@ fn dragging_on_empty_lane_space_selects_clips_in_the_rectangle() {
                 notes: Vec::new(),
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             }));
         }
     }

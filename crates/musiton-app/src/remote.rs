@@ -673,9 +673,10 @@ mod tests {
             "source": null, "bus": "Drums", "level_db": -6, "to_bar": 3, "points": [],
             "sfz": "C:/x.sfz", "solo": true, "overwrite": true, "discard_unsaved": true,
             "tracks": ["Bass"], "generator": "euclid", "from_bar": 1, "chain": "Vocal", "midi": true,
-            "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la"});
+            "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
+            "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 47);
+        assert_eq!(names.len(), 49);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

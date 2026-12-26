@@ -310,6 +310,7 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                         .collect(),
                     cc: Vec::new(),
                     link: None,
+                    accompany: None,
                 })),
             }
         }
@@ -846,6 +847,7 @@ fn duplicated_track_gets_new_ids_and_keeps_its_automation() {
             notes: Vec::new(),
             cc: Vec::new(),
             link: None,
+            accompany: None,
         })],
         automation: vec![AutomationLane {
             target,
@@ -1070,6 +1072,7 @@ fn full_song() -> Project {
                 channel: 0,
             }],
             link: None,
+            accompany: None,
         })],
         automation: vec![AutomationLane {
             target: ParamTarget::Volume,

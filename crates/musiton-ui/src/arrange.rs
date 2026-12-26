@@ -14,6 +14,7 @@ use musiton_project::{
     ParamTarget, Project, Track, TrackKind,
 };
 
+use crate::accompany_view;
 use crate::clip_view::{paint_clip, ClipPaint, TITLE_HEIGHT};
 use crate::icons::{Icon, IconButton};
 use crate::keymap::{self, Command};
@@ -417,6 +418,7 @@ impl Arrange {
                         notes: Vec::new(),
                         cc: Vec::new(),
                         link: None,
+                        accompany: None,
                     })),
                 },
                 merge: false,
@@ -1619,7 +1621,7 @@ impl Arrange {
                     .map_or("audio".to_owned(), |s| s.to_string_lossy().into_owned());
                 (name, input.arrange.peaks.get(&a.asset).map(|p| p.as_ref()))
             }
-            Clip::Midi(_) => (track.name.clone(), None),
+            Clip::Midi(m) => (accompany_view::title(&track.name, m), None),
         };
         paint_clip(
             painter,
@@ -1733,6 +1735,12 @@ impl Arrange {
         }
         if matches!(clip, Clip::Midi(_)) {
             resp.context_menu(|ui| {
+                if let (Clip::Midi(m), Some(t)) = (clip, input.project.tracks.get(input.index)) {
+                    if let Some(a) = accompany_view::menu(ui, input.project, t.id, m) {
+                        self.show_chords = true;
+                        self.pending.push(a);
+                    }
+                }
                 self.link_menu(ui, clip);
                 let several =
                     self.selected_clips.len() > 1 && self.selected_clips.contains(&clip.id());

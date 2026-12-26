@@ -184,6 +184,7 @@ impl App {
                                     // Clips with the same number are linked.
                                     "link": c.link().filter(|l| links.contains(l)),
                                     "lyrics": ai::lyrics_json(c),
+                                    "accompany": crate::ai_chords::accompany_json(c),
                                 })
                             })
                             .collect();
@@ -209,6 +210,7 @@ impl App {
                     .collect();
                 Some(
                     json!({"ok": true, "text": print_song::describe(p), "tracks": tracks,
+                    "chords": crate::ai_chords::chords_json(p),
                     "song_notes": p.notepad}),
                 )
             }

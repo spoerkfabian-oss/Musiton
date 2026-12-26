@@ -1,5 +1,6 @@
 //! Musiton project model (the UI-side source of truth), persistence and undo/redo.
 
+pub mod accompany;
 pub mod cc_edit;
 mod chords;
 pub mod clip_edit;

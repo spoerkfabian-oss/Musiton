@@ -20,10 +20,10 @@ pub const MAX_NOTES: usize = 4096;
 
 /// Small deterministic random numbers (SplitMix64; integer only, so every platform gives
 /// the same sequence).
-struct Rng(u64);
+pub(crate) struct Rng(u64);
 
 impl Rng {
-    fn new(seed: u64, salt: u64) -> Self {
+    pub(crate) fn new(seed: u64, salt: u64) -> Self {
         Self(seed ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
@@ -36,7 +36,7 @@ impl Rng {
     }
 
     /// 0.0 ≤ x < 1.0.
-    fn unit(&mut self) -> f32 {
+    pub(crate) fn unit(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
     }
 
@@ -912,6 +912,15 @@ fn voicings(classes: &[u8], center: u8) -> Vec<Vec<u8>> {
     out
 }
 
+/// The chord of `classes` around `center`, nearest to the chord `before` it.
+pub(crate) fn voiced(classes: &[u8], center: u8, before: Option<&[u8]>) -> Option<Vec<u8>> {
+    let score = |o: &Vec<u8>| {
+        let off = average(o).abs_diff(i32::from(center));
+        before.map_or(off, |b| movement(o, b) + off / 2)
+    };
+    voicings(classes, center).into_iter().min_by_key(score)
+}
+
 /// Average key of a chord.
 fn average(v: &[u8]) -> i32 {
     v.iter().map(|p| i32::from(*p)).sum::<i32>() / v.len().max(1) as i32
@@ -985,13 +994,7 @@ fn stacks(s: &StacksParams, seed: u64, follow: bool, cx: &Context) -> Vec<Note> 
     let size = usize::from(s.size.clamp(3, 5));
     // Chord segments: (start, pitch classes in stacking order).
     let mut segments: Vec<(i64, Vec<u8>)> = Vec::new();
-    let without_bass = |m: &ChordMark| {
-        let plain = ChordMark {
-            bass: None,
-            ..m.clone()
-        };
-        chord_tones(&plain.pitch_classes(), size)
-    };
+    let without_bass = |m: &ChordMark| chord_tones(&m.above_bass(), size);
     if follow && !cx.chords.is_empty() {
         if let Some(m) = chord_at(cx.chords, Tick(cx.clip_start + from)) {
             segments.push((from, without_bass(m)));
@@ -1026,19 +1029,12 @@ fn stacks(s: &StacksParams, seed: u64, follow: bool, cx: &Context) -> Vec<Note> 
         segments.splice(0..0, fill);
     }
     let mut rng = Rng::new(seed, 4);
-    let center = i32::from(s.center);
     let mut out = Vec::new();
     let mut prev: Option<Vec<u8>> = None;
     for (i, (start, classes)) in segments.iter().enumerate() {
         let end = segments.get(i + 1).map_or(to, |s| s.0);
-        let score = |o: &Vec<u8>| {
-            let off = average(o).abs_diff(center);
-            match (&prev, s.voice_leading) {
-                (Some(p), true) => movement(o, p) + off / 2,
-                _ => off,
-            }
-        };
-        let Some(close) = voicings(classes, s.center).into_iter().min_by_key(score) else {
+        let before = prev.as_deref().filter(|_| s.voice_leading);
+        let Some(close) = voiced(classes, s.center, before) else {
             continue;
         };
         let mut keys = close.clone();

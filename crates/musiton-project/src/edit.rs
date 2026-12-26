@@ -3,6 +3,7 @@
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, TempoMap, Tick, TimeSig};
 
+use crate::accompany::{follow, Before};
 use crate::links;
 use crate::{
     Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, Modulator, OutputRoute, Project,
@@ -668,7 +669,9 @@ impl UndoStack {
             return Err(EditError::Frozen);
         }
         let merge = merge && !links(&edit) && !self.done.last().is_some_and(links);
+        let before = Before::of(p);
         edit.apply(p)?;
+        follow(p, &before);
         self.undone.clear();
         if merge && self.done.last().is_some_and(|last| last.merges_with(&edit)) {
             // The previous edit still holds the value from before the first change.
@@ -694,11 +697,13 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
+        let before = Before::of(p);
         if let Err(e) = edit.revert(p) {
             // Keep the step: the project is unchanged (batches roll back).
             self.done.push(edit);
             return Err(e);
         }
+        follow(p, &before);
         self.undone.push(edit);
         Ok(Some(label))
     }
@@ -709,10 +714,12 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
+        let before = Before::of(p);
         if let Err(e) = edit.apply(p) {
             self.undone.push(edit);
             return Err(e);
         }
+        follow(p, &before);
         self.done.push(edit);
         Ok(Some(label))
     }

@@ -229,6 +229,7 @@ fn sliced_track(
             notes,
             cc: Vec::new(),
             link: None,
+            accompany: None,
         })],
         ..Track::default()
     }

@@ -291,6 +291,7 @@ mod tests {
                     .collect(),
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             ..Track::default()
         });

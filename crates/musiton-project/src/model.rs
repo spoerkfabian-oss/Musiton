@@ -1098,6 +1098,9 @@ pub struct MidiClip {
     /// Controller changes (position relative to the clip).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cc: Vec<CcEvent>,
+    /// The notes follow the chord lane by these settings (see [`crate::accompany`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accompany: Option<crate::accompany::Accompany>,
     /// Clips with the same link share their content (see [`crate::links`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<LinkId>,
