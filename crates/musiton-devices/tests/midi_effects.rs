@@ -910,3 +910,42 @@ fn scale_and_chord_follow_the_song_key_on_the_exact_sample() {
     let chords: Vec<u8> = keys(&out).iter().map(|k| k.1).collect();
     assert_eq!(chords, [57, 60, 64, 60, 63, 67]);
 }
+
+// ---------------------------------------------------------------- the pitch of single notes
+
+fn tune(pos: u64, key: u8, semis: f32) -> Timed {
+    (pos, EventKind::Tune { ch: 0, key, semis })
+}
+
+fn tunes(events: &[Timed]) -> Vec<(u64, u8, f32)> {
+    let tune = |(p, k): &Timed| match k {
+        EventKind::Tune { key, semis, .. } => Some((*p, *key, *semis)),
+        _ => None,
+    };
+    events.iter().filter_map(tune).collect()
+}
+
+#[test]
+fn the_pitch_of_a_note_moves_what_the_effects_make_of_it() {
+    let input = [on(0, 60), tune(64, 60, 1.5), off(9_600, 60)];
+    for t in MIDI_EFFECTS {
+        for (name, preset) in t.presets {
+            let label = format!("{} / {name}", t.type_id);
+            let out = render_any(t.type_id, preset, &input, &Setup::playing(20_000));
+            let tuned = tunes(&out);
+            if t.type_id == "arp" {
+                // Its notes are new ones.
+                assert!(tuned.is_empty(), "{label}: {tuned:?}");
+                continue;
+            }
+            assert!(tuned.iter().all(|t| t.2 == 1.5), "{label}: {tuned:?}");
+            let mut keys: Vec<u8> = tuned.iter().map(|t| t.1).collect();
+            let mut played: Vec<u8> = ons(&out).iter().map(|o| o.1).collect();
+            for list in [&mut keys, &mut played] {
+                list.sort_unstable();
+                list.dedup();
+            }
+            assert_eq!(keys, played, "{label}: every note it plays, and no other");
+        }
+    }
+}

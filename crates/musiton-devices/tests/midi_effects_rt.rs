@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use musiton_core::bend::Shape;
 use musiton_core::{MeterSegment, TempoMap, Tick, PPQ};
 use musiton_devices::{create_midi_effect, MIDI_EFFECTS};
 use musiton_engine::midi_fx::{midi_fx_param, MIDI_FX_BYPASS};
@@ -49,6 +50,7 @@ fn a_full_chain_does_not_allocate_and_ends_every_note() {
         .iter()
         .enumerate()
         .map(|(i, &key)| MidiNote {
+            bend: Shape::WideVibrato.on(Default::default(), 2.0),
             start: Tick(i as i64 * PPQ / 3),
             end: Tick(4 * PPQ),
             key,

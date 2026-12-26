@@ -575,6 +575,30 @@ mod tests {
     }
 
     #[test]
+    fn the_pitch_of_a_note_moves_its_sample() {
+        let z = Zone::new(60, &sine(440.0, 2.0));
+        let mut s = sampler(vec![z], &[(id::VELOCITY, 0.0)]);
+        let tune = |offset, key, semis| Event {
+            offset,
+            kind: EventKind::Tune { ch: 0, key, semis },
+        };
+        let events = [
+            ev(0, 60, true, 1.0),
+            tune(0, 60, 12.0),
+            tune(0, 61, 5.0),
+            tune(24_000, 60, -12.0),
+        ];
+        let out = render(&mut s, &events, 48_000);
+        let (up, down) = out.split_at(24_000);
+        assert!((438..=441).contains(&crossings(up)), "{}", crossings(up));
+        assert!(
+            (109..=112).contains(&crossings(down)),
+            "{}",
+            crossings(down)
+        );
+    }
+
+    #[test]
     fn mapped_zones_use_root_key_range_velocity_and_tune() {
         let lo = ZoneMap {
             root: Some(48),

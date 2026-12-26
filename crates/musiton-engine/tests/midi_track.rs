@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use musiton_core::bend::{BendPoint, NoteBend, Vibrato};
 use musiton_core::{MeterSegment, TempoMap, Tick, PPQ};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 use musiton_engine::nodes::{MidiNote, MidiTrack, RecMidi, MIDI_TRACK_LIVE};
@@ -407,4 +408,97 @@ fn a_new_track_first_switches_every_note_off() {
         256,
     );
     assert_eq!(*log.lock().unwrap(), vec![(0, EventKind::AllNotesOff)]);
+}
+
+/// Plays one note of a beat (24 000 samples) from `start` on, in blocks of `block`.
+fn bent(bend: NoteBend, start: u64, block: usize) -> Vec<(u64, EventKind)> {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut bent = note(0, PPQ, 60);
+    bent.bend = bend;
+    let mut t = MidiTrack::new(vec![bent], Box::new(Spy(log.clone(), false)), None);
+    let play = Run {
+        playing: true,
+        pos: start,
+        frames: 30_000,
+        live: vec![],
+        recording: false,
+    };
+    run(&mut t, &[play], block);
+    let log = log.lock().unwrap();
+    log.clone()
+}
+
+/// Down a tone at the start, on the key from the middle on, with vibrato in the last quarter.
+fn slide() -> NoteBend {
+    let mut bend = NoteBend::new(&[
+        BendPoint { at: 0, cents: -200 },
+        BendPoint { at: 500, cents: 0 },
+    ]);
+    bend.vibrato = Vibrato {
+        cents: 50,
+        rate: 50,
+        from: 750,
+    };
+    bend
+}
+
+fn tunes(log: &[(u64, EventKind)]) -> Vec<(u64, f32)> {
+    let tune = |&(at, kind): &(u64, EventKind)| match kind {
+        EventKind::Tune { ch: 0, key, semis } if key == 60 => Some((at, semis)),
+        _ => None,
+    };
+    log.iter().filter_map(tune).collect()
+}
+
+#[test]
+fn a_bent_note_sends_its_pitch_every_64_samples_at_any_block_size() {
+    let log = bent(slide(), 0, 256);
+    assert!(matches!(log[0], (0, EventKind::NoteOn { key: 60, .. })));
+    assert_eq!(
+        log[1],
+        (
+            0,
+            EventKind::Tune {
+                ch: 0,
+                key: 60,
+                semis: -2.0
+            }
+        )
+    );
+    let end = log
+        .iter()
+        .position(|e| matches!(e.1, EventKind::NoteOff { .. }));
+    assert_eq!(end, Some(log.len() - 1), "nothing after the note's end");
+    let tunes = tunes(&log);
+    assert!(tunes.iter().all(|t| t.0 % 64 == 0), "{tunes:?}");
+    let at = |wanted: u64| {
+        let last = tunes.iter().rev().find(|t| t.0 <= wanted);
+        last.expect("no pitch yet").1
+    };
+    // Up without a step back, then on the key, then the vibrato.
+    let rising: Vec<f32> = tunes.iter().filter(|t| t.0 < 12_000).map(|t| t.1).collect();
+    assert!(rising.windows(2).all(|w| w[0] <= w[1]), "{rising:?}");
+    assert!((-1.7..-0.3).contains(&at(6_000)), "{}", at(6_000));
+    assert!(at(15_000).abs() < 1e-3, "{}", at(15_000));
+    let wobble = tunes.iter().filter(|t| t.0 > 18_000).map(|t| t.1);
+    let (lo, hi) = wobble.fold((0.0_f32, 0.0_f32), |(l, h), s| (l.min(s), h.max(s)));
+    assert!(hi > 0.15 && hi <= 0.51 && lo >= -0.51, "{lo} … {hi}");
+    for block in [1, 64, 333, 1_024] {
+        assert_eq!(log, bent(slide(), 0, block), "at block {block}");
+    }
+}
+
+#[test]
+fn playing_from_the_middle_of_a_bent_note_starts_at_its_pitch_there() {
+    let whole = tunes(&bent(slide(), 0, 256));
+    let from = 6_016;
+    let log = bent(slide(), from, 256);
+    assert!(matches!(log[0], (6_016, EventKind::NoteOn { key: 60, .. })));
+    let rest: Vec<(u64, f32)> = whole.into_iter().filter(|t| t.0 >= from).collect();
+    assert_eq!(tunes(&log), rest);
+}
+
+#[test]
+fn a_plain_note_sends_no_pitch() {
+    assert_eq!(bent(NoteBend::default(), 0, 256).len(), 2);
 }

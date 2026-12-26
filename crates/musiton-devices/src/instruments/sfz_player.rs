@@ -821,6 +821,28 @@ mod tests {
     }
 
     #[test]
+    fn the_pitch_of_a_note_moves_its_sample() {
+        let region = SfzRegion {
+            keys: (60, 72),
+            ..SfzRegion::new(sine(440.0, 1.0))
+        };
+        let tune = |offset, key, semis| Event {
+            offset,
+            kind: EventKind::Tune { ch: 0, key, semis },
+        };
+        let events = [
+            ev(0, 60, true, 0.8),
+            tune(0, 60, 12.0),
+            tune(0, 61, 5.0),
+            tune(9_600, 60, -12.0),
+        ];
+        let out = render(&mut player(vec![region]), &events, 19_200);
+        let (up, down) = (&out[960..9_600], &out[10_560..]);
+        assert!(magnitude(up, 880.0) > 10.0 * magnitude(up, 440.0));
+        assert!(magnitude(down, 220.0) > 10.0 * magnitude(down, 440.0));
+    }
+
+    #[test]
     fn round_robin_alternates() {
         let a = SfzRegion {
             seq_length: 2,
