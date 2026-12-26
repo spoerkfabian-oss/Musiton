@@ -17,7 +17,7 @@ use musiton_dsp::shaper::{Curve, Shaper};
 use musiton_dsp::smooth::LinearRamp;
 
 use crate::controllers::{Change, Controllers};
-use crate::voices::advance_phase;
+use crate::voices::{advance_phase, Tune};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 /// Number of voices.
@@ -403,6 +403,8 @@ struct Voice {
     amp: Adsr,
     fenv: Adsr,
     pitch: f32,
+    /// How far its pitch is moved.
+    tune: Tune,
     target: f32,
     vel_gain: f32,
     age: u64,
@@ -461,6 +463,7 @@ impl Default for Voice {
             amp: Adsr::default(),
             fenv: Adsr::default(),
             pitch: 0.0,
+            tune: Tune::default(),
             target: 0.0,
             vel_gain: 0.0,
             age: 0,
@@ -688,6 +691,7 @@ impl Polysynth {
         };
         let p = f32::from(key);
         v.key = Some(key);
+        v.tune = Tune::default();
         v.target = p;
         v.pitch = match (glide, from) {
             (true, Some(f)) => f,
@@ -837,6 +841,16 @@ impl Polysynth {
         self.retune(None);
     }
 
+    fn tune(&mut self, key: u8, semis: f32) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.tune.set(semis);
+        }
+    }
+
     /// Releases every voice the sustain pedal is holding (all voices with `all`).
     fn release_held(&mut self, all: bool) {
         for v in self
@@ -967,7 +981,9 @@ impl Polysynth {
                     (_, Some(k)) if v.key.map_or(v.target == f32::from(k), |key| key == k) => bend,
                     _ => 0.0,
                 };
+                v.tune.tick();
                 let p = v.pitch
+                    + v.tune.now
                     + v.just_now
                     + bent
                     + v.penv * pitch_env
@@ -1166,6 +1182,7 @@ impl AudioNode for Polysynth {
             match e.kind {
                 EventKind::NoteOn { key, vel, .. } => self.note_on(key, vel),
                 EventKind::NoteOff { key, .. } => self.note_off(key),
+                EventKind::Tune { key, semis, .. } => self.tune(key, semis),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     self.release_held(true);

@@ -94,6 +94,16 @@ pub enum EventKind {
         /// MIDI key 0..127.
         key: u8,
     },
+    /// The pitch of a sounding note moves: instruments glide there within 64 samples, or
+    /// start there if the note has just begun. Other notes stay where they are.
+    Tune {
+        /// MIDI channel 0..15.
+        ch: u8,
+        /// MIDI key 0..127.
+        key: u8,
+        /// Distance from the key in semitones.
+        semis: f32,
+    },
     /// Controller change; value 0..1.
     Cc {
         /// MIDI channel 0..15.

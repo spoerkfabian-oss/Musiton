@@ -15,7 +15,8 @@ use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
 use clack_extensions::state::PluginState;
 use clack_host::entry::PluginEntry;
 use clack_host::events::event_types::{
-    MidiEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent, TransportEvent, TransportFlags,
+    MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+    TransportEvent, TransportFlags,
 };
 use clack_host::events::io::{EventBuffer, InputEvents, OutputEvents};
 use clack_host::events::{EventFlags, EventHeader, Match, Pckn, UnknownEvent};
@@ -398,6 +399,14 @@ impl Processor for ClapProcessor {
                         0.0,
                     ));
                     self.push(&MidiEvent::new(t, 0, [0x80 | (ch & 15), key & 127, 0]));
+                }
+                EventKind::Tune { ch, key, semis } => {
+                    self.push(&NoteExpressionEvent::new(
+                        t,
+                        Pckn::new(0u16, u16::from(ch), u16::from(key), Match::All),
+                        NoteExpressionType::Tuning,
+                        f64::from(semis),
+                    ));
                 }
                 EventKind::Cc { ch, cc, val } if cc == musiton_engine::node::PITCH_BEND => {
                     let v = (val.clamp(0.0, 1.0) * 16_383.0).round() as u16;

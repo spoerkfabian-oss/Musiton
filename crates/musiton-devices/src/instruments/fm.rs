@@ -7,7 +7,9 @@ use musiton_dsp::env::Adsr;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, EventKind, ProcessContext};
 
-use crate::voices::{advance_phase, handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{
+    advance_phase, handle_event, note_hz, split_block, Params, Tune, Voice, Voices,
+};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -214,6 +216,8 @@ pub const PARAMS: [ParamInfo; 28] = musiton_core::params::grouped(
 
 #[derive(Debug, Clone, Default)]
 struct FmVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     vel: f32,
     phase: [f32; 4],
@@ -223,6 +227,10 @@ struct FmVoice {
 }
 
 impl Voice for FmVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         for e in &mut self.env {
             e.gate_off();
@@ -308,7 +316,8 @@ impl Fm {
             self.lfo = (self.lfo + 5.5 / sr).fract();
             let mut out = 0.0;
             for v in self.voices.active() {
-                let base = note_hz(v.pitch + vib) / sr;
+                v.tune.tick();
+                let base = note_hz(v.pitch + v.tune.now + vib) / sr;
                 let mut y = [0.0_f32; 4];
                 // Operators 4 → 1: every route goes from a higher to a lower operator.
                 for op in (0..4).rev() {

@@ -47,7 +47,8 @@ const VALUE_REFRESH: Duration = Duration::from_millis(250);
 #[derive(Clone, Copy, Default)]
 struct WireEvent {
     offset: u32,
-    /// 0 note on, 1 note off, 2 controller, 3 all notes off, 4 parameter.
+    /// 0 note on, 1 note off, 2 controller, 3 all notes off, 4 parameter,
+    /// 5 pitch of a note ([`TUNE`]).
     kind: u32,
     a: u32,
     b: u32,
@@ -481,6 +482,9 @@ impl SandboxProcessor {
     }
 }
 
+/// Kind of a [`WireEvent`] that moves the pitch of a sounding note.
+const TUNE: u32 = 5;
+
 /// Controller number of the sustain pedal.
 const PEDAL: u32 = 64;
 
@@ -493,7 +497,11 @@ fn ends_notes(e: &WireEvent) -> bool {
 /// are dropped first (a value replaces the last one of its knob); if even a note-off does
 /// not fit, all pedals go up and all notes are ended instead.
 fn stash(pending: &mut Vec<WireEvent>, e: WireEvent) {
-    let room = if ends_notes(&e) { 0 } else { NOTE_OFF_RESERVE };
+    let room = match e.kind {
+        _ if ends_notes(&e) => 0,
+        TUNE => 2 * NOTE_OFF_RESERVE,
+        _ => NOTE_OFF_RESERVE,
+    };
     if pending.len() + room < MAX_EVENTS {
         pending.push(e);
     } else if ends_notes(&e) {
@@ -559,6 +567,9 @@ impl Processor for SandboxProcessor {
                 EventKind::NoteOff { ch, key } => (1, u32::from(ch), u32::from(key), 0.0),
                 EventKind::Cc { ch, cc, val } => (2, u32::from(ch), u32::from(cc), f64::from(val)),
                 EventKind::AllNotesOff => (3, 0, 0, 0.0),
+                EventKind::Tune { ch, key, semis } => {
+                    (TUNE, u32::from(ch), u32::from(key), f64::from(semis))
+                }
                 EventKind::Param { .. } => continue,
             };
             self.stash(WireEvent {
@@ -1093,6 +1104,11 @@ fn serve_audio(
                 4 => EventKind::Param {
                     id: musiton_core::ids::ParamId(u64::from(w.a)),
                     val: w.value as f32,
+                },
+                TUNE => EventKind::Tune {
+                    ch: w.a as u8,
+                    key: w.b as u8,
+                    semis: w.value as f32,
                 },
                 _ => continue,
             };

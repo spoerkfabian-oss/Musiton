@@ -480,7 +480,8 @@ impl AudioNode for Drums {
                     s.controllers.set(cc, val);
                 }
                 // Drums are one-shots: releasing a key changes nothing.
-                EventKind::NoteOff { .. } | EventKind::AllNotesOff => {}
+                // A drum hit keeps its pitch.
+                EventKind::NoteOff { .. } | EventKind::Tune { .. } | EventKind::AllNotesOff => {}
             },
         );
     }

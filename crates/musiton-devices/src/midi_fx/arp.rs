@@ -422,6 +422,12 @@ impl MidiEffect for Arp {
                         out.push(*e);
                     }
                 }
+                EventKind::Tune { ch, key, .. } => {
+                    // The steps it makes of its own notes are too short to bend.
+                    if !self.notes().iter().any(|h| h.ch == ch && h.key == key) {
+                        out.push(*e);
+                    }
+                }
                 EventKind::AllNotesOff => {
                     self.forget();
                     out.push(*e);

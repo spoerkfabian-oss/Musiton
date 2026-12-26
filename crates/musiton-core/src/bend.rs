@@ -170,12 +170,18 @@ impl NoteBend {
         let cents = |at: f32| (self.curve(at) * 100.0).round() as i16;
         let mut out = Self::default();
         if self.len > 0 {
-            let edge = |at, x| BendPoint { at, cents: cents(x) };
+            let edge = |at, x| BendPoint {
+                at,
+                cents: cents(x),
+            };
             out.set(edge(0, from));
             for p in self.points() {
                 let at = into(p.at);
                 if at > 0.0 && at < full && usize::from(out.len) < MAX_POINTS - 1 {
-                    out.set(BendPoint { at: at as u16, ..*p });
+                    out.set(BendPoint {
+                        at: at as u16,
+                        ..*p
+                    });
                 }
             }
             out.set(edge(FULL, to));

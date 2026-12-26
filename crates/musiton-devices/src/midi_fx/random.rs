@@ -218,6 +218,26 @@ impl MidiEffect for Random {
                         out.push(*e);
                     }
                 }
+                EventKind::Tune { ch, key, semis } => {
+                    let h = self.held(ch, key).map(|h| *h).unwrap_or_default();
+                    let moved = EventKind::Tune {
+                        ch,
+                        key: h.key,
+                        semis,
+                    };
+                    match h.state {
+                        PLAYED if h.delay == 0 => {
+                            out.push_at(e.offset, moved);
+                        }
+                        PLAYED => {
+                            self.queue.push(at + u64::from(h.delay), moved);
+                        }
+                        UNKNOWN => {
+                            out.push(*e);
+                        }
+                        _ => {}
+                    }
+                }
                 EventKind::AllNotesOff => {
                     self.forget();
                     out.push(*e);

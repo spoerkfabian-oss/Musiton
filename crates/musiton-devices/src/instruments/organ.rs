@@ -10,7 +10,9 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{advance_phase, handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{
+    advance_phase, handle_event, note_hz, split_block, Params, Tune, Voice, Voices,
+};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -108,6 +110,8 @@ pub const PARAMS: [ParamInfo; 17] = musiton_core::params::grouped(
 
 #[derive(Debug, Clone, Default)]
 struct OrganVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     phase: [f32; 9],
     /// Key contact (0 … 1, a few milliseconds each way).
@@ -118,6 +122,10 @@ struct OrganVoice {
 }
 
 impl Voice for OrganVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.on = false;
     }
@@ -215,7 +223,8 @@ impl Organ {
             for v in self.voices.active() {
                 let target = if v.on { 1.0 } else { 0.0 };
                 v.level += (target - v.level) * contact;
-                let base = note_hz(v.pitch) / sr;
+                v.tune.tick();
+                let base = note_hz(v.pitch + v.tune.now) / sr;
                 let mut s = 0.0;
                 for (b, (ph, ratio)) in v.phase.iter_mut().zip(FOOTAGES).enumerate() {
                     // Above the top tonewheel the drawbar folds back an octave (or more).
