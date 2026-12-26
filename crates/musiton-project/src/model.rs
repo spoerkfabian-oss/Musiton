@@ -426,7 +426,7 @@ pub struct Track {
     pub modulators: Vec<Modulator>,
     /// Plays a rendering instead of its instrument and effects (see [`crate::freeze`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frozen: Option<crate::Frozen>,
+    pub frozen: Option<Box<crate::Frozen>>,
 }
 
 /// What a modulator produces.

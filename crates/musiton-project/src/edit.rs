@@ -206,7 +206,7 @@ pub enum Edit {
         /// Which track.
         track: TrackId,
         /// New (after apply: old) rendering.
-        frozen: Option<crate::Frozen>,
+        frozen: Option<Box<crate::Frozen>>,
     },
     /// Replace the looper pads.
     SetPads(Vec<Option<crate::Pad>>),

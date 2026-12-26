@@ -176,7 +176,7 @@ impl App {
         let (edit, plays) = if job.bounce {
             bounce_edit(p, job.track, asset, length).ok_or("the track is gone")?
         } else {
-            let (track, frozen) = (job.track, Some(Frozen::new(p, asset)));
+            let (track, frozen) = (job.track, Some(Box::new(Frozen::new(p, asset))));
             (Edit::SetFrozen { track, frozen }, track)
         };
         let mut edits = vec![Edit::AddAsset(Some(Asset {

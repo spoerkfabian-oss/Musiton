@@ -52,11 +52,11 @@ impl Frozen {
 impl Track {
     /// Its rendering, if it is frozen and the rendering still fits the song. After a change
     /// of tempo (or of the key, which instruments and MIDI effects may follow, or of the
-    /// chords and the meter under clips that follow them) the track
-    /// plays its instrument and effects again until it is frozen anew.
+    /// chords and the meter under clips that follow them) the track plays its instrument and
+    /// effects again until it is frozen anew.
     pub fn plays_frozen<'a>(&'a self, p: &Project) -> Option<&'a Frozen> {
         self.frozen
-            .as_ref()
+            .as_deref()
             .filter(|f| f.tempo == p.tempo)
             .filter(|f| self.kind != TrackKind::Instrument || f.keys == p.keys)
             .filter(|f| {
@@ -227,7 +227,7 @@ mod tests {
     fn freeze(p: &Project, track: u64) -> Edit {
         Edit::SetFrozen {
             track: TrackId(track),
-            frozen: Some(Frozen::new(p, AssetId(50))),
+            frozen: Some(Box::new(Frozen::new(p, AssetId(50)))),
         }
     }
 
