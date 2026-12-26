@@ -163,6 +163,16 @@ impl KeyMap {
         }
     }
 
+    /// What the held input note (ch, key) started; `None` if the effect does not know it.
+    pub(crate) fn sounding(&self, ch: u8, key: u8) -> Option<&[u8]> {
+        let m = self.notes.get(usize::from(ch))?.get(usize::from(key))?;
+        match m.state {
+            SENT => m.keys.get(..usize::from(m.n)),
+            SWALLOW => Some(&[]),
+            _ => None,
+        }
+    }
+
     /// After the effect ended its notes: swallow the note-offs of the held input notes.
     pub(crate) fn swallow_all(&mut self) {
         for m in self.notes.iter_mut().flatten() {
@@ -215,6 +225,16 @@ pub(crate) fn map_notes(
             EventKind::NoteOff { ch, key } => {
                 release(e.offset, ch, key, keys, ledger, out, true);
             }
+            EventKind::Tune { ch, key, semis } => match keys.sounding(ch, key) {
+                Some(sent) => {
+                    for &key in sent {
+                        out.push_at(e.offset, EventKind::Tune { ch, key, semis });
+                    }
+                }
+                None => {
+                    out.push(*e);
+                }
+            },
             EventKind::AllNotesOff => {
                 keys.clear();
                 ledger.clear();

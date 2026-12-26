@@ -12,6 +12,7 @@ use musiton_dsp::smooth::LinearRamp;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
+use crate::voices::Tune;
 
 /// Number of voices.
 pub const VOICES: usize = 16;
@@ -163,7 +164,10 @@ struct Voice {
     key: Option<u8>,
     zone: usize,
     pos: f64,
+    /// Samples of the file per sample played: at the key's pitch, and as it is moved now.
+    key_ratio: f64,
     ratio: f64,
+    tune: Tune,
     env: Adsr,
     gain: f32,
     age: u64,
@@ -285,7 +289,8 @@ impl Sampler {
         v.key = Some(key);
         v.zone = zone_idx;
         v.pos = 0.0;
-        v.ratio = ratio;
+        (v.key_ratio, v.ratio) = (ratio, ratio);
+        v.tune = Tune::default();
         v.gain = 1.0 - sens + sens * vel;
         v.age = clock;
         v.one_shot = drum;
@@ -307,6 +312,16 @@ impl Sampler {
                 v.key = None;
                 v.env.gate_off();
             }
+        }
+    }
+
+    fn tune(&mut self, key: u8, semis: f32) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.tune.set(semis);
         }
     }
 
@@ -376,6 +391,9 @@ impl Sampler {
                     v.playing = false;
                     continue;
                 };
+                if v.tune.tick() {
+                    v.ratio = v.key_ratio * f64::from(v.tune.factor());
+                }
                 let e = v.env.next_value();
                 if !v.env.is_active() || v.pos >= z.len as f64 {
                     v.playing = false;
@@ -444,6 +462,7 @@ impl AudioNode for Sampler {
             match e.kind {
                 EventKind::NoteOn { key, vel, .. } => self.note_on(key, vel),
                 EventKind::NoteOff { key, .. } => self.note_off(key),
+                EventKind::Tune { key, semis, .. } => self.tune(key, semis),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     for v in &mut self.voices {
@@ -552,6 +571,30 @@ mod tests {
             (439..=441).contains(&crossings(&up)),
             "octave up: {}",
             crossings(&up)
+        );
+    }
+
+    #[test]
+    fn the_pitch_of_a_note_moves_its_sample() {
+        let z = Zone::new(60, &sine(440.0, 2.0));
+        let mut s = sampler(vec![z], &[(id::VELOCITY, 0.0)]);
+        let tune = |offset, key, semis| Event {
+            offset,
+            kind: EventKind::Tune { ch: 0, key, semis },
+        };
+        let events = [
+            ev(0, 60, true, 1.0),
+            tune(0, 60, 12.0),
+            tune(0, 61, 5.0),
+            tune(24_000, 60, -12.0),
+        ];
+        let out = render(&mut s, &events, 48_000);
+        let (up, down) = out.split_at(24_000);
+        assert!((438..=441).contains(&crossings(up)), "{}", crossings(up));
+        assert!(
+            (109..=112).contains(&crossings(down)),
+            "{}",
+            crossings(down)
         );
     }
 

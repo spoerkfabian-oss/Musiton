@@ -9,7 +9,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -73,6 +73,8 @@ const THUMP_SECS: f32 = 0.004;
 
 #[derive(Debug, Clone, Default)]
 struct EpVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     vel: f32,
     tine: f32,
@@ -95,6 +97,10 @@ struct EpVoice {
 }
 
 impl Voice for EpVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.released = true;
     }
@@ -192,7 +198,8 @@ impl EPiano {
                 };
                 v.bark *= bark_decay;
                 v.ring *= ring_decay;
-                let f = note_hz(v.pitch) / sr;
+                v.tune.tick();
+                let f = note_hz(v.pitch + v.tune.now) / sr;
                 let index = 0.05 + tone * (0.4 * v.bark + 0.15 * v.vel);
                 let m = sin_turns(v.modulator);
                 let tine = sin_turns(v.tine + index * m);

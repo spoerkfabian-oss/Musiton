@@ -83,7 +83,8 @@ const DROPPED: u8 = 2;
 pub struct Random {
     p: Values<6>,
     notes: Box<[[Held; 128]; 16]>,
-    queue: PendingQueue<256>,
+    /// Roomy: a delayed bent note keeps its pitch changes here (about 37 at 50 ms).
+    queue: PendingQueue<1024>,
     ledger: NoteLedger,
 }
 
@@ -216,6 +217,26 @@ impl MidiEffect for Random {
                 EventKind::NoteOff { ch, key } => {
                     if self.release(ch, key, at, e.offset, out) == UNKNOWN {
                         out.push(*e);
+                    }
+                }
+                EventKind::Tune { ch, key, semis } => {
+                    let h = self.held(ch, key).map(|h| *h).unwrap_or_default();
+                    let moved = EventKind::Tune {
+                        ch,
+                        key: h.key,
+                        semis,
+                    };
+                    match h.state {
+                        PLAYED if h.delay == 0 => {
+                            out.push_at(e.offset, moved);
+                        }
+                        PLAYED => {
+                            self.queue.push(at + u64::from(h.delay), moved);
+                        }
+                        UNKNOWN => {
+                            out.push(*e);
+                        }
+                        _ => {}
                     }
                 }
                 EventKind::AllNotesOff => {

@@ -188,6 +188,7 @@ fn sliced_track(
         length: Tick((till - from.0).max(1)),
         channel: 0,
         lyric: Default::default(),
+        bend: Default::default(),
     });
     let notes = notes.collect();
     let mut strip = source.strip.clone();

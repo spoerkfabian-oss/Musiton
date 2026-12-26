@@ -910,3 +910,61 @@ fn scale_and_chord_follow_the_song_key_on_the_exact_sample() {
     let chords: Vec<u8> = keys(&out).iter().map(|k| k.1).collect();
     assert_eq!(chords, [57, 60, 64, 60, 63, 67]);
 }
+
+// ---------------------------------------------------------------- the pitch of single notes
+
+fn tune(pos: u64, key: u8, semis: f32) -> Timed {
+    (pos, EventKind::Tune { ch: 0, key, semis })
+}
+
+fn tunes(events: &[Timed]) -> Vec<(u64, u8, f32)> {
+    let tune = |(p, k): &Timed| match k {
+        EventKind::Tune { key, semis, .. } => Some((*p, *key, *semis)),
+        _ => None,
+    };
+    events.iter().filter_map(tune).collect()
+}
+
+#[test]
+fn the_pitch_of_a_note_moves_what_the_effects_make_of_it() {
+    let input = [on(0, 60), tune(64, 60, 1.5), off(9_600, 60)];
+    for t in MIDI_EFFECTS {
+        for (name, preset) in t.presets {
+            let label = format!("{} / {name}", t.type_id);
+            let out = render_any(t.type_id, preset, &input, &Setup::playing(20_000));
+            let tuned = tunes(&out);
+            if t.type_id == "arp" {
+                // Its notes are new ones.
+                assert!(tuned.is_empty(), "{label}: {tuned:?}");
+                continue;
+            }
+            assert!(tuned.iter().all(|t| t.2 == 1.5), "{label}: {tuned:?}");
+            let mut keys: Vec<u8> = tuned.iter().map(|t| t.1).collect();
+            let mut played: Vec<u8> = ons(&out).iter().map(|o| o.1).collect();
+            for list in [&mut keys, &mut played] {
+                list.sort_unstable();
+                list.dedup();
+            }
+            assert_eq!(keys, played, "{label}: every note it plays, and no other");
+        }
+    }
+}
+
+#[test]
+fn delayed_bent_notes_of_a_chord_keep_their_whole_pitch() {
+    let keys = [48, 52, 55, 60, 64, 67, 72, 76];
+    let mut input: Vec<Timed> = keys.iter().map(|&k| on(0, k)).collect();
+    for step in 0..200 {
+        input.extend(
+            keys.iter()
+                .map(|&k| tune(step * 64, k, step as f32 / 100.0)),
+        );
+    }
+    input.extend(keys.iter().map(|&k| off(12_800, k)));
+    // No other changes, up to 50 ms late.
+    let params = [(0, 100.0), (1, 0.0), (3, 0.0), (4, 50.0)];
+    let mut late = fx("random", &params);
+    let out = render(&mut *late, &input, &Setup::playing(20_000), 256);
+    assert!(ons(&out).iter().any(|o| o.0 > 1_000), "nothing is late");
+    assert_eq!(tunes(&out).len(), 8 * 200);
+}

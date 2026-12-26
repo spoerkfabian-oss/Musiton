@@ -12,7 +12,7 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Voice, Voices};
+use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Tune, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -282,6 +282,8 @@ fn tables() -> Arc<Tables> {
 
 #[derive(Debug, Clone)]
 struct WtVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     vel: f32,
     phase: [f32; MAX_UNISON],
@@ -295,6 +297,7 @@ struct WtVoice {
 impl Default for WtVoice {
     fn default() -> Self {
         Self {
+            tune: Tune::default(),
             pitch: 0.0,
             vel: 0.0,
             phase: std::array::from_fn(|i| (i as f32 * 0.618_034).fract()),
@@ -308,6 +311,10 @@ impl Default for WtVoice {
 }
 
 impl Voice for WtVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.amp.gate_off();
         self.modenv.gate_off();
@@ -459,7 +466,11 @@ impl Wavetable {
                 let f0 = (pos as usize).min(FRAMES - 2);
                 let ff = pos - f0 as f32;
                 let wander = v.drift.wander(retarget, drift_k);
-                let pitch = v.pitch + vibrato * lfo + wander * Drift::<MAX_UNISON>::WANDER * drift;
+                v.tune.tick();
+                let pitch = v.pitch
+                    + v.tune.now
+                    + vibrato * lfo
+                    + wander * Drift::<MAX_UNISON>::WANDER * drift;
                 let (mut sl, mut sr_) = (0.0, 0.0);
                 for (k, (ph, sc)) in v
                     .phase

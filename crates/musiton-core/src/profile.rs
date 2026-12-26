@@ -113,6 +113,11 @@ mod on {
         }
     }
 
+    /// Tells Timesaver which program this is. Call it before the first [`start`].
+    pub fn set_program(name: &str, build: &str) {
+        trace_client::set_program(name, build);
+    }
+
     /// Starts recording. **Not real-time safe.**
     pub fn start(target: ProfileTarget) -> Result<(), ProfileError> {
         let mut session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
@@ -298,6 +303,10 @@ mod off {
             GuestScope
         }
     }
+
+    /// Does nothing.
+    #[inline(always)]
+    pub fn set_program(_name: &str, _build: &str) {}
 
     /// Always fails: this build has no profiler.
     #[inline(always)]

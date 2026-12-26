@@ -18,7 +18,8 @@ use vst3::Steinberg::Vst::{
     IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerTrait, IEventList,
     IMidiMapping, IMidiMappingTrait, IParameterChanges,
     MediaTypes_::{kAudio, kEvent},
-    NoteOffEvent, NoteOnEvent, ParameterInfo,
+    NoteExpressionTypeIDs_::kTuningTypeID,
+    NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, ParameterInfo,
     ParameterInfo_::ParameterFlags_,
     ProcessContext as VstContext,
     ProcessContext_::StatesAndFlags_,
@@ -465,7 +466,7 @@ impl Vst3Processor {
                 tuning: 0.0,
                 velocity: vel,
                 length: 0,
-                noteId: -1,
+                noteId: note_id(ch, key),
             };
         } else {
             e.r#type = EventTypes_::kNoteOffEvent as u16;
@@ -473,7 +474,7 @@ impl Vst3Processor {
                 channel: i16::from(ch),
                 pitch: i16::from(key),
                 velocity: 0.0,
-                noteId: -1,
+                noteId: note_id(ch, key),
                 tuning: 0.0,
             };
         }
@@ -489,6 +490,21 @@ impl Vst3Processor {
         unsafe { self.events.push(e) };
     }
 
+    /// Moves the pitch of a sounding note (a note expression; plugins without it ignore it).
+    fn tune(&mut self, offset: i32, ch: u8, key: u8, semis: f32) {
+        let mut e: VstEvent = zeroed();
+        e.sampleOffset = offset;
+        e.r#type = EventTypes_::kNoteExpressionValueEvent as u16;
+        e.__field0.noteExpressionValue = NoteExpressionValueEvent {
+            typeId: kTuningTypeID as u32,
+            noteId: note_id(ch, key),
+            // 0 … 1 stands for 120 semitones down to 120 up.
+            value: (0.5 + f64::from(semis) / 240.0).clamp(0.0, 1.0),
+        };
+        // SAFETY: audio thread, between process calls.
+        unsafe { self.events.push(e) };
+    }
+
     fn all_notes_off(&mut self, offset: i32) {
         for ch in 0..16u8 {
             let mut keys = self.held[usize::from(ch)];
@@ -499,6 +515,11 @@ impl Vst3Processor {
             }
         }
     }
+}
+
+/// Name of the note on `key`, so that note expressions reach it.
+fn note_id(ch: u8, key: u8) -> i32 {
+    i32::from(ch) * 128 + i32::from(key)
 }
 
 impl Processor for Vst3Processor {
@@ -530,6 +551,7 @@ impl Processor for Vst3Processor {
             match e.kind {
                 EventKind::NoteOn { ch, key, vel } => self.note(offset, true, ch, key, vel),
                 EventKind::NoteOff { ch, key } => self.note(offset, false, ch, key, 0.0),
+                EventKind::Tune { ch, key, semis } => self.tune(offset, ch, key, semis),
                 EventKind::AllNotesOff => self.all_notes_off(offset),
                 EventKind::Cc { cc, val, .. } => {
                     if let Some(Some(id)) = self.cc_params.get(usize::from(cc)) {

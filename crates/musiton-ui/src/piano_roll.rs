@@ -1,5 +1,7 @@
 //! Piano roll editor for one MIDI clip.
 
+mod bends;
+
 use std::collections::{BTreeMap, HashSet};
 
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
@@ -69,6 +71,8 @@ pub enum Tool {
     Line,
     /// Click to select, drag on empty space for a selection rectangle.
     Select,
+    /// Drag on a note to draw how its pitch moves.
+    Pitch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,6 +93,11 @@ enum DragKind {
     Box,
     Velocity {
         index: usize,
+    },
+    /// A point of a note's pitch curve (`None` = a new one).
+    Bend {
+        note: usize,
+        point: Option<usize>,
     },
 }
 
@@ -162,6 +171,13 @@ pub struct PianoRoll {
     generate: GeneratePanel,
     /// The lyrics' text field.
     lyrics: LyricsField,
+    /// The notes after the last move of a vibrato slider: while they are still the same,
+    /// further moves join its undo step.
+    sliding: Option<Vec<Note>>,
+    /// The right-click menu is the one of notes, not of an empty spot.
+    menu_of_notes: bool,
+    /// Seconds per tick at the clip's start.
+    tick_secs: f32,
     /// A press on the notes is closing the right-click menu (ignored until released).
     dismissing: bool,
     /// The song position (ticks), shown as a line.
@@ -266,6 +282,9 @@ impl Default for PianoRoll {
             rhythm: 0,
             generate: GeneratePanel::default(),
             lyrics: LyricsField::default(),
+            sliding: None,
+            menu_of_notes: false,
+            tick_secs: 60.0 / (120.0 * musiton_core::PPQ as f32),
             dismissing: false,
             playhead: None,
             color: Color32::from_rgb(120, 160, 220),
@@ -316,6 +335,8 @@ impl PianoRoll {
         }
         // Notes are relative to the clip: its grid uses the signature at the clip start.
         let sig = project.meter().sig_at(clip.start);
+        let bpm = project.tempo.bpm_at(clip.start.0 as f64);
+        self.tick_secs = (60.0 / (bpm.max(1.0) * musiton_core::PPQ as f64)) as f32;
         let centered = std::mem::take(&mut self.center);
         if centered {
             let (lo, hi) = clip.notes.iter().fold((127, 0), |(lo, hi), n| {
@@ -532,7 +553,7 @@ impl PianoRoll {
                     Tool::Draw,
                     "Draw",
                     Command::ToolDraw,
-                    "Click to add notes, drag to set their length, right-click deletes",
+                    "Click to add notes, drag to set their length, Shift+right-click deletes",
                 ),
                 (
                     Tool::Paint,
@@ -552,6 +573,13 @@ impl PianoRoll {
                     "Select",
                     Command::ToolSelect,
                     "Drag a rectangle to select",
+                ),
+                (
+                    Tool::Pitch,
+                    "Pitch",
+                    Command::ToolPitch,
+                    "Drag on a note to bend its pitch, right-click a point to remove it. Whole \
+                     semitones, with Alt anything between",
                 ),
             ] {
                 ui.selectable_value(&mut self.tool, tool, name)
@@ -664,6 +692,9 @@ impl PianoRoll {
             ui.close();
         }
         self.shape_menus(ui, track, clip, sig, actions);
+        ui.menu_button("Pitch", |ui| self.bend_menu(ui, track, clip, &sel, actions))
+            .response
+            .on_hover_text("Slides, bends and vibrato (or draw them with the Pitch tool)");
         ui.separator();
         if ui
             .button(if self.lyrics.open {
@@ -693,6 +724,36 @@ impl PianoRoll {
             self.generate.open = !self.generate.open;
             ui.close();
         }
+    }
+
+    /// The right-click menu of the selected notes.
+    fn note_menu(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let keys = keymap::text(ui.ctx(), Command::DeleteNotes);
+        let delete = ui
+            .add(egui::Button::new("Delete").shortcut_text(keys))
+            .on_hover_text("Or at once with Shift+right-click on a note");
+        if delete.clicked() {
+            actions.push(self.delete_selected(track, clip));
+            ui.close();
+            return;
+        }
+        ui.separator();
+        ui.weak("Pitch");
+        self.bend_menu(ui, track, clip, &self.sel(), actions);
+    }
+
+    fn delete_selected(&mut self, track: TrackId, clip: &MidiClip) -> UiAction {
+        let rest = clip.notes.iter().enumerate();
+        let rest = rest.filter(|(i, _)| !self.selected.contains(i));
+        let notes = rest.map(|(_, n)| *n).collect();
+        self.selected.clear();
+        Self::commit(track, clip, notes)
     }
 
     /// The "View" menu: ghost notes, chord tones and the lane under the notes.
@@ -1033,15 +1094,7 @@ impl PianoRoll {
             self.selected = (0..clip.notes.len()).collect();
         }
         if sc(Command::DeleteNotes) && !self.selected.is_empty() {
-            let notes = clip
-                .notes
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| !self.selected.contains(i))
-                .map(|(_, n)| *n)
-                .collect();
-            self.selected.clear();
-            actions.push(Self::commit(track, clip, notes));
+            actions.push(self.delete_selected(track, clip));
         }
         let cut = crate::take_cut(ui);
         if (cut || crate::take_copy(ui)) && !self.selected.is_empty() {
@@ -1052,15 +1105,7 @@ impl PianoRoll {
                 .collect();
             crate::mark_clipboard(ui.ctx(), "notes");
             if cut {
-                let notes = clip
-                    .notes
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| !self.selected.contains(i))
-                    .map(|(_, n)| *n)
-                    .collect();
-                self.selected.clear();
-                actions.push(Self::commit(track, clip, notes));
+                actions.push(self.delete_selected(track, clip));
                 return;
             }
         }
@@ -1122,6 +1167,7 @@ impl PianoRoll {
             (Command::ToolPaint, Tool::Paint),
             (Command::ToolLine, Tool::Line),
             (Command::ToolSelect, Tool::Select),
+            (Command::ToolPitch, Tool::Pitch),
         ] {
             if sc(command) {
                 self.tool = tool;
@@ -1360,6 +1406,7 @@ impl PianoRoll {
                 length: Tick(length),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             };
             let r = self.note_rect(grid, &ghost);
             if r.intersects(grid) {
@@ -1380,7 +1427,8 @@ impl PianoRoll {
                 (1.0, blend(fill, Color32::BLACK, 0.45))
             };
             painter.rect_stroke(r, 0.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
-            if r.width() >= NAMED_WIDTH {
+            // On a bent note the name would lie under its curve.
+            if r.width() >= NAMED_WIDTH && n.bend.is_plain() {
                 let dark = fill.intensity() > 0.45;
                 painter.with_clip_rect(r.intersect(grid)).text(
                     // The name stays in view while the note's start is scrolled out.
@@ -1392,6 +1440,7 @@ impl PianoRoll {
                 );
             }
         }
+        self.paint_bends(&painter, grid, notes);
         for n in notes.iter().filter(|n| !n.lyric.is_empty()) {
             let r = self.note_rect(grid, n);
             if r.intersects(grid) {
@@ -1435,27 +1484,37 @@ impl PianoRoll {
         let (shift, alt) =
             ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt));
         // In the drawing tools, Shift/Ctrl+drag on empty space selects instead of drawing.
-        let draw = self.tool != Tool::Select && !shift;
+        let draw = !matches!(self.tool, Tool::Select | Tool::Pitch) && !shift;
         let view = self.view;
         let tick_at = |p: Pos2| view.tick(p.x - grid.left()).max(0.0);
+        let mut open_menu = false;
         if resp.secondary_clicked() {
-            if let Some((i, _)) = resp
-                .interact_pointer_pos()
-                .and_then(|p| self.hit(grid, notes, p))
-            {
+            let p = resp.interact_pointer_pos();
+            let bend = p.filter(|_| self.tool == Tool::Pitch);
+            let bend = bend.and_then(|p| self.bend_hit(grid, notes, p));
+            let hit = p.and_then(|p| self.hit(grid, notes, p)).map(|(i, _)| i);
+            if let Some((i, Some(k))) = bend {
+                let mut v = clip.notes.clone();
+                if let Some(n) = v.get_mut(i) {
+                    n.bend.remove(k);
+                }
+                actions.push(Self::commit(track, clip, v));
+            } else if let Some(i) = hit.filter(|_| shift) {
                 let mut v = clip.notes.clone();
                 if i < v.len() {
                     v.remove(i);
                 }
                 self.selected.clear();
                 actions.push(Self::commit(track, clip, v));
+            } else {
+                // The menu of the notes, or on an empty spot the "Notes" menu.
+                if let Some(i) = hit.filter(|i| !self.selected.contains(i)) {
+                    self.select(i, false);
+                }
+                self.menu_of_notes = hit.is_some();
+                open_menu = true;
             }
         }
-        // A right-click on an empty spot opens the "Notes" menu (on a note it deletes it).
-        let empty_right_click = resp.secondary_clicked()
-            && resp
-                .interact_pointer_pos()
-                .is_some_and(|p| self.hit(grid, notes, p).is_none());
         let menu = egui::Popup::menu(&resp);
         // A press on the notes that closes the menu does nothing else, up to its release.
         if egui::Popup::is_id_open(ui.ctx(), menu.get_id())
@@ -1464,10 +1523,16 @@ impl PianoRoll {
         {
             self.dismissing = true;
         }
-        menu.open_memory(empty_right_click.then_some(egui::SetOpenCommand::Bool(true)))
+        menu.open_memory(open_menu.then_some(egui::SetOpenCommand::Bool(true)))
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .at_pointer_fixed()
-            .show(|ui| self.note_actions(ui, track, clip, sig, actions));
+            .show(|ui| {
+                if self.menu_of_notes {
+                    self.note_menu(ui, track, clip, actions);
+                } else {
+                    self.note_actions(ui, track, clip, sig, actions);
+                }
+            });
         if self.dismissing {
             if !ui.input(|i| i.pointer.primary_down()) {
                 self.dismissing = false;
@@ -1506,8 +1571,15 @@ impl PianoRoll {
             let pressed = ui.input(|i| i.pointer.press_origin());
             if let Some(p) = pressed.or(resp.interact_pointer_pos()) {
                 let mut orig = clip.notes.clone();
-                let kind = match self.hit(grid, notes, p) {
-                    Some((i, edge)) => {
+                let bend = (self.tool == Tool::Pitch && !shift)
+                    .then(|| self.bend_hit(grid, notes, p))
+                    .flatten();
+                let kind = match (bend, self.hit(grid, notes, p)) {
+                    (Some((note, point)), _) => {
+                        self.select(note, false);
+                        DragKind::Bend { note, point }
+                    }
+                    (None, Some((i, edge))) => {
                         if !self.selected.contains(&i) {
                             self.select(i, shift);
                         }
@@ -1534,7 +1606,7 @@ impl PianoRoll {
                             DragKind::Move { grabbed: i }
                         }
                     }
-                    None if draw && self.tool != Tool::Draw => {
+                    (None, None) if draw && self.tool != Tool::Draw => {
                         self.stroke.clear();
                         self.stroke_from = (tick_at(p), self.key_at(grid, p.y));
                         self.stroke_at = self.stroke_from;
@@ -1542,13 +1614,13 @@ impl PianoRoll {
                             line: self.tool == Tool::Line,
                         }
                     }
-                    None if draw => {
+                    (None, None) if draw => {
                         let base = orig.len();
                         orig.extend(self.drawn(tick_at(p), self.key_at(grid, p.y), sig));
                         self.selected = (base..orig.len()).collect();
                         DragKind::Resize { grabbed: base }
                     }
-                    None => {
+                    (None, None) => {
                         if !shift {
                             self.selected.clear();
                         }
@@ -1813,6 +1885,7 @@ impl PianoRoll {
             ),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }
     }
 
@@ -1939,6 +2012,14 @@ impl PianoRoll {
                     if let Some(n) = out.get_mut(i) {
                         n.velocity = v;
                     }
+                }
+                Some(out)
+            }
+            DragKind::Bend { note, point } => {
+                let free = ui.input(|i| i.modifiers.alt);
+                let mut out = d.orig.clone();
+                if let Some(n) = out.get_mut(note) {
+                    n.bend = self.bend_to(grid, n, point, p, free);
                 }
                 Some(out)
             }

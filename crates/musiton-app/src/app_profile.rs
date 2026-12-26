@@ -17,6 +17,7 @@ pub const FILE_ARG: &str = "--profile=file";
 /// Starts the recording asked for on the command line. Without one Musiton waits for
 /// Timesaver, unless `watch` is off: nothing is recorded until its window is open.
 pub fn start_from_args(args: &[String], watch: bool) {
+    profile::set_program("Musiton", crate::update::BUILD.unwrap_or("dev"));
     let asked = args.iter().find_map(|a| match a.as_str() {
         LIVE_ARG => Some(Some(ProfileTarget::Live)),
         FILE_ARG => Some(new_file()),

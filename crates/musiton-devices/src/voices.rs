@@ -10,8 +10,49 @@ const SNAP: f32 = 1e-7;
 
 use crate::controllers::{Change, Controllers};
 
+/// Samples a [`Tune`] takes to its next value: the distance of two pitch changes from a
+/// MIDI track, so a movement is one unbroken line.
+const TUNE_GLIDE: u32 = 64;
+
+/// How far a sounding note is away from its key (slides, bends and vibrato of single notes).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Tune {
+    /// Distance from the key in semitones.
+    pub now: f32,
+    to: f32,
+    left: u32,
+    started: bool,
+}
+
+impl Tune {
+    /// Moves to `semis`; the first time after the note's start it is there at once.
+    pub fn set(&mut self, semis: f32) {
+        self.to = semis;
+        self.left = if self.started { TUNE_GLIDE } else { 1 };
+        self.started = true;
+    }
+
+    /// Goes on by one sample; returns whether the pitch changed.
+    #[inline]
+    pub fn tick(&mut self) -> bool {
+        if self.left == 0 {
+            return false;
+        }
+        self.now += (self.to - self.now) / self.left as f32;
+        self.left -= 1;
+        true
+    }
+
+    /// Frequency factor of the current distance.
+    pub fn factor(&self) -> f32 {
+        (self.now / 12.0).exp2()
+    }
+}
+
 /// One sound of a polyphonic instrument.
 pub trait Voice: Clone + Default {
+    /// Its distance from the key; the voice ticks it once per sample.
+    fn tune(&mut self) -> &mut Tune;
     /// The key was released (or the pedal let go of it).
     fn release(&mut self);
     /// Whether it still makes sound.
@@ -69,7 +110,19 @@ impl<V: Voice> Voices<V> {
         slot.key = Some(key);
         slot.age = self.clock;
         slot.pedal_held = false;
+        *slot.voice.tune() = Tune::default();
         Some(&mut slot.voice)
+    }
+
+    /// Moves the pitch of `key` to `semis` away from it.
+    pub fn tune(&mut self, key: u8, semis: f32) {
+        for s in self
+            .slots
+            .iter_mut()
+            .filter(|s| s.key == Some(key) && !s.pedal_held)
+        {
+            s.voice.tune().set(semis);
+        }
     }
 
     /// Releases the voices of `key` (or keeps them while the sustain pedal is down).
@@ -252,6 +305,7 @@ pub fn handle_event<V: Voice, const N: usize>(
     match *event {
         EventKind::NoteOn { key, vel, .. } => return Some((key, vel)),
         EventKind::NoteOff { key, .. } => voices.note_off(key),
+        EventKind::Tune { key, semis, .. } => voices.tune(key, semis),
         EventKind::AllNotesOff => {
             voices.controllers.sustain = false;
             voices.release_held(true);
@@ -385,9 +439,13 @@ mod tests {
     #[derive(Debug, Clone, Default)]
     struct V {
         on: bool,
+        tune: Tune,
     }
 
     impl Voice for V {
+        fn tune(&mut self) -> &mut Tune {
+            &mut self.tune
+        }
         fn release(&mut self) {
             self.on = false;
         }
@@ -410,6 +468,34 @@ mod tests {
         v.controller(crate::controllers::cc::SUSTAIN, 0.0);
         assert_eq!(v.active().count(), 1);
         assert!(v.any_held());
+    }
+
+    #[test]
+    fn the_pitch_of_a_note_starts_at_once_and_glides_afterwards() {
+        let mut v = Voices::<V>::default();
+        v.prepare(2);
+        for key in [60, 64] {
+            v.note_on(key).unwrap().on = true;
+        }
+        let now = |v: &mut Voices<V>| -> Vec<f32> {
+            let tuned = v.active().map(|v| {
+                v.tune.tick();
+                v.tune.now
+            });
+            tuned.collect()
+        };
+        v.tune(60, 2.0);
+        assert_eq!(now(&mut v), [2.0, 0.0]);
+        v.tune(60, 3.0);
+        let first = now(&mut v)[0];
+        assert!(first > 2.0 && first < 2.1, "{first}");
+        for _ in 1..64 {
+            now(&mut v);
+        }
+        assert!((now(&mut v)[0] - 3.0).abs() < 1e-4);
+        // The same key struck again starts on its key.
+        v.note_on(60).unwrap().on = true;
+        assert!(now(&mut v).iter().all(|t| *t == 0.0));
     }
 
     #[test]

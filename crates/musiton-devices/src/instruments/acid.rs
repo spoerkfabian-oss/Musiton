@@ -10,7 +10,7 @@ use musiton_dsp::osc::{BlepOsc, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
-use crate::voices::{note_hz, split_block, Params};
+use crate::voices::{note_hz, split_block, Params, Tune};
 
 /// Output headroom.
 const HEADROOM: f32 = 0.5;
@@ -93,6 +93,8 @@ pub struct Acid {
     /// Filter envelope (1 at a new note, decaying).
     fenv: f32,
     accent: bool,
+    /// How far the sounding note is moved from its pitch.
+    tune: Tune,
     counter: u32,
     slide: Last,
     decay: Last,
@@ -111,6 +113,7 @@ impl Default for Acid {
             held: 0,
             released: 0,
             pitch: 36.0,
+            tune: Tune::default(),
             target: 36.0,
             amp: 0.0,
             gate: false,
@@ -141,7 +144,7 @@ impl Acid {
             *slot = key;
             self.held += 1;
         }
-        self.target = f32::from(key);
+        self.go_to(key);
         if !legato {
             // A new phrase: jump to the pitch and restart the envelopes.
             self.pitch = self.target;
@@ -176,10 +179,18 @@ impl Acid {
         self.stack.copy_within(i + 1..self.held, i);
         self.held -= 1;
         match self.held.checked_sub(1).and_then(|i| self.stack.get(i)) {
-            // Back to the key still held: slide there.
-            Some(&k) => self.target = f32::from(k),
+            // Back to the key still held: slide there (unless an older one ended).
+            Some(&k) if f32::from(k) != self.target => self.go_to(k),
+            Some(_) => {}
             None => self.gate = false,
         }
+    }
+
+    /// Aims at `key`, from wherever a slide or bend has taken the pitch.
+    fn go_to(&mut self, key: u8) {
+        self.target = f32::from(key);
+        self.pitch += self.tune.now;
+        self.tune = Tune::default();
     }
 
     fn release_all(&mut self) {
@@ -213,7 +224,9 @@ impl Acid {
             (0.0, c.release)
         };
         self.amp = no_denormal(self.amp + (target_amp - self.amp) * coef);
-        let hz = self.hz.of(self.pitch + p.get(id::TUNE), note_hz);
+        self.tune.tick();
+        let pitch = self.pitch + self.tune.now + p.get(id::TUNE);
+        let hz = self.hz.of(pitch, note_hz);
         let x = self.osc.next_sample(c.wave, hz / sr);
         self.filter.process(x)
     }
@@ -321,6 +334,11 @@ impl AudioNode for Acid {
             |s, e| match *e {
                 EventKind::NoteOn { key, vel, .. } => s.note_on(key, vel),
                 EventKind::NoteOff { key, .. } => s.note_off(key),
+                EventKind::Tune { key, semis, .. } => {
+                    if s.gate && s.target == f32::from(key) {
+                        s.tune.set(semis);
+                    }
+                }
                 EventKind::AllNotesOff => {
                     s.controllers.sustain = false;
                     s.release_all();

@@ -62,6 +62,7 @@ impl App {
                         length: musiton_core::Tick(n.length),
                         channel: n.channel,
                         lyric: Default::default(),
+                        bend: Default::default(),
                     })
                     .collect(),
                 cc: t

@@ -368,6 +368,7 @@ fn merging_replaces_or_adds() {
         length: Tick(100),
         channel: 0,
         lyric: Default::default(),
+        bend: Default::default(),
     };
     let old = [n(60, 0), n(62, 500), n(64, 1000)];
     let new = [n(60, 0), n(70, 600)];

@@ -7,7 +7,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 24;
@@ -136,9 +136,15 @@ pub const PARAMS: [ParamInfo; 10] = musiton_core::params::grouped(
     GROUPS,
 );
 
+/// Highest angle per sample of a mode (0.45 of the sample rate).
+const TOP_ANGLE: f32 = 0.45 * std::f32::consts::TAU;
+
 /// One mode: a two-pole resonator.
 #[derive(Debug, Clone, Copy, Default)]
 struct Mode {
+    /// Radius r and angle w per sample, untuned.
+    r: f32,
+    w: f32,
     /// 2 r cos(w) and r².
     a1: f32,
     a2: f32,
@@ -152,6 +158,8 @@ struct Mode {
 
 #[derive(Debug, Clone, Default)]
 struct MalletVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     modes: [Mode; MODES],
     count: usize,
     /// Strike pulse: samples left and length.
@@ -165,6 +173,10 @@ struct MalletVoice {
 }
 
 impl Voice for MalletVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.released = true;
     }
@@ -234,6 +246,8 @@ impl Mallets {
             let side = if k % 2 == 0 { -1.0 } else { 1.0 };
             if let Some(mode) = v.modes.get_mut(count) {
                 *mode = Mode {
+                    r,
+                    w,
                     a1: 2.0 * r * w.cos(),
                     a2: r * r,
                     gain: level * tilt * w.sin() * vel,
@@ -283,6 +297,12 @@ impl Mallets {
                 };
                 if v.released {
                     v.damp = damp;
+                }
+                if v.tune.tick() {
+                    let factor = v.tune.factor();
+                    for m in v.modes.iter_mut().take(v.count) {
+                        m.a1 = 2.0 * m.r * (m.w * factor).min(TOP_ANGLE).cos();
+                    }
                 }
                 let mut peak = 0.0_f32;
                 for m in v.modes.iter_mut().take(v.count) {

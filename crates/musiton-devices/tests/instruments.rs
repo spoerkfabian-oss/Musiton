@@ -231,3 +231,92 @@ fn a_table_switched_back_during_its_fade_does_not_click() {
     let at = max_step(&x[9_900..10_600]);
     assert!(at <= calm * 1.2, "third table clicks ({at} vs {calm})");
 }
+
+fn tune(at: usize, key: u8, semis: f32) -> (usize, Event) {
+    let kind = EventKind::Tune { ch: 0, key, semis };
+    (at, Event { offset: 0, kind })
+}
+
+/// Which of a voice's detuned oscillators is loudest changes with their beating (cents).
+const DETUNED: i32 = 40;
+
+/// Cents between `x` and A4, from the strongest frequency within three semitones.
+fn cents_from_a4(x: &[f32]) -> i32 {
+    let level = |c: &i32| magnitude(x, 440.0 * (f64::from(*c) / 1_200.0).exp2());
+    let coarse = (-300..=300).step_by(10);
+    let best = coarse.max_by(|a, b| level(a).total_cmp(&level(b)));
+    best.unwrap_or_default()
+}
+
+#[test]
+fn every_instrument_with_keys_follows_the_pitch_of_a_note() {
+    for t in synths().filter(|t| !is_drums(t)) {
+        let sound = |events: &[(usize, Event)]| play(&t, &[], events, 48_000)[0].clone();
+        let part = |x: &[f32]| cents_from_a4(&x[24_000..36_000]);
+        let plain = part(&sound(&[note(0, 69, true)]));
+        for semis in [2.0, -1.5] {
+            let bent = part(&sound(&[note(0, 69, true), tune(0, 69, semis)]));
+            let cents = (semis * 100.0) as i32;
+            assert!(
+                (bent - plain - cents).abs() <= DETUNED,
+                "{}: {bent}",
+                t.name
+            );
+            // Later, while the note sounds.
+            let later = part(&sound(&[note(0, 69, true), tune(12_000, 69, semis)]));
+            assert!(
+                (later - plain - cents).abs() <= DETUNED,
+                "{}: {later}",
+                t.name
+            );
+        }
+        // Only the note it is for, and only until that note ends.
+        let other = sound(&[note(0, 69, true), tune(0, 70, 2.0)]);
+        assert_eq!(part(&other), plain, "{}: another key's pitch", t.name);
+        let again = [
+            note(0, 69, true),
+            tune(0, 69, 2.0),
+            note(6_000, 69, false),
+            note(12_000, 69, true),
+        ];
+        let again = cents_from_a4(&sound(&again)[34_000..46_000]);
+        assert!((again - plain).abs() <= DETUNED, "{}: {again}", t.name);
+    }
+}
+
+#[test]
+fn a_moving_pitch_is_smooth_and_independent_of_the_block_size() {
+    // Two semitones up within 0.25 s, sent every 64 samples.
+    let mut events = vec![note(0, 57, true)];
+    events.extend((0..=188).map(|k| tune(k * 64, 57, k as f32 / 94.0)));
+    events.push(note(20_000, 57, false));
+    let frames = 24_000;
+    let silence = [vec![0.0; frames], vec![0.0; frames]];
+    for t in synths() {
+        let render = |block| {
+            let mut n = create_instrument(t.type_id, &[], &[]);
+            run(n.as_mut(), &silence, block, &events, &mut |_, _| {})
+        };
+        let a = render(256);
+        assert!(a.iter().flatten().all(|s| s.is_finite()), "{}", t.name);
+        for block in [61, 512] {
+            let b = render(block);
+            let pairs = a.iter().zip(&b).flat_map(|(a, b)| a.iter().zip(b));
+            let worst = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(worst < 1e-4, "{} at block {block}: {worst}", t.name);
+        }
+    }
+}
+
+#[test]
+fn a_bent_note_of_the_acid_bass_stays_when_an_older_one_ends() {
+    let acid = synths().find(|t| t.type_id == "acid").unwrap();
+    let render = |old_ends: &[(usize, Event)]| {
+        let mut events = vec![note(0, 57, true), note(4_800, 69, true)];
+        events.extend((0..500).map(|k| tune(4_800 + k * 64, 69, 2.0)));
+        events.extend_from_slice(old_ends);
+        events.sort_by_key(|e| e.0);
+        play(&acid, &[], &events, 36_000)[0].clone()
+    };
+    assert_eq!(render(&[]), render(&[note(20_000, 57, false)]));
+}

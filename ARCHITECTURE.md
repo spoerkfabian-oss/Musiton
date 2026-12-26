@@ -223,6 +223,7 @@ pub struct ProcessContext<'a> {
 }
 pub struct Event { pub offset: u32 /* sample within block */, pub kind: EventKind }
 pub enum EventKind { NoteOn { ch, key, vel }, NoteOff { ch, key }, Cc { ch, cc, val },
+    Tune { ch, key, semis } /* pitch of one sounding note, every 64 samples; `core::bend::NoteBend` on the note */,
     AllNotesOff, Param { id, val } }
 pub trait AudioNode: Send {
     fn num_inputs(&self) -> usize; fn num_outputs(&self) -> usize;

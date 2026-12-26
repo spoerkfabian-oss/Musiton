@@ -10,11 +10,20 @@ use musiton_plugin_host::{scan_file, Plugin};
 
 /// The loudest sample of `blocks` blocks; `events` come in the first one.
 fn render(plugin: &Plugin, events: &[Event], blocks: usize) -> f32 {
+    peak(&sound(plugin, &[events], blocks))
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0, |p, s| p.max(s.abs()))
+}
+
+/// `blocks` blocks of the plugin's first channel; `events[b]` come in block `b`.
+fn sound(plugin: &Plugin, events: &[&[Event]], blocks: usize) -> Vec<f32> {
     let mut node = plugin.node();
     let tempo = TempoMap::constant(120.0);
     let ins = vec![vec![0.0; 256]; node.num_inputs()];
     let mut outs = vec![vec![0.0; 256]; node.num_outputs()];
-    let mut peak = 0.0_f32;
+    let mut left = Vec::new();
     for b in 0..blocks {
         let ctx = ProcessContext {
             sample_rate: 48_000.0,
@@ -31,10 +40,10 @@ fn render(plugin: &Plugin, events: &[Event], blocks: usize) -> f32 {
             punch: None,
         };
         let mut io = AudioIo::new(&ins, &mut outs, 256);
-        node.process(&ctx, &mut io, if b == 0 { events } else { &[] });
-        peak = outs.iter().flatten().fold(peak, |p, s| p.max(s.abs()));
+        node.process(&ctx, &mut io, events.get(b).unwrap_or(&&[][..]));
+        left.extend_from_slice(&outs[0]);
     }
-    peak
+    left
 }
 
 #[test]
@@ -72,6 +81,19 @@ fn soundify_plays_and_understands_its_own_texts() {
             "{file}: silent without notes"
         );
         assert!(render(&plugin, &[note], 40) > 0.01, "{file}: a note sounds");
+
+        // It finds the note a pitch or a note-off belongs to.
+        let event = |kind| Event { offset: 0, kind };
+        let (ch, key) = (0, 60);
+        let tune = event(EventKind::Tune {
+            ch,
+            key,
+            semis: 2.0,
+        });
+        let off = event(EventKind::NoteOff { ch, key });
+        let ended = sound(&load(), &[&[note, tune], &[tune, off]], 400);
+        assert!(peak(&ended[..24_000]) > 0.01, "{file}: a tuned note sounds");
+        assert!(peak(&ended[90_000..]) < 1e-3, "{file}: the note ends");
 
         for p in plugin.params() {
             for value in [0.0, p.default, 1.0] {

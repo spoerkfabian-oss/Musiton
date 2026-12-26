@@ -11,7 +11,7 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use crate::voices::{handle_event, note_hz, split_block, Params, Voice, Voices};
+use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
 const VOICES: usize = 16;
@@ -114,6 +114,8 @@ impl Str {
 
 #[derive(Debug, Clone, Default)]
 struct PluckVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     vel: f32,
     strings: [Str; 2],
@@ -135,6 +137,10 @@ struct PluckVoice {
 }
 
 impl Voice for PluckVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.released = true;
     }
@@ -245,7 +251,8 @@ impl Pluck {
                 let periods = decay * note_hz(v.pitch);
                 let g = (0.001_f32.powf(1.0 / periods.max(1.0))) * v.mute;
                 v.bend *= settle;
-                let scale = (-v.bend / 12.0).exp2();
+                v.tune.tick();
+                let scale = (-(v.bend + v.tune.now) / 12.0).exp2();
                 let [a, b] = &mut v.strings;
                 let ya = a.step(input, g, damping, scale);
                 let yb = b.step(input, g, damping, scale);

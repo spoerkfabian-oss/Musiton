@@ -18,6 +18,7 @@ use musiton_dsp::resample::cubic;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
+use crate::voices::Tune;
 
 /// Number of voices (orchestral parts with release samples need many).
 pub const VOICES: usize = 128;
@@ -263,7 +264,10 @@ struct Voice {
     region: usize,
     key: Option<u8>,
     pos: f64,
+    /// Samples of the file per sample played: at the key's pitch, and as it is moved now.
+    key_ratio: f64,
     ratio: f64,
+    tune: Tune,
     env: Adsr,
     left: f32,
     right: f32,
@@ -493,7 +497,9 @@ impl SfzPlayer {
             // Release samples are not tied to a held key.
             key: (!release).then_some(key),
             pos: offset as f64,
+            key_ratio: ratio,
             ratio,
+            tune: Tune::default(),
             env: Adsr::default(),
             left,
             right,
@@ -544,6 +550,16 @@ impl SfzPlayer {
         self.trigger(key, vel, true);
     }
 
+    fn tune(&mut self, key: u8, semis: f32) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.tune.set(semis);
+        }
+    }
+
     fn controller(&mut self, number: u8, val: f32) {
         if let Some(c) = self.cc.get_mut(number as usize) {
             *c = val * 127.0;
@@ -575,6 +591,9 @@ impl SfzPlayer {
                 let len = reg.end.map_or(reg.audio.frames(), |e| {
                     (e as usize + 1).min(reg.audio.frames())
                 });
+                if v.tune.tick() {
+                    v.ratio = v.key_ratio * f64::from(v.tune.factor());
+                }
                 let e = v.env.next_value();
                 if v.cut > 0.0 {
                     v.cut_gain -= v.cut;
@@ -655,6 +674,7 @@ impl AudioNode for SfzPlayer {
                     self.trigger(key, vel, false);
                 }
                 EventKind::NoteOff { key, .. } => self.note_off(key),
+                EventKind::Tune { key, semis, .. } => self.tune(key, semis),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     for v in &mut self.voices {
@@ -798,6 +818,28 @@ mod tests {
         // Outside the key range: silence.
         let none = render(&mut player(vec![soft]), &[ev(0, 50, true, 0.3)], 9_600);
         assert!(rms(&none) < 1e-6);
+    }
+
+    #[test]
+    fn the_pitch_of_a_note_moves_its_sample() {
+        let region = SfzRegion {
+            keys: (60, 72),
+            ..SfzRegion::new(sine(440.0, 1.0))
+        };
+        let tune = |offset, key, semis| Event {
+            offset,
+            kind: EventKind::Tune { ch: 0, key, semis },
+        };
+        let events = [
+            ev(0, 60, true, 0.8),
+            tune(0, 60, 12.0),
+            tune(0, 61, 5.0),
+            tune(9_600, 60, -12.0),
+        ];
+        let out = render(&mut player(vec![region]), &events, 19_200);
+        let (up, down) = (&out[960..9_600], &out[10_560..]);
+        assert!(magnitude(up, 880.0) > 10.0 * magnitude(up, 440.0));
+        assert!(magnitude(down, 220.0) > 10.0 * magnitude(down, 440.0));
     }
 
     #[test]

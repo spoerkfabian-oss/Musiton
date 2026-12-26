@@ -54,7 +54,8 @@ impl Pad {
                     continue;
                 }
                 let mut n = *n;
-                n.length = Tick(n.length.0.min(end - s).max(1));
+                n.cut(Tick((end - s).max(1)));
+                n.length = n.length.max(Tick(1));
                 out.push((s, n));
             }
             at += len;
@@ -96,6 +97,7 @@ mod tests {
             length: Tick(length),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }
     }
 
@@ -114,6 +116,23 @@ mod tests {
         assert_eq!((pads.len(), pads_shown(&pads)), (18, 24));
         // Emptying the last one takes its row away again.
         assert_eq!(pads_shown(&with_pad(&pads, 17, None)), 20);
+    }
+
+    #[test]
+    fn a_stopped_pad_cuts_the_curve_of_a_note() {
+        use musiton_core::bend::Shape;
+        let mut falling = note(0, 960);
+        falling.bend = Shape::Fall.on(falling.bend, 2.0);
+        assert!(falling.bend.curve(1.0) < -1.0);
+        let pad = Pad {
+            name: "A".into(),
+            track: TrackId(1),
+            length: Tick(960),
+            notes: vec![falling],
+        };
+        let cut = pad.notes_between(0, 0, 240)[0].1;
+        assert_eq!(cut.length, Tick(240));
+        assert_eq!(cut.bend.curve(1.0), 0.0, "stopped before it falls");
     }
 
     #[test]

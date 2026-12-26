@@ -14,7 +14,7 @@ use musiton_dsp::osc::{sin_turns, BlepOsc, Noise, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
 use crate::voices::{
-    advance_phase, handle_event, note_hz, split_block, Drift, Params, Voice, Voices,
+    advance_phase, handle_event, note_hz, split_block, Drift, Params, Tune, Voice, Voices,
 };
 
 /// Number of voices.
@@ -89,6 +89,8 @@ pub const PARAMS: [ParamInfo; 13] = musiton_core::params::grouped(
 
 #[derive(Debug, Clone)]
 struct StringVoice {
+    /// How far its pitch is moved.
+    tune: Tune,
     pitch: f32,
     vel: f32,
     /// Two saws at 8' and two at 4' (detuned pairs).
@@ -108,6 +110,7 @@ struct StringVoice {
 impl Default for StringVoice {
     fn default() -> Self {
         Self {
+            tune: Tune::default(),
             pitch: 0.0,
             vel: 0.0,
             osc: std::array::from_fn(|i| BlepOsc::with_phase(i as f32 * 0.31)),
@@ -124,6 +127,10 @@ impl Default for StringVoice {
 }
 
 impl Voice for StringVoice {
+    fn tune(&mut self) -> &mut Tune {
+        &mut self.tune
+    }
+
     fn release(&mut self) {
         self.env.gate_off();
     }
@@ -223,8 +230,11 @@ impl Strings {
                 v.vib = (v.vib + v.vib_rate / sr).fract();
                 let onset = ((v.age - VIBRATO_DELAY) / VIBRATO_FADE).clamp(0.0, 1.0);
                 let vib = sin_turns(v.vib) * VIBRATO_ST * vibrato * onset;
-                let pitch =
-                    v.pitch + vib + v.drift.wander(retarget, drift_k) * Drift::<4>::WANDER * drift;
+                v.tune.tick();
+                let pitch = v.pitch
+                    + v.tune.now
+                    + vib
+                    + v.drift.wander(retarget, drift_k) * Drift::<4>::WANDER * drift;
                 let mut s = 0.0;
                 for (k, (o, sc)) in v.osc.iter_mut().zip(v.drift.scatter).enumerate() {
                     let octave = if k < 2 { 0.0 } else { 12.0 };

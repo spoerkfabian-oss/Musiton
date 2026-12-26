@@ -42,8 +42,14 @@ pub struct Clock {
     pub synced: bool,
 }
 
-fn is_note_on(kind: &EventKind) -> bool {
-    matches!(kind, EventKind::NoteOn { .. })
+/// Slots that must stay free after `kind`: note-ons leave room for their
+/// note-offs, pitch changes for both, everything else may use the last slot.
+fn room_for(kind: &EventKind, reserve: usize) -> usize {
+    match kind {
+        EventKind::NoteOn { .. } => reserve,
+        EventKind::Tune { .. } => 2 * reserve,
+        _ => 0,
+    }
 }
 
 /// A fixed-capacity list of events, allocated off the audio thread.
@@ -62,14 +68,9 @@ impl Default for EventBuf {
 
 impl EventBuf {
     /// Adds `e`; returns `false` (and drops it) when the buffer is full. Note-ons are
-    /// refused once only [`NOTE_OFF_RESERVE`] slots are left.
+    /// refused once only [`NOTE_OFF_RESERVE`] slots are left, pitch changes earlier.
     pub fn push(&mut self, e: Event) -> bool {
-        let room = if is_note_on(&e.kind) {
-            NOTE_OFF_RESERVE
-        } else {
-            0
-        };
-        if self.free() > room {
+        if self.free() > room_for(&e.kind, NOTE_OFF_RESERVE) {
             self.events.push(e);
             true
         } else {
@@ -148,8 +149,7 @@ impl<const N: usize> PendingQueue<N> {
     /// note-offs), everything else only when the queue is full. A caller whose note-off
     /// did not fit sends it at once.
     pub fn push(&mut self, pos: u64, kind: EventKind) -> bool {
-        let room = if is_note_on(&kind) { N / 4 } else { 0 };
-        if N - self.len <= room {
+        if N - self.len <= room_for(&kind, N / 4) {
             return false;
         }
         match self.items.get_mut(self.len) {
