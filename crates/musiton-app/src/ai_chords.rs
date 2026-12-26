@@ -1,21 +1,16 @@
 //! The chord lane and clips that follow it, for the remote control.
 
-use musiton_core::{Tick, PPQ};
 use musiton_project::accompany::{notes, Accompany, Energy, Part, MAX_OCTAVE, STYLES};
 use musiton_project::{ChordMark, Clip, Edit, MidiClip, Project};
 use serde_json::{json, Value};
 
-use crate::ai::{bar_tick, find_clip, find_track, ChordSpec, TrackRef};
+use crate::ai::{beat_tick, find_clip, find_track, ChordSpec, TrackRef};
 
 /// The edit that replaces the chord lane.
 pub fn set_chords(p: &Project, chords: &[ChordSpec]) -> Result<(Edit, Value), String> {
     let mut marks = Vec::with_capacity(chords.len());
     for c in chords {
-        if c.beat < 0.0 {
-            return Err("beat cannot be negative".into());
-        }
-        let beats = (c.beat * PPQ as f64).round() as i64;
-        let tick = Tick(bar_tick(&p.meter(), c.bar)?.0 + beats);
+        let tick = beat_tick(&p.meter(), c.bar, c.beat)?;
         let mark = ChordMark::parse(tick, c.chord.trim());
         marks.push(mark.ok_or_else(|| format!("unknown chord {:?}", c.chord))?);
     }
@@ -145,6 +140,9 @@ mod tests {
         run(&mut p, chords(["Am", "F/C"])).unwrap();
         assert_eq!(chords_json(&p)[1], json!({"bar": 2.0, "chord": "F/C"}));
         assert!(run(&mut p, chords(["Am", "X"])).is_err());
+        let far = json!({"action": "set_chords",
+            "chords": [{"bar": 2, "beat": 1e30, "chord": "C"}]});
+        assert!(run(&mut p, far).is_err());
         let out = run(&mut p, bass).unwrap();
         let first = |p: &Project| match &p.tracks[0].clips[0] {
             Clip::Midi(m) => (m.notes.len(), m.notes[0].pitch % 12),

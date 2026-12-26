@@ -598,6 +598,10 @@ impl Edit {
                 std::mem::swap(&mut t.output, output);
             }
             Edit::ReplaceClip { track, clip } => {
+                // Clips that follow the chords are never linked.
+                if let Clip::Midi(m) = clip {
+                    m.link = m.link.filter(|_| m.accompany.is_none());
+                }
                 let t = p.track(*track).ok_or(EditError::NoTrack)?;
                 let c = t
                     .clips

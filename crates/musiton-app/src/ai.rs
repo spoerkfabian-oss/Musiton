@@ -691,12 +691,27 @@ fn device_params(
 }
 
 /// The start of bar `bar` (1 = song start).
-pub(crate) fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
+fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     if !bar.is_finite() || bar < 1.0 {
         return Err("bar starts at 1".into());
     }
     Ok(meter.at_bars(bar - 1.0))
 }
+
+/// The place `beat` beats after the start of `bar`.
+pub(crate) fn beat_tick(meter: &musiton_core::Meter, bar: f64, beat: f64) -> Result<Tick, String> {
+    if beat < 0.0 {
+        return Err("beat cannot be negative".into());
+    }
+    if !(bar <= MAX_PLACE && beat <= MAX_PLACE) {
+        return Err(format!("bar and beat go up to {MAX_PLACE}"));
+    }
+    let beats = (beat * PPQ as f64).round() as i64;
+    Ok(Tick(bar_tick(meter, bar)?.0 + beats))
+}
+
+/// Last bar or beat understood; no song is that long.
+const MAX_PLACE: f64 = 1_000_000.0;
 
 /// The clip of track `t` with id `clip`, or the one starting at (else covering) `bar`.
 pub(crate) fn find_clip(
@@ -1971,12 +1986,8 @@ pub(crate) fn lane_edit(
     let t = p.track(id).ok_or("no track")?;
     let mut pts = Vec::new();
     for s in points {
-        let at = bar_tick(&meter, s.bar)?.0 + (s.beat * PPQ as f64).round() as i64;
-        if s.beat < 0.0 {
-            return Err("beat cannot be negative".into());
-        }
         pts.push(AutoPoint {
-            tick: Tick(at),
+            tick: beat_tick(&meter, s.bar, s.beat)?,
             value: normalized(&s.value)?,
             curve: 0.0,
         });

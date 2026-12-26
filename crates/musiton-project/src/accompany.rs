@@ -427,13 +427,13 @@ pub fn notes(p: &Project, m: &MidiClip) -> Vec<Note> {
     };
     let chords = segments(&p.chords, m);
     let meter = p.meter();
-    let sig = meter.sig_at(m.start);
     let bars = Bars {
-        origin: meter.bar_start(m.start).0 - m.start.0,
-        len: sig.ticks_per_bar().max(1),
+        list: meter
+            .bars(m.start, Tick(m.start.0.saturating_add(m.length.0)))
+            .take(MAX_BARS)
+            .map(|(bar, tick, sig)| (bar, tick.0 - m.start.0, sig.ticks_per_bar()))
+            .collect(),
         end: m.length.0,
-        // Bars of the song, so clips beside each other have their fills together.
-        first: meter.bars_at(m.start).floor() as i64,
     };
     let style = a.style();
     let mut out = match a.part {
@@ -443,7 +443,6 @@ pub fn notes(p: &Project, m: &MidiClip) -> Vec<Note> {
     };
     out.retain(|n| n.length.0 >= MIN_NOTE);
     out.sort_by_key(|n| (n.start, n.pitch));
-    out.truncate(crate::generate::MAX_NOTES);
     out
 }
 
@@ -477,15 +476,15 @@ fn segments<'a>(lane: &'a [ChordMark], m: &MidiClip) -> Vec<Segment<'a>> {
 
 /// The bars a clip lies in.
 struct Bars {
-    /// Start of the first one, relative to the clip (0 or less).
-    origin: i64,
-    /// Their length.
-    len: i64,
+    /// Number in the song (so clips beside each other have their fills together), start
+    /// relative to the clip and length of each.
+    list: Vec<(i64, i64, i64)>,
     /// End of the clip.
     end: i64,
-    /// Number of the first bar in the song (from 0).
-    first: i64,
 }
+
+/// More bars than any song has; a clip of a broken file could be endless.
+const MAX_BARS: usize = 4096;
 
 const SIXTEENTH: i64 = PPQ / 4;
 
@@ -504,22 +503,18 @@ impl Bars {
     /// in it.
     fn hits<T: Copy>(&self, pattern: &[Hit<T>], energy: Energy) -> Vec<Played<T>> {
         let mut hits: Vec<Played<T>> = Vec::new();
-        for bar in 0.. {
-            let start = self.origin + bar * self.len;
-            if start >= self.end {
-                break;
-            }
+        for &(bar, start, bar_len) in &self.list {
             // Every fourth bar ends with a little more.
-            let fourth = (self.first + bar).rem_euclid(4) == 3;
-            for repeat in 0..=(self.len - 1) / (16 * SIXTEENTH) {
+            let fourth = bar.rem_euclid(4) == 3;
+            for repeat in 0..=(bar_len - 1) / (16 * SIXTEENTH) {
                 for &(step, len, what, vel, level) in pattern {
                     let at = (repeat * 16 + step) * SIXTEENTH;
-                    let fill = fourth && at * 2 >= self.len;
+                    let fill = fourth && at * 2 >= bar_len;
                     let energy = if fill { energy.next() } else { energy };
-                    if at >= self.len || level > energy as u8 {
+                    if at >= bar_len || level > energy as u8 {
                         continue;
                     }
-                    let mut rng = Rng::new((self.first + bar) as u64, at as u64);
+                    let mut rng = Rng::new(bar as u64, at as u64);
                     let vel = f32::from(vel) + (rng.unit() - 0.5) * 8.0;
                     let from = start + at;
                     // The hit before ends here at the latest.
@@ -553,10 +548,11 @@ impl Bars {
 /// The parts of a hit in the chords it sounds over: (from, to, index of the chord). A held
 /// one goes on with the next chord, others end with theirs.
 fn over<T>(chords: &[Segment], hit: &Played<T>) -> Vec<(i64, i64, usize)> {
-    let parts = chords.iter().enumerate().filter_map(|(i, s)| {
-        let (a, b) = (hit.from.max(s.from), hit.to.min(s.to));
-        (a < b).then_some((a, b, i))
-    });
+    let first = chords.partition_point(|s| s.to <= hit.from);
+    let sounding = chords.iter().enumerate().skip(first);
+    let parts = sounding
+        .take_while(|(_, s)| s.from < hit.to)
+        .map(|(i, s)| (hit.from.max(s.from), hit.to.min(s.to), i));
     parts.take(if hit.held { usize::MAX } else { 1 }).collect()
 }
 
@@ -944,5 +940,70 @@ mod tests {
             let at = Tick(bar * 3 * PPQ);
             assert!(clip(&p, 0).notes.iter().any(|n| n.start == at), "{bar}");
         }
+    }
+
+    #[test]
+    fn a_change_of_the_meter_inside_the_clip_moves_the_hits() {
+        let (mut p, mut undo) = song(Accompany::new(Part::Chords, None));
+        let changes = vec![MeterChange {
+            bar: 2,
+            sig: TimeSig { num: 3, den: 4 },
+        }];
+        undo.perform(&mut p, Edit::SetMeterChanges(changes), false)
+            .unwrap();
+        for bar in 0..4 {
+            let at = Tick(BAR + bar * 3 * PPQ);
+            assert!(clip(&p, 0).notes.iter().any(|n| n.start == at), "{bar}");
+        }
+    }
+
+    #[test]
+    fn long_clips_play_to_their_end_and_endless_ones_do_not_hang() {
+        let a = Accompany {
+            energy: Energy::Lively,
+            ..Accompany::new(Part::Arpeggio, Some("edm"))
+        };
+        let (mut p, mut undo) = song(a);
+        replace(&mut p, &mut undo, |m| m.length = Tick(600 * BAR));
+        let last = clip(&p, 0).notes.last().unwrap().start.0;
+        assert!(last >= 599 * BAR, "{last}");
+        replace(&mut p, &mut undo, |m| m.length = Tick(i64::MAX / 4));
+        assert!(clip(&p, 0).notes.len() < 100_000);
+    }
+
+    #[test]
+    fn linked_copies_keep_their_notes_when_one_follows_the_chords() {
+        let (mut p, mut undo) = song(Accompany::new(Part::Bass, None));
+        replace(&mut p, &mut undo, |m| m.accompany = None);
+        let track = p.tracks[0].id;
+        let link = Some(musiton_core::ids::LinkId(99));
+        let one = MidiClip {
+            link,
+            ..clip(&p, 0).clone()
+        };
+        let two = MidiClip {
+            id: ClipId(p.alloc_id()),
+            start: Tick(8 * BAR),
+            ..one.clone()
+        };
+        p.tracks[0].clips = vec![Clip::Midi(one.clone()), Clip::Midi(two.clone())];
+        let before = p.clone();
+        // Settings and other notes in one edit.
+        let changed = MidiClip {
+            accompany: Some(Accompany::new(Part::Chords, None)),
+            notes: Vec::new(),
+            ..one
+        };
+        let edit = Edit::ReplaceClip {
+            track,
+            clip: Clip::Midi(changed),
+        };
+        undo.perform(&mut p, edit, false).unwrap();
+        assert_eq!(clip(&p, 1), &two);
+        let after = p.clone();
+        undo.undo(&mut p).unwrap();
+        assert_eq!(p, before);
+        undo.redo(&mut p).unwrap();
+        assert_eq!(p, after);
     }
 }
