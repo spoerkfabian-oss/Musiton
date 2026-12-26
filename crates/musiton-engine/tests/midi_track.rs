@@ -38,6 +38,7 @@ fn note(start: i64, len: i64, key: u8) -> MidiNote {
         key,
         vel: 0.8,
         ch: 0,
+        bend: Default::default(),
     }
 }
 

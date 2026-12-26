@@ -103,6 +103,7 @@ pub enum Command {
     ToolPaint,
     ToolLine,
     ToolSelect,
+    ToolPitch,
 }
 
 /// What a command is called and its keys in the sets.
@@ -198,6 +199,7 @@ pub const COMMANDS: &[Info] = {
         row(C::ToolPaint, "tool_paint", P, "Tool: Paint", ["P", "B", "P", "P"]),
         same(C::ToolLine, "tool_line", P, "Tool: Line", "N"),
         same(C::ToolSelect, "tool_select", P, "Tool: Select", "E"),
+        same(C::ToolPitch, "tool_pitch", P, "Tool: Pitch", "I"),
     ]
 };
 

@@ -53,6 +53,7 @@ fn instruments_wake_up_as_if_they_had_never_slept() {
     let silence = [vec![0.0; 12 * SR as usize], vec![0.0; 12 * SR as usize]];
     // Two short notes, 11 s apart (120 bpm: 1920 ticks are a second).
     let note = |start| MidiNote {
+        bend: Default::default(),
         start: Tick(start),
         end: Tick(start + 200),
         key: 36,
