@@ -1427,7 +1427,8 @@ impl PianoRoll {
                 (1.0, blend(fill, Color32::BLACK, 0.45))
             };
             painter.rect_stroke(r, 0.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
-            if r.width() >= NAMED_WIDTH {
+            // On a bent note the name would lie under its curve.
+            if r.width() >= NAMED_WIDTH && n.bend.is_plain() {
                 let dark = fill.intensity() > 0.45;
                 painter.with_clip_rect(r.intersect(grid)).text(
                     // The name stays in view while the note's start is scrolled out.
