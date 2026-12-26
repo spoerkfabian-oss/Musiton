@@ -481,23 +481,41 @@ impl SandboxProcessor {
     }
 }
 
-/// Kinds of [`WireEvent`] that end notes.
+/// Controller number of the sustain pedal.
+const PEDAL: u32 = 64;
+
+/// Whether `e` ends notes: a note-off, "all notes off" or the sustain pedal going up.
 fn ends_notes(e: &WireEvent) -> bool {
-    matches!(e.kind, 1 | 3)
+    matches!(e.kind, 1 | 3) || (e.kind == 2 && e.b == PEDAL && e.value < 0.5)
 }
 
 /// Keeps `e` for the child. When a late child lets the list fill up, new notes and values
-/// are dropped first; if even a note-off does not fit, all notes are ended instead.
+/// are dropped first (a value replaces the last one of its knob); if even a note-off does
+/// not fit, all pedals go up and all notes are ended instead.
 fn stash(pending: &mut Vec<WireEvent>, e: WireEvent) {
     let room = if ends_notes(&e) { 0 } else { NOTE_OFF_RESERVE };
     if pending.len() + room < MAX_EVENTS {
         pending.push(e);
     } else if ends_notes(&e) {
+        // Values never use the reserve, so what follows fits.
         pending.retain(|p| p.kind == 4);
+        for ch in 0..16 {
+            pending.push(WireEvent {
+                kind: 2,
+                a: ch,
+                b: PEDAL,
+                ..WireEvent::default()
+            });
+        }
         pending.push(WireEvent {
             kind: 3,
             ..WireEvent::default()
         });
+    } else if e.kind == 4 {
+        let last = pending.iter_mut().rev().find(|p| p.kind == 4 && p.a == e.a);
+        if let Some(last) = last {
+            last.value = e.value;
+        }
     }
 }
 
@@ -1193,13 +1211,22 @@ mod tests {
             stash(&mut pending, event(0, key));
         }
         assert_eq!(pending.len(), MAX_EVENTS - NOTE_OFF_RESERVE);
-        for key in 0..NOTE_OFF_RESERVE as u32 {
+        let knob = WireEvent {
+            value: 0.7,
+            ..event(4, 1)
+        };
+        stash(&mut pending, knob);
+        assert_eq!(pending[0].value, 0.7, "a knob arrives where it was left");
+        stash(&mut pending, event(2, PEDAL));
+        for key in 1..NOTE_OFF_RESERVE as u32 {
             stash(&mut pending, event(1, key));
         }
         assert_eq!(pending.len(), MAX_EVENTS, "note-offs use the reserve");
         stash(&mut pending, event(1, 7));
         let kinds: Vec<_> = pending.iter().map(|e| e.kind).collect();
-        assert_eq!(kinds, [4, 3], "the knob value stays, every note is ended");
+        assert_eq!((kinds[0], kinds.len()), (4, 18), "the knob value stays");
+        assert!(kinds[1..17].iter().all(|k| *k == 2), "every pedal goes up");
+        assert_eq!(kinds[17], 3, "every note is ended");
         assert_eq!(pending.capacity(), MAX_EVENTS);
     }
 }

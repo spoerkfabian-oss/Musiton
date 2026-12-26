@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use egui::{Color32, Key, Modifiers, Pos2, Rect, Sense, Stroke, Ui};
+use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui};
 use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{stacked, CcEvent, Clip, Edit, MidiClip, Note, Project, SHAPES};
 
 use crate::generate_panel::{GeneratePanel, Inputs};
+use crate::keymap::{self, Command};
 use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
@@ -20,6 +21,10 @@ use musiton_project::snap::Snap;
 const KEYBOARD_WIDTH: f32 = 44.0;
 const VELOCITY_HEIGHT: f32 = 60.0;
 const KEY_HEIGHT: f32 = 12.0;
+/// Height of the bar numbers above the notes.
+const RULER_HEIGHT: f32 = 16.0;
+/// Notes at least this wide show their name.
+const NAMED_WIDTH: f32 = 26.0;
 const EDGE: f32 = 6.0;
 /// Ticks between the notes of a strummed chord (a 1/128 note).
 const STRUM_GAP: i64 = 30;
@@ -115,6 +120,8 @@ pub struct PianoRoll {
     last_len: i64,
     /// Scroll to the clip's notes on the next frame.
     center: bool,
+    /// Keys that fitted into the view when `top_key` was last moved for its height.
+    keys_shown: Option<i32>,
     /// What the lane under the notes shows: velocities (`None`) or a controller.
     pub lane: Option<u8>,
     /// Controller changes while a stroke is being drawn (committed on release).
@@ -157,6 +164,36 @@ pub struct PianoRoll {
     lyrics: LyricsField,
     /// A press on the notes is closing the right-click menu (ignored until released).
     dismissing: bool,
+    /// The song position (ticks), shown as a line.
+    pub playhead: Option<f64>,
+    /// Colour of the clip's track: its notes have it too.
+    color: Color32,
+    /// The key under the mouse.
+    hover_key: Option<i32>,
+}
+
+/// Name of `key` with its octave (60 = C4).
+fn key_name(key: i32) -> String {
+    let name = KEY_NAMES.get(key.rem_euclid(12) as usize).unwrap_or(&"");
+    format!("{name}{}", key.div_euclid(12) - 1)
+}
+
+/// `a` moved towards `b` by `amount` (0 … 1).
+fn blend(a: Color32, b: Color32, amount: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount) as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+/// Colour of a note on a track of colour `track`: quiet notes are closer to the ground,
+/// selected ones brighter.
+fn note_color(v: &egui::Visuals, track: Color32, velocity: u8, selected: bool) -> Color32 {
+    let loud = f32::from(velocity.min(127)) / 127.0;
+    let c = blend(crate::look::gray(v, 48), track, 0.35 + 0.65 * loud);
+    if selected {
+        blend(c, Color32::WHITE, 0.45)
+    } else {
+        c
+    }
 }
 
 /// The text field for the lyrics of the selected notes (or all).
@@ -171,9 +208,8 @@ struct LyricsField {
     /// What the notes had after the last change here. While that is so, the text stays as
     /// typed, with the words that found no note.
     written: String,
-    /// The clip's notes after the last change typed here; while they are still the same,
-    /// further typing joins its undo step.
-    typed: Option<Vec<Note>>,
+    /// Being typed in: further changes join the undo step of the first one.
+    typing: bool,
     /// Syllables that found no note.
     left_over: usize,
 }
@@ -208,6 +244,7 @@ impl Default for PianoRoll {
             preview_key: None,
             last_len: 240,
             center: false,
+            keys_shown: None,
             lane: None,
             cc_working: None,
             cc_stroke: None,
@@ -229,6 +266,9 @@ impl Default for PianoRoll {
             generate: GeneratePanel::default(),
             lyrics: LyricsField::default(),
             dismissing: false,
+            playhead: None,
+            color: Color32::from_rgb(120, 160, 220),
+            hover_key: None,
         }
     }
 }
@@ -263,6 +303,10 @@ impl PianoRoll {
             ui.weak("Double-click an instrument track to create a MIDI clip, or double-click a MIDI clip to edit it.");
             return actions;
         };
+        if let Some(t) = project.track(track) {
+            let [r, g, b] = t.color;
+            self.color = Color32::from_rgb(r, g, b);
+        }
         if clip.notes != self.seen {
             if self.committed.take().as_ref() != Some(&clip.notes) {
                 self.keep_selection(&clip.notes);
@@ -271,17 +315,28 @@ impl PianoRoll {
         }
         // Notes are relative to the clip: its grid uses the signature at the clip start.
         let sig = project.meter().sig_at(clip.start);
-        if std::mem::take(&mut self.center) {
+        let centered = std::mem::take(&mut self.center);
+        if centered {
             let (lo, hi) = clip.notes.iter().fold((127, 0), |(lo, hi), n| {
                 (lo.min(i32::from(n.pitch)), hi.max(i32::from(n.pitch)))
             });
-            let visible = ((ui.available_height() - VELOCITY_HEIGHT) / KEY_HEIGHT) as i32;
+            let room = ui.available_height() - VELOCITY_HEIGHT - RULER_HEIGHT;
+            let visible = (room / KEY_HEIGHT) as i32;
             self.top_key = if lo > hi {
                 84
             } else {
                 ((lo + hi) / 2 + visible / 2).clamp(20, 127)
             };
         }
+        // Another height (full height, own window): the middle stays in the middle.
+        let keys = ((ui.available_height() - VELOCITY_HEIGHT - RULER_HEIGHT) / KEY_HEIGHT) as i32;
+        let before = self.keys_shown.filter(|_| !centered).unwrap_or(keys);
+        let shift = (keys - before) / 2;
+        if shift != 0 {
+            self.top_key = (self.top_key + shift).clamp(20, 127);
+        }
+        // An odd key is kept for the next frame, else slow dragging would add up nothing.
+        self.keys_shown = Some(before + 2 * shift);
         self.scale_spans = scale_spans(self.scale, &project.keys, clip.start, clip.length);
         self.chord_spans.clear();
         if self.chord_tones {
@@ -359,11 +414,15 @@ impl PianoRoll {
 
         let area = ui.available_rect_before_wrap();
         let grid = Rect::from_min_max(
-            Pos2::new(area.left() + KEYBOARD_WIDTH, area.top()),
+            Pos2::new(area.left() + KEYBOARD_WIDTH, area.top() + RULER_HEIGHT),
             Pos2::new(area.right(), area.bottom() - VELOCITY_HEIGHT),
         );
         let vel_rect = Rect::from_min_max(Pos2::new(grid.left(), grid.bottom()), area.max);
-        let keys = Rect::from_min_max(area.min, Pos2::new(grid.left(), grid.bottom()));
+        let keys = Rect::from_min_max(
+            Pos2::new(area.left(), grid.top()),
+            Pos2::new(grid.left(), grid.bottom()),
+        );
+        let ruler = Rect::from_min_max(Pos2::new(grid.left(), area.top()), grid.right_top());
         ui.allocate_rect(area, Sense::hover());
 
         if ui.rect_contains_pointer(area) {
@@ -383,12 +442,23 @@ impl PianoRoll {
         }
 
         let notes = self.working.clone().unwrap_or_else(|| clip.notes.clone());
+        self.ruler(ui, ruler, &project.meter(), &clip, sig, &mut actions);
         self.keyboard(ui, keys, &mut actions);
         self.grid_ui(ui, grid, track, &clip, &notes, sig, &mut actions);
         match self.lane {
             None => self.velocity_ui(ui, vel_rect, &notes),
             Some(controller) => {
                 self.cc_ui(ui, vel_rect, track, &clip, controller, sig, &mut actions);
+            }
+        }
+        if let Some(at) = self.playhead {
+            let x = grid.left() + self.view.x(at - clip.start.0 as f64);
+            if (0.0..=clip.length.0 as f64).contains(&(at - clip.start.0 as f64)) {
+                ui.painter_at(ruler.union(vel_rect)).vline(
+                    x,
+                    area.y_range(),
+                    Stroke::new(1.5, crate::look::BRIGHT),
+                );
             }
         }
         self.finish_drag(ui, grid, vel_rect, track, &clip, sig, &mut actions);
@@ -456,20 +526,36 @@ impl PianoRoll {
         actions: &mut Vec<UiAction>,
     ) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tool, Tool::Draw, "Draw")
-                .on_hover_text(
-                    "D — click to add notes, drag to set their length (right-click deletes)",
-                );
-            ui.selectable_value(&mut self.tool, Tool::Paint, "Paint")
-                .on_hover_text(
-                    "P — drag to fill every grid step you pass; notes already there stay",
-                );
-            ui.selectable_value(&mut self.tool, Tool::Line, "Line")
-                .on_hover_text(
-                "N — drag a line: it is filled with notes of the scale (Scale off: every semitone)",
-            );
-            ui.selectable_value(&mut self.tool, Tool::Select, "Select")
-                .on_hover_text("E — drag a rectangle to select");
+            for (tool, name, command, what) in [
+                (
+                    Tool::Draw,
+                    "Draw",
+                    Command::ToolDraw,
+                    "Click to add notes, drag to set their length, right-click deletes",
+                ),
+                (
+                    Tool::Paint,
+                    "Paint",
+                    Command::ToolPaint,
+                    "Drag to fill every grid step you pass; notes already there stay",
+                ),
+                (
+                    Tool::Line,
+                    "Line",
+                    Command::ToolLine,
+                    "Drag a line: it is filled with notes of the scale, or every semitone \
+                     when the scale is off",
+                ),
+                (
+                    Tool::Select,
+                    "Select",
+                    Command::ToolSelect,
+                    "Drag a rectangle to select",
+                ),
+            ] {
+                ui.selectable_value(&mut self.tool, tool, name)
+                    .on_hover_text(keymap::hint(ui.ctx(), what, command));
+            }
             ui.separator();
             ui.label("Grid");
             egui::ComboBox::from_id_salt("pr_snap")
@@ -524,7 +610,9 @@ impl PianoRoll {
         } else {
             "Selected notes"
         });
-        if ui.button("Quantize").on_hover_text("Q").clicked() {
+        let keys = keymap::text(ui.ctx(), Command::Quantize);
+        let quantize = egui::Button::new("Quantize").shortcut_text(keys);
+        if ui.add(quantize).clicked() {
             self.quantize(track, clip, sig, actions);
             ui.close();
         }
@@ -677,11 +765,11 @@ impl PianoRoll {
         actions: &mut Vec<UiAction>,
     ) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(16));
+        painter.rect_filled(rect, 0.0, crate::look::gray(ui.visuals(), 16));
         painter.hline(
             rect.x_range(),
             rect.top(),
-            Stroke::new(1.0, Color32::from_gray(60)),
+            Stroke::new(1.0, crate::look::gray(ui.visuals(), 60)),
         );
         let height = rect.height() - 4.0;
         let y_of = |v: u8| rect.bottom() - height * f32::from(v) / 127.0;
@@ -837,8 +925,8 @@ impl PianoRoll {
             field.written = now;
             field.of = of;
             field.left_over = 0;
+            field.typing = false;
         }
-        let mut place = false;
         ui.horizontal(|ui| {
             ui.label(if self.selected.is_empty() {
                 "Lyrics"
@@ -854,10 +942,6 @@ impl PianoRoll {
                         n => format!("{n} syllables have no note"),
                     },
                 );
-                place = ui
-                    .small_button("Place again")
-                    .on_hover_text("Put the words under the notes again, after adding notes")
-                    .clicked();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {
@@ -880,23 +964,20 @@ impl PianoRoll {
         if std::mem::take(&mut field.focus) {
             resp.request_focus();
         }
-        if !resp.has_focus() {
-            field.typed = None;
-        }
-        if resp.changed() || place {
+        if resp.changed() {
             let mut notes = clip.notes.clone();
             field.left_over = lyrics::set(&mut notes, &idx, &field.text);
             if notes != clip.notes {
                 field.written = lyrics::text(&notes, &idx);
-                let same_step = field.typed.as_ref() == Some(&clip.notes);
-                field.typed = Some(notes.clone());
                 let mut action = Self::commit(track, clip, notes);
                 if let UiAction::Edit { merge, .. } = &mut action {
-                    *merge = same_step;
+                    *merge = field.typing;
                 }
                 actions.push(action);
+                field.typing = true;
             }
         }
+        field.typing &= resp.has_focus();
     }
 
     fn quantize(
@@ -938,11 +1019,12 @@ impl PianoRoll {
         if !pointer_here || crate::text_input_focused(ui.ctx()) {
             return;
         }
-        let sc = |m, k| ui.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(m, k)));
-        if sc(Modifiers::COMMAND, Key::A) {
+        let ctx = ui.ctx().clone();
+        let sc = |command| keymap::pressed(&ctx, command);
+        if sc(Command::SelectAllNotes) {
             self.selected = (0..clip.notes.len()).collect();
         }
-        if sc(Modifiers::NONE, Key::Delete) && !self.selected.is_empty() {
+        if sc(Command::DeleteNotes) && !self.selected.is_empty() {
             let notes = clip
                 .notes
                 .iter()
@@ -992,13 +1074,13 @@ impl PianoRoll {
         }
         if !self.selected.is_empty() {
             let step = self.snap.step(sig).unwrap_or(sig.ticks_per_beat());
-            let dt = if sc(Modifiers::SHIFT, Key::ArrowLeft) {
+            let dt = if sc(Command::NotesBarLeft) {
                 -sig.ticks_per_bar()
-            } else if sc(Modifiers::SHIFT, Key::ArrowRight) {
+            } else if sc(Command::NotesBarRight) {
                 sig.ticks_per_bar()
-            } else if sc(Modifiers::NONE, Key::ArrowLeft) {
+            } else if sc(Command::NotesLeft) {
                 -step
-            } else if sc(Modifiers::NONE, Key::ArrowRight) {
+            } else if sc(Command::NotesRight) {
                 step
             } else {
                 0
@@ -1018,37 +1100,92 @@ impl PianoRoll {
                 return;
             }
         }
-        if sc(Modifiers::COMMAND, Key::D) && !self.selected.is_empty() {
+        if sc(Command::DuplicateNotes) && !self.selected.is_empty() {
             let mut notes = clip.notes.clone();
             let new = note_edit::duplicate(&mut notes, &self.sel());
             self.selected = new.into_iter().collect();
             actions.push(Self::commit(track, clip, notes));
         }
-        if sc(Modifiers::NONE, Key::Q) {
+        if sc(Command::Quantize) {
             self.quantize(track, clip, sig, actions);
         }
-        for (key, tool) in [
-            (Key::D, Tool::Draw),
-            (Key::P, Tool::Paint),
-            (Key::N, Tool::Line),
-            (Key::E, Tool::Select),
+        for (command, tool) in [
+            (Command::ToolDraw, Tool::Draw),
+            (Command::ToolPaint, Tool::Paint),
+            (Command::ToolLine, Tool::Line),
+            (Command::ToolSelect, Tool::Select),
         ] {
-            if sc(Modifiers::NONE, key) {
+            if sc(command) {
                 self.tool = tool;
             }
         }
-        if sc(Modifiers::NONE, Key::C) {
+        if sc(Command::Chop) {
             self.chop(track, clip, sig, self.rhythm, actions);
         }
-        for (m, k, st) in [
-            (Modifiers::SHIFT, Key::ArrowUp, 12),
-            (Modifiers::SHIFT, Key::ArrowDown, -12),
-            (Modifiers::NONE, Key::ArrowUp, 1),
-            (Modifiers::NONE, Key::ArrowDown, -1),
+        for (command, st) in [
+            (Command::NotesOctaveUp, 12),
+            (Command::NotesOctaveDown, -12),
+            (Command::NotesUp, 1),
+            (Command::NotesDown, -1),
         ] {
-            if sc(m, k) {
+            if sc(command) {
                 self.transpose(track, clip, st, actions);
             }
+        }
+    }
+
+    /// The song's bar numbers above the notes; a click moves the song position.
+    fn ruler(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        meter: &Meter,
+        clip: &MidiClip,
+        sig: TimeSig,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let painter = ui.painter_at(rect);
+        let v = ui.visuals();
+        painter.rect_filled(rect, 0.0, crate::look::gray(v, 38));
+        let (bar, beat) = (sig.ticks_per_bar().max(1), sig.ticks_per_beat().max(1));
+        let px = |ticks: i64| ticks as f32 * self.view.px_per_tick;
+        // Beats where there is room for them, else every bar, every 2nd, 4th …
+        let mut step = if px(beat) >= 36.0 { beat } else { bar };
+        while px(step) < 28.0 {
+            step *= 2;
+        }
+        let mut t = (self.view.scroll.max(0.0) as i64 / step) * step;
+        while t < clip.length.0 && self.view.x(t as f64) < rect.width() {
+            let x = rect.left() + self.view.x(t as f64);
+            let at = meter.bbt(Tick(clip.start.0 + t));
+            let whole = at.beat == 1 && at.tick == 0;
+            let text = if whole {
+                at.bar.to_string()
+            } else {
+                format!("{}.{}", at.bar, at.beat)
+            };
+            let gray = if whole { 220 } else { 130 };
+            painter.vline(
+                x,
+                rect.y_range(),
+                Stroke::new(1.0, crate::look::gray(v, 70)),
+            );
+            painter.text(
+                Pos2::new(x + 3.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                text,
+                egui::FontId::proportional(if whole { 11.0 } else { 9.0 }),
+                crate::look::gray(v, gray),
+            );
+            t += step;
+        }
+        let resp = ui
+            .interact(rect, ui.scope_id().with("pr_ruler"), Sense::click())
+            .on_hover_text("Bars of the song — click to play from here");
+        if let Some(p) = resp.interact_pointer_pos().filter(|_| resp.clicked()) {
+            let tick = self.view.tick(p.x - rect.left()).max(0.0);
+            let at = self.snap.floor(tick, &Meter::constant(sig));
+            actions.push(UiAction::Locate(Tick(clip.start.0 + at.0)));
         }
     }
 
@@ -1065,19 +1202,27 @@ impl PianoRoll {
             );
             let black = matches!(k % 12, 1 | 3 | 6 | 8 | 10);
             let pressed = self.preview_key == Some(k as u8);
-            let fill = match (pressed, black) {
-                (true, _) => Color32::from_rgb(255, 210, 80),
-                (false, true) => Color32::from_gray(30),
-                (false, false) => Color32::from_gray(200),
+            let hovered = self.hover_key == Some(k);
+            let fill = match (pressed, hovered, black) {
+                (true, _, _) => crate::look::BRIGHT,
+                (_, true, _) => crate::look::ACCENT,
+                (_, _, true) => Color32::from_gray(30),
+                _ => Color32::from_gray(200),
             };
             painter.rect_filled(r.shrink2(egui::vec2(0.0, 0.5)), 0.0, fill);
-            if k % 12 == 0 {
+            // Every C stands out; a black key shows its name under the mouse.
+            if !black || hovered || pressed {
+                let c = k % 12 == 0;
                 painter.text(
-                    Pos2::new(r.left() + 2.0, r.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    format!("C{}", k / 12 - 1),
-                    egui::FontId::proportional(9.0),
-                    Color32::BLACK,
+                    Pos2::new(r.right() - 3.0, r.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    key_name(k),
+                    egui::FontId::proportional(if c { 11.0 } else { 9.0 }),
+                    if c || hovered || pressed {
+                        Color32::BLACK
+                    } else {
+                        Color32::from_gray(95)
+                    },
                 );
             }
         }
@@ -1117,7 +1262,8 @@ impl PianoRoll {
         actions: &mut Vec<UiAction>,
     ) {
         let painter = ui.painter_at(grid);
-        painter.rect_filled(grid, 0.0, Color32::from_gray(24));
+        let v = ui.visuals();
+        painter.rect_filled(grid, 0.0, crate::look::gray(v, 24));
         let bottom_key = self.key_at(grid, grid.bottom());
         for k in bottom_key.max(0)..=self.top_key.min(127) {
             let y = self.y_of(grid, k);
@@ -1127,10 +1273,10 @@ impl PianoRoll {
             );
             for (a, b, scale) in &self.scale_spans {
                 let color = match scale {
-                    Some(sc) if sc.is_root(k as u8) => Color32::from_rgb(34, 40, 58),
-                    Some(sc) if sc.contains(k as u8) => Color32::from_gray(32),
-                    Some(_) => Color32::from_gray(16),
-                    None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => Color32::from_gray(18),
+                    Some(sc) if sc.is_root(k as u8) => v.selection.bg_fill.gamma_multiply(0.5),
+                    Some(sc) if sc.contains(k as u8) => crate::look::gray(v, 38),
+                    Some(_) => crate::look::gray(v, 16),
+                    None if matches!(k % 12, 1 | 3 | 6 | 8 | 10) => crate::look::gray(v, 18),
                     None => continue,
                 };
                 let x = |t: i64| (grid.left() + self.view.x(t as f64)).min(grid.right());
@@ -1159,7 +1305,11 @@ impl PianoRoll {
             }
             if k % 12 == 0 {
                 let y = self.y_of(grid, k) + KEY_HEIGHT;
-                painter.hline(grid.x_range(), y, Stroke::new(1.0, Color32::from_gray(45)));
+                painter.hline(
+                    grid.x_range(),
+                    y,
+                    Stroke::new(1.0, crate::look::gray(v, 45)),
+                );
             }
         }
         // Vertical grid: snap lines, beats, bars.
@@ -1179,19 +1329,19 @@ impl PianoRoll {
             } else {
                 32
             };
-            painter.vline(x, grid.y_range(), Stroke::new(1.0, Color32::from_gray(c)));
+            painter.vline(x, grid.y_range(), Stroke::new(1.0, crate::look::gray(v, c)));
             t += step;
         }
         let end_x = grid.left() + self.view.x(clip.length.0 as f64);
         painter.rect_filled(
             Rect::from_min_max(Pos2::new(end_x.max(grid.left()), grid.top()), grid.max),
             0.0,
-            Color32::from_black_alpha(90),
+            Color32::from_black_alpha(if v.dark_mode { 90 } else { 30 }),
         );
         painter.vline(
             end_x,
             grid.y_range(),
-            Stroke::new(2.0, Color32::from_gray(140)),
+            Stroke::new(2.0, crate::look::gray(v, 140)),
         );
 
         for &(start, length, pitch) in &self.ghost_notes {
@@ -1205,7 +1355,7 @@ impl PianoRoll {
             };
             let r = self.note_rect(grid, &ghost);
             if r.intersects(grid) {
-                painter.rect_filled(r, 2.0, Color32::from_white_alpha(28));
+                painter.rect_filled(r, 0.0, crate::look::mark(v.dark_mode, 28));
             }
         }
         for (i, n) in notes.iter().enumerate() {
@@ -1213,15 +1363,24 @@ impl PianoRoll {
             if !r.intersects(grid) {
                 continue;
             }
-            let v = f32::from(n.velocity) / 127.0;
-            let fill = Color32::from_rgb((80.0 + 150.0 * v) as u8, (140.0 + 60.0 * v) as u8, 255);
-            painter.rect_filled(r, 2.0, fill);
-            if self.selected.contains(&i) {
-                painter.rect_stroke(
-                    r,
-                    2.0,
-                    Stroke::new(1.5, Color32::WHITE),
-                    egui::StrokeKind::Inside,
+            let selected = self.selected.contains(&i);
+            let fill = note_color(v, self.color, n.velocity, selected);
+            painter.rect_filled(r, 0.0, fill);
+            let (width, edge) = if selected {
+                (2.0, v.strong_text_color())
+            } else {
+                (1.0, blend(fill, Color32::BLACK, 0.45))
+            };
+            painter.rect_stroke(r, 0.0, Stroke::new(width, edge), egui::StrokeKind::Inside);
+            if r.width() >= NAMED_WIDTH {
+                let dark = fill.intensity() > 0.45;
+                painter.with_clip_rect(r.intersect(grid)).text(
+                    // The name stays in view while the note's start is scrolled out.
+                    Pos2::new(r.left().max(grid.left()) + 4.0, r.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    key_name(i32::from(n.pitch)),
+                    egui::FontId::proportional(9.0),
+                    if dark { Color32::BLACK } else { Color32::WHITE },
                 );
             }
         }
@@ -1229,11 +1388,11 @@ impl PianoRoll {
             let r = self.note_rect(grid, n);
             if r.intersects(grid) {
                 let font = egui::FontId::proportional(11.0);
-                let text = painter.layout_no_wrap(n.lyric.shown(), font, Color32::WHITE);
+                let text = painter.layout_no_wrap(n.lyric.shown().to_owned(), font, Color32::WHITE);
                 let at = Pos2::new(r.left() + 1.0, r.bottom());
                 // Readable on the notes and lines below.
                 let back = Rect::from_min_size(at, text.size()).expand2(egui::vec2(1.0, 0.0));
-                painter.rect_filled(back, 2.0, Color32::from_black_alpha(170));
+                painter.rect_filled(back, 0.0, Color32::from_black_alpha(170));
                 painter.galley(at, text, Color32::WHITE);
             }
         }
@@ -1245,11 +1404,11 @@ impl PianoRoll {
         {
             if let Some(p) = ui.input(|i| i.pointer.latest_pos()) {
                 let r = Rect::from_two_pos(*origin, p);
-                painter.rect_filled(r, 0.0, Color32::from_white_alpha(20));
+                painter.rect_filled(r, 0.0, crate::look::mark(v.dark_mode, 20));
                 painter.rect_stroke(
                     r,
                     0.0,
-                    Stroke::new(1.0, Color32::WHITE),
+                    Stroke::new(1.0, v.strong_text_color()),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -1259,6 +1418,7 @@ impl PianoRoll {
         self.hover_tick = resp
             .hover_pos()
             .map(|p| self.view.tick(p.x - grid.left()).max(0.0));
+        self.hover_key = resp.hover_pos().map(|p| self.key_at(grid, p.y));
         if let Some(p) = resp.hover_pos() {
             if self.hit(grid, notes, p).is_some_and(|(_, edge)| edge) {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -1661,11 +1821,11 @@ impl PianoRoll {
 
     fn velocity_ui(&mut self, ui: &mut Ui, rect: Rect, notes: &[Note]) {
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, Color32::from_gray(16));
+        painter.rect_filled(rect, 0.0, crate::look::gray(ui.visuals(), 16));
         painter.hline(
             rect.x_range(),
             rect.top(),
-            Stroke::new(1.0, Color32::from_gray(60)),
+            Stroke::new(1.0, crate::look::gray(ui.visuals(), 60)),
         );
         for (i, n) in notes.iter().enumerate() {
             let x = rect.left() + self.view.x(n.start.0 as f64);
@@ -1674,9 +1834,9 @@ impl PianoRoll {
             }
             let h = (rect.height() - 4.0) * f32::from(n.velocity) / 127.0;
             let c = if self.selected.contains(&i) {
-                Color32::WHITE
+                ui.visuals().strong_text_color()
             } else {
-                Color32::from_rgb(120, 170, 255)
+                note_color(ui.visuals(), self.color, n.velocity, false)
             };
             painter.line_segment(
                 [Pos2::new(x, rect.bottom()), Pos2::new(x, rect.bottom() - h)],

@@ -394,6 +394,20 @@ impl PluginSet {
         self.kinds.remove(&id);
     }
 
+    /// Closes the editor windows of `track`'s devices.
+    pub fn close_editors(&mut self, track: &musiton_project::Track) {
+        for d in &track.devices {
+            if let Some(p) = self.instances.get_mut(&d.id) {
+                p.close_editor();
+            }
+        }
+    }
+
+    /// Whether `nodes` has a sound for every plugin `project` uses.
+    pub fn complete(project: &Project, nodes: &PluginNodes) -> bool {
+        plugin_devices(project).all(|(id, _)| nodes.sources.contains_key(&id))
+    }
+
     /// Opens the editor window of device `id` titled `title`.
     pub fn open_editor(&mut self, id: DeviceId, title: &str) -> Result<(), String> {
         let p = self

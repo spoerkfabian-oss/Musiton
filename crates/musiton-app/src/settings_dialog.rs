@@ -10,6 +10,8 @@ pub enum SettingsAction {
     Changed(UiSettings),
     /// Open the audio settings.
     OpenAudio,
+    /// Open the keyboard shortcuts.
+    OpenShortcuts,
 }
 
 /// Settings window state.
@@ -103,9 +105,20 @@ impl SettingsDialog {
                         ui.end_row();
                     });
                 ui.separator();
-                if ui.button("Audio and MIDI devices…").clicked() {
-                    action = Some(SettingsAction::OpenAudio);
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("Audio and MIDI devices…").clicked() {
+                        action = Some(SettingsAction::OpenAudio);
+                    }
+                    if ui
+                        .button("Keyboard shortcuts…")
+                        .on_hover_text(
+                            "Keys like in FL Studio, Ableton Live or Reaper, or your own",
+                        )
+                        .clicked()
+                    {
+                        action = Some(SettingsAction::OpenShortcuts);
+                    }
+                });
             });
         self.open = open;
         if s != *current && action.is_none() {

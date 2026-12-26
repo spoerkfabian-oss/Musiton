@@ -48,6 +48,8 @@ stage() {
         "$dest/usr/share/icons/hicolor/256x256/apps/musiton.png"
     install -Dm644 LICENSE-MIT "$dest/usr/share/doc/musiton/LICENSE-MIT"
     install -Dm644 LICENSE-APACHE "$dest/usr/share/doc/musiton/LICENSE-APACHE"
+    install -Dm644 crates/musiton-ui/assets/fonts/OFL.txt \
+        "$dest/usr/share/doc/musiton/FONT-LICENSE.txt"
 }
 
 # Refresh the menu, icon and file-type caches after (un)installing.
@@ -141,6 +143,7 @@ cp "$bin/musiton" "$bin/musiraw" "$bin/musiton-mcp" "$port/"
 cp packaging/linux/musiton.desktop packaging/linux/musiraw.desktop "$port/"
 cp crates/musiton-app/assets/icon-256.png "$port/musiton.png"
 cp LICENSE-MIT LICENSE-APACHE "$port/"
+cp crates/musiton-ui/assets/fonts/OFL.txt "$port/FONT-LICENSE.txt"
 printf '%s\n' "$build" > "$port/build.txt"
 tar_file="$out/Musiton-linux-x86_64.tar.gz"
 tar -czf "$tar_file" -C "$work" Musiton

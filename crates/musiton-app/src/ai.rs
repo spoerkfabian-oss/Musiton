@@ -529,7 +529,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 start: Tick(start),
                 length: Tick(len.min(length - start)),
                 channel: 0,
-                lyric: n.lyric.as_deref().map(Syllable::one).unwrap_or_default(),
+                lyric: n.lyric.as_deref().map(Syllable::new).unwrap_or_default(),
             })
         })
         .collect()
@@ -611,7 +611,12 @@ fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
 }
 
 /// The clip of track `t` with id `clip`, or the one starting at (else covering) `bar`.
-fn find_clip(p: &Project, t: TrackId, clip: Option<u64>, bar: Option<f64>) -> Result<Clip, String> {
+pub(crate) fn find_clip(
+    p: &Project,
+    t: TrackId,
+    clip: Option<u64>,
+    bar: Option<f64>,
+) -> Result<Clip, String> {
     let track = p.track(t).ok_or("no track")?;
     match (clip, bar) {
         (Some(id), _) => track

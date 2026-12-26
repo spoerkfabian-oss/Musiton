@@ -146,7 +146,7 @@ pub fn flags(
         } else {
             Color32::from_rgb(150, 170, 240)
         };
-        painter.rect_filled(flag, 2.0, color);
+        painter.rect_filled(flag, 0.0, color);
         let at = Align2::CENTER_CENTER.align_size_within_rect(name.size(), flag);
         painter.galley(at.min, name, text);
         if r.clicked() {

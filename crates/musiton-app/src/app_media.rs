@@ -743,9 +743,10 @@ pub(crate) struct MediaJobs {
         Option<std::sync::mpsc::Receiver<Vec<(u64, musiton_core::audio::AudioData)>>>,
     /// A file being read for the browser's preview.
     pub(crate) audition: Option<std::sync::mpsc::Receiver<Box<musiton_engine::Audition>>>,
-    /// A DAWproject import running in the background: the new song file, or why it failed.
-    pub(crate) dawproject_import:
-        Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+    /// A song of another program being imported in the background: the new song file
+    /// with a hint for the user, or why it failed.
+    pub(crate) song_import:
+        Option<std::sync::mpsc::Receiver<Result<(std::path::PathBuf, &'static str), String>>>,
 }
 
 /// A loop this near to the song tempo needs no warping.

@@ -515,7 +515,12 @@ impl Dialog {
                 } else {
                     0.0
                 };
-                ui.add(egui::ProgressBar::new(frac).text(text).desired_width(300.0));
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .corner_radius(0.0)
+                        .text(text)
+                        .desired_width(300.0),
+                );
                 if ui.button("Cancel").clicked() {
                     j.cancel.store(true, Ordering::Relaxed);
                 }
@@ -524,6 +529,7 @@ impl Dialog {
                 let frac = if *n > 0 { *i as f32 / *n as f32 } else { 0.0 };
                 ui.add(
                     egui::ProgressBar::new(frac)
+                        .corner_radius(0.0)
                         .text(format!("Unpacking {i} / {n}"))
                         .desired_width(300.0),
                 );

@@ -33,6 +33,9 @@ pub enum EditError {
     /// Index out of range.
     #[error("invalid position")]
     BadIndex,
+    /// It would change the locked part of a frozen track.
+    #[error("the track is frozen (right-click it → Unfreeze)")]
+    Frozen,
     /// The edit was already applied (internal error).
     #[error("edit is in the wrong state")]
     State,
@@ -197,6 +200,13 @@ pub enum Edit {
         /// New (after apply: old) modulators.
         modulators: Vec<Modulator>,
     },
+    /// Freeze a track (it plays this rendering) or unfreeze it (`None`).
+    SetFrozen {
+        /// Which track.
+        track: TrackId,
+        /// New (after apply: old) rendering.
+        frozen: Option<crate::Frozen>,
+    },
     /// Replace the looper pads.
     SetPads(Vec<Option<crate::Pad>>),
     /// Change the punch range.
@@ -264,6 +274,7 @@ impl Edit {
             Edit::SetAutomation { .. } => "Automation",
             Edit::SetModulators { .. } => "Modulators",
             Edit::SetDeviceParam { .. } => "Parameter change",
+            Edit::SetFrozen { .. } => "Freeze / unfreeze track",
             Edit::SetPads(_) => "Pads",
             Edit::SetPunch(_) => "Punch range",
             Edit::ReplaceProject(_) => "Whole-song change",
@@ -554,6 +565,10 @@ impl Edit {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
                 std::mem::swap(&mut t.modulators, modulators);
             }
+            Edit::SetFrozen { track, frozen } => {
+                let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
+                std::mem::swap(&mut t.frozen, frozen);
+            }
             Edit::SetPads(pads) => std::mem::swap(&mut p.pads, pads),
             Edit::SetAutomation { track, lanes } => {
                 let t = p.track_mut(*track).ok_or(EditError::NoTrack)?;
@@ -649,6 +664,9 @@ impl UndoStack {
         // Linking or unlinking a clip is a step of its own: the step before or after it may
         // change the clips it was linked to. (The last step holds the links before it.)
         let links = |e: &Edit| e.changes_links(p);
+        if crate::freeze::locked_track(&edit, p).is_some() {
+            return Err(EditError::Frozen);
+        }
         let merge = merge && !links(&edit) && !self.done.last().is_some_and(links);
         edit.apply(p)?;
         self.undone.clear();

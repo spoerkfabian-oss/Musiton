@@ -6,6 +6,7 @@ pub mod clip_edit;
 pub mod comp;
 mod edit;
 mod file;
+pub mod freeze;
 pub mod generate;
 pub mod keys;
 pub mod links;
@@ -23,6 +24,7 @@ pub use file::{
     load, migrate, project_dir_for, save, write_atomic, write_file, ProjectError, CURRENT_VERSION,
     EXTENSION,
 };
+pub use freeze::Frozen;
 pub use model::{
     Asset, AudioClip, AutoMode, AutoPoint, AutomationLane, CcEvent, ChannelStrip, Clip, DeviceKind,
     DeviceSlot, InputRoute, Marker, MidiClip, MidiMap, ModKind, ModTarget, Modulator, MonitorMode,

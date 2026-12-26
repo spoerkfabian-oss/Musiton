@@ -176,7 +176,7 @@ fn pad_button<'a>(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let v = ui.visuals();
-    let accent = Color32::from_rgb(90, 200, 120);
+    let accent = crate::look::AUTOMATED;
     let red = Color32::from_rgb(220, 70, 60);
     let (fill, border) = match state {
         PadState::Empty => (v.faint_bg_color, v.widgets.noninteractive.bg_stroke.color),
@@ -195,7 +195,7 @@ fn pad_button<'a>(
     } else {
         fill
     };
-    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_filled(rect, 0.0, fill);
     // Blink while waiting for the bar.
     let blink = (ui.input(|inp| inp.time) * 4.0) as i64 % 2 == 0;
     let width = match state {
@@ -204,7 +204,7 @@ fn pad_button<'a>(
     };
     painter.rect_stroke(
         rect,
-        6.0,
+        0.0,
         Stroke::new(width, border),
         egui::StrokeKind::Inside,
     );
@@ -213,7 +213,7 @@ fn pad_button<'a>(
             egui::pos2(rect.left() + 4.0, rect.bottom() - 6.0),
             egui::vec2((rect.width() - 8.0) * x.clamp(0.0, 1.0), 3.0),
         );
-        painter.rect_filled(bar, 1.0, border);
+        painter.rect_filled(bar, 0.0, border);
     }
     let (title, sub) = match pad {
         Some(p) => (
@@ -227,7 +227,7 @@ fn pad_button<'a>(
         rect.left_top() + egui::vec2(8.0, 6.0),
         egui::Align2::LEFT_TOP,
         title,
-        egui::FontId::proportional(13.0),
+        crate::look::title_font(13.0),
         text,
     );
     painter.text(

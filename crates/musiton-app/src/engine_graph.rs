@@ -29,7 +29,7 @@ pub struct Structure {
 
 /// Rebuild-relevant parts of one track: id, kind, output, sends (target, pre-fader),
 /// audio clips, record setup, instrument (type, samples), effects (id, type, sidechain),
-/// MIDI effects (id, type). MIDI notes, parameter values and bypass switches are sent to
+/// MIDI effects (id, type), the rendering a frozen track plays. MIDI notes, parameter values and bypass switches are sent to
 /// the running graph instead.
 type TrackStructure = (
     TrackId,
@@ -41,6 +41,7 @@ type TrackStructure = (
     Option<(String, Vec<SampleZone>)>,
     Vec<(musiton_core::ids::DeviceId, String, Option<TrackId>)>,
     Vec<(musiton_core::ids::DeviceId, String)>,
+    Option<musiton_core::ids::AssetId>,
 );
 
 /// The effect devices of a track (everything after the instrument).
@@ -174,6 +175,7 @@ pub fn structure(project: &Project, input_channels: usize) -> Structure {
                         .iter()
                         .map(|d| (d.id, d.type_id().to_owned()))
                         .collect(),
+                    t.plays_frozen(project).map(|f| f.asset),
                 )
             })
             .collect(),
@@ -209,6 +211,8 @@ pub struct BuiltGraph {
     pub midi_taps: Vec<(TrackId, rtrb::Consumer<RecMidi>)>,
     /// Chunks the disk thread could not take in time.
     pub record_dropped: Arc<std::sync::atomic::AtomicU64>,
+    /// How many frames late the sound leaves the graph (look-ahead of devices).
+    pub latency: u32,
 }
 
 /// Parameter names of loaded plugin devices: (plugin parameter id, name).
@@ -639,7 +643,25 @@ pub fn build(
         .filter(|t| t.kind != TrackKind::Folder)
     {
         let mut chain = 0u32;
+        // Until the rendering is loaded, a frozen track plays its devices.
+        let frozen = t
+            .plays_frozen(project)
+            .and_then(|f| assets.audio_at(f.asset, sample_rate as u32));
         let input = match t.kind {
+            _ if frozen.is_some() => {
+                let clips = frozen.map(|audio| PlayerClip {
+                    start: Tick(0),
+                    end: Tick(i64::MAX / 4),
+                    source_offset: 0,
+                    gain: 1.0,
+                    fade_in: Tick(0),
+                    fade_out: Tick(0),
+                    decay: Tick(0),
+                    sustain: 1.0,
+                    audio: audio.clone(),
+                });
+                b.add(Box::new(ClipPlayer::new(clips.into_iter().collect())))
+            }
             TrackKind::Audio => {
                 let clips: Vec<PlayerClip> = t
                     .clips
@@ -755,7 +777,8 @@ pub fn build(
             head
         };
         let mut last = head;
-        for d in effects_of(t) {
+        let effects = if frozen.is_some() { &[] } else { effects_of(t) };
+        for d in effects {
             let (effect, analyzer) = if d.is_plugin() {
                 // A plugin that is not loaded is left out (the signal passes by).
                 match plugins.node(d.id) {
@@ -923,6 +946,7 @@ pub fn build(
         record_taps,
         midi_taps,
         record_dropped,
+        latency: total_latency,
     })
 }
 

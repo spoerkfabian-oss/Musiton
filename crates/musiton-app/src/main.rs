@@ -9,6 +9,7 @@ mod app_analyzer;
 mod app_audio;
 mod app_engine;
 mod app_export;
+mod app_freeze;
 mod app_key;
 mod app_media;
 mod app_menu;
@@ -42,6 +43,7 @@ mod relink;
 mod remote;
 mod session;
 mod settings_dialog;
+mod slicing;
 mod song_notes;
 mod sound_packs;
 mod start;
@@ -63,6 +65,7 @@ use musiton_engine::EngineHandle;
 use musiton_io::audio::{self, AudioOutput, OutputRequest};
 use musiton_project::EXTENSION;
 use musiton_ui::arrange::{Arrange, ArrangeInput};
+use musiton_ui::keymap::{self, Command};
 use musiton_ui::UiAction;
 use tracing_subscriber::EnvFilter;
 
@@ -166,8 +169,10 @@ fn main() -> anyhow::Result<()> {
         APP_NAME,
         options,
         Box::new(move |cc| {
-            app_profile::start_from_args(&all);
+            musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
+            app_profile::start_from_args(&all, app.settings.ui.timesaver);
+            keymap::install(&cc.egui_ctx, &app.settings.ui.keys);
             if remote_on {
                 // Automated tests click by position; no window in the way.
                 app.win.start.open = false;
@@ -292,6 +297,12 @@ struct App {
     bottom_tab: BottomTab,
     /// The lower area (editor, device, mixer …) takes the whole height.
     editor_max: bool,
+    /// A text field had the keyboard in the last frame.
+    was_typing: bool,
+    /// The piano roll is in a window of its own.
+    roll_window: bool,
+    /// Bring that window to the front in the next frame.
+    focus_roll_window: bool,
     /// Looper pads while the song plays.
     pads: pads::Launcher,
     assets: AssetStore,
@@ -316,6 +327,8 @@ struct App {
     plugins: app_plugins::PluginState,
     /// The running export and MCP renders waiting for it.
     export: app_export::Exports,
+    /// A track being frozen or bounced.
+    freeze: Option<app_freeze::FreezeJob>,
     graph: GraphState,
     browser: Browser,
     /// Whether the sound packs are made and current (checked once, `None` = not yet).
@@ -558,6 +571,9 @@ impl App {
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
             editor_max: false,
+            was_typing: false,
+            roll_window: false,
+            focus_roll_window: false,
             pads: pads::Launcher::new(),
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
@@ -575,6 +591,7 @@ impl App {
                 Settings::data_dir().map(|d| d.join("plugins.json")),
             ),
             export: app_export::Exports::default(),
+            freeze: None,
             graph: GraphState::default(),
             browser: Browser::new(),
             sound_packs_ok: None,
@@ -1302,26 +1319,42 @@ impl App {
     // ---- UI ----------------------------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        use egui::{Key, KeyboardShortcut, Modifiers};
-        let cmd = Modifiers::COMMAND;
-        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let pressed = |m, k| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
-        // Shift variants first: plain Ctrl+S would also match Ctrl+Shift+S.
-        if pressed(cmd_shift, Key::S) {
+        let pressed = |command| keymap::pressed(ctx, command);
+        if pressed(Command::SaveAs) {
             self.save_as();
-        } else if pressed(cmd, Key::S) {
+        } else if pressed(Command::Save) {
             self.save();
         }
-        if pressed(cmd_shift, Key::Z) || pressed(cmd, Key::Y) {
+        if pressed(Command::Redo) {
             self.redo();
-        } else if pressed(cmd, Key::Z) {
+        } else if pressed(Command::Undo) {
             self.undo();
         }
-        if pressed(cmd, Key::N) {
+        if pressed(Command::New) {
             self.request(Pending::New);
         }
-        if pressed(cmd, Key::O) {
+        if pressed(Command::Open) {
             self.request(Pending::Open(None));
+        }
+    }
+
+    /// Help → Keyboard shortcuts: the set of keys and the user's own ones.
+    fn shortcuts_window(&mut self, ctx: &egui::Context) {
+        if !self.win.shortcuts {
+            self.win.shortcut_editor.stop();
+            return;
+        }
+        let mut keys = self.settings.ui.keys.clone();
+        let editor = &mut self.win.shortcut_editor;
+        egui::Window::new("Keyboard shortcuts")
+            .open(&mut self.win.shortcuts)
+            .collapsible(false)
+            .default_size([620.0, 560.0])
+            .show(ctx, |ui| editor.ui(ui, &mut keys));
+        if keys != self.settings.ui.keys {
+            keymap::install(ctx, &keys);
+            self.settings.ui.keys = keys;
+            self.save_settings();
         }
     }
 
@@ -1344,29 +1377,19 @@ impl App {
     fn run_command(&mut self, ctx: &egui::Context, action: command_search::Action) {
         use command_search::{Action, AppCommand as C};
         let command = match action {
-            Action::Key(key, modifiers) => {
-                self.remote.injector.press(key, modifiers);
+            Action::Press(command) => {
+                keymap::run(ctx, command);
                 return;
             }
             Action::App(c) => c,
         };
         match command {
-            C::New => self.request(Pending::New),
-            C::Open => self.request(Pending::Open(None)),
-            C::Save => {
-                self.save();
-            }
-            C::SaveAs => {
-                self.save_as();
-            }
             C::ExportAudio => self.win.export_dialog.open = true,
             C::ImportMidi => self.import_midi(),
             C::ExportMidi => self.export_midi(),
             C::ImportVideo => self.import_video(),
             C::ShowVideo => self.video.open = true,
-            C::Undo => self.undo(),
             C::CaptureAutomation => self.capture_automation(),
-            C::Redo => self.redo(),
             C::Settings => self.win.settings_dialog.open = true,
             C::AudioSettings => self.win.audio_dialog.open(&self.settings.audio),
             C::Plugins => self.plugins.installed.open = true,
@@ -1378,6 +1401,20 @@ impl App {
             C::Template(i) => self.request(Pending::Template(i)),
             C::Shortcuts => self.win.shortcuts = true,
             C::SongNotes => self.win.song_notes.open = true,
+            C::Freeze | C::Bounce => match self.arrange.selected {
+                Some(track) => {
+                    let selected = self.doc.project.track(track);
+                    let frozen = selected.is_some_and(|t| t.frozen.is_some());
+                    if command == C::Freeze && frozen {
+                        if let Err(e) = self.unfreeze_track(track) {
+                            self.set_status(e);
+                        }
+                    } else {
+                        self.freeze_track(track, command == C::Bounce);
+                    }
+                }
+                None => self.set_status("Select a track first."),
+            },
             C::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -1485,7 +1522,24 @@ impl App {
                     }
                 }
                 UiAction::DuplicateTrack(track) => self.duplicate_track(track),
+                UiAction::Freeze(track) => self.freeze_track(track, false),
+                UiAction::Bounce(track) => self.freeze_track(track, true),
+                UiAction::Unfreeze(track) => {
+                    if let Err(e) = self.unfreeze_track(track) {
+                        self.set_status(e);
+                    }
+                }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
+                UiAction::SliceClip { track, clip, to } => match self.slice_clip(track, clip, to) {
+                    Ok((track, _)) => {
+                        let clips = self.doc.project.track(track).map(|t| &t.clips);
+                        if let Some(clip) = clips.and_then(|c| c.first()).map(|c| c.id()) {
+                            let full = false;
+                            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
+                        }
+                    }
+                    Err(e) => self.set_status(e),
+                },
                 UiAction::ConsolidateAudio { track, clips } => {
                     self.consolidate_audio(track, &clips);
                 }
@@ -1521,15 +1575,18 @@ impl App {
                     }
                     Err(e) => self.set_status(format!("Saving the preset failed: {e}")),
                 },
-                UiAction::OpenEditor { track, clip } => {
+                UiAction::OpenEditor { track, clip, full } => {
                     self.piano_roll.open(track, clip);
                     self.arrange.selected = Some(track);
                     // Drum tracks open in the step sequencer; others in the piano roll,
                     // unless the step sequencer is already showing.
                     if self.drum_pads(track).is_some() {
                         self.bottom_tab = BottomTab::Steps;
+                    } else if self.roll_window {
+                        self.focus_roll_window = true;
                     } else if self.bottom_tab != BottomTab::Steps {
                         self.bottom_tab = BottomTab::Editor;
+                        self.editor_max |= full;
                     }
                 }
                 UiAction::ChangeKeys(keys) => self.change_keys(keys),
@@ -1641,13 +1698,30 @@ impl App {
                 if ui
                     .button(if max { "Show song" } else { "Full height" })
                     .on_hover_text(if max {
-                        "Show the song's tracks above again"
+                        "Show the song's tracks above again (Esc)"
                     } else {
                         "Give this area the whole height (the tracks are hidden)"
                     })
                     .clicked()
                 {
                     self.editor_max = !max;
+                }
+                if self.bottom_tab == BottomTab::Editor {
+                    let label = if self.roll_window {
+                        "Back into this window"
+                    } else {
+                        "Own window"
+                    };
+                    if ui
+                        .button(label)
+                        .on_hover_text(
+                            "The piano roll in a window of its own, e.g. on a second screen",
+                        )
+                        .clicked()
+                    {
+                        self.roll_window = !self.roll_window;
+                        self.editor_max = false;
+                    }
                 }
                 let hidden = self.settings.ui.hide_browser;
                 if ui
@@ -1666,7 +1740,11 @@ impl App {
         });
         ui.separator();
         match self.bottom_tab {
-            BottomTab::Editor => self.piano_roll.ui(ui, &self.doc.project),
+            BottomTab::Editor if self.roll_window => {
+                ui.weak("The piano roll is in its own window.");
+                Vec::new()
+            }
+            BottomTab::Editor => self.piano_roll_ui(ui),
             BottomTab::Steps => {
                 let clip = self.piano_roll.clip;
                 let pads = clip.and_then(|(t, _)| self.drum_pads(t));
@@ -1678,7 +1756,10 @@ impl App {
                 if self.playhead().1 {
                     ui.ctx().request_repaint_after(Duration::from_millis(30));
                 }
-                self.steps.ui(ui, &self.doc.project, &input)
+                let mut actions = Vec::new();
+                self.frozen_bar(ui, clip.map(|(t, _)| t), &mut actions);
+                actions.extend(self.steps.ui(ui, &self.doc.project, &input));
+                actions
             }
             BottomTab::Device => {
                 let types = self.device_types();
@@ -1719,9 +1800,14 @@ impl App {
                     plugin_view: &plugin_view,
                 };
                 let project = &self.doc.project;
-                egui::ScrollArea::vertical()
-                    .show(ui, |ui| self.device_panel.ui(ui, project, &input))
-                    .inner
+                let mut actions = Vec::new();
+                let frozen = self.frozen_bar(ui, self.arrange.selected, &mut actions);
+                let panel = egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.add_enabled_ui(!frozen, |ui| self.device_panel.ui(ui, project, &input))
+                        .inner
+                });
+                actions.extend(panel.inner);
+                actions
             }
             BottomTab::Pads => {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
@@ -1738,6 +1824,7 @@ impl App {
                     .map(|(k, m)| (*k, (m.take_peak(), m.rms())))
                     .collect();
                 self.mixer.playhead = self.playhead().0;
+                self.mixer.selected = self.arrange.selected;
                 self.mixer.input_channels = self
                     .audio_io
                     .input
@@ -1746,6 +1833,58 @@ impl App {
                 self.mixer.ui(ui, &self.doc.project, &levels)
             }
         }
+    }
+
+    /// The piano roll with the song position.
+    fn piano_roll_ui(&mut self, ui: &mut egui::Ui) -> Vec<UiAction> {
+        let (playhead, playing) = self.playhead();
+        self.piano_roll.playhead = playhead;
+        if playing {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+        let mut actions = Vec::new();
+        let track = self.piano_roll.clip.map(|(t, _)| t);
+        self.frozen_bar(ui, track, &mut actions);
+        actions.extend(self.piano_roll.ui(ui, &self.doc.project));
+        actions
+    }
+
+    /// The piano roll's own window, while it has one.
+    fn roll_window(&mut self, ctx: &egui::Context) {
+        if !self.roll_window {
+            return;
+        }
+        let id = egui::ViewportId::from_hash_of("piano_roll");
+        let track = self
+            .piano_roll
+            .clip
+            .and_then(|(t, _)| self.doc.project.track(t));
+        let title = track.map_or("Piano roll".to_owned(), |t| {
+            format!("{} — Piano roll", t.name)
+        });
+        let window = egui::ViewportBuilder::default()
+            .with_title(format!("{title} — {APP_NAME}"))
+            .with_inner_size([1100.0, 640.0]);
+        if std::mem::take(&mut self.focus_roll_window) {
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+        }
+        let actions = ctx.show_viewport_immediate(id, window, |ui, _| {
+            let ctx = ui.ctx().clone();
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.roll_window = false;
+            }
+            // Saving, undo and Space work here as in the main window.
+            if self.pending.is_none() && !musiton_ui::text_input_focused(&ctx) {
+                self.shortcuts(&ctx);
+                if keymap::pressed(&ctx, Command::Play) {
+                    self.transport.toggle_play = true;
+                }
+            }
+            egui::CentralPanel::default_margins()
+                .show(ui, |ui| self.piano_roll_ui(ui))
+                .inner
+        });
+        self.apply_actions(actions);
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
@@ -1766,19 +1905,41 @@ impl App {
 
         self.close_and_shortcuts(&ctx);
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        let card = musiton_ui::look::card(ui.style());
+        let bare = musiton_ui::look::bare(ui.style());
+        // The gaps between the areas show the background.
+        ui.painter().rect_filled(ui.max_rect(), 0.0, bare.fill);
+        egui::Panel::top("menu")
+            .frame(bare)
+            .show_separator_line(false)
+            .show(ui, |ui| self.menu_bar(ui));
         self.transport_panel(ui);
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status")
+            .frame(bare)
+            .show_separator_line(false)
+            .show(ui, |ui| self.status_bar(ui));
+        self.roll_window(&ctx);
         let mut bottom_actions = Vec::new();
+        if self.editor_max
+            && !egui::Popup::is_any_open(&ctx)
+            && !keymap::choosing(&ctx)
+            // Esc has already taken the keyboard from a field by now.
+            && !std::mem::take(&mut self.was_typing)
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.editor_max = false;
+        }
         if self.editor_max {
             if !self.settings.ui.hide_browser {
                 egui::Panel::left("browser")
+                    .frame(card)
+                    .show_separator_line(false)
                     .resizable(true)
                     .default_size(300.0)
                     .min_size(120.0)
                     .show(ui, |ui| self.browser_panel(ui));
             }
-            egui::CentralPanel::default_margins().show(ui, |ui| {
+            egui::CentralPanel::default().frame(card).show(ui, |ui| {
                 bottom_actions = self.bottom_panel(ui);
             });
             self.apply_actions(bottom_actions);
@@ -1786,6 +1947,8 @@ impl App {
             return;
         }
         egui::Panel::bottom("bottom")
+            .frame(card)
+            .show_separator_line(false)
             .resizable(true)
             .default_size(340.0)
             .min_size(80.0)
@@ -1801,6 +1964,8 @@ impl App {
             });
         if !self.settings.ui.hide_browser {
             egui::Panel::left("browser")
+                .frame(card)
+                .show_separator_line(false)
                 .resizable(true)
                 .default_size(300.0)
                 .min_size(120.0)
@@ -1810,7 +1975,7 @@ impl App {
         let mut actions = Vec::new();
         self.refresh_auto_targets();
         let auto_targets = self.auto_targets.take().unwrap_or_default();
-        egui::CentralPanel::default_margins().show(ui, |ui| {
+        egui::CentralPanel::default().frame(card).show(ui, |ui| {
             let auto_targets = &auto_targets.1;
             let levels: std::collections::HashMap<_, _> = self
                 .graph
@@ -1837,6 +2002,7 @@ impl App {
 
     /// The work after drawing a frame: background jobs, engine sync, autosave, title.
     fn after_frame(&mut self, ctx: &egui::Context) {
+        self.was_typing = musiton_ui::text_input_focused(ctx);
         self.poll_background(ctx);
         if let Some((_, engine)) = &self.output {
             if engine.backlog().0 > 0 {
@@ -1874,7 +2040,11 @@ impl App {
     /// The transport bar and what it changed.
     fn transport_panel(&mut self, ui: &mut egui::Ui) {
         let mut out = transport::TransportOutput::default();
-        egui::Panel::top("transport").show(ui, |ui| {
+        let card = musiton_ui::look::card(ui.style());
+        let row = egui::Panel::top("transport")
+            .frame(card)
+            .show_separator_line(false);
+        row.show(ui, |ui| {
             let engine = self.output.as_mut().map(|(_, e)| e);
             out = self.transport.ui(ui, &mut self.doc.project, engine);
         });
@@ -1992,10 +2162,10 @@ impl App {
         self.poll_preview();
         self.update_conversion();
         self.midi_controls();
-        self.update_dawproject_import();
+        self.update_song_import();
         #[cfg(feature = "link")]
         self.update_link(ctx);
-        if self.jobs.dawproject_import.is_some() {
+        if self.jobs.song_import.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.update_warps();
@@ -2079,10 +2249,7 @@ impl App {
         if self.win.plugin_downloads.take_rescan() {
             self.plugins.installed.scan(false);
         }
-        egui::Window::new("Keyboard shortcuts")
-            .open(&mut self.win.shortcuts)
-            .collapsible(false)
-            .show(ctx, musiton_ui::shortcuts::shortcuts_table);
+        self.shortcuts_window(ctx);
 
         self.history_window(ctx);
         self.song_notes_window(ctx);
@@ -2107,6 +2274,7 @@ impl App {
             None => {}
         }
         self.export_ui(ctx);
+        self.freeze_ui(ctx);
         settings_dialog::apply(ctx, &self.settings.ui);
         let full_power_works = self.audio_io.power.available();
         let dialog = &mut self.win.settings_dialog;
@@ -2118,6 +2286,7 @@ impl App {
             Some(settings_dialog::SettingsAction::OpenAudio) => {
                 self.win.audio_dialog.open(&self.settings.audio)
             }
+            Some(settings_dialog::SettingsAction::OpenShortcuts) => self.win.shortcuts = true,
             None => {}
         }
         self.unsaved_dialog(ctx);
@@ -2280,6 +2449,7 @@ impl eframe::App for App {
         zone!("UI logic");
         self.guarded(|app| {
             app.finish_export(ctx);
+            app.finish_freeze(ctx);
             app.serve_remote(ctx);
             app.update_power(ctx);
             musiton_plugin_host::pump();

@@ -11,6 +11,9 @@ impl App {
         param: u32,
         value: f64,
     ) {
+        if self.device_is_frozen(device) {
+            return;
+        }
         self.plugins.set.set_param(device, param, value);
         self.doc.settings_changed();
         self.plugins.dirty = true;
@@ -112,6 +115,9 @@ impl App {
 
     /// Opens the editor window of a plugin device.
     pub(crate) fn open_plugin_editor(&mut self, device: musiton_core::ids::DeviceId) {
+        if self.device_is_frozen(device) {
+            return;
+        }
         let p = &self.doc.project;
         let title = p
             .tracks

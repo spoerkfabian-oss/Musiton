@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, RichText};
 use musiton_app::assets::AssetStore;
 use musiton_app::{engine_graph, export};
-use musiton_core::{Tick, PPQ};
+use musiton_core::{frame_mark, profile, zone, Tick, PPQ};
 use musiton_engine::nodes::MIDI_TRACK_LIVE;
 use musiton_engine::{EngineCommand, EngineHandle};
 use musiton_io::audio::{self, AudioOutput, OutputRequest};
@@ -47,6 +47,8 @@ pub struct App {
     export: Option<export::ExportTask>,
     status: String,
     title: String,
+    /// The recording the UI thread is registered for (see `profile::sync_thread`).
+    profiled: u64,
 }
 
 /// Colour of a chord block.
@@ -96,6 +98,7 @@ impl App {
             export: None,
             status,
             title: String::new(),
+            profiled: 0,
         };
         app.start_audio();
         app
@@ -982,6 +985,9 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        profile::sync_thread(&mut self.profiled, "UI");
+        frame_mark!();
+        zone!("UI");
         let ctx = ui.ctx().clone();
         // Commands that did not fit into the engine's queue go now (and the next frame
         // comes soon while some still wait).

@@ -498,6 +498,37 @@ fn the_click_that_closes_the_right_click_menu_draws_nothing() {
 }
 
 #[test]
+fn a_click_on_the_bar_numbers_moves_the_song_position() {
+    let mut p = project();
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.start = Tick(16 * PPQ);
+    }
+    let (ctx, mut roll) = opened(&p);
+    // The ruler lies between the toolbar and the notes, whose first row is found by
+    // clicking: the first height that answers with a position is the ruler.
+    let at = |ctx: &egui::Context, roll: &mut PianoRoll, y: f32| {
+        let pos = Pos2::new(52.0 + 0.12 * 1000.0, y);
+        frame(
+            ctx,
+            roll,
+            &p,
+            vec![egui::Event::PointerMoved(pos), button(pos, LEFT, true)],
+        );
+        let mut actions = frame(ctx, roll, &p, vec![button(pos, LEFT, false)]);
+        actions.extend(frame(ctx, roll, &p, vec![]));
+        actions.into_iter().find_map(|a| match a {
+            UiAction::Locate(t) => Some(t.0),
+            _ => None,
+        })
+    };
+    let found = (20..80)
+        .step_by(4)
+        .find_map(|y| at(&ctx, &mut roll, y as f32));
+    // 1000 ticks into the clip, on the 1/16 grid, counted from the song's start.
+    assert_eq!(found, Some(16 * PPQ + 960));
+}
+
+#[test]
 fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
     let mut p = project();
     let note = |k: i64| musiton_project::Note {
@@ -524,7 +555,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
     }
     let shown = |p: &Project| match &p.tracks[0].clips[0] {
         Clip::Midi(m) => (m.notes.iter())
-            .map(|n| n.lyric.shown())
+            .map(|n| n.lyric.shown().to_owned())
             .collect::<Vec<_>>(),
         Clip::Audio(_) => Vec::new(),
     };

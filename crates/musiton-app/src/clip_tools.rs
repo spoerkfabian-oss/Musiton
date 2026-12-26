@@ -150,7 +150,7 @@ impl App {
     }
 
     /// The song's audio folder (made if needed); `None` with a message for an unsaved song.
-    fn audio_dir(&mut self) -> Option<std::path::PathBuf> {
+    pub(crate) fn audio_dir(&mut self) -> Option<std::path::PathBuf> {
         let Some(dir) = self.doc.dir().map(|d| d.join("audio")) else {
             self.set_status("Save the song first: the new audio file goes into its folder");
             return None;
@@ -188,7 +188,7 @@ fn reversed(audio: &AudioData) -> AudioData {
 }
 
 /// `<stem>.wav`, or `<stem> 2.wav`, … if that file exists in `dir`.
-fn free_name(dir: &Path, stem: &str) -> String {
+pub(crate) fn free_name(dir: &Path, stem: &str) -> String {
     let clean: String = stem
         .chars()
         .map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
@@ -206,7 +206,13 @@ fn free_name(dir: &Path, stem: &str) -> String {
 }
 
 /// The clips mixed from `from` to `to` (stereo, at `rate`).
-fn render(clips: Vec<PlayerClip>, tempo: &TempoMap, rate: u32, from: Tick, to: Tick) -> AudioData {
+pub(crate) fn render(
+    clips: Vec<PlayerClip>,
+    tempo: &TempoMap,
+    rate: u32,
+    from: Tick,
+    to: Tick,
+) -> AudioData {
     let sr = rate as f32;
     let start = tempo.tick_to_sample(from.0 as f64, f64::from(sr)).round() as u64;
     let end = tempo.tick_to_sample(to.0 as f64, f64::from(sr)).round() as u64;

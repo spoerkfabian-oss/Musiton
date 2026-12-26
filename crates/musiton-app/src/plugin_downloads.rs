@@ -830,6 +830,7 @@ impl Dialog {
                 };
                 ui.add(
                     egui::ProgressBar::new(p)
+                        .corner_radius(0.0)
                         .desired_width(120.0)
                         .show_percentage(),
                 );

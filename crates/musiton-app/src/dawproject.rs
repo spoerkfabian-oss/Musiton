@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::xml::{parse, Node};
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
 use musiton_project::{
@@ -368,94 +369,6 @@ fn project_xml(p: &Project, audio: &HashMap<AssetId, (u32, u32, f64)>) -> String
 
 // ---- Import ----------------------------------------------------------------------------
 
-/// An XML element.
-#[derive(Debug, Default)]
-struct Node {
-    name: String,
-    attrs: Vec<(String, String)>,
-    children: Vec<Node>,
-}
-
-impl Node {
-    fn attr(&self, key: &str) -> Option<&str> {
-        self.attrs
-            .iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
-    }
-
-    fn num(&self, key: &str) -> Option<f64> {
-        self.attr(key)?.trim().parse().ok()
-    }
-
-    fn child(&self, name: &str) -> Option<&Node> {
-        self.children.iter().find(|c| c.name == name)
-    }
-
-    fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Node> + 'a {
-        self.children.iter().filter(move |c| c.name == name)
-    }
-
-    /// The first element named `name` at any depth below.
-    fn find(&self, name: &str) -> Option<&Node> {
-        self.children.iter().find_map(|c| {
-            if c.name == name {
-                Some(c)
-            } else {
-                c.find(name)
-            }
-        })
-    }
-}
-
-fn parse(xml: &str) -> Result<Node, String> {
-    use quick_xml::events::{BytesStart, Event};
-    let mut reader = quick_xml::Reader::from_str(xml);
-    let element = |e: &BytesStart| -> Result<Node, String> {
-        let mut node = Node {
-            name: String::from_utf8_lossy(e.name().as_ref()).into_owned(),
-            ..Node::default()
-        };
-        for a in e.attributes() {
-            let a = a.map_err(|e| e.to_string())?;
-            let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
-            let value = a
-                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                .map_err(|e| e.to_string())?
-                .into_owned();
-            node.attrs.push((key, value));
-        }
-        Ok(node)
-    };
-    let mut stack: Vec<Node> = vec![Node::default()];
-    loop {
-        match reader.read_event().map_err(|e| e.to_string())? {
-            Event::Start(e) => stack.push(element(&e)?),
-            Event::Empty(e) => {
-                let node = element(&e)?;
-                if let Some(top) = stack.last_mut() {
-                    top.children.push(node);
-                }
-            }
-            Event::End(_) => {
-                let node = stack.pop().ok_or("unbalanced XML")?;
-                stack
-                    .last_mut()
-                    .ok_or("unbalanced XML")?
-                    .children
-                    .push(node);
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-    }
-    let mut root = stack.pop().ok_or("empty XML")?;
-    root.children
-        .pop()
-        .filter(|n| n.name == "Project")
-        .ok_or_else(|| "not a DAWproject file (no <Project>)".to_owned())
-}
-
 fn strip(channel: Option<&Node>) -> ChannelStrip {
     let mut s = ChannelStrip::default();
     let Some(ch) = channel else {
@@ -482,7 +395,7 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
         .map_err(|_| "no project.xml in the file".to_owned())?
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
-    let root = parse(&xml)?;
+    let root = parse(&xml, "Project")?;
     std::fs::create_dir_all(song_dir).map_err(|e| e.to_string())?;
     let unpack = song_dir.join(".dawproject-import");
     let mut p = Project {
@@ -994,7 +907,7 @@ mod tests {
     </Lanes>
   </Arrangement>
 </Project>"#;
-        let root = parse(xml).unwrap();
+        let root = parse(xml, "Project").unwrap();
         let c = root.find("Clip").unwrap();
         let warps: Vec<(f64, f64)> = c
             .find("Warps")
@@ -1008,7 +921,7 @@ mod tests {
             c.find("File").and_then(|f| f.attr("path")),
             Some("audio/x.wav")
         );
-        assert!(parse("<Other/>").is_err());
+        assert!(parse("<Other/>", "Project").is_err());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Drum rack pads in the device panel: a 4 × 4 grid (pad 1 bottom left, like hardware
 //! pads). Clicking a pad selects it and plays it; the panel then shows only its knobs.
 
-use egui::{Color32, Sense, Stroke, Ui};
+use egui::{Sense, Stroke, Ui};
 use musiton_core::ids::AssetId;
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_project::{key_name, DeviceKind, DeviceSlot, SampleZone};
@@ -133,33 +133,35 @@ fn pad_button(
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(104.0, 46.0), Sense::click());
     // Sound option 0 is "Off".
     let off = value(layout.param(pad, 0)) == 0.0;
+    let v = ui.visuals();
     let fill = if pad == selected {
-        Color32::from_rgb(70, 110, 160)
+        v.selection.bg_fill
     } else if off {
-        Color32::from_gray(35)
+        crate::look::shades(v).sunken
     } else if resp.hovered() {
-        Color32::from_gray(70)
+        v.widgets.hovered.bg_fill
     } else {
-        Color32::from_gray(55)
+        v.widgets.inactive.bg_fill
     };
+    let (strong, weak) = (v.strong_text_color(), v.weak_text_color());
     let p = ui.painter();
-    p.rect_filled(rect, 5.0, fill);
+    p.rect_filled(rect, 0.0, fill);
     if pad == selected {
         p.rect_stroke(
             rect,
-            5.0,
-            Stroke::new(1.5, Color32::WHITE),
+            0.0,
+            Stroke::new(1.5, crate::look::ACCENT),
             egui::StrokeKind::Inside,
         );
     }
-    let text = if off { Color32::GRAY } else { Color32::WHITE };
+    let text = if off { weak } else { strong };
     let small = egui::FontId::proportional(10.0);
     p.text(
         rect.left_top() + egui::vec2(5.0, 4.0),
         egui::Align2::LEFT_TOP,
         format!("{} · {}", pad + 1, key_name(key)),
         small.clone(),
-        Color32::LIGHT_GRAY,
+        weak,
     );
     let choke = value(layout.param(pad, layout.fields.saturating_sub(1))).round();
     if choke > 0.0 {
@@ -168,7 +170,7 @@ fn pad_button(
             egui::Align2::RIGHT_TOP,
             format!("C{choke}"),
             small,
-            Color32::from_rgb(240, 170, 60),
+            crate::look::ACCENT,
         );
     }
     let name: String = if label.chars().count() > 15 {
