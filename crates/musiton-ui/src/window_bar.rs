@@ -2,9 +2,9 @@
 //! top row and changing its size at its edges. The system draws none of this for a window
 //! without decorations.
 //!
-//! The buttons are drawn from three plain shapes (a bar, a frame, a square), in gray with a
-//! gradient from the upper left to the lower right; under the mouse they turn yellow, blue
-//! and red.
+//! The buttons are drawn from three plain shapes (a bar, a frame, a square), each with a
+//! gradient of two colours from the upper left to the lower right, soft at rest and full under
+//! the mouse.
 
 use egui::{
     pos2, vec2, Align2, Color32, CursorIcon, Mesh, Painter, PointerButton, Pos2, Rect,
