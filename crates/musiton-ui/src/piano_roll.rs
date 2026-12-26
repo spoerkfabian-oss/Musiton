@@ -1360,6 +1360,7 @@ impl PianoRoll {
                 length: Tick(length),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             };
             let r = self.note_rect(grid, &ghost);
             if r.intersects(grid) {
@@ -1813,6 +1814,7 @@ impl PianoRoll {
             ),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }
     }
 

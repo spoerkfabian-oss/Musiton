@@ -162,6 +162,7 @@ mod tests {
             length: Tick(480),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         };
         for (i, device) in ["polysynth", "drumrack"].iter().enumerate() {
             let i = i as u64;

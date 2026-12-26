@@ -227,6 +227,7 @@ fn chop_cuts_all_notes_with_its_key() {
             length: Tick(PPQ),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -273,6 +274,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 length: Tick(length),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             })
             .collect();
     }
@@ -538,6 +540,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
         length: Tick(PPQ),
         channel: 0,
         lyric: Default::default(),
+        bend: Default::default(),
     };
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
         m.notes = vec![note(0), note(1)];

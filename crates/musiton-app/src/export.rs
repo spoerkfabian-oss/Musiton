@@ -558,6 +558,7 @@ mod tests {
             length: Tick(8 * PPQ),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }];
         project.tracks.push(Track {
             id: TrackId(1),

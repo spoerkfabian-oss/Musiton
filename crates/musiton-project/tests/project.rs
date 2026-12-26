@@ -133,6 +133,7 @@ fn change_content(clip: &mut Clip, value: u8) {
             length: Tick(1),
             channel: 0,
             lyric: Default::default(),
+            bend: Default::default(),
         }),
     }
 }
@@ -304,6 +305,7 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                             length: Tick(l),
                             channel: 0,
                             lyric: Default::default(),
+                            bend: Default::default(),
                         })
                         .collect(),
                     cc: Vec::new(),
@@ -1059,6 +1061,7 @@ fn full_song() -> Project {
                 length: Tick(960),
                 channel: 0,
                 lyric: Default::default(),
+                bend: Default::default(),
             }],
             cc: vec![CcEvent {
                 tick: Tick(0),
