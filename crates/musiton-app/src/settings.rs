@@ -60,6 +60,8 @@ pub struct UiSettings {
     pub timesaver: bool,
     /// The browser on the left is hidden (more room for the song).
     pub hide_browser: bool,
+    /// The system draws the window's title bar and buttons instead of Musiton.
+    pub system_frame: bool,
     /// The set of keyboard shortcuts and the user's own keys.
     pub keys: musiton_ui::keymap::KeySettings,
 }
@@ -78,6 +80,7 @@ impl Default for UiSettings {
             full_power: true,
             timesaver: true,
             hide_browser: false,
+            system_frame: false,
             keys: Default::default(),
         }
     }
@@ -215,6 +218,7 @@ mod tests {
                 full_power: false,
                 timesaver: false,
                 hide_browser: true,
+                system_frame: true,
                 keys: {
                     use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};
                     let mut keys = KeySettings {

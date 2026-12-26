@@ -150,6 +150,8 @@ fn main() -> anyhow::Result<()> {
         })
         .map(PathBuf::from);
     let opengl = std::env::var_os(RENDERER_ENV).is_some_and(|v| v == "opengl");
+    let system_frame =
+        Settings::default_path().is_some_and(|p| Settings::load_from(&p).ui.system_frame);
     let options = eframe::NativeOptions {
         renderer: if opengl {
             eframe::Renderer::Glow
@@ -159,6 +161,7 @@ fn main() -> anyhow::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_inner_size([1280.0, 800.0])
+            .with_decorations(system_frame)
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
                     .unwrap_or_default(),
@@ -1864,7 +1867,8 @@ impl App {
         });
         let window = egui::ViewportBuilder::default()
             .with_title(format!("{title} — {APP_NAME}"))
-            .with_inner_size([1100.0, 640.0]);
+            .with_inner_size([1100.0, 640.0])
+            .with_decorations(self.settings.ui.system_frame);
         if std::mem::take(&mut self.focus_roll_window) {
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
@@ -1880,9 +1884,23 @@ impl App {
                     self.transport.toggle_play = true;
                 }
             }
-            egui::CentralPanel::default_margins()
+            let own_frame = !self.settings.ui.system_frame;
+            if own_frame {
+                let bare = musiton_ui::look::bare(ui.style());
+                egui::Panel::top("roll_title")
+                    .frame(bare)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| musiton_ui::window_bar::rest_of_row(ui, &title));
+                    });
+            }
+            let actions = egui::CentralPanel::default_margins()
                 .show(ui, |ui| self.piano_roll_ui(ui))
-                .inner
+                .inner;
+            if own_frame {
+                musiton_ui::window_bar::frame(ui);
+            }
+            actions
         });
         self.apply_actions(actions);
     }
@@ -2280,6 +2298,10 @@ impl App {
         let dialog = &mut self.win.settings_dialog;
         match dialog.show(ctx, &self.settings.ui, full_power_works) {
             Some(settings_dialog::SettingsAction::Changed(ui_settings)) => {
+                if ui_settings.system_frame != self.settings.ui.system_frame {
+                    let decorated = egui::ViewportCommand::Decorations(ui_settings.system_frame);
+                    ctx.send_viewport_cmd(decorated);
+                }
                 self.settings.ui = ui_settings;
                 self.save_settings();
             }
@@ -2469,6 +2491,9 @@ impl eframe::App for App {
             app.update_lock();
             app.recovery_dialog(&ctx);
         });
+        if !self.settings.ui.system_frame {
+            musiton_ui::window_bar::frame(ui);
+        }
         self.error_dialog(&ctx);
         frame_mark!();
     }

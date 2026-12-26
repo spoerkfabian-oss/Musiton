@@ -25,6 +25,7 @@ pub mod shortcuts;
 pub mod step_seq;
 pub(crate) mod tempo_fx_picture;
 pub mod view;
+pub mod window_bar;
 
 use musiton_core::Tick;
 use musiton_project::Edit;

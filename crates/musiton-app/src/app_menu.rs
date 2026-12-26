@@ -9,6 +9,9 @@ impl App {
             ui.menu_button("Edit", |ui| self.edit_menu(ui));
             ui.menu_button("Options", |ui| self.options_menu(ui));
             ui.menu_button("Help", |ui| self.help_menu(ui));
+            if !self.settings.ui.system_frame {
+                musiton_ui::window_bar::rest_of_row(ui, &self.title);
+            }
         });
     }
 

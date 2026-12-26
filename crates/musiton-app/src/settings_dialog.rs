@@ -66,6 +66,13 @@ impl SettingsDialog {
                         )
                         .on_hover_text("Ctrl+Plus / Ctrl+Minus also zoom");
                         ui.end_row();
+                        ui.label("Window");
+                        ui.checkbox(&mut s.system_frame, "Title bar of the system")
+                            .on_hover_text(
+                                "Instead of Musiton's own buttons in the menu row. Switch it \
+                                 on if moving or resizing the window does not work.",
+                            );
+                        ui.end_row();
                         ui.label("Autosave");
                         ui.add(
                             egui::DragValue::new(&mut s.autosave_minutes)
