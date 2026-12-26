@@ -60,7 +60,7 @@ musiton/
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
-│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons
+│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame)
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)

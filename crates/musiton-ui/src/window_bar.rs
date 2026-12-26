@@ -97,12 +97,22 @@ fn button(ui: &mut Ui, rect: Rect, kind: Button, name: &str) -> Response {
     let corner = (rect.center() - vec2(ICON, ICON) / 2.0).round();
     let icon = Rect::from_min_size(corner, vec2(ICON, ICON));
     let colors = kind.colors(hovered, ui.visuals().dark_mode);
-    gradient(ui.painter(), icon, &kind.shape(icon), colors);
+    let parts = kind.shape(icon);
+    let whole = parts.iter().copied().reduce(|a, b| a.union(b));
+    gradient(ui.painter(), whole.unwrap_or(icon), &parts, colors);
     resp.on_hover_text(name)
 }
 
 fn is_maximized(ui: &Ui) -> bool {
     ui.input(|i| i.viewport().maximized.unwrap_or(false))
+}
+
+/// Lets the system move or resize the window with the pressed mouse. It keeps the release of
+/// the button for itself, so egui would think it still down and ignore the next press.
+fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
+    ctx.send_viewport_cmd(command);
+    ctx.stop_dragging();
+    ctx.input_mut(|i| i.pointer = egui::PointerState::default());
 }
 
 /// The rest of a window's top row: `title` in the middle, the buttons at the right end.
@@ -118,7 +128,7 @@ pub fn rest_of_row(ui: &mut Ui, title: &str) {
     if drag.double_clicked_by(PointerButton::Primary) {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     } else if drag.drag_started_by(PointerButton::Primary) {
-        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        hand_over(&ctx, ViewportCommand::StartDrag);
     }
     let split = row.right() - 3.0 * BUTTON;
     let words = Rect::from_min_max(row.min, pos2(split - 8.0, row.bottom()));
@@ -228,8 +238,7 @@ pub fn frame(ui: &mut Ui) {
             let id = ui.scope_id().with(("window edge", i));
             let resp = ui.interact(zone, id, Sense::drag()).on_hover_cursor(cursor);
             if resp.drag_started_by(PointerButton::Primary) {
-                ui.ctx()
-                    .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+                hand_over(ui.ctx(), ViewportCommand::BeginResize(direction));
             }
         }
     }
