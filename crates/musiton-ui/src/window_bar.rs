@@ -32,15 +32,29 @@ enum Button {
 }
 
 impl Button {
-    /// The gradient's colours, upper left and lower right.
+    /// The gradient's two colours, upper left and lower right: soft at rest (a little deeper on
+    /// a light row, where they would fade away), full under the mouse.
     fn colors(self, hovered: bool, dark: bool) -> (Color32, Color32) {
         let rgb = Color32::from_rgb;
-        match (hovered, self) {
-            (false, _) if dark => (Color32::from_gray(255), Color32::from_gray(48)),
-            (false, _) => (Color32::from_gray(176), Color32::from_gray(16)),
-            (true, Self::Minimize) => (rgb(255, 242, 150), rgb(184, 84, 0)),
-            (true, Self::Maximize) => (rgb(168, 238, 255), rgb(8, 52, 140)),
-            (true, Self::Close) => (rgb(255, 184, 160), rgb(136, 6, 22)),
+        let (full, soft) = match self {
+            Self::Minimize => (
+                (rgb(255, 228, 92), rgb(255, 61, 139)),
+                (rgb(255, 243, 168), rgb(255, 122, 176)),
+            ),
+            Self::Maximize => (
+                (rgb(47, 243, 224), rgb(122, 44, 255)),
+                (rgb(157, 255, 245), rgb(168, 120, 255)),
+            ),
+            Self::Close => (
+                (rgb(255, 176, 46), rgb(224, 0, 45)),
+                (rgb(255, 212, 138), rgb(255, 74, 102)),
+            ),
+        };
+        let between = |a: Color32, b: Color32| a.lerp_to_gamma(b, 0.5);
+        match (hovered, dark) {
+            (true, _) => full,
+            (false, true) => soft,
+            (false, false) => (between(soft.0, full.0), between(soft.1, full.1)),
         }
     }
 
