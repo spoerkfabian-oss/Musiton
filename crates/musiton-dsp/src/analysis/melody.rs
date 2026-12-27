@@ -17,6 +17,10 @@ const SHORTEST: usize = 8;
 const HOLE: usize = 4;
 /// Half the time the pitch is averaged over (looks): together one slow turn of a vibrato.
 const HALF_TURN: usize = 9;
+/// Looks in which the voice must have held a key for a note of its own.
+const HELD: usize = 5;
+/// Moving farther than this within three looks is a jump, no vibrato (semitones).
+const JUMP: f32 = 1.2;
 /// Vibrato: least depth (semitones) and its speeds (Hz).
 const LEAST_DEPTH: f32 = 0.15;
 const SPEEDS: (f32, f32) = (3.5, 9.0);
@@ -164,7 +168,7 @@ fn phrases(looks: &[Look]) -> Vec<Phrase> {
         out.push(Phrase {
             from,
             level: level.collect(),
-            calm: calmed(&pitch, HALF_TURN),
+            calm: without_vibrato(&pitch),
             pitch,
         });
     }
@@ -211,12 +215,37 @@ fn right_attack(pitch: &mut [f32]) {
 
 /// Every value the mean of those up to `half` away (fewer at the ends, as many on both sides).
 fn calmed(x: &[f32], half: usize) -> Vec<f32> {
+    averaged(x, |_| half)
+}
+
+/// [`calmed`] with a `half` for every place.
+fn averaged(x: &[f32], half: impl Fn(usize) -> usize) -> Vec<f32> {
     (0..x.len())
         .map(|i| {
-            let h = half.min(i).min(x.len() - 1 - i);
+            let h = half(i).min(i).min(x.len() - 1 - i);
             x[i - h..=i + h].iter().sum::<f32>() / (2 * h + 1) as f32
         })
         .collect()
+}
+
+/// The mean over a turn of a vibrato, never across a jump to another note: between two notes
+/// the pitch moves faster than any vibrato.
+fn without_vibrato(pitch: &[f32]) -> Vec<f32> {
+    let mut room = vec![HALF_TURN; pitch.len()];
+    for (i, w) in pitch.windows(4).enumerate() {
+        if (w[3] - w[0]).abs() > JUMP {
+            room[i + 1] = 0;
+            room[i + 2] = 0;
+        }
+    }
+    // The distance to the next jump on either side.
+    for i in 1..room.len() {
+        room[i] = room[i].min(room[i - 1] + 1);
+    }
+    for i in (1..room.len()).rev() {
+        room[i - 1] = room[i - 1].min(room[i] + 1);
+    }
+    averaged(pitch, |i| room[i])
 }
 
 /// How far the whole melody lies above the keys (-0.5..0.5 semitones).
@@ -275,7 +304,7 @@ impl Phrase {
                 let near = (self.pitch[*i] - tuning - r.2).abs() < 0.6;
                 near && (step(&self.pitch, *i) < 0.08 || step(&self.calm, *i) < 0.03)
             };
-            (r.0..r.1).filter(held).count() >= SHORTEST
+            (r.0..r.1).filter(held).count() >= HELD
         };
         for r in runs.iter().filter(there) {
             match long.last_mut() {
@@ -450,6 +479,40 @@ mod tests {
             let middle = n.curve[n.curve.len() / 2].1;
             assert!(middle.abs() < 0.05, "{i}: {middle}");
         }
+    }
+
+    #[test]
+    fn quick_lines_with_leaps_keep_every_note() {
+        let lines: [(&[f32], f32); 4] = [
+            (&[60.0, 64.0, 67.0, 72.0, 67.0, 64.0, 60.0, 64.0], 0.125),
+            (&[60.0, 67.0, 60.0, 67.0, 60.0, 67.0, 60.0, 67.0], 0.2),
+            (&[60.0, 62.0, 64.0, 65.0, 67.0, 69.0, 71.0, 72.0], 0.125),
+            (&[57.0, 60.0, 59.0, 57.0, 64.0, 62.0, 60.0, 62.0], 0.11),
+        ];
+        for (line, each) in lines {
+            let at = |t: f32| line[((t / each).max(0.0) as usize).min(line.len() - 1)];
+            // A voice takes about 30 ms from one note to the next.
+            let glide = |t: f32| {
+                (0..7)
+                    .map(|k| at(t + 0.005 * (k as f32 - 3.0)))
+                    .sum::<f32>()
+            };
+            let x = voice(line.len() as f32 * each, |t| (glide(t) / 7.0, 1.0));
+            let notes = detect(&x, SR);
+            let want: Vec<u8> = line.iter().map(|k| *k as u8).collect();
+            assert_eq!(keys(&notes), want, "{each}");
+            for (i, n) in notes.iter().enumerate() {
+                assert!((n.start - i as f32 * each).abs() < 0.03, "{i}: {}", n.start);
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_vibrato_is_still_one_note() {
+        let x = voice(1.5, |t| (57.0 + 0.95 * (TAU * 5.5 * t).sin(), 1.0));
+        let notes = detect(&x, SR);
+        assert_eq!(keys(&notes), [57]);
+        assert!(notes[0].vibrato.is_some());
     }
 
     #[test]

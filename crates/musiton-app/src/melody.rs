@@ -130,14 +130,13 @@ fn bend(s: &Sung) -> NoteBend {
         out.set(point(last));
         while out.points().len() < MAX_POINTS {
             let off = |c: &(f32, f32)| (out.curve(c.0 / length) - c.1).abs();
-            let worst = s.curve.iter().max_by(|a, b| off(a).total_cmp(&off(b)));
+            let free = |c: &&(f32, f32)| out.points().iter().all(|q| q.at != at(c.0));
+            let left = s.curve.iter().filter(free);
+            let worst = left.max_by(|a, b| off(a).total_cmp(&off(b)));
             let Some(worst) = worst.filter(|c| off(c) > EXACT) else {
                 break;
             };
             let p = point(worst);
-            if out.points().iter().any(|q| q.at == p.at) {
-                break;
-            }
             out.set(p);
         }
     }
@@ -186,6 +185,20 @@ mod tests {
             assert!((b.curve(t) - way(t)).abs() < 0.4, "{t}: {b:?}");
         }
         assert!(bend(&sung(|t| 0.1 * t)).is_plain());
+
+        // A note of 30 s: many moments share a position at the scoop, the fall still counts.
+        let mut long = sung(|_| 0.0);
+        long.end = long.start + 30.0;
+        let way = |t: f32| match t {
+            t if t < 0.03 => -3.0,
+            t if t > 28.0 => 28.0 - t,
+            _ => 0.0,
+        };
+        long.curve = (0..3000)
+            .map(|i| i as f32 / 100.0)
+            .map(|t| (t, way(t)))
+            .collect();
+        assert!(bend(&long).curve(27.0 / 30.0).abs() < 0.2);
     }
 
     #[test]
