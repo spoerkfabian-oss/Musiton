@@ -1056,8 +1056,14 @@ pub fn set_samples(
     if rack {
         check_rack_zones(&zones_in)?;
     }
+    let grains = devices
+        .get(index)
+        .is_some_and(|d| d.type_id() == musiton_devices::GRANULAR);
+    if grains && zones_in.len() != 1 {
+        return Err("a Granular instrument plays one sample".into());
+    }
     let replaced = match devices.get(index) {
-        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack => None,
+        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack || grains => None,
         Some(d) if index == 0 => Some(d.type_id().to_owned()),
         None if index == devices.len() && index == 0 => Some(String::new()),
         _ => {
@@ -1087,6 +1093,7 @@ pub fn set_samples(
     let mut imported: Vec<(String, musiton_core::ids::AssetId, String)> = Vec::new();
     let mut audio = Vec::new();
     let mut edits = Vec::new();
+    let mut root = None;
     let mut out_zones = Vec::new();
     let mut new_zones = Vec::new();
     for (z, mut zone) in zones.iter().zip(zones_in) {
@@ -1115,6 +1122,11 @@ pub fn set_samples(
             zone = musiton_project::SampleZone::new(zone.key, asset);
             out_zones.push(json!({"file": file, "key": zone.key,
                 "pad": musiton_devices::drum_rack::pad_of(zone.key).map(|p| p + 1)}));
+        } else if grains {
+            // One sample on all keys: its root key is a knob of the instrument.
+            root = zone.root_key;
+            zone = musiton_project::SampleZone::new(60, asset);
+            out_zones.push(json!({"file": file, "root_key": root}));
         } else {
             out_zones.push(
                 json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
@@ -1137,11 +1149,14 @@ pub fn set_samples(
             d.set_param(id::pad(pad, id::SOUND), Some(f32::from(sound::SAMPLE)));
         }
     }
+    if let (Some(d), Some(root)) = (devices.get_mut(index), root) {
+        d.set_param(musiton_devices::granular::id::ROOT, Some(f32::from(root)));
+    }
     if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
         devices.get_mut(index).map(|d| &mut d.kind)
     {
         // A drum rack replaces per pad: its other pads keep their files.
-        if replace && !rack {
+        if grains || (replace && !rack) {
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
@@ -2996,6 +3011,20 @@ mod tests {
         assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 1);
         // Another device index that is no Sampler is refused.
         assert!(set_samples(&mut p, Some(&song), &track, Some(3), &one, true).is_err());
+
+        // A Granular instrument keeps its type and takes one sample with its root key.
+        let set = json!({"action": "set_instrument", "track": "Keys", "instrument": "granular"});
+        apply(&mut p, set);
+        assert!(set_samples(&mut p, Some(&song), &track, None, &two, true).is_err());
+        for _ in 0..2 {
+            let done = set_samples(&mut p, Some(&song), &track, None, &one, false).unwrap();
+            assert!(done.answer.get("replaced_instrument").is_none());
+            done.edit.clone().apply(&mut p).unwrap();
+        }
+        let d = &p.track(TrackId(t)).unwrap().devices[0];
+        assert_eq!(d.type_id(), musiton_devices::GRANULAR);
+        assert_eq!(d.samples().len(), 1);
+        assert_eq!(d.param(musiton_devices::granular::id::ROOT), Some(36.0));
 
         // A drum rack keeps its type: files go onto pads, whose sound becomes Sample.
         apply(

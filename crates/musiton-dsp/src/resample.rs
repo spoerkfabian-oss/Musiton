@@ -77,11 +77,21 @@ impl Mipmap {
     /// Sample at position `pos` (in original samples) when playing `ratio` times faster.
     #[inline]
     pub fn read(&self, pos: f64, ratio: f64) -> f32 {
-        let level = if ratio > 1.0 {
+        self.read_level(pos, Self::level(ratio))
+    }
+
+    /// The octave level for playing `ratio` times faster.
+    pub fn level(ratio: f64) -> usize {
+        if ratio > 1.0 {
             (ratio.log2().floor() as usize).min(OCTAVE_LEVELS)
         } else {
             0
-        };
+        }
+    }
+
+    /// Sample at position `pos` (in original samples) out of octave level `level`.
+    #[inline]
+    pub fn read_level(&self, pos: f64, level: usize) -> f32 {
         let Some(data) = self.levels.get(level) else {
             return 0.0;
         };

@@ -19,6 +19,7 @@ fn ty(type_id: &'static str, name: &'static str, params: &'static [ParamInfo]) -
         name,
         params,
         uses_samples: false,
+        own_sound: false,
         listed: true,
         sfz: false,
         presets: Vec::new(),

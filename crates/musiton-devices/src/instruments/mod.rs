@@ -5,6 +5,7 @@ pub mod drum_rack;
 pub mod drums;
 pub mod epiano;
 pub mod fm;
+pub mod granular;
 pub mod mallets;
 pub mod morph;
 pub mod organ;

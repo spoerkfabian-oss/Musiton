@@ -183,6 +183,11 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "bitcrusher" => out.push(crate::color_fx_picture::bitcrusher(look)),
         "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
         "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
+        "granular" => {
+            out.push(grains(look));
+            out.push(envelope(look));
+            out.push(filter(look));
+        }
         "beatrepeat" => out.push(crate::tempo_fx_picture::beat_repeat(look)),
         "autofilter" => {
             out.push(filter(look));
@@ -235,6 +240,37 @@ fn envelope(look: &Look) -> Picture {
     Picture::new("Envelope")
         .line(Ink::Guide, vec![[mark, 0.0], [mark, 1.0]])
         .curve(Ink::Main, N * 2, level)
+}
+
+/// The grains that start within half a second: how long, how close and how hard they are.
+fn grains(look: &Look) -> Picture {
+    const SPAN: f32 = 0.5;
+    /// Most of them lie over each other (as in the instrument).
+    const OVERLAP: f32 = 12.0;
+    let size = look.or("Grain size", 0.12).max(0.001);
+    let rate = look.option("Grain rate").and_then(|r| look.beats(r));
+    let every = match rate {
+        Some(b) => b * 60.0 / look.bpm.max(1.0),
+        None => 1.0 / look.or("Density", 40.0).max(0.1),
+    }
+    .max(size / OVERLAP);
+    let fade = (0.5 * (1.0 - look.or("Hardness", 0.0))).max(0.01);
+    let window = |t: f32| {
+        let edge = (t.min(1.0 - t) / fade).clamp(0.0, 1.0);
+        0.5 - 0.5 * (edge * std::f32::consts::PI).cos()
+    };
+    let mut p = Picture::new("Grains");
+    let count = (SPAN / every).ceil() as usize;
+    for k in 0..count.min(100) {
+        let start = k as f32 * every / SPAN;
+        let points = (0..=16)
+            .map(|i| i as f32 / 16.0)
+            .map(|t| [start + t * size / SPAN, 0.9 * window(t)])
+            .filter(|p| p[0] <= 1.0)
+            .collect();
+        p = p.line(if k == 0 { Ink::Main } else { Ink::Guide }, points);
+    }
+    p
 }
 
 /// Filter response over 20 Hz … 20 kHz (−36 … +18 dB).

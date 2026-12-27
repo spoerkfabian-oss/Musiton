@@ -10,7 +10,7 @@ pub mod plugin_presets;
 pub mod voices;
 
 pub use instruments::{
-    acid, drum_rack, drums, epiano, fm, mallets, morph, organ, pluck, polysynth, sampler,
+    acid, drum_rack, drums, epiano, fm, granular, mallets, morph, organ, pluck, polysynth, sampler,
     sfz_player, strings, wavetable,
 };
 
@@ -29,6 +29,8 @@ pub const SAMPLER: &str = "sampler";
 pub const DRUM_RACK: &str = "drumrack";
 /// Type id of the morph synth.
 pub const MORPH: &str = "morph";
+/// Type id of the granular instrument.
+pub const GRANULAR: &str = "granular";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
@@ -58,7 +60,7 @@ pub struct InstrumentType {
 }
 
 /// All built-in instruments.
-pub const INSTRUMENTS: [InstrumentType; 14] = [
+pub const INSTRUMENTS: [InstrumentType; 15] = [
     InstrumentType {
         type_id: POLYSYNTH,
         create: |_| Box::new(polysynth::Polysynth::new()),
@@ -169,6 +171,14 @@ pub const INSTRUMENTS: [InstrumentType; 14] = [
         params: &mallets::PARAMS,
         uses_samples: false,
         presets: mallets::PRESETS,
+    },
+    InstrumentType {
+        type_id: GRANULAR,
+        create: |samples| Box::new(granular::Granular::new(samples.first().map(|s| &s.1))),
+        name: "Granular",
+        params: &granular::PARAMS,
+        uses_samples: false,
+        presets: granular::PRESETS,
     },
     InstrumentType {
         type_id: SFZ,
