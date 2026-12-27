@@ -17,7 +17,7 @@ Choose an instrument in the `Device` tab. Every one has factory sounds under `Pr
 - `Drum synth`, `Drum rack` and `Sampler`.
 
 ## Two habits
-- Double-click a knob to set it back. Shift + drag moves it finely.
+- Double-click a knob to set it back. Shift + drag moves it finely, a right-click lets you type the exact value.
 - Every sound needs its own place. A low bass, a chord in the middle and a high lead fit together; three sounds at the same height do not.
 
 > The list shows only what suits the genre chosen in the browser (`Sounds for`). `Show all` lists everything.

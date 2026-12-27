@@ -60,7 +60,7 @@ musiton/
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
-│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame)
+│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
@@ -218,7 +218,7 @@ pub enum Edit { AddTrack{..}, RemoveTrack{..}, MoveTrack{..}, SetStrip{..}, AddC
 // ---- musiton-engine (audio side) ----
 pub struct ProcessContext<'a> {
     pub sample_rate: f32, pub frames: usize, pub playing: bool, pub sample_pos: u64,
-    pub tempo: &'a TempoMap, pub meter: MeterSegment /* signature at the block start + where it began */, pub metronome: bool,
+    pub tempo: &'a TempoMap, pub meter: MeterSegment /* signature at the block start + where it began */, pub metronome: Option<Click>,
     pub inputs: &'a [Vec<f32>], pub recording: bool, pub punch: Option<(u64, u64)>,
     pub live_midi: &'a [Event],
 }
@@ -264,7 +264,7 @@ pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..)
    3. **Strip:** fader, pan and mute/solo. A silent strip whose meter has run down only outputs silence.
    4. **Sends.**
    5. **Output:** to its bus or to master.
-4. Buses run in dependency order, then the master strip. The metronome is added after the master fader.
+4. Buses run in dependency order, then the master strip. The metronome is added after the master fader; how it clicks, how loud previews are and how the MIDI keyboard reacts are `EnginePrefs` (command `SetPrefs`), which belong to the program and not to the song.
 5. Meters are written to atomics, and recorded input goes to the disk ring.
 6. Delay compensation: each track's instrument and effect latencies are summed; where tracks meet (a bus input or the master input), the earlier ones pass through a `LatencyDelay` so all arrive together. The metronome is delayed by the master's latency. A plugin that changes its latency triggers a graph rebuild.
 
@@ -291,7 +291,7 @@ Per-user folders (Windows paths shown; Linux uses the XDG equivalents):
 
 | Path | Content |
 |---|---|
-| `%APPDATA%\Musiton\config\settings.json` | audio/MIDI devices, UI settings, recent projects |
+| `%APPDATA%\Musiton\config\settings.json` | audio/MIDI devices, all settings (look, editing, new songs, sound, program), last export choices and view, recent projects |
 | `%APPDATA%\Musiton\data\autosave\` | autosaves of songs that were never saved |
 | `%APPDATA%\Musiton\data\presets\<type>\` | user presets |
 | `%APPDATA%\Musiton\data\sessions\` | one OS-locked file per running window; a stale one means a crash → recovery offer |

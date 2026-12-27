@@ -111,7 +111,7 @@ impl SettingsDialog {
             .collapsible(false)
             .resizable(false)
             .show(ctx, |ui| {
-                ui.set_width(520.0);
+                ui.set_width(560.0);
                 ui.horizontal(|ui| {
                     for (page, name) in Page::ALL {
                         ui.selectable_value(&mut self.page, page, name);
@@ -229,8 +229,12 @@ fn look_page(ui: &mut Ui, s: &mut Settings) {
             .on_hover_text("Ctrl+Plus / Ctrl+Minus also zoom");
     });
     row(ui, "Track height", |ui| {
-        ui.add(Slider::new(&mut s.prefs.track_height, Prefs::TRACK_HEIGHTS).step_by(4.0))
-            .on_hover_text("Of the tracks in the arrangement: higher ones show more of the sound");
+        ui.add(
+            Slider::new(&mut s.prefs.track_height, Prefs::TRACK_HEIGHTS)
+                .step_by(4.0)
+                .fixed_decimals(0),
+        )
+        .on_hover_text("Of the tracks in the arrangement: higher ones show more of the sound");
     });
     row(ui, "Messages stay", |ui| {
         ui.add(percent(&mut s.ui.message_time, 0.5..=4.0))
@@ -264,16 +268,16 @@ fn editing_page(ui: &mut Ui, s: &mut Settings) {
         ui.checkbox(&mut s.prefs.hear_notes, "Play a note when it is dragged")
             .on_hover_text("In the piano roll. The keys on its left always sound.");
     });
-    row(ui, "Stop goes", |ui| {
+    row(ui, "After Stop", |ui| {
         let all = [
-            (OnStop::Back, "Back to where playing began"),
-            (OnStop::Stay, "Nowhere"),
-            (OnStop::SongStart, "To the start"),
+            (OnStop::Back, "Back to where it began"),
+            (OnStop::Stay, "Stay there"),
+            (OnStop::SongStart, "Song start"),
         ];
         choices(ui, &mut s.ui.on_stop, &all);
     });
     ui.label("");
-    ui.weak("The grid, following and the lanes under \"View\" are kept from the last time.");
+    ui.weak("What you choose under \"Snap\" and \"View\" is kept for the next start.");
     ui.end_row();
 }
 
@@ -327,6 +331,7 @@ fn sound_page(ui: &mut Ui, s: &mut SoundSettings) {
     let db = |value| {
         Slider::new(value, SoundSettings::LEVELS_DB)
             .step_by(1.0)
+            .fixed_decimals(0)
             .suffix(" dB")
     };
     row(ui, "Metronome", |ui| {

@@ -23,6 +23,9 @@ A window lists them. `Search folder…` looks for all of them in a folder and th
 ## A plugin does not appear
 Only 64-bit VST3 and CLAP plugins work. Press `Scan for new plugins` in `Options` → `Plugins…`; `Rescan all` tries those again that failed before.
 
+## Notes from my keyboard are too soft or too loud
+`Options` → `Settings…` → `Sound`: `Light` gives loud notes without much force, `Firm` leaves more room for soft ones, `Always the same` ignores how hard you play.
+
 ## Everything is tiny, or too big
 Interface size in the settings, or Ctrl + Plus and Ctrl + Minus.
 

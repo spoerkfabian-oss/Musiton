@@ -1586,7 +1586,10 @@ fn knob_menu(
             Color32::from_rgb(240, 170, 60),
         );
     }
-    resp.context_menu(|ui| {
+    // A click into the number must not close the menu.
+    let menu = egui::Popup::context_menu(resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
         ui.horizontal(|ui| {
             ui.label(p.name);
             let mut v = value;

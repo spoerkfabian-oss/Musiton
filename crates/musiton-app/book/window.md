@@ -28,6 +28,16 @@ Time runs from left to right, every row is a track. The boxes on it are clips.
 
 `Full height` and `Hide browser` make room for the editor.
 
+## Make it yours
+`Options` → `Settings…` has five pages:
+- `Look`: dark or light, the colour of the controls, how big everything is and how high the tracks are.
+- `Editing`: how fast knobs turn, how hard new notes are and where Stop puts the song.
+- `New songs`: the tempo, time signature and genre an empty song starts with.
+- `Sound`: the metronome, the volume of previews and how your MIDI keyboard reacts.
+- `Program`: what you see at the start, automatic backups and more.
+
+`Restore this page` sets one page back to how it came.
+
 > Cannot find something? {key:search} finds every command by a few letters.
 
 => Settings…
