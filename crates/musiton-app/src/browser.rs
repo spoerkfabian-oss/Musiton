@@ -43,6 +43,8 @@ pub enum Category {
     Library,
     /// The song's own folder.
     Project,
+    /// Sounds other apps sent.
+    Received,
     /// One of the user's folders (index into the places).
     Place(usize),
 }
@@ -63,6 +65,8 @@ pub struct BrowserInput<'a> {
     pub library: Option<PathBuf>,
     /// The song's folder (none for an unsaved song).
     pub project: Option<PathBuf>,
+    /// Folder of the sounds other apps sent.
+    pub received: Option<PathBuf>,
     /// The user's folders.
     pub places: &'a [PathBuf],
     /// Folder of all genres' sound packs.
@@ -123,6 +127,7 @@ impl Similar {
         let mut folders: Vec<PathBuf> = input.all_sounds.iter().cloned().collect();
         folders.extend(input.places.iter().cloned());
         folders.extend(song_sounds(input.project.as_deref()));
+        folders.extend(input.received.clone());
         if library {
             folders.extend(input.library.clone());
         }
@@ -199,6 +204,14 @@ impl Browser {
     /// Shows the sounds category again from scratch (after the sound pack was made).
     pub fn show_sounds(&mut self, samples: &mut SampleIndex) {
         self.category = Category::Sounds;
+        self.close_similar(samples);
+        self.refresh();
+    }
+
+    /// Shows the received sounds after one more came.
+    pub fn show_received(&mut self, samples: &mut SampleIndex) {
+        self.category = Category::Received;
+        self.search.clear();
         self.close_similar(samples);
         self.refresh();
     }
@@ -386,6 +399,15 @@ impl Browser {
             "This song",
             "The song's audio: recordings and imported files",
         );
+        // Only once something came.
+        if input.received.as_ref().is_some_and(|d| d.is_dir()) {
+            pick(
+                ui,
+                Category::Received,
+                "Received",
+                "Sounds that other apps sent to Musiton (\"Send to Musiton\")",
+            );
+        }
         let mut remove = None;
         for (i, place) in input.places.iter().enumerate() {
             let on = self.category == Category::Place(i);
@@ -479,6 +501,10 @@ impl Browser {
                     None
                 }
             },
+            Category::Received => {
+                let dir = input.received.clone()?;
+                self.folder(ui, &dir, &query, input, samples)
+            }
             Category::Place(i) => match input.places.get(i).cloned() {
                 Some(dir) => self.folder(ui, &dir, &query, input, samples),
                 None => None,
@@ -1002,6 +1028,7 @@ mod tests {
             sounds: None,
             library: None,
             project: None,
+            received: None,
             places: &places,
             all_sounds: None,
         };

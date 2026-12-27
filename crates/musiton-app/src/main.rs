@@ -19,6 +19,7 @@ mod app_pads;
 mod app_plugin_remote;
 mod app_plugins;
 mod app_profile;
+mod app_received;
 mod app_remote;
 mod audio_dialog;
 mod auto_record;
@@ -63,7 +64,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use musiton_app::sample_index::SampleIndex;
 use musiton_app::{
-    assets, engine_graph, export, library, mcp, midi_record, settings, templates, warp,
+    assets, engine_graph, export, library, mcp, midi_record, received, settings, templates, warp,
 };
 use musiton_core::{frame_mark, profile, zone};
 use musiton_engine::EngineHandle;
@@ -179,6 +180,7 @@ fn main() -> anyhow::Result<()> {
         Box::new(move |cc| {
             musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
+            app.inbox = app_received::inbox(&cc.egui_ctx);
             app_profile::start_from_args(&all, app.settings.ui.timesaver);
             keymap::install(&cc.egui_ctx, &app.settings.ui.keys);
             if remote_on {
@@ -322,6 +324,8 @@ struct App {
     jobs: app_media::MediaJobs,
     /// Tempo, key, note and sound of sample files.
     samples: SampleIndex,
+    /// Watches for sounds other apps send.
+    inbox: Option<received::Inbox>,
     /// Tempo of the song's audio files, where it is clear.
     file_tempos: app_media::FileTempos,
     /// MIDI input and controller learning.
@@ -598,6 +602,7 @@ impl App {
             pads: pads::Launcher::new(),
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
+            inbox: None,
             samples: SampleIndex::new(
                 Settings::data_dir().map(|d| d.join("analysis").join("samples.json")),
             ),
@@ -2209,6 +2214,7 @@ impl App {
             }),
             library: data.as_ref().map(|d| d.join("Library")),
             project: self.doc.dir().map(Path::to_path_buf),
+            received: data.as_deref().map(received::own_dir),
             places: &self.settings.browser_places,
             all_sounds: data
                 .as_ref()
@@ -2222,8 +2228,7 @@ impl App {
             }
             Some(BrowserAction::MakeSounds) => self.show_sounds(),
             Some(BrowserAction::Import(file)) => {
-                let at = self.playhead().0.unwrap_or(0.0);
-                let at = self.arrange.snap.floor(at, &self.doc.project.meter());
+                let at = self.import_place();
                 let track = self.arrange.selected.filter(|_| browser::is_sfz(&file));
                 self.import(vec![file], track, at);
             }
@@ -2316,6 +2321,7 @@ impl App {
                         .error(format!("Could not open the folder: {e}"));
                 }
             }
+            Some(notices::NoticeAction::PlaceSounds(files)) => self.place_received(files),
             // A card can outlive its song.
             Some(notices::NoticeAction::WarpClips { song, clips }) if song == self.doc.serial => {
                 self.warp_to_tempo(&clips);
@@ -2579,6 +2585,7 @@ impl eframe::App for App {
             app.finish_export(ctx);
             app.finish_freeze(ctx);
             app.serve_remote(ctx);
+            app.take_received();
             app.update_power(ctx);
             musiton_plugin_host::pump();
             // Here and not in `ui`: plugin windows stay open while Musiton is minimized.

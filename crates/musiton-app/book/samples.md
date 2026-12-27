@@ -7,6 +7,9 @@ The browser shows sounds that Musiton makes itself for the chosen genre, the son
 - Click to hear, drag onto a track to use.
 - Right-click → `Find similar sounds` lists the nearest ones.
 
+## Sounds from Soundify
+Click "Send to Musiton" there. The sound appears in the browser under `Received`, and a card offers `Put on a new track`.
+
 ## Fitting a loop to the tempo
 When a loop has another tempo, a card offers `Warp to tempo`. Its pitch stays the same. You find the same in the right-click menu of the clip.
 

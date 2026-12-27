@@ -12,6 +12,7 @@ pub mod lmms;
 pub mod mcp;
 pub mod midi_record;
 pub mod power;
+pub mod received;
 pub mod sample_index;
 pub mod settings;
 pub mod templates;
