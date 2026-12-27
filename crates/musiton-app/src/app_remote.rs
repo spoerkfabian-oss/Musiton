@@ -148,6 +148,15 @@ impl App {
                 bar,
                 sampler,
             } => self.remote_slice(&track, clip, bar, sampler),
+            C::WarpClip {
+                track,
+                clip,
+                bar,
+                change,
+            } => match self.warp_clip(&track, clip, bar, &change) {
+                Ok(answer) => Some(answer),
+                Err(e) => fail(e),
+            },
             C::AnalyzeSample { path } => self.remote_analyze(reply, path),
             C::FindSimilarSamples {
                 path,

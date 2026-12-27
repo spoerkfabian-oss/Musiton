@@ -204,6 +204,38 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_hit_plays_where_its_marker_is() {
+        let audio = clicks_at_100_bpm(8);
+        let mut warp = Warp::new(100.0);
+        // The fourth click comes an eighth late, the ones around it stay.
+        let beat = 60.0 / 100.0;
+        let hits: Vec<f64> = (0..8).map(|k| f64::from(k) * beat).collect();
+        let late = Tick(3 * PPQ + PPQ / 2);
+        assert_eq!(warp.move_hit(hits[3], late, &hits), Some(late));
+        let clip = AudioClip {
+            id: ClipId(1),
+            asset: AssetId(1),
+            start: Tick(4 * PPQ),
+            length: Tick(8 * PPQ),
+            warp: Some(warp),
+            ..AudioClip::default()
+        };
+        let tempo = TempoMap::constant(120.0);
+        let out = render(&clip, &audio, &tempo, 48_000);
+        let got = onsets(&out.channels[0]);
+        assert_eq!(got.len(), 8, "{got:?}");
+        for (k, at) in got.iter().enumerate() {
+            let want = if k == 3 { 84_000 } else { k * 24_000 };
+            // The held ones are exact.
+            let most = if (2..=4).contains(&k) { 12 } else { 600 };
+            assert!(at.abs_diff(want) < most, "hit {k} at {at}, expected {want}");
+        }
+        let mut plain = clip.clone();
+        plain.warp = Some(Warp::new(100.0));
+        assert_ne!(key(&clip, &tempo, 48_000), key(&plain, &tempo, 48_000));
+    }
+
+    #[test]
     fn a_file_at_another_rate_is_converted_and_stays_on_the_beats() {
         let audio = clicks_at_100_bpm(8);
         let clip = AudioClip {

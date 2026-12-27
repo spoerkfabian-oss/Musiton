@@ -143,6 +143,20 @@ pub enum Command {
         #[serde(default)]
         sampler: bool,
     },
+    /// Warp an audio clip, or tell where its hits are.
+    WarpClip {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// The clip's id.
+        #[serde(default)]
+        clip: Option<u64>,
+        /// Instead of `clip`: a bar it starts at or covers.
+        #[serde(default)]
+        bar: Option<f64>,
+        /// What to change.
+        #[serde(flatten)]
+        change: crate::warp_edit::WarpChange,
+    },
     /// Tempo, key or note of an audio file.
     AnalyzeSample {
         /// The audio file.
@@ -676,7 +690,7 @@ mod tests {
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
             "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 49);
+        assert_eq!(names.len(), 50);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

@@ -54,6 +54,7 @@ mod transport;
 mod update;
 mod versions;
 mod video_view;
+mod warp_edit;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

@@ -117,7 +117,11 @@ impl AudioView {
         let ruler = Rect::from_min_size(area.min, egui::vec2(area.width(), RULER));
         let wave = Rect::from_min_max(Pos2::new(area.left(), ruler.bottom()), area.max);
         self.zoom(ui, area);
-        let r = ui.interact(ruler, ui.scope_id().with("audio_ruler"), Sense::click_and_drag());
+        let r = ui.interact(
+            ruler,
+            ui.scope_id().with("audio_ruler"),
+            Sense::click_and_drag(),
+        );
         if let Some(p) = r
             .interact_pointer_pos()
             .filter(|_| r.clicked() || r.dragged())
@@ -280,7 +284,11 @@ impl AudioView {
         wave: Rect,
         actions: &mut Vec<UiAction>,
     ) {
-        let r = ui.interact(wave, ui.scope_id().with("audio_wave"), Sense::click_and_drag());
+        let r = ui.interact(
+            wave,
+            ui.scope_id().with("audio_wave"),
+            Sense::click_and_drag(),
+        );
         let sr = f64::from(project.sample_rate);
         let pointer = r.hover_pos().or(r.interact_pointer_pos());
         if self.drag.is_some()

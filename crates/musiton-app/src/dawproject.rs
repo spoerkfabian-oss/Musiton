@@ -918,6 +918,25 @@ mod tests {
             "a plain clip across a tempo change is not warped"
         );
         assert!(!dir.join("dst/.dawproject-import").exists());
+
+        // Moved hits come back, too.
+        let mut warp = Warp::new(125.0);
+        assert!(warp.put(0.1, Tick(300)).is_some());
+        assert!(warp.put(0.3, Tick(620)).is_some());
+        let Some(Clip::Audio(a)) = p.tracks[0].clips.first_mut() else {
+            panic!("no audio clip");
+        };
+        a.warp = Some(warp.clone());
+        export(&p, Some(&dir.join("src")), "Loop", &file).unwrap();
+        let back = import(&file, &dir.join("dst2"), 48_000).unwrap();
+        let Some(Clip::Audio(a)) = back.tracks[0].clips.first() else {
+            panic!("no audio clip");
+        };
+        assert_eq!(a.source_offset, SamplePos(12_000));
+        for tick in [0.0, 200.0, 300.0, 500.0, 620.0, 900.0] {
+            let (got, want) = (a.warp.as_ref().unwrap().secs_at(tick), warp.secs_at(tick));
+            assert!((got - want).abs() < 1e-3, "{tick}: {got} {want}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
