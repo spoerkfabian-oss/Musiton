@@ -90,12 +90,15 @@ enum Line<'a> {
     Picture(&'a str),
 }
 
+/// Makes a line or a piece of one from its text.
+type Make<'a, T> = fn(&'a str) -> T;
+
 fn parse<'a>(line: &'a str) -> Option<Line<'a>> {
     let line = line.trim();
     if line.is_empty() {
         return None;
     }
-    let marks: [(&str, fn(&'a str) -> Line<'a>); 7] = [
+    let marks: [(&str, Make<'a, Line<'a>>); 7] = [
         ("## ", Line::Section),
         ("# ", Line::Title),
         ("- ", |t| Line::Item("•", t)),
@@ -135,7 +138,7 @@ enum Span<'a> {
 }
 
 fn spans<'a>(mut text: &'a str) -> Vec<Span<'a>> {
-    let marks: [(&str, &str, fn(&'a str) -> Span<'a>); 3] = [
+    let marks: [(&str, &str, Make<'a, Span<'a>>); 3] = [
         ("**", "**", Span::Bold),
         ("`", "`", Span::Name),
         ("{key:", "}", Span::Keys),
