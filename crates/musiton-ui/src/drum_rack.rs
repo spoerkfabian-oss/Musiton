@@ -150,7 +150,7 @@ fn pad_button(
         p.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.5, crate::look::ACCENT),
+            Stroke::new(1.5, crate::look::accent(ui.ctx())),
             egui::StrokeKind::Inside,
         );
     }
@@ -170,7 +170,7 @@ fn pad_button(
             egui::Align2::RIGHT_TOP,
             format!("C{choke}"),
             small,
-            crate::look::ACCENT,
+            crate::look::accent(ui.ctx()),
         );
     }
     let name: String = if label.chars().count() > 15 {

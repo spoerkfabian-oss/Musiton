@@ -17,8 +17,252 @@ pub struct Settings {
     pub browser_dir: Option<PathBuf>,
     /// The user's folders in the browser's "Places".
     pub browser_places: Vec<PathBuf>,
-    /// Look of the user interface.
+    /// Look and behaviour of the program.
     pub ui: UiSettings,
+    /// What the widgets need to know (colour, knobs, new notes).
+    pub prefs: musiton_ui::prefs::Prefs,
+    /// Metronome, previews and MIDI keyboard.
+    pub sound: SoundSettings,
+    /// What an empty song starts with.
+    pub new_song: NewSong,
+    /// The choices of the last export.
+    pub export: ExportSettings,
+    /// How the arrangement was shown last.
+    pub view: ViewSettings,
+}
+
+/// Where the "Stop" button puts the song.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OnStop {
+    /// Where playing began.
+    #[default]
+    Back,
+    /// It stays where it is.
+    Stay,
+    /// The start of the song.
+    SongStart,
+}
+
+/// What Musiton shows when it starts without a song.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AtStart {
+    /// The start window.
+    #[default]
+    Window,
+    /// The song that was open last.
+    LastSong,
+    /// An empty song.
+    EmptySong,
+}
+
+/// Sound of the metronome.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub enum ClickKind {
+    #[default]
+    Beep,
+    Tick,
+    Wood,
+}
+
+/// How the MIDI keyboard reacts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TouchKind {
+    /// Loud without much force.
+    Light,
+    /// As it is played.
+    #[default]
+    Normal,
+    /// More room for soft notes.
+    Firm,
+    /// Every note has the same velocity.
+    Fixed,
+}
+
+/// Sounds that belong to the program and not to the song.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundSettings {
+    /// Sound of the metronome.
+    pub click: ClickKind,
+    /// Its volume (dB, 0 = the usual one).
+    pub click_db: f32,
+    /// The first beat of a bar is stressed.
+    pub click_accent: bool,
+    /// It clicks between the beats, too.
+    pub click_offbeats: bool,
+    /// Volume of sounds clicked in the browser (dB, 0 = the usual one).
+    pub preview_db: f32,
+    /// How the MIDI keyboard reacts.
+    pub touch: TouchKind,
+    /// Velocity of every note with [`TouchKind::Fixed`].
+    pub fixed_velocity: u8,
+}
+
+impl Default for SoundSettings {
+    fn default() -> Self {
+        Self {
+            click: ClickKind::Beep,
+            click_db: 0.0,
+            click_accent: true,
+            click_offbeats: false,
+            preview_db: 0.0,
+            touch: TouchKind::Normal,
+            fixed_velocity: 100,
+        }
+    }
+}
+
+impl SoundSettings {
+    /// Range of the volumes.
+    pub const LEVELS_DB: std::ops::RangeInclusive<f32> = -30.0..=6.0;
+
+    /// The same for the engine.
+    pub fn engine(&self) -> musiton_engine::EnginePrefs {
+        use musiton_engine::{Click, ClickSound, EnginePrefs, Touch, AUDITION_GAIN};
+        let gain = |db: f32| {
+            let (low, high) = (*Self::LEVELS_DB.start(), *Self::LEVELS_DB.end());
+            // `max` turns what is no number into the lowest volume.
+            10.0_f32.powf(db.max(low).min(high) / 20.0)
+        };
+        EnginePrefs {
+            click: Click {
+                level: gain(self.click_db),
+                sound: match self.click {
+                    ClickKind::Beep => ClickSound::Beep,
+                    ClickKind::Tick => ClickSound::Tick,
+                    ClickKind::Wood => ClickSound::Wood,
+                },
+                accent: self.click_accent,
+                offbeats: self.click_offbeats,
+            },
+            audition: gain(self.preview_db) * AUDITION_GAIN,
+            touch: match self.touch {
+                TouchKind::Light => Touch::Curve(0.6),
+                TouchKind::Normal => Touch::Curve(1.0),
+                TouchKind::Firm => Touch::Curve(1.6),
+                TouchKind::Fixed => Touch::Fixed(f32::from(self.fixed_velocity.min(127)) / 127.0),
+            },
+        }
+    }
+}
+
+/// What an empty song starts with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NewSong {
+    /// Tempo.
+    pub bpm: f64,
+    /// Beats in a bar.
+    pub beats: u8,
+    /// Note value of a beat (4 = quarter).
+    pub beat_unit: u8,
+    /// Id of the genre whose sounds are listed (`None` = all).
+    pub genre: Option<String>,
+    /// The metronome is on.
+    pub metronome: bool,
+}
+
+impl Default for NewSong {
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            beats: 4,
+            beat_unit: 4,
+            genre: None,
+            metronome: true,
+        }
+    }
+}
+
+impl NewSong {
+    /// Tempos that can be chosen, here and in the transport bar.
+    pub const TEMPOS: std::ops::RangeInclusive<f64> = 20.0..=300.0;
+    /// Note values a beat can have.
+    pub const BEAT_UNITS: [u8; 4] = [2, 4, 8, 16];
+
+    /// The song.
+    pub fn project(&self) -> musiton_project::Project {
+        use musiton_core::{TempoMap, Tick, TimeSig};
+        let bpm = if self.bpm.is_finite() {
+            self.bpm.clamp(*Self::TEMPOS.start(), *Self::TEMPOS.end())
+        } else {
+            Self::default().bpm
+        };
+        let time_sig = TimeSig {
+            num: self.beats.clamp(1, 16),
+            den: if Self::BEAT_UNITS.contains(&self.beat_unit) {
+                self.beat_unit
+            } else {
+                4
+            },
+        };
+        let genre = self.genre.clone();
+        musiton_project::Project {
+            tempo: TempoMap::constant(bpm),
+            time_sig,
+            loop_range: Some((Tick(0), Tick(4 * time_sig.ticks_per_bar()))),
+            genre: genre.filter(|g| musiton_devices::genres::GENRES.iter().any(|x| x.id == *g)),
+            metronome: self.metronome,
+            ..musiton_project::Project::default()
+        }
+    }
+}
+
+/// The choices of the last export (its range and stems are chosen anew each time).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportSettings {
+    /// Place in `ExportFormat::ALL`'s names (a name of an older version gives the default).
+    pub format: String,
+    /// Normalize to −0.1 dBFS.
+    pub normalize: bool,
+    /// Dither when exporting 16-bit.
+    pub dither: bool,
+    /// Tail in seconds.
+    pub tail: f32,
+}
+
+impl Default for ExportSettings {
+    fn default() -> Self {
+        Self {
+            format: String::new(),
+            normalize: false,
+            dither: true,
+            tail: 2.0,
+        }
+    }
+}
+
+/// How the arrangement was shown last.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewSettings {
+    /// Grid.
+    pub snap: musiton_project::snap::Snap,
+    /// Scroll with the playhead.
+    pub follow: bool,
+    /// Smoothly instead of page by page.
+    pub smooth_follow: bool,
+    /// The tempo lane.
+    pub tempo: bool,
+    /// The chord lane.
+    pub chords: bool,
+    /// Recorded takes.
+    pub takes: bool,
+}
+
+impl Default for ViewSettings {
+    fn default() -> Self {
+        Self {
+            snap: Default::default(),
+            follow: true,
+            smooth_follow: true,
+            tempo: false,
+            chords: false,
+            takes: false,
+        }
+    }
 }
 
 /// Colour theme.
@@ -43,7 +287,14 @@ pub struct UiSettings {
     pub scale: f32,
     /// Minutes between autosaves (0 = off).
     pub autosave_minutes: u32,
-    /// Don't show the start window when Musiton starts.
+    /// What is shown at the start.
+    pub at_start: AtStart,
+    /// Where "Stop" goes.
+    pub on_stop: OnStop,
+    /// How long messages stay (1 = the usual time).
+    pub message_time: f32,
+    /// "Don't show the start window" of older versions (moved into `at_start` at start).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_start: bool,
     /// Play a short sound when an export has finished.
     pub export_sound: bool,
@@ -72,6 +323,9 @@ impl Default for UiSettings {
             theme: Theme::Dark,
             scale: 1.0,
             autosave_minutes: 2,
+            at_start: AtStart::Window,
+            on_stop: OnStop::Back,
+            message_time: 1.0,
             hide_start: false,
             export_sound: true,
             ai_control: false,
@@ -160,10 +414,16 @@ impl Settings {
     /// Loads settings; a missing or broken file gives defaults (logged, never fatal).
     pub fn load_from(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
-                tracing::warn!("ignoring broken settings file {}: {e}", path.display());
-                Self::default()
-            }),
+            Ok(text) => {
+                let mut s: Self = serde_json::from_str(&text).unwrap_or_else(|e| {
+                    tracing::warn!("ignoring broken settings file {}: {e}", path.display());
+                    Self::default()
+                });
+                if std::mem::take(&mut s.ui.hide_start) {
+                    s.ui.at_start = AtStart::EmptySong;
+                }
+                s
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(e) => {
                 tracing::warn!("cannot read settings {}: {e}", path.display());
@@ -185,6 +445,91 @@ impl Settings {
 mod tests {
     use super::*;
 
+    impl Settings {
+        /// Settings in which nothing is as it came.
+        fn changed_for_tests() -> Self {
+            Settings {
+                audio: AudioSettings {
+                    output_device: Some("wasapi:{abc}".into()),
+                    sample_rate: Some(48_000),
+                    buffer_size: Some(128),
+                    measured_latency: Some(512),
+                    record_offset_ms: -1.5,
+                    ..AudioSettings::default()
+                },
+                recent_projects: vec![PathBuf::from("a/b.musiton")],
+                browser_dir: None,
+                browser_places: vec![PathBuf::from("samples")],
+                ui: UiSettings {
+                    theme: Theme::Light,
+                    scale: 1.25,
+                    autosave_minutes: 5,
+                    at_start: AtStart::LastSong,
+                    on_stop: OnStop::Stay,
+                    message_time: 2.0,
+                    hide_start: false,
+                    export_sound: false,
+                    ai_control: true,
+                    controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
+                    count_in_bars: 1,
+                    full_power: false,
+                    timesaver: false,
+                    hide_browser: true,
+                    system_frame: true,
+                    keys: {
+                        use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};
+                        let mut keys = KeySettings {
+                            set: KeySet::Reaper,
+                            ..Default::default()
+                        };
+                        keys.assign(Command::Loop, Chord::parse("Ctrl+F5"));
+                        keys
+                    },
+                },
+                prefs: musiton_ui::prefs::Prefs {
+                    accent: musiton_ui::prefs::Accent::Violet,
+                    track_height: 80.0,
+                    knob_speed: 0.5,
+                    note_velocity: 90,
+                    hear_notes: false,
+                },
+                sound: SoundSettings {
+                    click: ClickKind::Wood,
+                    click_db: -6.0,
+                    click_accent: false,
+                    click_offbeats: true,
+                    preview_db: -12.0,
+                    touch: TouchKind::Fixed,
+                    fixed_velocity: 80,
+                },
+                new_song: NewSong {
+                    bpm: 140.0,
+                    beats: 3,
+                    beat_unit: 8,
+                    genre: Some("house".into()),
+                    metronome: false,
+                },
+                export: ExportSettings {
+                    format: "FLAC 24-bit".into(),
+                    normalize: true,
+                    dither: false,
+                    tail: 5.0,
+                },
+                view: ViewSettings {
+                    snap: musiton_project::snap::Snap::Note {
+                        n: 8,
+                        triplet: true,
+                    },
+                    follow: false,
+                    smooth_follow: false,
+                    tempo: true,
+                    chords: true,
+                    takes: true,
+                },
+            }
+        }
+    }
+
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir()
             .join(format!("musiton-test-{}-{name}", std::process::id()))
@@ -194,45 +539,58 @@ mod tests {
     #[test]
     fn save_and_load_round_trip() {
         let path = temp_path("roundtrip");
-        let s = Settings {
-            audio: AudioSettings {
-                output_device: Some("wasapi:{abc}".into()),
-                sample_rate: Some(48_000),
-                buffer_size: Some(128),
-                measured_latency: Some(512),
-                record_offset_ms: -1.5,
-                ..AudioSettings::default()
-            },
-            recent_projects: vec![PathBuf::from("a/b.musiton")],
-            browser_dir: None,
-            browser_places: vec![PathBuf::from("samples")],
-            ui: UiSettings {
-                theme: Theme::Light,
-                scale: 1.25,
-                autosave_minutes: 5,
-                hide_start: true,
-                export_sound: false,
-                ai_control: true,
-                controller_knobs: Some([1, 2, 3, 4, 5, 6, 7, 8]),
-                count_in_bars: 1,
-                full_power: false,
-                timesaver: false,
-                hide_browser: true,
-                system_frame: true,
-                keys: {
-                    use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};
-                    let mut keys = KeySettings {
-                        set: KeySet::Reaper,
-                        ..Default::default()
-                    };
-                    keys.assign(Command::Loop, Chord::parse("Ctrl+F5"));
-                    keys
-                },
-            },
-        };
+        let s = Settings::changed_for_tests();
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path), s);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_old_hidden_start_window_stays_hidden() {
+        let path = temp_path("start");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"ui":{"hide_start":true}}"#).unwrap();
+        let s = Settings::load_from(&path);
+        assert_eq!(
+            (s.ui.at_start, s.ui.hide_start),
+            (AtStart::EmptySong, false)
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn an_empty_song_is_the_same_as_ever_until_the_settings_change() {
+        assert_eq!(
+            NewSong::default().project(),
+            musiton_project::Project::default()
+        );
+        let p = Settings::changed_for_tests().new_song.project();
+        assert_eq!(p.tempo.bpm_at(0.0), 140.0);
+        assert_eq!((p.time_sig.num, p.time_sig.den, p.metronome), (3, 8, false));
+        assert_eq!(p.genre.as_deref(), Some("house"));
+        let broken = NewSong {
+            bpm: f64::NAN,
+            beats: 0,
+            beat_unit: 7,
+            genre: Some("polka".into()),
+            metronome: true,
+        };
+        let p = broken.project();
+        assert_eq!(p.tempo.bpm_at(0.0), 120.0);
+        assert_eq!((p.time_sig.num, p.time_sig.den, p.genre), (1, 4, None));
+    }
+
+    #[test]
+    fn default_sounds_are_those_of_the_engine() {
+        let d = musiton_engine::EnginePrefs::default();
+        assert_eq!(SoundSettings::default().engine(), d);
+        let s = SoundSettings {
+            click_db: f32::NAN,
+            preview_db: 500.0,
+            ..SoundSettings::default()
+        };
+        assert!(s.engine().click.level < 0.05);
+        assert!(s.engine().audition <= 1.0);
     }
 
     #[test]

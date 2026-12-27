@@ -75,7 +75,7 @@ use assets::{AssetStore, ImportDone, ImportTarget, Importer};
 use audio_dialog::AudioDialog;
 use browser::{Browser, BrowserAction, BrowserInput};
 use document::Document;
-use settings::{AudioSettings, Settings};
+use settings::{AtStart, AudioSettings, Settings};
 use transport::{EngineSync, Transport};
 
 /// In debug builds every allocation inside `musiton_engine::rt::no_alloc` aborts.
@@ -557,15 +557,20 @@ impl App {
             .map(Settings::load_from)
             .unwrap_or_default();
         let count_in_bars = settings.ui.count_in_bars;
+        let first_song = Document::untitled(settings.new_song.project());
+        let export_dialog = export_dialog::ExportDialog::with_choices(&settings.export);
         let mut app = Self {
             settings,
             settings_path,
-            doc: Document::default(),
+            doc: first_song,
             output: None,
             sync: EngineSync::default(),
             transport: Transport::with_count_in(count_in_bars),
             audio_io: app_audio::AudioIo::default(),
-            win: app_menu::Windows::default(),
+            win: app_menu::Windows {
+                export_dialog,
+                ..Default::default()
+            },
             status: None,
             pending: None,
             allow_close: false,
@@ -612,6 +617,7 @@ impl App {
             profiled: 0,
             was_playing: false,
         };
+        app.show_view(&app.settings.view.clone());
         app.arrange.instrument_names = musiton_devices::INSTRUMENTS
             .iter()
             .map(|t| (t.type_id, t.name))
@@ -622,12 +628,13 @@ impl App {
             }
             app.save_settings();
         }
+        let mut crashed = false;
         if let Some(dir) = Settings::data_dir() {
             let autosave_for = |p: Option<&Path>| {
                 let doc = Document::with_path(p.map(Path::to_path_buf));
                 doc.autosave_path(Some(&dir))
             };
-            app.recovery = session::find_recoveries(&dir, &autosave_for);
+            (app.recovery, crashed) = session::find_recoveries(&dir, &autosave_for);
             app.session = session::SessionLock::acquire(&dir);
         }
         app.restart_audio();
@@ -638,8 +645,16 @@ impl App {
             .unwrap_or_default();
         app.plugins.installed.scan(false);
         app.win.updater.check(false);
-        app.win.start.open = open.is_none() && !app.settings.ui.hide_start;
-        if let Some(path) = open {
+        let at_start = app.settings.ui.at_start;
+        // After a crash the start window comes instead of the last song, which may be what
+        // failed: it must not be opened again and again.
+        let last = (at_start == AtStart::LastSong && !crashed)
+            .then(|| app.settings.recent_projects.iter().find(|p| p.is_file()))
+            .flatten()
+            .cloned();
+        app.win.start.open = open.is_none()
+            && (at_start == AtStart::Window || (at_start == AtStart::LastSong && last.is_none()));
+        if let Some(path) = open.or(last) {
             app.open_path(&path);
         }
         app
@@ -647,6 +662,30 @@ impl App {
 
     fn set_status(&mut self, msg: impl Into<String>) {
         self.status = Some((msg.into(), Instant::now()));
+    }
+
+    /// Shows the arrangement as `v` says.
+    fn show_view(&mut self, v: &settings::ViewSettings) {
+        let a = &mut self.arrange;
+        (a.snap, a.follow, a.smooth_follow) = (v.snap, v.follow, v.smooth_follow);
+        (a.show_tempo, a.show_chords, a.show_takes) = (v.tempo, v.chords, v.takes);
+    }
+
+    /// Keeps how the arrangement is shown for the next start.
+    fn keep_view(&mut self) {
+        let a = &self.arrange;
+        let view = settings::ViewSettings {
+            snap: a.snap,
+            follow: a.follow,
+            smooth_follow: a.smooth_follow,
+            tempo: a.show_tempo,
+            chords: a.show_chords,
+            takes: a.show_takes,
+        };
+        if view != self.settings.view {
+            self.settings.view = view;
+            self.save_settings();
+        }
     }
 
     fn save_settings(&mut self) {
@@ -1109,7 +1148,7 @@ impl App {
         match action {
             Pending::New => {
                 self.stop_and_rewind();
-                self.doc = Document::default();
+                self.doc = Document::untitled(self.settings.new_song.project());
                 self.load_assets();
             }
             Pending::Template(i) => {
@@ -2039,6 +2078,7 @@ impl App {
 
         if let Some((_, engine)) = &mut self.output {
             self.sync.sync(&self.doc.project, engine);
+            self.sync.sync_prefs(self.settings.sound.engine(), engine);
         }
         self.autosave();
         self.update_title(ctx);
@@ -2071,6 +2111,7 @@ impl App {
             .show_separator_line(false);
         row.show(ui, |ui| {
             let engine = self.output.as_mut().map(|(_, e)| e);
+            self.transport.on_stop = self.settings.ui.on_stop;
             out = self.transport.ui(ui, &mut self.doc.project, engine);
         });
         if let Some(keys) = out.keys.take() {
@@ -2219,7 +2260,7 @@ impl App {
     /// Notices, dialogs and tool windows.
     fn windows_ui(&mut self, ctx: &egui::Context) {
         self.key_question(ctx);
-        match self.win.notices.show(ctx) {
+        match self.win.notices.show(ctx, self.settings.ui.message_time) {
             Some(notices::NoticeAction::ShowInFolder(path)) => {
                 if let Err(e) = notices::show_in_folder(&path) {
                     self.win
@@ -2239,12 +2280,17 @@ impl App {
             }) if song == self.doc.serial => self.set_root_key(device, asset, key),
             Some(_) | None => {}
         }
-        let (picked, hide_changed) = self.win.start.show(
-            ctx,
-            &self.settings.recent_projects,
-            &mut self.settings.ui.hide_start,
-        );
+        let mut hide = self.settings.ui.at_start != AtStart::Window;
+        let (picked, hide_changed) =
+            self.win
+                .start
+                .show(ctx, &self.settings.recent_projects, &mut hide);
         if hide_changed {
+            self.settings.ui.at_start = if hide {
+                AtStart::EmptySong
+            } else {
+                AtStart::Window
+            };
             self.save_settings();
         }
         match picked {
@@ -2303,17 +2349,18 @@ impl App {
             None => {}
         }
         self.export_ui(ctx);
+        self.keep_view();
         self.freeze_ui(ctx);
-        settings_dialog::apply(ctx, &self.settings.ui);
+        settings_dialog::apply(ctx, &self.settings);
         let full_power_works = self.audio_io.power.available();
         let dialog = &mut self.win.settings_dialog;
-        match dialog.show(ctx, &self.settings.ui, full_power_works) {
-            Some(settings_dialog::SettingsAction::Changed(ui_settings)) => {
-                if ui_settings.system_frame != self.settings.ui.system_frame {
-                    let decorated = egui::ViewportCommand::Decorations(ui_settings.system_frame);
+        match dialog.show(ctx, &self.settings, full_power_works) {
+            Some(settings_dialog::SettingsAction::Changed(new)) => {
+                if new.ui.system_frame != self.settings.ui.system_frame {
+                    let decorated = egui::ViewportCommand::Decorations(new.ui.system_frame);
                     ctx.send_viewport_cmd(decorated);
                 }
-                self.settings.ui = ui_settings;
+                self.settings = *new;
                 self.save_settings();
             }
             Some(settings_dialog::SettingsAction::OpenAudio) => {

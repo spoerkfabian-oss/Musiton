@@ -50,6 +50,8 @@ pub enum EngineCommand {
     SetKeys(Box<SongKeys>),
     /// Switch the metronome on/off.
     SetMetronome(bool),
+    /// The user's wishes about metronome, previews and keyboard.
+    SetPrefs(crate::EnginePrefs),
     /// Use a new audio input (or none).
     SetInput(Option<Box<InputSource>>),
     /// Arm/disarm recording (records while the transport runs).

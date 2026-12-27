@@ -12,13 +12,14 @@ pub mod midi_fx;
 pub mod node;
 pub mod nodes;
 pub mod parallel;
+mod prefs;
 mod queue;
 pub mod rt;
 mod shared;
 
 pub use command::{Audition, EngineCommand, InputSource};
 pub use engine::{
-    create, deliver, render_offline, Engine, EngineHandle, AUDITION_GAIN, TEST_TONE_HZ,
-    TEST_TONE_LEVEL,
+    create, deliver, render_offline, Engine, EngineHandle, TEST_TONE_HZ, TEST_TONE_LEVEL,
 };
+pub use prefs::{Click, ClickSound, EnginePrefs, Touch, AUDITION_GAIN};
 pub use shared::{EngineShared, PROBE_NONE, PROBE_TIMEOUT};

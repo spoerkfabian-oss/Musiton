@@ -24,8 +24,6 @@ const FINGERPRINT_PRIME: u64 = 0x0100_0000_01b3;
 pub const TEST_TONE_HZ: f64 = 440.0;
 /// Test tone peak level (linear, 0.25 ≈ −12 dBFS).
 pub const TEST_TONE_LEVEL: f32 = 0.25;
-/// Level of previewed sounds (−6 dB: one-shots are often normalized to full scale).
-pub const AUDITION_GAIN: f32 = 0.5;
 /// Fade time when the test tone is switched on/off.
 const TONE_FADE_MS: f32 = 10.0;
 /// Cross-fade time when a new graph replaces the running one.
@@ -87,6 +85,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         meter: Box::new(Meter::default()),
         keys: Box::default(),
         metronome: false,
+        prefs: crate::EnginePrefs::default(),
         graph: None,
         old_graph: None,
         fade_len: ((GRAPH_FADE_MS * 0.001 * sample_rate) as usize).max(1),
@@ -221,6 +220,7 @@ pub struct Engine {
     /// The song's key and its changes.
     keys: Box<SongKeys>,
     metronome: bool,
+    prefs: crate::EnginePrefs,
     graph: Option<Box<CompiledGraph>>,
     old_graph: Option<Box<CompiledGraph>>,
     fade_len: usize,
@@ -332,8 +332,8 @@ impl Engine {
         for (i, frame) in out.chunks_exact_mut(channels).take(frames).enumerate() {
             let t = c.elapsed + i as u64;
             if t.is_multiple_of(c.beat) {
-                self.count_click
-                    .trigger((t / c.beat).is_multiple_of(c.per_bar));
+                let first = (t / c.beat).is_multiple_of(c.per_bar);
+                self.count_click.trigger(&self.prefs.click, first, false);
             }
             let s = self.count_click.next_sample();
             for x in frame.iter_mut() {
@@ -370,7 +370,10 @@ impl Engine {
             }
         }
         for bytes in pending.into_iter().flatten() {
-            if let Some(kind) = EventKind::from_midi(bytes) {
+            if let Some(mut kind) = EventKind::from_midi(bytes) {
+                if let EventKind::NoteOn { vel, .. } = &mut kind {
+                    *vel = self.prefs.touch.apply(*vel);
+                }
                 if let EventKind::Cc { ch, cc, val } = kind {
                     self.shared.set_last_cc(ch, cc, (val * 127.0).round() as u8);
                 }
@@ -577,6 +580,7 @@ impl Engine {
             }
             EngineCommand::SetPunch(range) => self.punch = range,
             EngineCommand::SetMetronome(on) => self.metronome = on,
+            EngineCommand::SetPrefs(prefs) => self.prefs = prefs,
             EngineCommand::SwapGraph(new) => {
                 if let Some(stale) = self.old_graph.take() {
                     self.retire(stale);
@@ -735,7 +739,7 @@ impl Engine {
                 self.tempo.sample_to_tick(pos as f64, sr).floor() as i64
             )),
             key: self.key_at(pos),
-            metronome: self.metronome,
+            metronome: self.metronome.then_some(self.prefs.click),
             inputs: self.input_buf.get(..in_ch).unwrap_or(&[]),
             recording: self.recording && self.playing,
             punch,
@@ -803,16 +807,17 @@ impl Engine {
         let Some((a, pos)) = self.audition.as_mut() else {
             return;
         };
+        let gain = self.prefs.audition;
         for frame in out.chunks_exact_mut(channels) {
             let Some([l, r]) = a.frames.get(*pos).copied() else {
                 break;
             };
             *pos += 1;
             match frame {
-                [mono] => *mono += (l + r) * 0.5 * AUDITION_GAIN,
+                [mono] => *mono += (l + r) * 0.5 * gain,
                 [left, right, ..] => {
-                    *left += l * AUDITION_GAIN;
-                    *right += r * AUDITION_GAIN;
+                    *left += l * gain;
+                    *right += r * gain;
                 }
                 [] => {}
             }

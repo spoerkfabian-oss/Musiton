@@ -322,7 +322,7 @@ mod tests {
                 tempo,
                 meter: MeterSegment::constant(TimeSig::new(num, 4)),
                 key: None,
-                metronome: false,
+                metronome: None,
                 inputs: &[],
                 recording: false,
                 punch: None,

@@ -68,7 +68,7 @@ fn run(track: &mut MidiTrack, runs: &[Run], block: usize) {
                 tempo: &tempo,
                 meter: MeterSegment::default(),
                 key: None,
-                metronome: false,
+                metronome: None,
                 inputs: &[],
                 recording: r.recording,
                 punch: None,

@@ -45,7 +45,7 @@ fn render(r: &mut DrumRack, events: &[Event], frames: usize) -> Vec<f32> {
         tempo: &tempo,
         meter: MeterSegment::default(),
         key: None,
-        metronome: false,
+        metronome: None,
         inputs: &[],
         recording: false,
         punch: None,

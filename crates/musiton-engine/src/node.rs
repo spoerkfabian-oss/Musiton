@@ -21,8 +21,8 @@ pub struct ProcessContext<'a> {
     pub meter: MeterSegment,
     /// The song's key in this block (a block never spans a key change), if it has one.
     pub key: Option<Scale>,
-    /// Whether the metronome is switched on.
-    pub metronome: bool,
+    /// How the metronome clicks, if it is on.
+    pub metronome: Option<crate::Click>,
     /// Audio input channels for this block (from the input device; may be empty).
     pub inputs: &'a [Vec<f32>],
     /// Whether recording is active (transport running and record enabled).

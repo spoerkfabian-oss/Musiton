@@ -356,6 +356,7 @@ pub fn knob_with_text(
         let fine = ui.input(|i| i.modifiers.shift);
         let dy = resp.drag_delta().y;
         let step = -dy * if fine { 0.001 } else { 0.005 };
+        let step = step * crate::prefs::get(ui.ctx()).knob_speed;
         let now = info.to_normalized(*value);
         let x = crate::look::drag_to(ui, &resp, now, step, 0.0..=1.0);
         let v = info.from_normalized(x);
@@ -374,7 +375,7 @@ pub fn knob_with_text(
     } else if automated {
         crate::look::AUTOMATED
     } else {
-        crate::look::ACCENT
+        crate::look::accent(ui.ctx())
     };
     crate::look::paint_knob(ui, center, 16.0, info.to_normalized(*value), color);
     let font = egui::FontId::proportional(9.5);
@@ -1450,7 +1451,7 @@ fn param_knobs(
                 merge,
             });
         }
-        midi_link(ui, &resp, midi_maps, (track, d, p), actions);
+        knob_menu(ui, &resp, midi_maps, (track, d, p, v), actions);
     };
     let groups = knob_groups(&shown);
     if groups.len() < 2 {
@@ -1549,13 +1550,13 @@ fn knob_groups<'a>(shown: &[&'a ParamInfo]) -> Vec<(&'static str, Vec<&'a ParamI
     groups
 }
 
-/// "Link to MIDI controller" on a knob of a built-in device, and the "CC 74" tag of a
-/// linked one.
-fn midi_link(
+/// The right-click menu of a knob of a built-in device (type its value, set it back, link it
+/// to a MIDI controller), and the "CC 74" tag of a linked one.
+fn knob_menu(
     ui: &Ui,
     resp: &egui::Response,
     maps: &[MidiMap],
-    (track, d, p): (TrackId, &DeviceSlot, &ParamInfo),
+    (track, d, p, value): (TrackId, &DeviceSlot, &ParamInfo, f32),
     actions: &mut Vec<UiAction>,
 ) {
     if !matches!(d.kind, DeviceKind::Builtin { .. })
@@ -1563,6 +1564,15 @@ fn midi_link(
     {
         return;
     }
+    let set = |value: f32, merge| UiAction::Edit {
+        edit: Edit::SetDeviceParam {
+            track,
+            device: d.id,
+            param: p.id.0,
+            value: (value != p.default).then_some(value),
+        },
+        merge,
+    };
     let linked = maps
         .iter()
         .find(|m| m.device == d.id && m.param == p.id.0)
@@ -1576,7 +1586,44 @@ fn midi_link(
             Color32::from_rgb(240, 170, 60),
         );
     }
-    resp.context_menu(|ui| {
+    // A click into the number must not close the menu.
+    let menu = egui::Popup::context_menu(resp)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    menu.show(|ui| {
+        ui.horizontal(|ui| {
+            ui.label(p.name);
+            let mut v = value;
+            let speed = (p.max - p.min).abs() / 400.0;
+            let digits = if p.kind == ParamKind::Integer { 0 } else { 3 };
+            let field = egui::DragValue::new(&mut v)
+                .range(p.min..=p.max)
+                .speed(speed)
+                .max_decimals(digits)
+                .suffix(if p.unit.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", p.unit)
+                })
+                .update_while_editing(false);
+            let r = ui
+                .add(field)
+                .on_hover_text("Click to type a value, or drag");
+            if r.changed() {
+                actions.push(set(v, r.dragged() && !r.drag_started()));
+            }
+        });
+        if ui
+            .add_enabled(value != p.default, egui::Button::new("Set back"))
+            .on_hover_text(format!(
+                "To {} (a double-click does it, too)",
+                p.format(p.default)
+            ))
+            .clicked()
+        {
+            actions.push(set(p.default, false));
+            ui.close();
+        }
+        ui.separator();
         if ui.button("Link to MIDI controller").clicked() {
             actions.push(UiAction::MidiLearn {
                 track,

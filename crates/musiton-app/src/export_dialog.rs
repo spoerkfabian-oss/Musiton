@@ -1,5 +1,6 @@
 //! "Export audio" window and the progress display of a running export.
 
+use crate::settings::ExportSettings;
 use eframe::egui;
 use musiton_io::export::{ExportFormat, ExportOptions};
 
@@ -41,6 +42,33 @@ impl Default for ExportDialog {
 }
 
 impl ExportDialog {
+    /// A closed window with the choices of the last export.
+    pub fn with_choices(last: &ExportSettings) -> Self {
+        let format = ExportFormat::ALL.iter().find(|f| f.1 == last.format);
+        Self {
+            format: format.map_or(ExportFormat::default(), |f| f.0),
+            normalize: last.normalize,
+            dither: last.dither,
+            tail: if last.tail.is_finite() {
+                last.tail.clamp(0.0, 20.0)
+            } else {
+                ExportSettings::default().tail
+            },
+            ..Self::default()
+        }
+    }
+
+    /// The choices to keep for the next export.
+    pub fn choices(&self) -> ExportSettings {
+        let format = ExportFormat::ALL.iter().find(|f| f.0 == self.format);
+        ExportSettings {
+            format: format.map_or("", |f| f.1).to_owned(),
+            normalize: self.normalize,
+            dither: self.dither,
+            tail: self.tail,
+        }
+    }
+
     /// Options for the writer.
     pub fn options(&self) -> ExportOptions {
         ExportOptions {
@@ -133,5 +161,30 @@ impl ExportDialog {
             self.range = ExportRange::Song;
         }
         go
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_choices_of_an_export_come_back() {
+        for (format, _) in ExportFormat::ALL {
+            let d = ExportDialog {
+                format,
+                normalize: true,
+                dither: false,
+                tail: 4.0,
+                stems: true,
+                ..ExportDialog::default()
+            };
+            let again = ExportDialog::with_choices(&d.choices());
+            assert_eq!(again.choices(), d.choices());
+            assert_eq!(again.format, format);
+            assert!(!again.stems && !again.open);
+        }
+        let d = ExportDialog::with_choices(&ExportSettings::default());
+        assert_eq!(d.format, ExportFormat::Wav24);
     }
 }

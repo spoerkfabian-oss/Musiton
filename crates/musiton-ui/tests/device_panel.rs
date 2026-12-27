@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use egui::{Pos2, RawInput, Rect};
 use musiton_core::ids::{DeviceId, TrackId};
 use musiton_core::params::ParamInfo;
-use musiton_project::{DeviceSlot, Project, Track, TrackKind};
+use musiton_project::{DeviceSlot, Edit, Project, Track, TrackKind};
 use musiton_ui::device_panel::{DevicePanel, DeviceType, PanelInput};
 use musiton_ui::UiAction;
 
@@ -335,4 +335,63 @@ fn another_song_forgets_the_compared_settings() {
         !labels(2, None).iter().any(|l| l == "="),
         "not in the next song"
     );
+}
+
+#[test]
+fn a_right_click_on_a_knob_lets_you_type_its_value() {
+    let ctx = egui::Context::default();
+    let (mut panel, p) = (DevicePanel::default(), song());
+    let mut run = |events| frame(&ctx, &mut panel, &p, events).0;
+    let click = |pos: Pos2, button| {
+        let e = |pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        [
+            vec![egui::Event::PointerMoved(pos)],
+            vec![e(true)],
+            vec![e(false)],
+        ]
+    };
+    run(vec![]);
+    // The knob is where a right-click opens a menu.
+    let places = (0..40).flat_map(|y| (0..70).map(move |x| egui::vec2(x as f32, y as f32) * 20.0));
+    let knob = places.into_iter().find(|&at| {
+        click(at.to_pos2(), egui::PointerButton::Secondary)
+            .into_iter()
+            .for_each(|e| drop(run(e)));
+        egui::Popup::is_any_open(&ctx)
+    });
+    assert!(knob.is_some(), "no knob with a menu");
+    run(vec![]);
+    // The number is the only thing in the menu that can be dragged and typed into.
+    let number = ctx.viewport(|v| {
+        let widgets = &v.prev_pass.widgets;
+        let menus = widgets
+            .layer_ids()
+            .filter(|l| l.order != egui::Order::Background);
+        menus
+            .flat_map(|l| widgets.get_layer(l))
+            .find(|w| w.sense.senses_drag() && w.sense.is_focusable())
+            .map(|w| w.rect.center())
+    });
+    let number = number.expect("no number in the menu");
+    for e in click(number, egui::PointerButton::Primary) {
+        run(e);
+    }
+    run(vec![]);
+    assert!(egui::Popup::is_any_open(&ctx), "the menu closed");
+    run(vec![egui::Event::Text("12".into())]);
+    let mut actions = run(key(egui::Key::Enter));
+    actions.extend(run(vec![]));
+    let typed = actions.iter().find_map(|a| match a {
+        UiAction::Edit {
+            edit: Edit::SetDeviceParam { device, value, .. },
+            merge: false,
+        } => Some((*device, *value)),
+        _ => None,
+    });
+    assert_eq!(typed, Some((DeviceId(6), Some(12.0))));
 }

@@ -185,6 +185,8 @@ pub struct PianoRoll {
     pub playhead: Option<f64>,
     /// Colour of the clip's track: its notes have it too.
     color: Color32,
+    /// What the user likes, read once per frame.
+    prefs: crate::prefs::Prefs,
     /// The key under the mouse.
     hover_key: Option<i32>,
 }
@@ -289,6 +291,7 @@ impl Default for PianoRoll {
             dismissing: false,
             playhead: None,
             color: Color32::from_rgb(120, 160, 220),
+            prefs: Default::default(),
             hover_key: None,
         }
     }
@@ -313,6 +316,7 @@ impl PianoRoll {
     /// Draws the editor.
     pub fn ui(&mut self, ui: &mut Ui, project: &Project) -> Vec<UiAction> {
         let mut actions = Vec::new();
+        self.prefs = crate::prefs::get(ui.ctx());
         let found = self.clip.and_then(|(t, c)| {
             let clip = project.track(t)?.clips.iter().find(|x| x.id() == c)?;
             match clip {
@@ -1272,7 +1276,7 @@ impl PianoRoll {
             let hovered = self.hover_key == Some(k);
             let fill = match (pressed, hovered, black) {
                 (true, _, _) => crate::look::BRIGHT,
-                (_, true, _) => crate::look::ACCENT,
+                (_, true, _) => crate::look::accent(ui.ctx()),
                 (_, _, true) => Color32::from_gray(30),
                 _ => Color32::from_gray(200),
             };
@@ -1596,7 +1600,7 @@ impl PianoRoll {
                         if !self.selected.contains(&i) {
                             self.select(i, shift);
                         }
-                        if let Some(n) = orig.get(i) {
+                        if let Some(n) = orig.get(i).filter(|_| self.prefs.hear_notes) {
                             actions.push(UiAction::PreviewNote {
                                 on: true,
                                 key: n.pitch,
@@ -1888,7 +1892,7 @@ impl PianoRoll {
     fn new_note(&self, tick: f64, key: i32, sig: TimeSig) -> Note {
         Note {
             pitch: key.clamp(0, 127) as u8,
-            velocity: 100,
+            velocity: self.prefs.note_velocity,
             start: self.snap.floor(tick, &Meter::constant(sig)),
             length: Tick(
                 self.snap
