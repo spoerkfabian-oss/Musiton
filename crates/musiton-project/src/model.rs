@@ -3,11 +3,12 @@
 use musiton_core::bend::NoteBend;
 use musiton_core::ids::{AssetId, ClipId, DeviceId, LinkId, MarkerId, TrackId};
 use musiton_core::scale::SongKeys;
-use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig, PPQ};
+use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
 use serde::{Deserialize, Serialize};
 
 use crate::file::CURRENT_VERSION;
 use crate::lyrics::Syllable;
+use crate::warp::Warp;
 
 /// A whole song.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1034,20 +1035,13 @@ fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
 }
 
-/// How a warped clip maps its audio to the song: the file's own tempo.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Warp {
-    /// Tempo of the audio in the file (BPM): one beat of the file lasts `60 / bpm` s.
-    pub bpm: f64,
-}
-
 impl AudioClip {
     /// Seconds of the file that play between the clip start and timeline `tick`: real
     /// time on the tempo map, or beats at the file's own tempo for a warped clip.
     pub fn source_secs(&self, tempo: &TempoMap, tick: f64) -> f64 {
         let start = self.start.0 as f64;
-        match self.warp {
-            Some(w) => (tick - start) / PPQ as f64 * 60.0 / w.bpm.max(1.0),
+        match &self.warp {
+            Some(w) => w.secs_at(tick - start),
             None => tempo.tick_to_seconds(tick) - tempo.tick_to_seconds(start),
         }
     }
@@ -1056,8 +1050,8 @@ impl AudioClip {
     /// the inverse of [`AudioClip::source_secs`].
     pub fn tick_at_source_secs(&self, tempo: &TempoMap, secs: f64) -> f64 {
         let start = self.start.0 as f64;
-        match self.warp {
-            Some(w) => start + secs * w.bpm.max(1.0) / 60.0 * PPQ as f64,
+        match &self.warp {
+            Some(w) => start + w.tick_at(secs),
             None => tempo.seconds_to_tick(tempo.tick_to_seconds(start) + secs),
         }
     }

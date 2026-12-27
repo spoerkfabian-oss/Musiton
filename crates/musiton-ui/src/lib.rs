@@ -4,6 +4,7 @@
 pub mod accompany_view;
 pub mod analyzer_view;
 pub mod arrange;
+pub mod audio_view;
 pub mod chord_lane;
 pub mod clip_view;
 mod color_fx_picture;

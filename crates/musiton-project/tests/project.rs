@@ -1101,7 +1101,7 @@ fn full_song() -> Project {
             decay: Tick(480),
             sustain_db: -6.0,
             muted: false,
-            warp: Some(Warp { bpm: 100.0 }),
+            warp: Some(Warp::new(100.0)),
             link: None,
         })],
         ..Track::default()

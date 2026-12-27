@@ -1691,7 +1691,7 @@ impl Arrange {
         if resp.clicked() {
             self.select_clip(clip.id(), additive);
         }
-        if let (Clip::Midi(_), Some(t)) = (clip, input.project.tracks.get(input.index)) {
+        if let Some(t) = input.project.tracks.get(input.index) {
             if resp.double_clicked() || resp.clicked() {
                 self.pending.push(UiAction::OpenEditor {
                     track: t.id,
@@ -1978,7 +1978,7 @@ fn dropped_files(ui: &Ui) -> Vec<PathBuf> {
 /// The file tempo the clip menu shows: the clip's own, else that of its file, else the
 /// song's (then warping changes nothing until another tempo is set).
 fn warp_start(a: &AudioClip, file: Option<f64>, song: f64) -> f64 {
-    a.warp.map_or_else(
+    a.warp.as_ref().map_or_else(
         || file.map_or(song, |f| clip_edit::loop_tempo(f, song)),
         |w| w.bpm,
     )
@@ -3042,7 +3042,7 @@ mod tests {
         assert_eq!(warp_start(&a, Some(140.0), 120.0), 140.0);
         // Heard an octave too fast: ticking the box must not change a loop that fits.
         assert_eq!(warp_start(&a, Some(170.0), 85.0), 85.0);
-        a.warp = Some(musiton_project::Warp { bpm: 99.0 });
+        a.warp = Some(musiton_project::Warp::new(99.0));
         assert_eq!(warp_start(&a, Some(140.0), 120.0), 99.0);
     }
 

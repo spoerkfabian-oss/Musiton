@@ -988,7 +988,7 @@ mod tests {
         else {
             panic!("{edits:?}");
         };
-        assert_eq!(a.warp.map(|w| w.bpm), Some(song * 1.25));
+        assert_eq!(a.warp.as_ref().map(|w| w.bpm), Some(song * 1.25));
         // The same audio is longer in beats.
         assert!((a.length.0 - 4_800).abs() <= 1, "{}", a.length.0);
         assert!(warp_edits(&p, &[(ClipId(6), 90.0)]).is_empty());

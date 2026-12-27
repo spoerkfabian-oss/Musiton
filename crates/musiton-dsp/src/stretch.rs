@@ -3,7 +3,8 @@
 //! The output is built from overlapping, windowed grains of the input. Each grain is taken
 //! near the source position that the time map asks for, shifted by up to `TOLERANCE`
 //! frames so that it lines up with the waveform of the previous grain (cross-correlation).
-//! That keeps the pitch and avoids the phasing of plain overlap-add.
+//! That keeps the pitch and avoids the phasing of plain overlap-add. Around a pin (a hit
+//! held at a place) the grains lie exactly, so its attack stays sharp and on time.
 //!
 //! Runs offline (allocates); not for the audio thread.
 
@@ -18,10 +19,12 @@ const CORRELATION_STEP: usize = 4;
 
 /// Stretches planar `input` to `out_len` frames. `source_at(n)` is the input position
 /// (fractional frames) that output frame `n` should play; it should rise monotonically.
+/// `pins` are (output frame, input frame) pairs, rising, that are met to the frame.
 pub fn wsola(
     input: &[Vec<f32>],
     out_len: usize,
     source_at: &dyn Fn(usize) -> f64,
+    pins: &[(f64, f64)],
 ) -> Vec<Vec<f32>> {
     let channels = input.len().max(1);
     let in_len = input.first().map_or(0, Vec::len);
@@ -60,8 +63,18 @@ pub fn wsola(
     let mut start = -half;
     while start < out_len as isize {
         let centre = (start + half).max(0) as usize;
-        let wanted = (source_at(centre) - half as f64).round() as isize;
-        let pos = match follow {
+        // The pin inside this grain that is nearest to its centre.
+        let near = pins.partition_point(|p| p.0 < centre as f64);
+        let near = pins.get(near.saturating_sub(1)..(near + 1).min(pins.len()));
+        let away = |p: &(f64, f64)| (p.0 - centre as f64).abs();
+        let pin = near
+            .unwrap_or(&[])
+            .iter()
+            .filter(|p| away(p) < half as f64)
+            .min_by(|a, b| away(a).total_cmp(&away(b)));
+        let source = pin.map_or_else(|| source_at(centre), |p| p.1 + centre as f64 - p.0);
+        let wanted = (source - half as f64).round() as isize;
+        let pos = match follow.filter(|_| pin.is_none()) {
             None => wanted,
             Some(target) => {
                 // Best shift: grain at `wanted + d` most similar to the continuation.
@@ -156,7 +169,7 @@ mod tests {
     fn stretching_keeps_the_pitch_and_changes_the_length() {
         let input = vec![sine(440.0, 48_000)];
         // Twice as long: output frame n plays input frame n / 2.
-        let out = wsola(&input, 96_000, &|n| n as f64 / 2.0);
+        let out = wsola(&input, 96_000, &|n| n as f64 / 2.0, &[]);
         assert_eq!(out[0].len(), 96_000);
         let mid = &out[0][4_800..91_200];
         // Still 440 Hz: 440 crossings per second over 1.8 s.
@@ -169,7 +182,7 @@ mod tests {
         }
 
         // Half as long.
-        let out = wsola(&input, 24_000, &|n| n as f64 * 2.0);
+        let out = wsola(&input, 24_000, &|n| n as f64 * 2.0, &[]);
         let mid = &out[0][2_400..21_600];
         let per_second = crossings(mid) as f32 / 0.4;
         assert!((per_second - 440.0).abs() < 8.0, "{per_second} Hz");
@@ -178,7 +191,7 @@ mod tests {
     #[test]
     fn identity_map_reproduces_the_input() {
         let input = vec![sine(220.0, 24_000), sine(330.0, 24_000)];
-        let out = wsola(&input, 24_000, &|n| n as f64);
+        let out = wsola(&input, 24_000, &|n| n as f64, &[]);
         for ch in 0..2 {
             let worst = out[ch][GRAIN..24_000 - GRAIN]
                 .iter()
@@ -189,8 +202,28 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_hit_stays_sharp_and_on_time() {
+        // A short burst at frame 12 000 of a file played at two thirds of its speed.
+        let mut x = vec![0.0_f32; 24_000];
+        for (i, s) in x[12_000..12_400].iter_mut().enumerate() {
+            *s = (std::f32::consts::TAU * i as f32 / 40.0).cos() * (-(i as f32) / 80.0).exp();
+        }
+        let out = wsola(
+            &[x.clone()],
+            36_000,
+            &|n| n as f64 / 1.5,
+            &[(18_000.0, 12_000.0)],
+        );
+        for i in 0..400 {
+            let (a, b) = (out[0][18_000 + i], x[12_000 + i]);
+            assert!((a - b).abs() < 0.02, "{i}: {a} {b}");
+        }
+        assert!(out[0][16_500..17_990].iter().all(|v| v.abs() < 0.02));
+    }
+
+    #[test]
     fn empty_input_gives_silence() {
-        let out = wsola(&[Vec::new()], 100, &|n| n as f64);
+        let out = wsola(&[Vec::new()], 100, &|n| n as f64, &[]);
         assert_eq!(out, vec![vec![0.0; 100]]);
     }
 }

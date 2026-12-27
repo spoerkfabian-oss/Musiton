@@ -115,11 +115,7 @@ impl App {
 /// notes start exactly where the slices were taken. Empty for silence.
 fn cuts(audio: &AudioData, tempo: &TempoMap, start: Tick, end: Tick, most: usize) -> Vec<Tick> {
     let sr = f64::from(audio.sample_rate.max(1));
-    let frames = audio.frames();
-    let n = audio.channels.len().max(1) as f32;
-    let mono: Vec<f32> = (0..frames)
-        .map(|i| audio.channels.iter().filter_map(|c| c.get(i)).sum::<f32>() / n)
-        .collect();
+    let mono = mono(audio);
     let hits = Onsets::find(&mono, sr as f32);
     if hits.strength.is_empty() {
         return Vec::new();
@@ -141,6 +137,30 @@ fn cuts(audio: &AudioData, tempo: &TempoMap, start: Tick, end: Tick, most: usize
     out.push(start);
     out.sort_unstable();
     out.dedup();
+    out
+}
+
+/// `audio` in one channel.
+fn mono(audio: &AudioData) -> Vec<f32> {
+    let n = audio.channels.len().max(1) as f32;
+    let channels = &audio.channels;
+    (0..audio.frames())
+        .map(|i| channels.iter().filter_map(|c| c.get(i)).sum::<f32>() / n)
+        .collect()
+}
+
+/// The times (seconds, in order) at which the hits of `audio` begin.
+pub(crate) fn hits(audio: &AudioData) -> Vec<f64> {
+    let sr = f64::from(audio.sample_rate.max(1));
+    let mono = mono(audio);
+    let found = Onsets::find(&mono, sr as f32).times;
+    let mut out: Vec<f64> = found
+        .iter()
+        .map(|t| attack(&mono, f64::from(*t), sr) / sr)
+        .collect();
+    out.sort_by(f64::total_cmp);
+    // Two reports of the same attack.
+    out.dedup_by(|b, a| *b - *a < 0.01);
     out
 }
 

@@ -30,6 +30,7 @@ mod demo;
 mod device_edits;
 mod document;
 mod export_dialog;
+mod hits;
 mod learning_book;
 #[cfg(feature = "link")]
 mod link;
@@ -295,6 +296,10 @@ struct App {
     arrange: Arrange,
     mixer: musiton_ui::mixer::Mixer,
     piano_roll: musiton_ui::piano_roll::PianoRoll,
+    /// The editor of audio clips, in the same place as the piano roll.
+    audio_view: musiton_ui::audio_view::AudioView,
+    /// The hits of audio files.
+    hits: hits::Hits,
     steps: musiton_ui::step_seq::StepSequencer,
     device_panel: musiton_ui::device_panel::DevicePanel,
     /// User presets per device type: (name, values).
@@ -578,6 +583,8 @@ impl App {
             arrange: Arrange::new(),
             mixer: musiton_ui::mixer::Mixer::default(),
             piano_roll: musiton_ui::piano_roll::PianoRoll::default(),
+            audio_view: Default::default(),
+            hits: Default::default(),
             steps: musiton_ui::step_seq::StepSequencer::default(),
             device_panel: musiton_ui::device_panel::DevicePanel::default(),
             user_presets: presets::load_all(),
@@ -1627,9 +1634,17 @@ impl App {
                 UiAction::OpenEditor { track, clip, full } => {
                     self.piano_roll.open(track, clip);
                     self.arrange.selected = Some(track);
-                    // Drum tracks open in the step sequencer; others in the piano roll,
-                    // unless the step sequencer is already showing.
-                    if self.drum_pads(track).is_some() {
+                    // Audio clips open in the editor, but a single click does not leave
+                    // the mixer or the devices for it. Drum tracks open in the step
+                    // sequencer; others in the piano roll, unless the step sequencer is
+                    // already showing.
+                    if self.edited_audio().is_some() {
+                        let notes = [BottomTab::Editor, BottomTab::Steps];
+                        if full || notes.contains(&self.bottom_tab) {
+                            self.bottom_tab = BottomTab::Editor;
+                        }
+                        self.focus_roll_window |= self.roll_window && full;
+                    } else if self.drum_pads(track).is_some() {
                         self.bottom_tab = BottomTab::Steps;
                     } else if self.roll_window {
                         self.focus_roll_window = true;
@@ -1884,7 +1899,17 @@ impl App {
         }
     }
 
-    /// The piano roll with the song position.
+    /// The audio clip open in the editor, if it is one.
+    fn edited_audio(&self) -> Option<(musiton_core::ids::TrackId, musiton_project::AudioClip)> {
+        let (track, id) = self.piano_roll.clip?;
+        let clips = &self.doc.project.track(track)?.clips;
+        match clips.iter().find(|c| c.id() == id)? {
+            musiton_project::Clip::Audio(a) => Some((track, a.clone())),
+            musiton_project::Clip::Midi(_) => None,
+        }
+    }
+
+    /// The piano roll (or the editor of an audio clip) with the song position.
     fn piano_roll_ui(&mut self, ui: &mut egui::Ui) -> Vec<UiAction> {
         let (playhead, playing) = self.playhead();
         self.piano_roll.playhead = playhead;
@@ -1894,6 +1919,18 @@ impl App {
         let mut actions = Vec::new();
         let track = self.piano_roll.clip.map(|(t, _)| t);
         self.frozen_bar(ui, track, &mut actions);
+        if let Some((track, a)) = self.edited_audio() {
+            let input = musiton_ui::audio_view::AudioInput {
+                clip: (track, a.id),
+                hits: self
+                    .hits
+                    .of(a.asset, self.doc.serial, &self.assets, ui.ctx()),
+                peaks: self.assets.peaks().get(&a.asset).map(|p| &**p),
+                playhead,
+            };
+            actions.extend(self.audio_view.ui(ui, &self.doc.project, &input));
+            return actions;
+        }
         actions.extend(self.piano_roll.ui(ui, &self.doc.project));
         actions
     }
