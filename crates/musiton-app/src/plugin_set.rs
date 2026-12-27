@@ -629,6 +629,7 @@ mod tests {
             }],
             cc: Vec::new(),
             link: None,
+            accompany: None,
         }));
         let mut set = PluginSet::default();
         set.sync(&project);

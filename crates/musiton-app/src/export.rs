@@ -449,7 +449,7 @@ mod tests {
             render_project(p, &assets, &plugins, 0, frames, &|_| (), &go).unwrap()
         };
         let live = render(&p, frames + latency);
-        p.tracks[0].frozen = Some(Frozen::new(&p, AssetId(9)));
+        p.tracks[0].frozen = Some(Box::new(Frozen::new(&p, AssetId(9))));
         let frozen = render(&p, frames);
         let worst = live
             .iter()
@@ -571,6 +571,7 @@ mod tests {
                 notes,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             automation: vec![AutomationLane {
                 target: ParamTarget::Device {

@@ -617,6 +617,7 @@ fn read_clips(
                         notes,
                         cc: Vec::new(),
                         link: None,
+                        accompany: None,
                     }));
                 }
                 continue;
@@ -770,6 +771,7 @@ mod tests {
                 ],
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })],
             ..Track::default()
         });

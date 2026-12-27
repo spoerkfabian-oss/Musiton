@@ -36,6 +36,8 @@ pub struct DeviceType {
     pub params: &'static [ParamInfo],
     /// Plays samples (shows the sample section).
     pub uses_samples: bool,
+    /// It has a sound of its own while no sample is loaded.
+    pub own_sound: bool,
     /// Offered in the instrument menu (false: outside the song's genre environment).
     pub listed: bool,
     /// Plays an SFZ file (shows the instrument file instead of the sample section).
@@ -545,6 +547,10 @@ impl DevicePanel {
                     *params = values.clone();
                     *samples = old.to_vec();
                 }
+                // The root key belongs to the sample, not to the preset.
+                if let Some(root) = ty.root_param.filter(|_| !old.is_empty()) {
+                    d.set_param(root, slot.as_ref().and_then(|s| s.param(root)));
+                }
                 // Pads with a sample keep playing it under a new kit.
                 if let Some(layout) = ty.pads {
                     layout.keep_sample_pads(&mut d, old);
@@ -708,15 +714,37 @@ impl DevicePanel {
                         });
                     }
                 } else {
-                    let name = samples.first().map_or("No sample loaded".to_owned(), |z| {
-                        (input.asset_name)(z.asset)
-                    });
+                    let name = samples.first().map_or_else(
+                        || {
+                            let none = if ty.own_sound {
+                                "none, it plays the sound chosen below"
+                            } else {
+                                "none loaded"
+                            };
+                            none.to_owned()
+                        },
+                        |z| (input.asset_name)(z.asset),
+                    );
                     ui.label(format!("Sample: {name}"));
                     if ui.button("Load sample…").clicked() {
                         actions.push(UiAction::LoadSample {
                             track: t.id,
                             key: None,
                         });
+                    }
+                    if ty.own_sound
+                        && !samples.is_empty()
+                        && ui
+                            .button("Remove sample")
+                            .on_hover_text("Play the instrument's own sound again")
+                            .clicked()
+                    {
+                        if let Some(mut d) = slot.clone() {
+                            if let DeviceKind::Builtin { samples, .. } = &mut d.kind {
+                                samples.clear();
+                            }
+                            actions.push(replace_instrument(d));
+                        }
                     }
                 }
             });
@@ -865,7 +893,8 @@ impl DevicePanel {
                 }
             }
         }
-        if let Some(root) = ty.root_param.filter(|_| ty.uses_samples) {
+        let loaded = slot.as_ref().is_some_and(|s| !s.samples().is_empty());
+        if let Some(root) = ty.root_param.filter(|_| loaded || !ty.own_sound) {
             let key = value(root, 60.0).round() as u8;
             ui.weak(format!(
                 "Root key: {} — the sample plays at its original pitch on this key.",
@@ -1977,6 +2006,7 @@ mod tests {
             name: "Scale",
             params: &PARAMS,
             uses_samples: false,
+            own_sound: false,
             listed: true,
             sfz: false,
             presets: Vec::new(),

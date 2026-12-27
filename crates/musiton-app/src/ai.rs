@@ -76,6 +76,18 @@ pub struct NoteSpec {
     pub vibrato: Option<VibratoSpec>,
 }
 
+/// A chord on the chord lane; it lasts until the next one.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChordSpec {
+    /// Bar (1 = song start).
+    pub bar: f64,
+    /// Beats after the start of the bar (default 0).
+    #[serde(default)]
+    pub beat: f64,
+    /// Its name, e.g. "Am7" or "C/E".
+    pub chord: String,
+}
+
 /// Vibrato of a note.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct VibratoSpec {
@@ -396,6 +408,29 @@ pub enum SongEdit {
         #[serde(default)]
         params: Value,
     },
+    /// Replace the chord lane.
+    SetChords {
+        /// The chords.
+        chords: Vec<ChordSpec>,
+    },
+    /// Let a MIDI clip follow the chord lane.
+    Accompany {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// Bass, Chords, Arpeggio or none.
+        part: String,
+        /// Name of the style (default: the one that fits the song's genre).
+        #[serde(default)]
+        style: Option<String>,
+        /// Calm, Normal (default) or Lively.
+        #[serde(default)]
+        energy: Option<String>,
+        /// Octaves up or down.
+        #[serde(default)]
+        octave: Option<i8>,
+    },
     /// Delete a clip.
     RemoveClip {
         /// The track.
@@ -662,6 +697,21 @@ fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     }
     Ok(meter.at_bars(bar - 1.0))
 }
+
+/// The place `beat` beats after the start of `bar`.
+pub(crate) fn beat_tick(meter: &musiton_core::Meter, bar: f64, beat: f64) -> Result<Tick, String> {
+    if beat < 0.0 {
+        return Err("beat cannot be negative".into());
+    }
+    if !(bar <= MAX_PLACE && beat <= MAX_PLACE) {
+        return Err(format!("bar and beat go up to {MAX_PLACE}"));
+    }
+    let beats = (beat * PPQ as f64).round() as i64;
+    Ok(Tick(bar_tick(meter, bar)?.0 + beats))
+}
+
+/// Last bar or beat understood; no song is that long.
+const MAX_PLACE: f64 = 1_000_000.0;
 
 /// The clip of track `t` with id `clip`, or the one starting at (else covering) `bar`.
 pub(crate) fn find_clip(
@@ -1006,8 +1056,14 @@ pub fn set_samples(
     if rack {
         check_rack_zones(&zones_in)?;
     }
+    let grains = devices
+        .get(index)
+        .is_some_and(|d| d.type_id() == musiton_devices::GRANULAR);
+    if grains && zones_in.len() != 1 {
+        return Err("a Granular instrument plays one sample".into());
+    }
     let replaced = match devices.get(index) {
-        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack => None,
+        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack || grains => None,
         Some(d) if index == 0 => Some(d.type_id().to_owned()),
         None if index == devices.len() && index == 0 => Some(String::new()),
         _ => {
@@ -1037,6 +1093,7 @@ pub fn set_samples(
     let mut imported: Vec<(String, musiton_core::ids::AssetId, String)> = Vec::new();
     let mut audio = Vec::new();
     let mut edits = Vec::new();
+    let mut root = None;
     let mut out_zones = Vec::new();
     let mut new_zones = Vec::new();
     for (z, mut zone) in zones.iter().zip(zones_in) {
@@ -1065,6 +1122,11 @@ pub fn set_samples(
             zone = musiton_project::SampleZone::new(zone.key, asset);
             out_zones.push(json!({"file": file, "key": zone.key,
                 "pad": musiton_devices::drum_rack::pad_of(zone.key).map(|p| p + 1)}));
+        } else if grains {
+            // One sample on all keys: its root key is a knob of the instrument.
+            root = zone.root_key;
+            zone = musiton_project::SampleZone::new(60, asset);
+            out_zones.push(json!({"file": file, "root_key": root}));
         } else {
             out_zones.push(
                 json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
@@ -1087,11 +1149,14 @@ pub fn set_samples(
             d.set_param(id::pad(pad, id::SOUND), Some(f32::from(sound::SAMPLE)));
         }
     }
+    if let (Some(d), Some(root)) = (devices.get_mut(index), root) {
+        d.set_param(musiton_devices::granular::id::ROOT, Some(f32::from(root)));
+    }
     if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
         devices.get_mut(index).map(|d| &mut d.kind)
     {
         // A drum rack replaces per pad: its other pads keep their files.
-        if replace && !rack {
+        if grains || (replace && !rack) {
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
@@ -1141,9 +1206,10 @@ pub fn samples_json(p: &Project, d: &DeviceSlot) -> Value {
             })
             .collect();
     }
-    let drum = d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
-    let root_param = d
-        .param(musiton_devices::sampler::id::ROOT)
+    let drum = d.type_id() == musiton_devices::SAMPLER
+        && d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
+    let root_param = musiton_devices::root_param(d.type_id())
+        .and_then(|id| d.param(id))
         .unwrap_or(60.0)
         .round();
     zones
@@ -1264,6 +1330,7 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 notes: notes(&specs, length)?,
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             };
             (
                 Edit::AddClip {
@@ -1373,6 +1440,23 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 params,
             },
         )?,
+        SongEdit::SetChords { chords } => crate::ai_chords::set_chords(p, &chords)?,
+        SongEdit::Accompany {
+            track,
+            clip,
+            part,
+            style,
+            energy,
+            octave,
+        } => {
+            let settings = crate::ai_chords::Settings {
+                part,
+                style,
+                energy,
+                octave,
+            };
+            crate::ai_chords::accompany(p, &track, clip, &settings)?
+        }
         SongEdit::RemoveClip { track, clip } => (
             Edit::RemoveClip {
                 track: find_track(p, &track)?,
@@ -1918,12 +2002,8 @@ pub(crate) fn lane_edit(
     let t = p.track(id).ok_or("no track")?;
     let mut pts = Vec::new();
     for s in points {
-        let at = bar_tick(&meter, s.bar)?.0 + (s.beat * PPQ as f64).round() as i64;
-        if s.beat < 0.0 {
-            return Err("beat cannot be negative".into());
-        }
         pts.push(AutoPoint {
-            tick: Tick(at),
+            tick: beat_tick(&meter, s.bar, s.beat)?,
             value: normalized(&s.value)?,
             curve: 0.0,
         });
@@ -2932,6 +3012,21 @@ mod tests {
         assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 1);
         // Another device index that is no Sampler is refused.
         assert!(set_samples(&mut p, Some(&song), &track, Some(3), &one, true).is_err());
+
+        // A Granular instrument keeps its type and takes one sample with its root key.
+        let set = json!({"action": "set_instrument", "track": "Keys", "instrument": "granular"});
+        apply(&mut p, set);
+        assert!(set_samples(&mut p, Some(&song), &track, None, &two, true).is_err());
+        for _ in 0..2 {
+            let done = set_samples(&mut p, Some(&song), &track, None, &one, false).unwrap();
+            assert!(done.answer.get("replaced_instrument").is_none());
+            done.edit.clone().apply(&mut p).unwrap();
+        }
+        let d = &p.track(TrackId(t)).unwrap().devices[0];
+        assert_eq!(d.type_id(), musiton_devices::GRANULAR);
+        assert_eq!(d.samples().len(), 1);
+        assert_eq!(d.param(musiton_devices::granular::id::ROOT), Some(36.0));
+        assert_eq!(samples_json(&p, d)[0]["root_key"], 36.0);
 
         // A drum rack keeps its type: files go onto pads, whose sound becomes Sample.
         apply(

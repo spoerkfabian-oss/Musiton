@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod ai_chords;
 mod ai_generate;
 mod ai_notes;
 mod app_analyzer;
@@ -387,6 +388,7 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
             name: t.name,
             params: t.params,
             uses_samples: false,
+            own_sound: false,
             listed: true,
             sfz: false,
             presets: t
@@ -437,6 +439,7 @@ fn midi_effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel:
             name: t.name,
             params: t.params,
             uses_samples: false,
+            own_sound: false,
             listed: true,
             sfz: false,
             presets: t
@@ -933,16 +936,18 @@ impl App {
                         .unwrap_or_default(),
                 );
                 let sampler = t.type_id == musiton_devices::SAMPLER;
+                let granular = t.type_id == musiton_devices::GRANULAR;
                 musiton_ui::device_panel::DeviceType {
                     type_id: t.type_id,
                     name: t.name,
                     params: t.params,
-                    uses_samples: t.uses_samples,
+                    uses_samples: t.uses_samples || granular,
+                    own_sound: granular,
                     listed: genre.is_none_or(|g| g.has_instrument(t.type_id)),
                     sfz: t.type_id == musiton_devices::SFZ,
                     presets,
                     drum_param: sampler.then_some(musiton_devices::sampler::id::DRUM),
-                    root_param: sampler.then_some(musiton_devices::sampler::id::ROOT),
+                    root_param: musiton_devices::root_param(t.type_id),
                     sidechain_param: None,
                     pads: (t.type_id == musiton_devices::DRUM_RACK).then(drum_rack_layout),
                     layers: (t.type_id == musiton_devices::MORPH)

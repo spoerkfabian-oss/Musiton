@@ -146,6 +146,7 @@ pub fn to_edit(
                 })
                 .collect(),
             link: None,
+            accompany: None,
         })),
     });
     Some(Edit::Batch(edits))

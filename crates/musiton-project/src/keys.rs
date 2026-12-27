@@ -178,6 +178,7 @@ mod tests {
                     notes: vec![note(0, 57), note(3_840, 57)],
                     cc: vec![],
                     link: None,
+                    accompany: None,
                 })],
                 ..Track::default()
             });

@@ -47,7 +47,7 @@ musiton/
 │  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
 │  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
 │  │                        # player, MIDI track, strip, FX slot, …)
-│  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, SFZ player, FM,
+│  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, granular, SFZ player, FM,
 │  │                        #   wavetable, acid bass, organ, electric piano, plucked strings, string
 │  │                        #   ensemble, drum synth, drum rack, morph synth, mallets) and effects in effects/; shared voice
 │  │                        #   handling in voices.rs. One registry in lib.rs (INSTRUMENTS, EFFECTS):
@@ -56,7 +56,7 @@ musiton/
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
-│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; accompany (clips that follow the chord lane: `UndoStack` calls `follow` after every edit, undo and redo), links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;

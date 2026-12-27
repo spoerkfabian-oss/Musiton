@@ -3,6 +3,7 @@
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, TempoMap, Tick, TimeSig};
 
+use crate::accompany::{follow, Before};
 use crate::links;
 use crate::{
     Asset, AutomationLane, ChannelStrip, Clip, DeviceSlot, Marker, Modulator, OutputRoute, Project,
@@ -205,7 +206,7 @@ pub enum Edit {
         /// Which track.
         track: TrackId,
         /// New (after apply: old) rendering.
-        frozen: Option<crate::Frozen>,
+        frozen: Option<Box<crate::Frozen>>,
     },
     /// Replace the looper pads.
     SetPads(Vec<Option<crate::Pad>>),
@@ -597,6 +598,10 @@ impl Edit {
                 std::mem::swap(&mut t.output, output);
             }
             Edit::ReplaceClip { track, clip } => {
+                // Clips that follow the chords are never linked.
+                if let Clip::Midi(m) = clip {
+                    m.link = m.link.filter(|_| m.accompany.is_none());
+                }
                 let t = p.track(*track).ok_or(EditError::NoTrack)?;
                 let c = t
                     .clips
@@ -668,7 +673,9 @@ impl UndoStack {
             return Err(EditError::Frozen);
         }
         let merge = merge && !links(&edit) && !self.done.last().is_some_and(links);
+        let before = Before::of(p);
         edit.apply(p)?;
+        follow(p, &before);
         self.undone.clear();
         if merge && self.done.last().is_some_and(|last| last.merges_with(&edit)) {
             // The previous edit still holds the value from before the first change.
@@ -694,11 +701,13 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
+        let before = Before::of(p);
         if let Err(e) = edit.revert(p) {
             // Keep the step: the project is unchanged (batches roll back).
             self.done.push(edit);
             return Err(e);
         }
+        follow(p, &before);
         self.undone.push(edit);
         Ok(Some(label))
     }
@@ -709,10 +718,12 @@ impl UndoStack {
             return Ok(None);
         };
         let label = edit.label();
+        let before = Before::of(p);
         if let Err(e) = edit.apply(p) {
             self.undone.push(edit);
             return Err(e);
         }
+        follow(p, &before);
         self.done.push(edit);
         Ok(Some(label))
     }

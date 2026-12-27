@@ -91,6 +91,47 @@ impl ChordMark {
         }
     }
 
+    /// The chord called `name` ("Am7", "Bb", "C/E"; the opposite of [`ChordMark::name`]).
+    pub fn parse(tick: Tick, name: &str) -> Option<Self> {
+        let class = |text: &str| -> Option<(u8, usize)> {
+            let mut chars = text.chars();
+            let natural = match chars.next()?.to_ascii_uppercase() {
+                'C' => 0,
+                'D' => 2,
+                'E' => 4,
+                'F' => 5,
+                'G' => 7,
+                'A' => 9,
+                'B' => 11,
+                _ => return None,
+            };
+            Some(match chars.next() {
+                Some('#') => ((natural + 1) % 12, 2),
+                Some('b') => ((natural + 11) % 12, 2),
+                _ => (natural, 1),
+            })
+        };
+        let known = |s: &str| SHAPES.iter().any(|(_, shape)| *shape == s);
+        let (root, len) = class(name)?;
+        let rest = name.get(len..)?;
+        let (shape, bass) = if known(rest) {
+            (rest, None)
+        } else {
+            let (shape, bass) = rest.rsplit_once('/')?;
+            let (class, len) = class(bass)?;
+            if len != bass.len() {
+                return None;
+            }
+            (shape, Some(class))
+        };
+        known(shape).then(|| Self {
+            tick,
+            root,
+            shape: shape.to_owned(),
+            bass,
+        })
+    }
+
     /// The chord its notes become when a song goes from one key to another.
     pub fn transposed(&self, from: &Scale, to: &Scale) -> Self {
         // In the middle of the keyboard: no octave to run out of.
@@ -112,6 +153,15 @@ impl ChordMark {
             shape: named.map_or_else(|| self.shape.clone(), |(_, s)| (*s).to_owned()),
             bass: self.bass.map(moved),
         }
+    }
+
+    /// Its pitch classes without a bass note of its own, root first.
+    pub(crate) fn above_bass(&self) -> Vec<u8> {
+        let plain = Self {
+            bass: None,
+            ..self.clone()
+        };
+        plain.pitch_classes()
     }
 
     /// Its pitch classes (root first, then the intervals; plus the bass).
@@ -167,6 +217,29 @@ pub fn chord_at(marks: &[ChordMark], tick: Tick) -> Option<&ChordMark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chord_names_are_understood() {
+        for (_, shape) in SHAPES {
+            for bass in [None, Some(4)] {
+                let c = ChordMark {
+                    tick: Tick(5),
+                    root: 10,
+                    shape: shape.into(),
+                    bass,
+                };
+                assert_eq!(ChordMark::parse(c.tick, &c.name()), Some(c));
+            }
+        }
+        let root = |name| ChordMark::parse(Tick(0), name).map(|c| c.root);
+        assert_eq!(
+            (root("Bbm7"), root("Cb"), root("b")),
+            (Some(10), Some(11), Some(11))
+        );
+        for bad in ["", "H", "Cfoo", "C/", "C/Ex"] {
+            assert_eq!(root(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn every_shape_is_stacked_from_its_root_up() {

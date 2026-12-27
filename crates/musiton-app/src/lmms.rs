@@ -475,6 +475,7 @@ impl Import<'_> {
                     notes,
                     cc: Vec::new(),
                     link,
+                    accompany: None,
                 })
             })
             .collect()

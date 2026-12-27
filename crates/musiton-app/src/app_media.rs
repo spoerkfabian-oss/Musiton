@@ -665,7 +665,7 @@ impl App {
         }
     }
 
-    /// Sets the root key of the sampler `device`, if it still plays the sample `asset`.
+    /// Sets the root key of the sampler or granular instrument `device`, if it still plays the sample `asset`.
     pub(crate) fn set_root_key(
         &mut self,
         device: musiton_core::ids::DeviceId,
@@ -682,7 +682,9 @@ impl App {
         };
         let (track, mut devices) = (t.id, t.devices.clone());
         for d in devices.iter_mut().filter(|d| d.id == device) {
-            d.set_param(musiton_devices::sampler::id::ROOT, Some(f32::from(key)));
+            if let Some(root) = musiton_devices::root_param(d.type_id()) {
+                d.set_param(root, Some(f32::from(key)));
+            }
         }
         let edit = musiton_project::Edit::SetDevices { track, devices };
         if let Err(e) = self.doc.perform(edit, false) {
@@ -804,24 +806,26 @@ enum RootKey {
     Offer,
 }
 
-/// Makes the note of a sample just loaded the root key of the plain sampler it is in, so
-/// that its keys play their own pitch.
+/// Root key of a sampler or granular instrument until it is set (C4).
+const DEFAULT_ROOT: f32 = 60.0;
+
+/// Makes the note of a sample just loaded the root key of the plain sampler (or granular
+/// instrument) it is in, so that its keys play their own pitch.
 fn tune_sampler(
     devices: &mut [musiton_project::DeviceSlot],
     note: Option<musiton_dsp::analysis::Note>,
     has_notes: bool,
 ) -> RootKey {
-    use musiton_devices::sampler::{id, PARAMS};
     let Some(d) = devices.first_mut() else {
         return RootKey::Keep;
     };
-    let default = |i: u64| PARAMS.get(i as usize).map_or(0.0, |p| p.default);
-    let value = |d: &musiton_project::DeviceSlot, i| d.param(i).unwrap_or(default(i));
-    if d.type_id() != musiton_devices::SAMPLER || value(d, id::DRUM) >= 0.5 {
+    let drum = d.type_id() == musiton_devices::SAMPLER
+        && d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) >= 0.5;
+    let Some(root_id) = musiton_devices::root_param(d.type_id()).filter(|_| !drum) else {
         return RootKey::Keep;
-    }
-    let root = note.map_or(default(id::ROOT), |n| f32::from(n.key));
-    if value(d, id::ROOT).round() == root {
+    };
+    let root = note.map_or(DEFAULT_ROOT, |n| f32::from(n.key));
+    if d.param(root_id).unwrap_or(DEFAULT_ROOT).round() == root {
         return RootKey::Keep;
     }
     if has_notes {
@@ -831,7 +835,7 @@ fn tune_sampler(
         };
     }
     // Without a note back to the default, so that an earlier sample's root does not stay.
-    d.set_param(id::ROOT, note.map(|_| root));
+    d.set_param(root_id, note.map(|_| root));
     match note {
         Some(_) => RootKey::Set,
         None => RootKey::Keep,
@@ -852,7 +856,8 @@ fn rack_free_pad(d: &musiton_project::DeviceSlot) -> Option<u8> {
 }
 
 /// Makes `asset` the sample of the first device: drum rack pad `key` (its sound becomes
-/// "Sample"), the sampler's pad `key`, or its only sample (`key` = `None`). Any other
+/// "Sample"), the sampler's pad `key`, or the only sample (`key` = `None`) of a sampler or
+/// granular instrument. Any other
 /// instrument is replaced by a sampler with id `new_id`.
 fn place_sample(
     devices: &mut Vec<musiton_project::DeviceSlot>,
@@ -868,10 +873,11 @@ fn place_sample(
     });
     if let (Some(pad), Some(d)) = (rack_pad, devices.first_mut()) {
         d.set_param(id::pad(pad, id::SOUND), Some(f32::from(sound::SAMPLE)));
-    } else if devices
-        .first()
-        .is_none_or(|d| d.type_id() != musiton_devices::SAMPLER)
-    {
+    } else if devices.first().is_none_or(|d| match d.type_id() {
+        musiton_devices::SAMPLER => false,
+        musiton_devices::GRANULAR => key.is_some(),
+        _ => true,
+    }) {
         let d = musiton_project::DeviceSlot::builtin(new_id, musiton_devices::SAMPLER);
         match devices.first_mut() {
             Some(x) => *x = d,
@@ -986,6 +992,30 @@ mod tests {
         // The same audio is longer in beats.
         assert!((a.length.0 - 4_800).abs() <= 1, "{}", a.length.0);
         assert!(warp_edits(&p, &[(ClipId(6), 90.0)]).is_empty());
+    }
+
+    #[test]
+    fn a_granular_instrument_keeps_its_knobs_when_it_gets_a_sample() {
+        use musiton_core::ids::{AssetId, DeviceId};
+        use musiton_devices::granular::id;
+        let grains = DeviceSlot::builtin(DeviceId(1), musiton_devices::GRANULAR);
+        let mut devices = vec![grains];
+        devices[0].set_param(id::SIZE, Some(0.3));
+        for asset in [AssetId(5), AssetId(6)] {
+            place_sample(&mut devices, None, asset, DeviceId(9));
+            let zones = devices[0].samples();
+            assert_eq!((zones.len(), zones[0].asset), (1, asset));
+        }
+        assert_eq!(devices[0].param(id::SIZE), Some(0.3));
+        let note = Some(musiton_dsp::analysis::Note {
+            key: 53,
+            cents: 0.0,
+        });
+        assert_eq!(tune_sampler(&mut devices, note, false), RootKey::Set);
+        assert_eq!(devices[0].param(id::ROOT), Some(53.0));
+        // A pad's sample needs a sampler.
+        place_sample(&mut devices, Some(38), AssetId(7), DeviceId(9));
+        assert_eq!(devices[0].type_id(), musiton_devices::SAMPLER);
     }
 
     #[test]

@@ -19,6 +19,7 @@ fn project() -> Project {
             notes: Vec::new(),
             cc: Vec::new(),
             link: None,
+            accompany: None,
         })],
         ..Track::default()
     });

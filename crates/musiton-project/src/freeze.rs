@@ -6,12 +6,12 @@ use std::collections::HashSet;
 
 use musiton_core::ids::{AssetId, TrackId};
 use musiton_core::scale::SongKeys;
-use musiton_core::TempoMap;
+use musiton_core::{MeterChange, TempoMap, TimeSig};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AutomationLane, ChannelStrip, Edit, ModTarget, OutputRoute, ParamTarget, Project, Track,
-    TrackKind,
+    AutomationLane, ChannelStrip, ChordMark, Clip, Edit, ModTarget, OutputRoute, ParamTarget,
+    Project, Track, TrackKind,
 };
 
 /// The rendering a frozen track plays, from the start of the song on.
@@ -24,6 +24,15 @@ pub struct Frozen {
     /// Song key it was rendered with.
     #[serde(default, skip_serializing_if = "SongKeys::is_empty")]
     keys: SongKeys,
+    /// Chords it was rendered with, for clips that follow them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    chords: Vec<ChordMark>,
+    /// Time signature it was rendered with, which those clips follow, too.
+    #[serde(default)]
+    time_sig: TimeSig,
+    /// Its changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    meter_changes: Vec<MeterChange>,
 }
 
 impl Frozen {
@@ -33,19 +42,30 @@ impl Frozen {
             asset,
             tempo: p.tempo.clone(),
             keys: p.keys.clone(),
+            chords: p.chords.clone(),
+            time_sig: p.time_sig,
+            meter_changes: p.meter_changes.clone(),
         }
     }
 }
 
 impl Track {
     /// Its rendering, if it is frozen and the rendering still fits the song. After a change
-    /// of tempo (or of the key, which instruments and MIDI effects may follow) the track
-    /// plays its instrument and effects again until it is frozen anew.
+    /// of tempo (or of the key, which instruments and MIDI effects may follow, or of the
+    /// chords and the meter under clips that follow them) the track plays its instrument and
+    /// effects again until it is frozen anew.
     pub fn plays_frozen<'a>(&'a self, p: &Project) -> Option<&'a Frozen> {
         self.frozen
-            .as_ref()
+            .as_deref()
             .filter(|f| f.tempo == p.tempo)
             .filter(|f| self.kind != TrackKind::Instrument || f.keys == p.keys)
+            .filter(|f| {
+                let same = f.chords == p.chords
+                    && f.time_sig == p.time_sig
+                    && f.meter_changes == p.meter_changes;
+                let follows = |c: &Clip| matches!(c, Clip::Midi(m) if m.accompany.is_some());
+                same || !self.clips.iter().any(follows)
+            })
     }
 
     /// Whether it can be frozen: it makes a sound of its own.
@@ -186,6 +206,7 @@ mod tests {
                 notes: Vec::new(),
                 cc: Vec::new(),
                 link: None,
+                accompany: None,
             })
         };
         let track = |id, name: &str| Track {
@@ -206,7 +227,7 @@ mod tests {
     fn freeze(p: &Project, track: u64) -> Edit {
         Edit::SetFrozen {
             track: TrackId(track),
-            frozen: Some(Frozen::new(p, AssetId(50))),
+            frozen: Some(Box::new(Frozen::new(p, AssetId(50)))),
         }
     }
 
@@ -301,6 +322,8 @@ mod tests {
         assert_eq!(p, song());
     }
 
+    use crate::accompany::{Accompany, Part};
+
     #[test]
     fn another_tempo_makes_the_rendering_useless() {
         let mut p = song();
@@ -323,6 +346,22 @@ mod tests {
         );
         assert!(p.tracks[0].plays_frozen(&p).is_none());
         p.keys = free;
+        // The chords matter only to clips that follow them.
+        p.chords = vec![ChordMark {
+            tick: Tick(0),
+            root: 0,
+            shape: String::new(),
+            bass: None,
+        }];
+        assert!(p.tracks[0].plays_frozen(&p).is_some());
+        let clips = p.tracks[0].clips.clone();
+        p.tracks[0].clips = vec![Clip::Midi(crate::MidiClip {
+            accompany: Some(Accompany::new(Part::Bass, None)),
+            ..Default::default()
+        })];
+        assert!(p.tracks[0].plays_frozen(&p).is_none());
+        p.tracks[0].clips = clips;
+        p.chords.clear();
         // It survives saving; songs without frozen tracks do not mention it.
         let text = ron::to_string(&p).unwrap();
         assert_eq!(ron::from_str::<Project>(&text).unwrap(), p);

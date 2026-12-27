@@ -9,6 +9,7 @@ use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Meter, Tick, TimeSig};
 use musiton_project::{stacked, CcEvent, Clip, Edit, MidiClip, Note, Project, SHAPES};
 
+use crate::accompany_view;
 use crate::generate_panel::{GeneratePanel, Inputs};
 use crate::keymap::{self, Command};
 use crate::view::TimelineView;
@@ -389,7 +390,14 @@ impl PianoRoll {
                 );
             }
         }
-        self.toolbar(ui, track, &clip, sig, &mut actions);
+        self.toolbar(ui, project, track, &clip, sig, &mut actions);
+        if clip.accompany.is_some() {
+            egui::Panel::top("pr_accompany")
+                .resizable(false)
+                .show(ui, |ui| {
+                    actions.extend(accompany_view::bar(ui, project, track, &clip));
+                });
+        }
         if self.lyrics.open {
             egui::Panel::top("pr_lyrics")
                 .resizable(false)
@@ -539,9 +547,11 @@ impl PianoRoll {
 
     /// The one toolbar row: tools, grid, scale, what drawing adds, and the "Notes" and
     /// "View" menus.
+    #[allow(clippy::too_many_arguments)]
     fn toolbar(
         &mut self,
         ui: &mut Ui,
+        project: &Project,
         track: TrackId,
         clip: &MidiClip,
         sig: TimeSig,
@@ -607,7 +617,10 @@ impl PianoRoll {
             };
             egui::containers::menu::MenuButton::new("Notes")
                 .config(stay())
-                .ui(ui, |ui| self.note_actions(ui, track, clip, sig, actions))
+                .ui(ui, |ui| {
+                    self.note_actions(ui, track, clip, sig, actions);
+                    actions.extend(accompany_view::menu(ui, project, track, clip));
+                })
                 .0
                 .on_hover_text(
                     "Quantize, transpose, arpeggiate, strum, chop, stretch and generate \

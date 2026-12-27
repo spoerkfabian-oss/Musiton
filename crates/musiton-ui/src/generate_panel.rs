@@ -608,6 +608,7 @@ mod tests {
             }],
             cc: Vec::new(),
             link: None,
+            accompany: None,
         }
     }
 

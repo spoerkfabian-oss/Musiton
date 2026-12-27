@@ -1,6 +1,7 @@
 //! egui widgets for Musiton. This crate never talks to the audio engine: widgets return
 //! [`UiAction`]s that the app applies (edits go through the undo stack).
 
+pub mod accompany_view;
 pub mod analyzer_view;
 pub mod arrange;
 pub mod chord_lane;
