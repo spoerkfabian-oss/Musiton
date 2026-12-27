@@ -1639,6 +1639,7 @@ impl Arrange {
                 peaks,
                 view: &self.view,
                 lane_left: lane.left(),
+                fade_handles: true,
                 tempo: &input.project.tempo,
             },
         );
@@ -1825,6 +1826,18 @@ impl Arrange {
                         }
                     }
                 });
+                let move_hits = ui.button("Move hits…").on_hover_text(
+                    "Opens the clip in the editor (a double-click does it, too): drag single \
+                     hits to another place or draw all of them to the grid",
+                );
+                if let Some(track) = track_id.filter(|_| move_hits.clicked()) {
+                    self.pending.push(UiAction::OpenEditor {
+                        track,
+                        clip: a.id,
+                        full: true,
+                    });
+                    ui.close();
+                }
                 envelope_ui(ui, a, track_id, &mut self.pending);
                 self.link_menu(ui, clip);
                 ui.menu_button("Slice at hits", |ui| {

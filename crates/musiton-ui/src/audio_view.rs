@@ -384,6 +384,7 @@ impl AudioView {
                 peaks: input.peaks,
                 view: &self.view,
                 lane_left: left,
+                fade_handles: false,
                 tempo: &project.tempo,
             },
         );
@@ -398,10 +399,8 @@ impl AudioView {
         };
         let foot = wave.top() + HANDLES;
         for x in hits.iter().filter_map(|h| inside(*h)) {
-            p.line_segment(
-                [Pos2::new(x, foot - 7.0), Pos2::new(x, foot)],
-                Stroke::new(2.0, weak),
-            );
+            let head = Rect::from_center_size(Pos2::new(x, foot - 5.0), egui::vec2(5.0, 9.0));
+            p.rect_filled(head, 0.0, weak);
         }
         for m in a.warp.iter().flat_map(|w| &w.markers) {
             let Some(x) = inside(m.secs) else { continue };

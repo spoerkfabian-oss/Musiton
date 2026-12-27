@@ -325,7 +325,7 @@ impl PianoRoll {
             }
         });
         let Some((track, clip)) = found else {
-            ui.weak("Double-click an instrument track to create a MIDI clip, or double-click a MIDI clip to edit it.");
+            ui.weak("Double-click an instrument track to create a MIDI clip, or double-click a clip to edit it.");
             return actions;
         };
         if let Some(t) = project.track(track) {
