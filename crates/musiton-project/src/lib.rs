@@ -16,6 +16,7 @@ mod model;
 pub mod note_edit;
 pub mod note_tools;
 mod pads;
+pub mod score;
 pub mod snap;
 pub mod time_edit;
 mod warp;
