@@ -17,7 +17,7 @@ fn ctx(tempo: &TempoMap, frames: usize) -> ProcessContext<'_> {
         tempo,
         meter: Default::default(),
         key: None,
-        metronome: false,
+        metronome: None,
         inputs: &[],
         recording: false,
         punch: None,

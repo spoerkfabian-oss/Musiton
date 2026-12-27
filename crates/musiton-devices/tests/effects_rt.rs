@@ -41,7 +41,7 @@ fn no_effect_allocates_while_playing() {
                     tempo: &tempo,
                     meter: MeterSegment::default(),
                     key: None,
-                    metronome: false,
+                    metronome: None,
                     inputs: &[],
                     recording: false,
                     punch: None,

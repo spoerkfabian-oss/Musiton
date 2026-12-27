@@ -1,7 +1,7 @@
 # Recording
 ## Voice or guitar
 1. Open `Options` → `Audio settings…` and choose your microphone or interface as the `Input device`.
-2. Add an audio track and press its arm button (red dot).
+2. Add an audio track and click the `R` in its header, which arms it.
 3. Speak or play at your loudest. The meter should not reach the top.
 4. Press {key:record}. `Recording` in the top bar sets a count-in.
 5. Stop. The clip is on the track.

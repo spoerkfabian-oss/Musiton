@@ -490,7 +490,7 @@ mod tests {
                 tempo: &tempo,
                 meter: MeterSegment::default(),
                 key: None,
-                metronome: false,
+                metronome: None,
                 inputs: &[],
                 recording: false,
                 punch: None,

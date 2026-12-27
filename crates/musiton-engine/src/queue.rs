@@ -74,6 +74,7 @@ impl EngineCommand {
             | EngineCommand::SetMeter(_)
             | EngineCommand::SetKeys(_)
             | EngineCommand::SetMetronome(_)
+            | EngineCommand::SetPrefs(_)
             | EngineCommand::SetInput(_)
             | EngineCommand::SetRecording(_)
             | EngineCommand::SetPunch(_)

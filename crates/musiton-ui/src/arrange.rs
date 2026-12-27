@@ -27,8 +27,6 @@ use musiton_project::snap::Snap;
 
 /// Width of the track header column.
 pub const HEADER_WIDTH: f32 = 220.0;
-/// Height of one track row.
-pub const ROW_HEIGHT: f32 = 56.0;
 /// Height of the ruler.
 pub const RULER_HEIGHT: f32 = 26.0;
 
@@ -301,10 +299,11 @@ impl Arrange {
         // Rows touch each other (each leaves a thin gap itself), so that a drag over n rows
         // is n times the row height.
         let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+        let row_height = crate::prefs::get(ui.ctx()).track_height;
         egui::ScrollArea::vertical()
             .id_salt("tracks")
             .auto_shrink([false, false])
-            .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
+            .show_rows(ui, row_height, rows.len(), |ui, range| {
                 for r in range {
                     let Some(&(i, kind)) = rows.get(r) else {
                         continue;
@@ -313,11 +312,11 @@ impl Arrange {
                         continue;
                     };
                     let row = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), ROW_HEIGHT),
+                        egui::vec2(ui.available_width(), row_height),
                         Sense::hover(),
                     );
                     let header =
-                        Rect::from_min_size(row.0.min, egui::vec2(HEADER_WIDTH, ROW_HEIGHT));
+                        Rect::from_min_size(row.0.min, egui::vec2(HEADER_WIDTH, row_height));
                     let lane =
                         Rect::from_min_max(Pos2::new(header.right(), row.0.top()), row.0.max);
                     if let RowKind::Take(asset, n) = kind {
@@ -526,7 +525,8 @@ impl Arrange {
         let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
         if let Some(p) = pos {
             d.delta_ticks = f64::from((p.x - d.origin.x) / self.view.px_per_tick);
-            d.delta_rows = ((p.y - d.origin.y) / ROW_HEIGHT).round() as isize;
+            d.delta_rows =
+                ((p.y - d.origin.y) / crate::prefs::get(ui.ctx()).track_height).round() as isize;
         }
         if down {
             return;

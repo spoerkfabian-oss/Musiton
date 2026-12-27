@@ -33,7 +33,7 @@ fn sound(plugin: &Plugin, events: &[&[Event]], blocks: usize) -> Vec<f32> {
             tempo: &tempo,
             meter: MeterSegment::default(),
             key: None,
-            metronome: false,
+            metronome: None,
             inputs: &[],
             recording: false,
             live_midi: &[],

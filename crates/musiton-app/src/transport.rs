@@ -3,7 +3,9 @@
 use eframe::egui;
 use musiton_core::scale::SongKeys;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
-use musiton_engine::{EngineCommand, EngineHandle};
+use musiton_engine::{EngineCommand, EngineHandle, EnginePrefs};
+
+use crate::settings::OnStop;
 use musiton_project::{Edit, Project};
 use musiton_ui::icons::{Icon, IconButton};
 use musiton_ui::key_edit::KeyPopup;
@@ -18,12 +20,21 @@ pub struct EngineSync {
     loop_range: Option<Option<(Tick, Tick)>>,
     metronome: Option<bool>,
     punch: Option<Option<(Tick, Tick)>>,
+    prefs: Option<EnginePrefs>,
 }
 
 impl EngineSync {
     /// Forgets what was sent (call after starting a new engine).
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Sends the user's wishes if they changed since the last call.
+    pub fn sync_prefs(&mut self, prefs: EnginePrefs, engine: &mut EngineHandle) {
+        if self.prefs != Some(prefs) {
+            self.prefs = Some(prefs);
+            engine.send(EngineCommand::SetPrefs(prefs));
+        }
     }
 
     /// Sends whatever changed in `project` since the last call.
@@ -118,6 +129,8 @@ pub struct Transport {
     pub show_all: bool,
     /// Bars counted in before recording starts from a standing song (0 = none).
     pub count_in_bars: u8,
+    /// Where the "Stop" button puts the song.
+    pub on_stop: OnStop,
     /// Where the current recording started (samples), for "Retry".
     rec_start: Option<u64>,
     /// Where the last playback started (samples): "Stop" goes back there.
@@ -272,12 +285,22 @@ impl Transport {
                     busy || self.play_start.is_some(),
                     IconButton::new(Icon::Stop, "Stop"),
                 )
-                .on_hover_text("Stop and go back to where playing started")
+                .on_hover_text(match self.on_stop {
+                    OnStop::Back => "Stop and go back to where playing started",
+                    OnStop::Stay => "Stop here",
+                    OnStop::SongStart => "Stop and go to the start of the song",
+                })
                 .clicked()
             {
                 cmds.push(EngineCommand::Stop);
                 cmds.push(EngineCommand::SetRecording(false));
-                if let Some(p) = self.play_start.take() {
+                let began = self.play_start.take();
+                let to = match self.on_stop {
+                    OnStop::Back => began,
+                    OnStop::Stay => None,
+                    OnStop::SongStart => Some(0),
+                };
+                if let Some(p) = to {
                     cmds.push(EngineCommand::Locate(SamplePos(p)));
                 }
             }

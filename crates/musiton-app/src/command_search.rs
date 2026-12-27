@@ -148,7 +148,8 @@ const ENTRIES: &[Entry] = &[
     app("Plugins…", "vst3 clap scan installed", AppCommand::Plugins),
     app(
         "Settings…",
-        "options preferences interface size zoom autosave",
+        "options preferences interface size zoom autosave colour accent track height knob speed \
+         velocity stop metronome volume preview touch new song tempo start",
         AppCommand::Settings,
     ),
     app(

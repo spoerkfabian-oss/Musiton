@@ -415,7 +415,7 @@ fn silent_block(node: &mut dyn AudioNode) {
         tempo: &tempo,
         meter: musiton_core::MeterSegment::default(),
         key: None,
-        metronome: false,
+        metronome: None,
         inputs: &[],
         recording: false,
         live_midi: &[],

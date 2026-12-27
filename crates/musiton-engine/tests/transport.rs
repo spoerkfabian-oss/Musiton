@@ -57,6 +57,56 @@ fn golden_four_bars_at_120_bpm() {
 }
 
 #[test]
+fn the_metronome_clicks_as_the_user_likes() {
+    use musiton_engine::{Click, ClickSound, EnginePrefs};
+    let play = |click: Click| {
+        let (mut h, mut e) = metronome_engine(120.0);
+        h.send(EngineCommand::SetPrefs(EnginePrefs {
+            click,
+            ..EnginePrefs::default()
+        }));
+        left(&render_offline(&mut e, 96_000, 2, BLOCK))
+    };
+    let peak = |x: &[f32], at: usize| {
+        x[at..at + 2_000]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()))
+    };
+    let usual = play(Click::default());
+    let quiet = play(Click {
+        level: 0.5,
+        ..Click::default()
+    });
+    for (a, b) in usual.iter().zip(&quiet) {
+        assert!((a * 0.5 - b).abs() < 1e-6);
+    }
+    // Between the beats: quiet clicks, and no others anywhere.
+    let half = play(Click {
+        offbeats: true,
+        ..Click::default()
+    });
+    assert_eq!(peak(&usual, 12_000), 0.0);
+    let (on, off) = (peak(&half, 24_000), peak(&half, 12_000));
+    assert!(off > 0.05 && off < 0.5 * on, "{on} {off}");
+    assert_eq!(peak(&half, 6_000), 0.0);
+    // Without the stress every beat is the same.
+    let even = play(Click {
+        accent: false,
+        ..Click::default()
+    });
+    assert_eq!(even[..2_000], even[24_000..26_000]);
+    assert!(peak(&usual, 0) > 1.2 * peak(&even, 0));
+    for sound in [ClickSound::Tick, ClickSound::Wood] {
+        let other = play(Click {
+            sound,
+            ..Click::default()
+        });
+        assert!(peak(&other, 24_000) > 0.1);
+        assert_ne!(other[..2_000], usual[..2_000]);
+    }
+}
+
+#[test]
 fn accent_on_beat_one() {
     let (_h, mut e) = metronome_engine(120.0);
     let out = left(&render_offline(&mut e, 2 * 96_000, 2, BLOCK));

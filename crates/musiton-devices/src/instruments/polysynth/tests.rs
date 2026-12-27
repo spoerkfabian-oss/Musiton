@@ -29,7 +29,7 @@ fn render_in(
         tempo: &tempo,
         meter: MeterSegment::default(),
         key,
-        metronome: false,
+        metronome: None,
         inputs: &[],
         recording: false,
         punch: None,

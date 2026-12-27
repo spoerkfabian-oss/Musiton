@@ -88,7 +88,7 @@ fn rows_are_exactly_one_row_height_apart() {
         .find(|y| track_at(&ctx, &mut a, &mut p, *y) == first)
         .expect("the first track is there");
     for (k, id) in p.clone().tracks.iter().enumerate() {
-        let y = top + (k as f32 + 0.1) * musiton_ui::arrange::ROW_HEIGHT;
+        let y = top + (k as f32 + 0.1) * musiton_ui::prefs::Prefs::default().track_height;
         assert_eq!(track_at(&ctx, &mut a, &mut p, y), Some(id.id), "row {k}");
     }
 }
@@ -380,7 +380,7 @@ fn dragging_on_empty_lane_space_selects_clips_in_the_rectangle() {
     // Drag from empty space (bar 3, track 1) up-left to bar 1.5 on track 0.
     let start = Pos2::new(
         lane_x + 2.5 * px_bar,
-        y0 + musiton_ui::arrange::ROW_HEIGHT + 20.0,
+        y0 + musiton_ui::prefs::Prefs::default().track_height + 20.0,
     );
     let end = Pos2::new(lane_x + 0.5 * px_bar, y0);
     frame(

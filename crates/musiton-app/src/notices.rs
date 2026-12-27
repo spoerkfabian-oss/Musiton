@@ -50,11 +50,17 @@ struct Card {
 }
 
 impl Card {
-    fn shown(&self) -> Duration {
-        match self.button {
+    /// How long it stays, `times` the usual time.
+    fn shown(&self, times: f32) -> Duration {
+        let usual = match self.button {
             Some(_) => SHOWN_WITH_BUTTON,
             None => SHOWN,
-        }
+        };
+        usual.mul_f32(if times.is_finite() {
+            times.clamp(0.5, 10.0)
+        } else {
+            1.0
+        })
     }
 }
 
@@ -112,11 +118,12 @@ impl Notices {
         });
     }
 
-    /// Draws the cards; returns the action of a clicked button.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<NoticeAction> {
+    /// Draws the cards, which stay `times` the usual time; returns the action of a clicked
+    /// button.
+    pub fn show(&mut self, ctx: &egui::Context, times: f32) -> Option<NoticeAction> {
         let now = Instant::now();
         self.cards
-            .retain(|c| c.error || now.duration_since(c.since) < c.shown());
+            .retain(|c| c.error || now.duration_since(c.since) < c.shown(times));
         if self.cards.is_empty() {
             return None;
         }

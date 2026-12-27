@@ -97,6 +97,8 @@ impl App {
                     .save_file()
             };
             if let Some(path) = path {
+                self.settings.export = self.win.export_dialog.choices();
+                self.save_settings();
                 let job = export::ExportJob {
                     range,
                     tail_secs: self.win.export_dialog.tail,

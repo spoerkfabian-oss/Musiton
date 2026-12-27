@@ -3,7 +3,7 @@
 use musiton_core::{Meter, Tick, TimeSig, PPQ};
 
 /// Grid that positions snap to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Snap {
     /// No snapping.
     Off,

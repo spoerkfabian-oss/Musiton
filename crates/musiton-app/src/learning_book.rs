@@ -424,7 +424,7 @@ fn step_row(ui: &mut Ui, name: &str, steps: &str) {
         let x = rect.left() + NAME + i as f32 * STEP + (i / 4) as f32 * 4.0;
         let cell = Rect::from_min_size(Pos2::new(x, rect.top()), egui::vec2(STEP, STEP));
         let color = if c == 'x' {
-            look::ACCENT
+            look::accent(ui.ctx())
         } else {
             look::shades(v).ring
         };
@@ -461,6 +461,7 @@ struct Pen {
     text: Color32,
     weak: Color32,
     box_fill: Color32,
+    accent: Color32,
 }
 
 impl Pen {
@@ -474,6 +475,7 @@ impl Pen {
             text: ui.visuals().text_color(),
             weak: ui.visuals().weak_text_color(),
             box_fill: shades.ring,
+            accent: look::accent(ui.ctx()),
         }
     }
 
@@ -529,10 +531,10 @@ fn signal_picture(p: &Pen) {
         let x = 0.01 + i as f32 * 0.2;
         p.name_box((x, 0.2), (x + 0.16, 0.8), name);
         if i + 1 < names.len() {
-            p.line(&[(x + 0.165, 0.5), (x + 0.195, 0.5)], look::ACCENT);
+            p.line(&[(x + 0.165, 0.5), (x + 0.195, 0.5)], p.accent);
             p.line(
                 &[(x + 0.185, 0.4), (x + 0.195, 0.5), (x + 0.185, 0.6)],
-                look::ACCENT,
+                p.accent,
             );
         }
     }
@@ -599,11 +601,7 @@ fn grains_picture(p: &Pen) {
                 )
             })
             .collect();
-        let color = if k % 2 == 0 {
-            look::ACCENT
-        } else {
-            look::BRIGHT
-        };
+        let color = if k % 2 == 0 { p.accent } else { look::BRIGHT };
         p.line(&grain, color);
     }
     p.write(

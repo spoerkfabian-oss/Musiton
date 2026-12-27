@@ -7,8 +7,6 @@ use egui::{
     Pos2, Rect, Response, Sense, Shadow, Stroke, Style, TextStyle, Theme, Ui, Visuals,
 };
 
-/// Values, the filled part of knobs and faders.
-pub const ACCENT: Color32 = Color32::from_rgb(47, 156, 196);
 /// The playhead and what the mouse is changing.
 pub const BRIGHT: Color32 = Color32::from_rgb(255, 210, 80);
 /// Controls that automation moves.
@@ -30,6 +28,11 @@ pub struct Shades {
     pub ring: Color32,
     /// The pointer of a knob.
     pub pointer: Color32,
+}
+
+/// Values, the filled part of knobs and faders (the user's choice).
+pub fn accent(ctx: &egui::Context) -> Color32 {
+    crate::prefs::get(ctx).accent.color()
 }
 
 /// The shades that go with `visuals`.
@@ -313,7 +316,7 @@ pub fn fader(
     painter.rect_filled(
         Rect::from_min_max(Pos2::new(slot.left(), y), slot.max),
         0.0,
-        ACCENT,
+        accent(ui.ctx()),
     );
     let cap = Rect::from_center_size(Pos2::new(rect.center().x, y), vec2(rect.width(), CAP));
     let color = if resp.dragged() || resp.hovered() {

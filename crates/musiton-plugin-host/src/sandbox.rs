@@ -1129,7 +1129,7 @@ fn serve_audio(
             tempo: &tempo,
             meter,
             key: None,
-            metronome: false,
+            metronome: None,
             inputs: &[],
             recording: false,
             punch: None,

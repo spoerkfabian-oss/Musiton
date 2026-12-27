@@ -22,6 +22,7 @@ pub mod midi_picture;
 pub mod mixer;
 pub mod pads;
 pub mod piano_roll;
+pub mod prefs;
 pub mod shortcuts;
 pub mod step_seq;
 pub(crate) mod tempo_fx_picture;

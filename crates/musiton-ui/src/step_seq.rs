@@ -221,7 +221,7 @@ impl StepSequencer {
                             fill = if *v >= ACCENT_VELOCITY {
                                 crate::look::BRIGHT
                             } else {
-                                crate::look::ACCENT
+                                crate::look::accent(ui.ctx())
                             };
                         }
                         painter.rect_filled(r, 0.0, fill);
@@ -275,7 +275,7 @@ impl StepSequencer {
                             start,
                             step,
                             stroke.on,
-                            NORMAL_VELOCITY,
+                            crate::prefs::get(ui.ctx()).note_velocity,
                         );
                     }
                 } else if let Some(s) = self.stroke.take() {
