@@ -364,10 +364,21 @@ fn a_right_click_on_a_knob_lets_you_type_its_value() {
             .for_each(|e| drop(run(e)));
         egui::Popup::is_any_open(&ctx)
     });
-    let knob = knob.expect("no knob with a menu").to_pos2();
+    assert!(knob.is_some(), "no knob with a menu");
     run(vec![]);
-    // The number stands right of the name in the first line of the menu.
-    for e in click(knob + egui::vec2(98.0, 18.0), egui::PointerButton::Primary) {
+    // The number is the only thing in the menu that can be dragged and typed into.
+    let number = ctx.viewport(|v| {
+        let widgets = &v.prev_pass.widgets;
+        let menus = widgets
+            .layer_ids()
+            .filter(|l| l.order != egui::Order::Background);
+        menus
+            .flat_map(|l| widgets.get_layer(l))
+            .find(|w| w.sense.senses_drag() && w.sense.is_focusable())
+            .map(|w| w.rect.center())
+    });
+    let number = number.expect("no number in the menu");
+    for e in click(number, egui::PointerButton::Primary) {
         run(e);
     }
     run(vec![]);
