@@ -27,6 +27,8 @@ pub enum NoticeAction {
         /// The clips with the tempo of their files.
         clips: Vec<(ClipId, f64)>,
     },
+    /// Put these received sounds onto new tracks.
+    PlaceSounds(Vec<PathBuf>),
     /// Set the root key of a sampler.
     SetRootKey {
         /// The song the sampler is in (`Document::serial`).
@@ -96,6 +98,28 @@ impl Notices {
         self.info(
             text,
             Some(("Warp to tempo", NoticeAction::WarpClips { song, clips })),
+        );
+    }
+
+    /// Offers to place a sound another app sent. Several share one card.
+    pub fn offer_received(&mut self, file: PathBuf) {
+        let open = self.cards.iter_mut().find_map(|c| match &mut c.button {
+            Some((label, NoticeAction::PlaceSounds(files))) => {
+                Some((&mut c.text, &mut c.since, label, files))
+            }
+            _ => None,
+        });
+        if let Some((shown, since, label, files)) = open {
+            files.push(file);
+            *shown = format!("{} sounds received.", files.len());
+            *label = "Put on new tracks".into();
+            *since = Instant::now();
+            return;
+        }
+        let name = file.file_stem().unwrap_or_default().to_string_lossy();
+        self.info(
+            format!("Received: {name}"),
+            Some(("Put on a new track", NoticeAction::PlaceSounds(vec![file]))),
         );
     }
 
