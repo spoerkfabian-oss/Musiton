@@ -74,7 +74,7 @@ impl Editor {
         out.textures_delta.clear();
         for a in actions {
             if let UiAction::Edit { mut edit, .. } = a {
-                assert!(matches!(edit, Edit::ReplaceClip { .. }));
+                assert!(matches!(edit, Edit::Batch(_)));
                 edit.apply(&mut self.song).unwrap();
             }
         }

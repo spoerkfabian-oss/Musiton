@@ -11,8 +11,9 @@ impl App {
         let now = now.unwrap_or(0.0);
         let project = &self.doc.project;
         let track = self.pad_track();
-        // The clip open in the editor, else the first selected MIDI clip.
-        let clip = self.piano_roll.clip.or_else(|| {
+        // The MIDI clip open in the editor, else the first selected one.
+        let open = self.piano_roll.clip;
+        let clip = open.filter(|_| self.edited_audio().is_none()).or_else(|| {
             project.tracks.iter().find_map(|t| {
                 t.clips.iter().find_map(|c| match c {
                     Clip::Midi(m) if self.arrange.selected_clips.contains(&m.id) => {

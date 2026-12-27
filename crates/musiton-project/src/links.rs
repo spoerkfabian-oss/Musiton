@@ -500,7 +500,7 @@ mod tests {
         assert!(links[0].is_some() && links[0] != old);
         assert_eq!((links[1], links[2]), (None, links[0]));
 
-        let longer = crate::time_edit::duplicate_time(&p, Tick(0), Tick(3 * 3840));
+        let longer = crate::time_edit::duplicate_time(&p, Tick(0), Tick(3 * 3840), &|_| 48_000.0);
         let counts: Vec<usize> = active(&longer)
             .into_iter()
             .map(|l| members(&longer, l).count())

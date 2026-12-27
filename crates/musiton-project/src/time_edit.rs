@@ -9,14 +9,13 @@ use crate::clip_edit;
 
 /// `project` with `len` ticks of silence inserted at `at`: clips that span `at` are split,
 /// and clips, automation, markers, tempo and meter changes, chords, keys, loop and punch after
-/// it move right. Meter changes move only when `len` is a whole number of bars there.
-pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
+/// it move right. `rate`: see [`clip_edit::RateOf`]. Meter changes move only when `len` is a whole number of bars there.
+pub fn insert_time(project: &Project, at: Tick, len: i64, rate: clip_edit::RateOf) -> Project {
     let mut p = project.clone();
     if len <= 0 {
         return p;
     }
     let shift = |t: Tick| if t >= at { Tick(t.0 + len) } else { t };
-    let sr = f64::from(p.sample_rate);
     let tempo = p.tempo.clone();
     for ti in 0..p.tracks.len() {
         let clips = std::mem::take(&mut p.tracks[ti].clips);
@@ -28,6 +27,7 @@ pub fn insert_time(project: &Project, at: Tick, len: i64) -> Project {
                 out.push(moved(&c, len));
             } else {
                 let id = ClipId(p.alloc_id());
+                let sr = clip_edit::clip_rate(&c, rate);
                 match clip_edit::split(&c, at, id, &tempo, sr) {
                     Some((l, r)) => {
                         out.push(l);
@@ -136,13 +136,12 @@ fn without_repeats(marks: Vec<KeyMark>) -> SongKeys {
 
 /// `project` with the time `from` … `to` played twice: time is inserted at `to` and the
 /// clips, automation, chords, keys and tempo changes of the range are copied into it.
-pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
+pub fn duplicate_time(project: &Project, from: Tick, to: Tick, rate: clip_edit::RateOf) -> Project {
     let len = to.0 - from.0;
     if len <= 0 {
         return project.clone();
     }
-    let mut p = insert_time(project, to, len);
-    let sr = f64::from(project.sample_rate);
+    let mut p = insert_time(project, to, len, rate);
     let tempo = &project.tempo;
     let mut links = crate::links::FreshLinks::default();
     for (ti, src) in project.tracks.iter().enumerate() {
@@ -150,6 +149,7 @@ pub fn duplicate_time(project: &Project, from: Tick, to: Tick) -> Project {
             if c.end() <= from || c.start() >= to {
                 continue;
             }
+            let sr = clip_edit::clip_rate(c, rate);
             let mut part = c.clone();
             if part.start() < from {
                 let id = ClipId(p.alloc_id());
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn inserting_time_splits_and_moves_clips() {
-        let p = insert_time(&project(), Tick(4 * PPQ), 4 * PPQ);
+        let p = insert_time(&project(), Tick(4 * PPQ), 4 * PPQ, &|_| 48_000.0);
         let midi: Vec<(i64, i64)> = p.tracks[0]
             .clips
             .iter()
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn duplicating_a_range_copies_its_content() {
-        let p = duplicate_time(&project(), Tick(2 * PPQ), Tick(4 * PPQ));
+        let p = duplicate_time(&project(), Tick(2 * PPQ), Tick(4 * PPQ), &|_| 48_000.0);
         let mut clips: Vec<(i64, i64)> = p.tracks[0]
             .clips
             .iter()
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn inserting_just_after_a_clip_start_moves_the_whole_clip() {
-        let p = insert_time(&project(), Tick(10), 4 * PPQ);
+        let p = insert_time(&project(), Tick(10), 4 * PPQ, &|_| 48_000.0);
         assert_eq!(p.tracks[0].clips.len(), 1);
         assert_eq!(p.tracks[0].clips[0].start(), Tick(4 * PPQ));
     }
@@ -365,12 +365,32 @@ mod tests {
             let marks = p.keys.marks().iter();
             marks.map(|m| (m.tick.0 / PPQ, m.root)).collect()
         };
-        let q = insert_time(&p, Tick(0), 4 * PPQ);
+        let q = insert_time(&p, Tick(0), 4 * PPQ, &|_| 48_000.0);
         assert_eq!(marks(&q), [(0, 0), (8, 2), (12, 4)]);
-        let q = duplicate_time(&p, Tick(2 * PPQ), Tick(8 * PPQ));
+        let q = duplicate_time(&p, Tick(2 * PPQ), Tick(8 * PPQ), &|_| 48_000.0);
         assert_eq!(marks(&q), [(0, 0), (4, 2), (8, 0), (10, 2), (14, 4)]);
         // The key after the range is that of its end, not that of the copy.
-        let q = duplicate_time(&p, Tick(4 * PPQ), Tick(6 * PPQ));
+        let q = duplicate_time(&p, Tick(4 * PPQ), Tick(6 * PPQ), &|_| 48_000.0);
         assert_eq!(marks(&q), [(0, 0), (4, 2), (10, 4)]);
+    }
+
+    #[test]
+    fn a_split_recording_of_another_rate_goes_on_where_it_was() {
+        use crate::{AudioClip, Track, TrackKind};
+        let mut p = Project::default();
+        p.tracks.push(Track {
+            kind: TrackKind::Audio,
+            clips: vec![Clip::Audio(AudioClip {
+                length: Tick(8 * PPQ),
+                ..AudioClip::default()
+            })],
+            ..Track::default()
+        });
+        // One second in, at 120 BPM.
+        let q = insert_time(&p, Tick(2 * PPQ), 4 * PPQ, &|_| 44_100.0);
+        let Some(Clip::Audio(right)) = q.tracks[0].clips.last() else {
+            panic!("no clip");
+        };
+        assert_eq!(right.source_offset.0, 44_100);
     }
 }

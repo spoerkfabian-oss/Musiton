@@ -59,6 +59,7 @@ impl App {
         let mut c = a.clone();
         c.asset = asset;
         c.source_offset = SamplePos(total.saturating_sub(a.source_offset.0 + used));
+        c.warp = a.warp.as_ref().map(|w| w.reversed(a.length));
         c.fade_in = a.fade_out;
         c.fade_out = a.fade_in;
         self.assets.insert(asset, rev);
@@ -147,6 +148,13 @@ impl App {
             })),
         });
         self.perform_clip_tool(edits, "Consolidated the clips");
+    }
+
+    /// Sample rate of the audio file `asset` (that of the song while it is not loaded).
+    pub(crate) fn file_rate(&self, asset: AssetId) -> f64 {
+        let song = self.doc.project.sample_rate;
+        let audio = self.assets.original(asset);
+        f64::from(audio.map_or(song, |a| a.sample_rate).max(1))
     }
 
     /// The song's audio folder (made if needed); `None` with a message for an unsaved song.

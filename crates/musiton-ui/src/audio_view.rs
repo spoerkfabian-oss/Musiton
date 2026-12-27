@@ -46,8 +46,8 @@ struct Drag {
 /// State of the view.
 pub struct AudioView {
     view: TimelineView,
-    /// The clip it was fitted to.
-    shown: Option<ClipId>,
+    /// The clip it was fitted to, and where that began.
+    shown: Option<(ClipId, Tick)>,
     grid: Snap,
     strength: f32,
     drag: Option<Drag>,
@@ -108,8 +108,8 @@ impl AudioView {
         if area.height() < RULER + HANDLES + 20.0 || area.width() < 40.0 {
             return actions;
         }
-        if self.shown != Some(id) {
-            self.shown = Some(id);
+        if self.shown != Some((id, a.start)) {
+            self.shown = Some((id, a.start));
             self.drag = None;
             let (from, to) = (a.start.0, a.start.0 + a.length.0);
             self.view.fit(from as f64, to as f64, area.width());
@@ -199,7 +199,7 @@ impl AudioView {
                     f64::from(self.strength),
                     &project.meter(),
                 );
-                actions.push(replace(track, c));
+                actions.push(replace(project, track, a, c));
             }
             ui.add(
                 egui::Slider::new(&mut self.strength, 0.0..=1.0)
@@ -219,7 +219,7 @@ impl AudioView {
                 if let Some(w) = &mut c.warp {
                     w.markers.clear();
                 }
-                actions.push(replace(track, c));
+                actions.push(replace(project, track, a, c));
             }
             ui.separator();
             ui.weak(match (listened, hits.is_empty()) {
@@ -308,7 +308,7 @@ impl AudioView {
                     w.remove(secs) || inside && w.put(secs, here).is_some()
                 });
                 if changed {
-                    actions.push(replace(track, c));
+                    actions.push(replace(project, track, a, c));
                 }
             }
         }
@@ -334,8 +334,11 @@ impl AudioView {
                 self.grid.round(tick, &project.meter())
             };
             d.clip = clip_edit::warping(a, &project.tempo, sr);
-            if let Some(w) = &mut d.clip.warp {
-                w.move_hit(d.secs, Tick(tick.0 - a.start.0), hits);
+            let warp = d.clip.warp.as_mut();
+            let to = Tick(tick.0 - a.start.0);
+            if warp.and_then(|w| w.move_hit(d.secs, to, hits)).is_none() {
+                // No room: nothing changes, warping stays off if it was.
+                d.clip = a.clone();
             }
         }
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -343,7 +346,7 @@ impl AudioView {
         }
         if r.drag_stopped() {
             if let Some(d) = self.drag.take().filter(|d| d.clip != *a) {
-                actions.push(replace(track, d.clip));
+                actions.push(replace(project, track, a, d.clip));
             }
         }
     }
@@ -463,13 +466,20 @@ impl AudioView {
     }
 }
 
-/// The clip `c` in the place of the one with its id.
-fn replace(track: TrackId, c: AudioClip) -> UiAction {
+/// The edit that puts `c` in the place of `a`. Where that switches warping on, copies linked to
+/// it keep the audio they cover, as with the checkbox.
+fn replace(project: &Project, track: TrackId, a: &AudioClip, c: AudioClip) -> UiAction {
+    let bpm = c.warp.as_ref().filter(|_| a.warp.is_none()).map(|w| w.bpm);
+    let mut edits = match bpm {
+        Some(bpm) => links::warp(project, track, a, Some(bpm)),
+        None => Vec::new(),
+    };
+    edits.push(Edit::ReplaceClip {
+        track,
+        clip: Clip::Audio(c),
+    });
     UiAction::Edit {
-        edit: Edit::ReplaceClip {
-            track,
-            clip: Clip::Audio(c),
-        },
+        edit: Edit::Batch(edits),
         merge: false,
     }
 }

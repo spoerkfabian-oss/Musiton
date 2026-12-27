@@ -41,6 +41,18 @@ pub fn moved(clip: &Clip, delta: f64, snap: Snap, meter: &Meter) -> Clip {
     c
 }
 
+/// Tells the sample rate of an audio file of the song. `source_offset` counts its frames, and
+/// a recording has the rate of the device, not always that of the song.
+pub type RateOf<'a> = &'a dyn Fn(musiton_core::ids::AssetId) -> f64;
+
+/// The rate of the file `clip` plays (any for a MIDI clip).
+pub fn clip_rate(clip: &Clip, rate: RateOf) -> f64 {
+    match clip {
+        Clip::Audio(a) => rate(a.asset),
+        Clip::Midi(_) => 48_000.0,
+    }
+}
+
 /// Prepares the markers of `a` for a start at `start`, `frames` later in the file.
 fn warp_from(a: &mut AudioClip, start: Tick, frames: i64, sample_rate: f64) {
     if let Some(w) = &mut a.warp {

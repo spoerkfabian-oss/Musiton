@@ -114,6 +114,25 @@ impl Warp {
         }
     }
 
+    /// The same for a clip of `length` ticks that plays its part of the file backwards.
+    pub fn reversed(&self, length: Tick) -> Self {
+        let mut new = Self::new(self.bpm);
+        if self.markers.is_empty() {
+            return new;
+        }
+        let end = length.0 as f64;
+        let used = self.secs_at(end);
+        // Where the stretching changes at the start, it now does so at the end.
+        for (secs, tick) in self.points().filter(|p| p.1 >= 0.0 && p.1 < end) {
+            new.markers.push(WarpMarker {
+                secs: used - secs,
+                tick: Tick(length.0 - tick as i64),
+            });
+        }
+        new.markers.reverse();
+        new
+    }
+
     /// The same for a file of `bpm`: markers keep their beat of the file.
     pub fn with_bpm(&self, bpm: f64) -> Self {
         let factor = bpm / self.bpm.max(1.0);
@@ -262,6 +281,19 @@ mod tests {
         // Without markers there is nothing to keep.
         let plain = Warp::new(90.0).from_later_start(500, 0.3);
         assert!(plain.markers.is_empty());
+    }
+
+    #[test]
+    fn a_reversed_clip_plays_the_same_moments_backwards() {
+        // The last marker lies behind the clip's end.
+        let w = warp(&[(0.5, 1200), (1.5, 3000), (4.0, 9000)]);
+        let length = 3840_i64;
+        let used = w.secs_at(length as f64);
+        let back = w.reversed(Tick(length));
+        for t in [0.0, 500.0, 1200.0, 2000.0, 3000.0, 3839.0] {
+            near(back.secs_at(length as f64 - t), used - w.secs_at(t));
+        }
+        assert!(Warp::new(90.0).reversed(Tick(100)).markers.is_empty());
     }
 
     #[test]

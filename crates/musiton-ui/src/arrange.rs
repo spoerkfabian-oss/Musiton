@@ -151,6 +151,8 @@ pub struct Arrange {
     pub selected_clips: HashSet<ClipId>,
     renaming: Option<(TrackId, String)>,
     drag: Option<ClipDrag>,
+    /// Sample rates of the loaded audio files (updated per frame).
+    rates: HashMap<AssetId, f64>,
     /// Actions produced inside popups (collected, returned at the end of the frame).
     pending: Vec<UiAction>,
     /// A MIDI clip to create (track, start, length) once the project is mutable again.
@@ -224,6 +226,10 @@ impl Arrange {
         } = *input;
         let mut actions = Vec::new();
         self.targets.clone_from(input.auto_targets);
+        let rates = input.peaks.iter();
+        self.rates = rates
+            .map(|(id, p)| (*id, f64::from(p.sample_rate.max(1))))
+            .collect();
         if keymap::pressed(ui.ctx(), Command::Automation) {
             self.automation_view = !self.automation_view;
         }
@@ -394,10 +400,11 @@ impl Arrange {
         self.update_drag(ui, project, &mut actions);
         if let Some((track, take, t0, t1)) = self.pending_comp.take() {
             if let Some(t) = project.track(track).cloned() {
-                let sr = f64::from(project.sample_rate);
+                let song = f64::from(project.sample_rate);
+                let rate = |id| self.rates.get(&id).copied().unwrap_or(song);
                 let tempo = project.tempo.clone();
                 let mut next = || ClipId(project.alloc_id());
-                if let Some(new) = comp::comp(&t.clips, take, (t0, t1), &tempo, sr, &mut next) {
+                if let Some(new) = comp::comp(&t.clips, take, (t0, t1), &tempo, &rate, &mut next) {
                     actions.push(UiAction::Edit {
                         edit: comp::edits(&t, &new),
                         merge: false,
@@ -454,7 +461,7 @@ impl Arrange {
         d.items
             .iter()
             .flat_map(|(ti, c)| {
-                let sr = f64::from(project.sample_rate);
+                let sr = self.rate(project, c);
                 if d.kind == DragKind::Repeat {
                     let until = self.snap.round(c.end().0 as f64 + d.delta_ticks, &meter);
                     let copies = clip_edit::repeats(c, until, &project.tempo, sr);
@@ -738,6 +745,12 @@ impl Arrange {
         }
     }
 
+    /// Sample rate of the file `clip` plays.
+    fn rate(&self, project: &Project, clip: &Clip) -> f64 {
+        let song = f64::from(project.sample_rate);
+        clip_edit::clip_rate(clip, &|id| self.rates.get(&id).copied().unwrap_or(song))
+    }
+
     fn shortcuts(
         &mut self,
         ui: &mut Ui,
@@ -873,10 +886,10 @@ impl Arrange {
             }
             if shortcut(Command::Split) {
                 let at = Tick(playhead.unwrap_or(0.0).round() as i64);
-                let sr = f64::from(project.sample_rate);
                 let mut edits = Vec::new();
                 for (t, c) in clips {
                     let id = ClipId(project.next_id);
+                    let sr = self.rate(project, &c);
                     if let Some((l, r)) = clip_edit::split(&c, at, id, &project.tempo, sr) {
                         project.alloc_id();
                         edits.push(Edit::ReplaceClip { track: t, clip: l });

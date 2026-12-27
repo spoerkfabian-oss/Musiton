@@ -201,12 +201,15 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
             Edit::AddTrack { index, track }
         }
         Op::InsertTime(at, len) => {
-            Edit::ReplaceProject(Box::new(time_edit::insert_time(p, Tick(at), len)))
+            Edit::ReplaceProject(Box::new(time_edit::insert_time(p, Tick(at), len, &|_| {
+                48_000.0
+            })))
         }
         Op::DuplicateTime(from, len) => Edit::ReplaceProject(Box::new(time_edit::duplicate_time(
             p,
             Tick(from),
             Tick(from + len),
+            &|_| 48_000.0,
         ))),
         Op::Keys(marks) => {
             let marks = marks.into_iter().map(|(t, root, scale)| KeyMark {
