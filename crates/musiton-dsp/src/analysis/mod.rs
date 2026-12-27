@@ -4,6 +4,7 @@
 
 pub mod features;
 pub mod key;
+pub mod melody;
 pub mod name_hint;
 pub mod onset;
 pub mod pitch;

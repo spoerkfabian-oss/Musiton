@@ -50,7 +50,7 @@ pub fn comp(
     take: AssetId,
     (t0, t1): (Tick, Tick),
     tempo: &TempoMap,
-    sample_rate: f64,
+    rate: clip_edit::RateOf,
     next_id: &mut dyn FnMut() -> ClipId,
 ) -> Option<Vec<Clip>> {
     let (t0, t1) = (t0.min(t1), t0.max(t1));
@@ -68,6 +68,7 @@ pub fn comp(
             out.push(c.clone());
             continue;
         }
+        let sample_rate = rate(a.asset);
         // Cut at the range edges that fall inside the clip.
         let mut middle = c.clone();
         if t0.0 > start {
@@ -200,7 +201,7 @@ mod tests {
             AssetId(1),
             (Tick(bar), Tick(2 * bar)),
             &p.tempo,
-            48_000.0,
+            &|_| 48_000.0,
             &mut ids,
         )
         .unwrap();
@@ -243,7 +244,7 @@ mod tests {
             AssetId(1),
             (Tick(bar), Tick(2 * bar)),
             &p.tempo,
-            48_000.0,
+            &|_| 48_000.0,
             &mut ids,
         );
         assert!(again.is_none());

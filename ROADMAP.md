@@ -234,11 +234,11 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Import: M4A / AAC samples; LMMS projects (.mmp, .mmpz) like the DAWproject import (LYNX)
 - [x] Freeze / bounce: render a track with its instrument and effects to audio (CPU saving), unfreeze returns it (Ableton, Nota)
 - [x] Sampler slicing: cut a loop at its hits into pads / keys (Nota, Bitwig 6.1)
-- [ ] Warp markers: move single hits of an audio clip in time (Bitwig 6.1)
+- [x] Warp markers: move single hits of an audio clip in time (Bitwig 6.1)
 - [x] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
 - [x] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
 - [x] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
-- [ ] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves
+- [x] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves
 - [ ] Score: an instrument track shown as sheet music, to print or export (perhaps MusicXML)
 - [x] Learning book in the app (owner, 2026-12-26): well-structured pages, like a small book, with everything important about Musiton; look first at what is there (help, tooltips, README)
 - [x] More, finer and more versatile settings (owner, 2026-12-26): look through the options and devices first, then list what is missing

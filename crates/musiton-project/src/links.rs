@@ -15,8 +15,8 @@ pub fn same_content(a: &Clip, b: &Clip) -> bool {
     match (a, b) {
         (Clip::Midi(a), Clip::Midi(b)) => a.notes == b.notes && a.cc == b.cc,
         (Clip::Audio(a), Clip::Audio(b)) => {
-            (a.asset, a.source_offset, a.gain_db, a.warp)
-                == (b.asset, b.source_offset, b.gain_db, b.warp)
+            (a.asset, a.source_offset, a.gain_db, &a.warp)
+                == (b.asset, b.source_offset, b.gain_db, &b.warp)
                 && (a.decay, a.sustain_db) == (b.decay, b.sustain_db)
         }
         _ => false,
@@ -36,7 +36,7 @@ fn copy_content(from: &Clip, to: &mut Clip) {
             to.gain_db = from.gain_db;
             to.decay = from.decay;
             to.sustain_db = from.sustain_db;
-            to.warp = from.warp;
+            to.warp.clone_from(&from.warp);
         }
         _ => {}
     }
@@ -409,7 +409,7 @@ mod tests {
         let lengths: Vec<i64> = state.iter().map(|c| c.length().0).collect();
         assert_eq!(lengths, [1920, 960], "half the tempo of the song");
         for c in state {
-            assert!(matches!(c, Clip::Audio(a) if a.warp == Some(Warp { bpm: 60.0 })));
+            assert!(matches!(c, Clip::Audio(a) if a.warp == Some(Warp::new(60.0))));
         }
         u.undo(&mut p).unwrap();
         assert_eq!(p, before);
@@ -500,7 +500,7 @@ mod tests {
         assert!(links[0].is_some() && links[0] != old);
         assert_eq!((links[1], links[2]), (None, links[0]));
 
-        let longer = crate::time_edit::duplicate_time(&p, Tick(0), Tick(3 * 3840));
+        let longer = crate::time_edit::duplicate_time(&p, Tick(0), Tick(3 * 3840), &|_| 48_000.0);
         let counts: Vec<usize> = active(&longer)
             .into_iter()
             .map(|l| members(&longer, l).count())

@@ -142,12 +142,35 @@ impl App {
                 Some(json!({"ok": true}))
             }
             C::FreezeTrack { track, mode } => self.remote_freeze(reply, &track, mode),
+            C::MelodyToNotes {
+                track,
+                clip,
+                bar,
+                plain,
+            } => {
+                let found = self.remote_clip(&track, clip, bar);
+                match found.and_then(|(t, c)| self.melody_to_notes(t, c, !plain)) {
+                    Ok((track, notes)) => {
+                        Some(json!({"ok": true, "track": track.0, "notes": notes}))
+                    }
+                    Err(e) => fail(e),
+                }
+            }
             C::SliceClip {
                 track,
                 clip,
                 bar,
                 sampler,
             } => self.remote_slice(&track, clip, bar, sampler),
+            C::WarpClip {
+                track,
+                clip,
+                bar,
+                change,
+            } => match self.warp_clip(&track, clip, bar, &change) {
+                Ok(answer) => Some(answer),
+                Err(e) => fail(e),
+            },
             C::AnalyzeSample { path } => self.remote_analyze(reply, path),
             C::FindSimilarSamples {
                 path,
@@ -351,6 +374,18 @@ impl App {
         }
     }
 
+    /// The clip meant by its id or a bar of `track`.
+    fn remote_clip(
+        &self,
+        track: &crate::ai::TrackRef,
+        clip: Option<u64>,
+        bar: Option<f64>,
+    ) -> Result<(musiton_core::ids::TrackId, musiton_core::ids::ClipId), String> {
+        let p = &self.doc.project;
+        let t = ai::find_track(p, track)?;
+        ai::find_clip(p, t, clip, bar).map(|c| (t, c.id()))
+    }
+
     /// [`remote::Command::SliceClip`].
     fn remote_slice(
         &mut self,
@@ -364,9 +399,7 @@ impl App {
         } else {
             musiton_ui::SliceTo::DrumRack
         };
-        let p = &self.doc.project;
-        let found = ai::find_track(p, track)
-            .and_then(|t| ai::find_clip(p, t, clip, bar).map(|c| (t, c.id())));
+        let found = self.remote_clip(track, clip, bar);
         match found.and_then(|(track, clip)| self.slice_clip(track, clip, to)) {
             Ok((track, slices)) => Some(json!({"ok": true, "track": track.0, "slices": slices,
                 "first_key": musiton_devices::drum_rack::FIRST_KEY})),

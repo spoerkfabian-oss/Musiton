@@ -34,6 +34,8 @@ pub struct ClipPaint<'a> {
     pub view: &'a TimelineView,
     /// Left edge of the lane on screen.
     pub lane_left: f32,
+    /// The fades can be dragged here (their handles are shown).
+    pub fade_handles: bool,
     /// Tempo (for timeline ↔ file position).
     pub tempo: &'a TempoMap,
 }
@@ -160,10 +162,11 @@ pub fn paint_clip(painter: &Painter, p: &ClipPaint) {
             );
         }
         // Fade handles.
-        for x in [
+        let handles = [
             p.lane_left + p.view.x((a.start.0 + a.fade_in.0) as f64),
             p.lane_left + p.view.x((a.start.0 + a.length.0 - a.fade_out.0) as f64),
-        ] {
+        ];
+        for x in handles.into_iter().filter(|_| p.fade_handles) {
             painter.rect_filled(
                 Rect::from_center_size(Pos2::new(x, title.bottom()), egui::vec2(7.0, 7.0)),
                 0.0,

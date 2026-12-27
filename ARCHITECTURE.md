@@ -42,7 +42,7 @@ musiton/
 │  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad + ladder filters, ADSR,
 │  │                        # delay line, smoothing, FFT, mipmap resampling, WSOLA time-stretch, anti-aliased
 │  │                        # waveshaper (ADAA), 2× oversampling, loudness (LUFS), sample analysis
-│  │                        # (`analysis/`: tempo, key, note, similarity). No threads, no I/O.
+│  │                        # (`analysis/`: tempo, key, note, melody, similarity). No threads, no I/O.
 │  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph (levels), transport,
 │  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
 │  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
@@ -57,7 +57,7 @@ musiton/
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
 │  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; accompany (clips that follow the chord lane: `UndoStack` calls `follow` after every edit, undo and redo), links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
-│  ├─ musiton-ui/           # egui views: arrangement, piano roll, mixer, device panel (+ device_picture:
+│  ├─ musiton-ui/           # egui views: arrangement, piano roll, audio clip editor (`audio_view.rs`), mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
 │  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
@@ -75,7 +75,7 @@ musiton/
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
-│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, melody to notes in `melody.rs`, song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`, thread
 │                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates
@@ -141,7 +141,7 @@ musiraw → app (library part), core, engine, io, project, devices
 | Audio input (cpal callback) | copies input frames into a ring read by the output callback | ring |
 | Disk (recording) | writes recorded chunks into WAV takes | ring from the audio thread, channel to the UI |
 | GC | drops objects the audio thread retired (old graphs, tempo maps, node data) | ring from the audio thread |
-| Workers (short-lived) | import + decode, rate conversion to the device rate, time-stretching warped clips, extracting a video's sound, export | `std::sync::mpsc` channels |
+| Workers (short-lived) | import + decode, rate conversion to the device rate, time-stretching warped clips, listening for the hits of an audio file, extracting a video's sound, export | `std::sync::mpsc` channels |
 | MIDI input (midir callback) | pushes raw MIDI bytes | ring to the audio thread |
 | Video | follows the playhead: keeps one `ffmpeg` process streaming frames while playing, decodes single frames while stopped | `mpsc` channels to/from the UI; pipe from `ffmpeg` |
 | Plugin sandbox (subprocess, optional per plugin) | `musiton --plugin-host …` runs one plugin; its audio thread serves blocks from shared memory, its main thread handles control messages and the editor | shared memory file (audio, events; one block pipelined) + length-prefixed JSON on stdin/stdout |

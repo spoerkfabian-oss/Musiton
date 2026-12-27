@@ -23,7 +23,12 @@ pub fn key(clip: &AudioClip, tempo: &TempoMap, rate: u32) -> u64 {
     clip.start.0.hash(&mut h);
     clip.length.0.hash(&mut h);
     clip.source_offset.0.hash(&mut h);
-    clip.warp.map(|w| w.bpm.to_bits()).hash(&mut h);
+    if let Some(w) = &clip.warp {
+        w.bpm.to_bits().hash(&mut h);
+        for m in &w.markers {
+            (m.secs.to_bits(), m.tick.0).hash(&mut h);
+        }
+    }
     for p in tempo.points() {
         (p.tick.0, p.bpm.to_bits(), p.ramp).hash(&mut h);
     }
@@ -117,9 +122,16 @@ pub fn render(clip: &AudioClip, audio: &AudioData, tempo: &TempoMap, rate: u32) 
         let tick = tempo.seconds_to_tick(start + n as f64 / sr);
         offset + clip.source_secs(tempo, tick) * file_rate
     };
+    let markers = clip.warp.iter().flat_map(|w| &w.markers);
+    let pins: Vec<(f64, f64)> = markers
+        .map(|m| {
+            let at = tempo.tick_to_seconds((clip.start.0 + m.tick.0) as f64) - start;
+            (at * sr, offset + m.secs * file_rate)
+        })
+        .collect();
     AudioData {
         sample_rate: rate,
-        channels: musiton_dsp::stretch::wsola(&audio.channels, out_len, &source_at),
+        channels: musiton_dsp::stretch::wsola(&audio.channels, out_len, &source_at, &pins),
     }
 }
 
@@ -170,7 +182,7 @@ mod tests {
             start: Tick(0),
             length: Tick(8 * PPQ),
             source_offset: SamplePos(0),
-            warp: Some(Warp { bpm: 100.0 }),
+            warp: Some(Warp::new(100.0)),
             ..AudioClip::default()
         };
         // Song at 120 BPM: 8 beats in 4 s, a click every 0.5 s.
@@ -192,6 +204,38 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_hit_plays_where_its_marker_is() {
+        let audio = clicks_at_100_bpm(8);
+        let mut warp = Warp::new(100.0);
+        // The fourth click comes an eighth late, the ones around it stay.
+        let beat = 60.0 / 100.0;
+        let hits: Vec<f64> = (0..8).map(|k| f64::from(k) * beat).collect();
+        let late = Tick(3 * PPQ + PPQ / 2);
+        assert_eq!(warp.move_hit(hits[3], late, &hits), Some(late));
+        let clip = AudioClip {
+            id: ClipId(1),
+            asset: AssetId(1),
+            start: Tick(4 * PPQ),
+            length: Tick(8 * PPQ),
+            warp: Some(warp),
+            ..AudioClip::default()
+        };
+        let tempo = TempoMap::constant(120.0);
+        let out = render(&clip, &audio, &tempo, 48_000);
+        let got = onsets(&out.channels[0]);
+        assert_eq!(got.len(), 8, "{got:?}");
+        for (k, at) in got.iter().enumerate() {
+            let want = if k == 3 { 84_000 } else { k * 24_000 };
+            // The held ones are exact.
+            let most = if (2..=4).contains(&k) { 12 } else { 600 };
+            assert!(at.abs_diff(want) < most, "hit {k} at {at}, expected {want}");
+        }
+        let mut plain = clip.clone();
+        plain.warp = Some(Warp::new(100.0));
+        assert_ne!(key(&clip, &tempo, 48_000), key(&plain, &tempo, 48_000));
+    }
+
+    #[test]
     fn a_file_at_another_rate_is_converted_and_stays_on_the_beats() {
         let audio = clicks_at_100_bpm(8);
         let clip = AudioClip {
@@ -199,7 +243,7 @@ mod tests {
             asset: AssetId(1),
             start: Tick(0),
             length: Tick(8 * PPQ),
-            warp: Some(Warp { bpm: 100.0 }),
+            warp: Some(Warp::new(100.0)),
             ..AudioClip::default()
         };
         // Rendered for a 44.1 kHz device from the 48 kHz file: clicks every 0.5 s of
@@ -232,7 +276,7 @@ mod tests {
             start: Tick(0),
             length: Tick(8 * PPQ),
             source_offset: SamplePos(0),
-            warp: Some(Warp { bpm: 100.0 }),
+            warp: Some(Warp::new(100.0)),
             ..AudioClip::default()
         };
         let mut project = Project {

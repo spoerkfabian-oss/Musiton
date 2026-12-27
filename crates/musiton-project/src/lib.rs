@@ -18,6 +18,7 @@ pub mod note_tools;
 mod pads;
 pub mod snap;
 pub mod time_edit;
+mod warp;
 
 pub use chords::{chord_at, key_name, stacked, ChordMark, NOTE_NAMES, SHAPES};
 pub use edit::{Edit, EditError, UndoStack};
@@ -30,6 +31,7 @@ pub use model::{
     Asset, AudioClip, AutoMode, AutoPoint, AutomationLane, CcEvent, ChannelStrip, Clip, DeviceKind,
     DeviceSlot, InputRoute, Marker, MidiClip, MidiMap, ModKind, ModTarget, Modulator, MonitorMode,
     Note, OutputRoute, ParamTarget, Project, RecordSetup, SampleZone, SendRoute, Track, TrackKind,
-    Video, Warp, PAN_PARAM, VOLUME_PARAM,
+    Video, PAN_PARAM, VOLUME_PARAM,
 };
 pub use pads::{pads_shown, with_pad, Pad, PAD_COLUMNS};
+pub use warp::{Warp, WarpMarker};

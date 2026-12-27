@@ -28,4 +28,4 @@
 **Transient** The first moment of a sound, its click.
 **Velocity** How hard a note is struck.
 **Voice** One note that an instrument plays at a time.
-**Warp** To make audio longer or shorter without changing its pitch.
+**Warp** To make audio longer or shorter without changing its pitch. A warp marker holds one moment of it at a place in the song.

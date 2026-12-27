@@ -292,6 +292,15 @@ fn project_xml(p: &Project, audio: &HashMap<AssetId, (u32, u32, f64)>) -> String
                         x,
                         "              <Warp time=\"0.0\" contentTime=\"{offset}\"/>"
                     );
+                    let markers = a.warp.iter().flat_map(|w| &w.markers);
+                    for m in markers.filter(|m| m.tick.0 > 0 && m.tick < a.length) {
+                        let _ = writeln!(
+                            x,
+                            "              <Warp time=\"{}\" contentTime=\"{}\"/>",
+                            beats(m.tick),
+                            offset + m.secs
+                        );
+                    }
                     let _ = writeln!(
                         x,
                         "              <Warp time=\"{}\" contentTime=\"{}\"/>",
@@ -669,14 +678,36 @@ fn read_clips(
                     .tick_to_seconds(start.0 as f64 + (x - play_start) * PPQ as f64)
             };
             let (offset_secs, warp) = match warps.as_slice() {
-                [(t0, c0), .., (t1, c1)] if t1 > t0 => {
+                [(t0, c0), between @ .., (t1, c1)] if t1 > t0 => {
                     let rate = (c1 - c0) / (t1 - t0);
                     // Compare with the song's own seconds over the same beats, so a plain
                     // clip across a tempo change is not taken for a warped one.
                     let song_rate = (song_secs(*t1) - song_secs(*t0)) / (t1 - t0);
-                    let warp = (rate > 0.0 && (rate / song_rate - 1.0).abs() > 0.005)
-                        .then(|| Warp { bpm: 60.0 / rate });
-                    (c0 + (play_start - t0) * rate, warp)
+                    // A point between that is not where the song's tempo would put it.
+                    let moved = between
+                        .iter()
+                        .any(|(t, c)| (c - c0 - (song_secs(*t) - song_secs(*t0))).abs() > 0.002);
+                    let warp = (rate > 0.0 && (moved || (rate / song_rate - 1.0).abs() > 0.005))
+                        .then(|| {
+                            let mut w = Warp::new(60.0 / rate);
+                            let line = |t: f64| (t - t0) * rate;
+                            if between
+                                .iter()
+                                .any(|(t, c)| (c - c0 - line(*t)).abs() > 0.002)
+                            {
+                                for (t, c) in between.iter().chain([&(*t1, *c1)]) {
+                                    w.put(c - c0, ticks(t - t0));
+                                }
+                            }
+                            w
+                        });
+                    // The clip may start behind the first point.
+                    let skipped = ticks(play_start - t0);
+                    let secs = warp
+                        .as_ref()
+                        .map_or((play_start - t0) * rate, |w| w.secs_at(skipped.0 as f64));
+                    let warp = warp.map(|w| w.from_later_start(skipped.0, secs));
+                    (c0 + secs, warp)
                 }
                 _ => (play_start, None),
             };
@@ -887,6 +918,25 @@ mod tests {
             "a plain clip across a tempo change is not warped"
         );
         assert!(!dir.join("dst/.dawproject-import").exists());
+
+        // Moved hits come back, too.
+        let mut warp = Warp::new(125.0);
+        assert!(warp.put(0.1, Tick(300)).is_some());
+        assert!(warp.put(0.3, Tick(620)).is_some());
+        let Some(Clip::Audio(a)) = p.tracks[0].clips.first_mut() else {
+            panic!("no audio clip");
+        };
+        a.warp = Some(warp.clone());
+        export(&p, Some(&dir.join("src")), "Loop", &file).unwrap();
+        let back = import(&file, &dir.join("dst2"), 48_000).unwrap();
+        let Some(Clip::Audio(a)) = back.tracks[0].clips.first() else {
+            panic!("no audio clip");
+        };
+        assert_eq!(a.source_offset, SamplePos(12_000));
+        for tick in [0.0, 200.0, 300.0, 500.0, 620.0, 900.0] {
+            let (got, want) = (a.warp.as_ref().unwrap().secs_at(tick), warp.secs_at(tick));
+            assert!((got - want).abs() < 1e-3, "{tick}: {got} {want}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

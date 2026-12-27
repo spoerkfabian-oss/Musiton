@@ -41,6 +41,26 @@ pub fn moved(clip: &Clip, delta: f64, snap: Snap, meter: &Meter) -> Clip {
     c
 }
 
+/// Tells the sample rate of an audio file of the song. `source_offset` counts its frames, and
+/// a recording has the rate of the device, not always that of the song.
+pub type RateOf<'a> = &'a dyn Fn(musiton_core::ids::AssetId) -> f64;
+
+/// The rate of the file `clip` plays (any for a MIDI clip).
+pub fn clip_rate(clip: &Clip, rate: RateOf) -> f64 {
+    match clip {
+        Clip::Audio(a) => rate(a.asset),
+        Clip::Midi(_) => 48_000.0,
+    }
+}
+
+/// Prepares the markers of `a` for a start at `start`, `frames` later in the file.
+fn warp_from(a: &mut AudioClip, start: Tick, frames: i64, sample_rate: f64) {
+    if let Some(w) = &mut a.warp {
+        let secs = frames as f64 / sample_rate.max(1.0);
+        *w = w.from_later_start(start.0 - a.start.0, secs);
+    }
+}
+
 /// Clip with its left edge moved by `delta` (audio: the file offset moves along, so the
 /// audio stays in place on the timeline). Its content starts elsewhere now, so it is no
 /// longer linked to other clips.
@@ -67,6 +87,7 @@ pub fn trimmed_start(
                 clip_tick_after(a, tempo, a.start, -(a.source_offset.0 as f64), sample_rate);
             start = start.max(earliest.0);
             let shift = clip_frames(a, tempo, a.start, Tick(start), sample_rate);
+            warp_from(a, Tick(start), shift, sample_rate);
             a.source_offset = SamplePos((a.source_offset.0 as i64 + shift).max(0) as u64);
             a.start = Tick(start);
             a.length = Tick(end - start);
@@ -200,12 +221,11 @@ pub fn split(
             l.length = Tick(at.0 - start);
             l.fade_out = Tick(0);
             l.fade_in = Tick(l.fade_in.0.min(l.length.0));
+            let shift = clip_frames(l, tempo, Tick(start), at, sample_rate);
+            r.source_offset = SamplePos((l.source_offset.0 as i64 + shift).max(0) as u64);
+            warp_from(r, at, shift, sample_rate);
             r.start = at;
             r.length = Tick(end - at.0);
-            r.source_offset = SamplePos(
-                (l.source_offset.0 as i64 + clip_frames(l, tempo, Tick(start), at, sample_rate))
-                    .max(0) as u64,
-            );
             r.fade_in = Tick(0);
             r.fade_out = Tick(r.fade_out.0.min(r.length.0));
         }
@@ -253,14 +273,39 @@ pub fn with_warp(a: &AudioClip, bpm: Option<f64>, tempo: &TempoMap, sample_rate:
     let mut c = a.clone();
     let end = Tick(a.start.0 + a.length.0);
     let frames = clip_frames(a, tempo, a.start, end, sample_rate) as f64;
-    c.warp = bpm.map(|bpm| Warp {
-        bpm: bpm.clamp(20.0, 999.0),
+    c.warp = bpm.map(|bpm| {
+        let bpm = bpm.clamp(20.0, 999.0);
+        a.warp
+            .as_ref()
+            .map_or_else(|| Warp::new(bpm), |w| w.with_bpm(bpm))
     });
     let new_end = clip_tick_after(&c, tempo, a.start, frames, sample_rate);
     c.length = Tick((new_end.0 - a.start.0).max(1));
     c.fade_in = c.fade_in.min(c.length);
     c.fade_out = c.fade_out.min(Tick(c.length.0 - c.fade_in.0));
     c
+}
+
+/// `a` warped: as it is, or switched on at the song's tempo, which changes nothing audible.
+pub fn warping(a: &AudioClip, tempo: &TempoMap, sample_rate: f64) -> AudioClip {
+    if a.warp.is_some() {
+        return a.clone();
+    }
+    with_warp(a, Some(tempo.bpm_at(a.start.0 as f64)), tempo, sample_rate)
+}
+
+/// Draws the hits of the warped clip `a` (seconds after its start, in order) to the grid
+/// `snap`, `strength` (0..1) of the way.
+pub fn quantize_hits(a: &mut AudioClip, hits: &[f64], snap: Snap, strength: f64, meter: &Meter) {
+    let (start, length) = (a.start.0 as f64, a.length.0 as f64);
+    let Some(w) = &mut a.warp else {
+        return;
+    };
+    let inside = |h: &f64| (0.0..length).contains(&w.tick_at(*h));
+    let hits: Vec<f64> = hits.iter().copied().filter(inside).collect();
+    w.quantize(&hits, strength, |t| {
+        snap.round(start + t, meter).0 as f64 - start
+    });
 }
 
 /// Controller changes of a clip cut at `cut` (clip ticks): those before it, and those
