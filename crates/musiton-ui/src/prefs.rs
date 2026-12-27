@@ -79,7 +79,7 @@ pub struct Prefs {
     pub knob_speed: f32,
     /// Velocity of notes drawn in the piano roll and the step grid.
     pub note_velocity: u8,
-    /// Notes are heard when they are clicked or drawn.
+    /// Notes in the piano roll are heard when they are dragged.
     pub hear_notes: bool,
 }
 

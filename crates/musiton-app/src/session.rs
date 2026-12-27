@@ -88,19 +88,22 @@ impl SessionLock {
 
 /// Collects the sessions that ended without closing properly (their files are deleted)
 /// and returns a recovery for each that left an autosave newer than its project file.
+/// The flag says whether any session ended that way, with or without a recovery.
 /// `autosave_for` gives the autosave path of a project (or of an unsaved song).
 pub fn find_recoveries(
     data_dir: &Path,
     autosave_for: &dyn Fn(Option<&Path>) -> Option<PathBuf>,
-) -> Vec<Recovery> {
+) -> (Vec<Recovery>, bool) {
     let Ok(entries) = std::fs::read_dir(sessions_dir(data_dir)) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
+    let mut crashed = false;
     let mut out: Vec<Recovery> = Vec::new();
     for path in entries.flatten().map(|e| e.path()) {
         let Some(info) = take_stale(&path) else {
             continue;
         };
+        crashed = true;
         let Some(autosave) = autosave_for(info.project.as_deref()) else {
             continue;
         };
@@ -121,7 +124,7 @@ pub fn find_recoveries(
             project: info.project,
         });
     }
-    out
+    (out, crashed)
 }
 
 /// Reads and deletes a session file whose owner is gone (`None` if it is still running).
@@ -150,22 +153,23 @@ mod tests {
         let auto = dir.join("auto.musiton");
         let finder = |_: Option<&Path>| Some(auto.clone());
         std::fs::write(&auto, "(version: 1)").unwrap();
+        let none = (Vec::new(), false);
         // Nothing ran before.
-        assert!(find_recoveries(&dir, &finder).is_empty());
+        assert_eq!(find_recoveries(&dir, &finder), none);
 
         // A running session (another window) is not offered.
         let mut running = SessionLock::acquire(&dir).unwrap();
         running.set_project(None);
-        assert!(find_recoveries(&dir, &finder).is_empty());
+        assert_eq!(find_recoveries(&dir, &finder), none);
         // A clean exit leaves nothing behind.
         running.release();
-        assert!(find_recoveries(&dir, &finder).is_empty());
+        assert_eq!(find_recoveries(&dir, &finder), none);
 
         // A crash: the process ends without `release` (the OS drops the lock).
         let mut crashed = SessionLock::acquire(&dir).unwrap();
         crashed.set_project(None);
         drop(crashed);
-        let r = find_recoveries(&dir, &finder);
+        let (r, crashed) = find_recoveries(&dir, &finder);
         assert_eq!(
             r,
             vec![Recovery {
@@ -173,8 +177,9 @@ mod tests {
                 project: None
             }]
         );
+        assert!(crashed);
         // Offered once only.
-        assert!(find_recoveries(&dir, &finder).is_empty());
+        assert_eq!(find_recoveries(&dir, &finder), none);
 
         // A project saved after the autosave needs no recovery.
         let project = dir.join("song.musiton");
@@ -183,7 +188,7 @@ mod tests {
         let mut crashed = SessionLock::acquire(&dir).unwrap();
         crashed.set_project(Some(&project));
         drop(crashed);
-        assert!(find_recoveries(&dir, &finder).is_empty());
+        assert_eq!(find_recoveries(&dir, &finder), (Vec::new(), true));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

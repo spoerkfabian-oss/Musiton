@@ -176,8 +176,8 @@ impl Default for NewSong {
 }
 
 impl NewSong {
-    /// Tempos that can be chosen.
-    pub const TEMPOS: std::ops::RangeInclusive<f64> = 20.0..=400.0;
+    /// Tempos that can be chosen, here and in the transport bar.
+    pub const TEMPOS: std::ops::RangeInclusive<f64> = 20.0..=300.0;
     /// Note values a beat can have.
     pub const BEAT_UNITS: [u8; 4] = [2, 4, 8, 16];
 

@@ -13,8 +13,6 @@ use musiton_project::{Clip, Edit, MidiClip, Note, Project};
 use crate::device_panel::key_name;
 use crate::UiAction;
 
-/// Velocity of a normal step.
-pub const NORMAL_VELOCITY: u8 = 100;
 /// Velocity of an accented step (Shift+click).
 pub const ACCENT_VELOCITY: u8 = 127;
 
@@ -63,8 +61,8 @@ pub fn set_step(
     true
 }
 
-/// Switches a lit step between normal and accented velocity.
-pub fn toggle_accent(notes: &mut [Note], key: u8, start: i64, len: i64) -> bool {
+/// Switches a lit step between `normal` and accented velocity.
+pub fn toggle_accent(notes: &mut [Note], key: u8, start: i64, len: i64, normal: u8) -> bool {
     let Some(i) = note_in_step(notes, key, start, len) else {
         return false;
     };
@@ -72,7 +70,7 @@ pub fn toggle_accent(notes: &mut [Note], key: u8, start: i64, len: i64) -> bool 
         return false;
     };
     n.velocity = if n.velocity >= ACCENT_VELOCITY {
-        NORMAL_VELOCITY
+        normal
     } else {
         ACCENT_VELOCITY
     };
@@ -255,7 +253,8 @@ impl StepSequencer {
                 if resp.clicked() && shift {
                     if let Some((key, start)) = resp.interact_pointer_pos().and_then(hit) {
                         let mut v = clip.notes.clone();
-                        if toggle_accent(&mut v, key, start, self.step) {
+                        let normal = crate::prefs::get(ui.ctx()).note_velocity;
+                        if toggle_accent(&mut v, key, start, self.step, normal) {
                             actions.push(commit(track, &clip, v));
                         }
                     }
@@ -338,22 +337,8 @@ mod tests {
     fn steps_turn_on_and_off_and_accent() {
         let step = PPQ / 4;
         let mut notes = Vec::new();
-        assert!(set_step(
-            &mut notes,
-            36,
-            2 * step,
-            step,
-            true,
-            NORMAL_VELOCITY
-        ));
-        assert!(!set_step(
-            &mut notes,
-            36,
-            2 * step,
-            step,
-            true,
-            NORMAL_VELOCITY
-        ));
+        assert!(set_step(&mut notes, 36, 2 * step, step, true, 100));
+        assert!(!set_step(&mut notes, 36, 2 * step, step, true, 100));
         assert_eq!(notes.len(), 1);
         assert_eq!((notes[0].start.0, notes[0].length.0), (2 * step, step));
         // A note recorded slightly late still belongs to its step.
@@ -367,13 +352,13 @@ mod tests {
             bend: Default::default(),
         });
         assert_eq!(note_in_step(&notes, 38, step, step), Some(1));
-        assert!(toggle_accent(&mut notes, 36, 2 * step, step));
+        assert!(toggle_accent(&mut notes, 36, 2 * step, step, 60));
         assert_eq!(notes[0].velocity, ACCENT_VELOCITY);
-        assert!(toggle_accent(&mut notes, 36, 2 * step, step));
-        assert_eq!(notes[0].velocity, NORMAL_VELOCITY);
+        assert!(toggle_accent(&mut notes, 36, 2 * step, step, 60));
+        assert_eq!(notes[0].velocity, 60);
         assert!(set_step(&mut notes, 38, step, step, false, 0));
         assert!(set_step(&mut notes, 36, 2 * step, step, false, 0));
         assert!(notes.is_empty());
-        assert!(!toggle_accent(&mut notes, 36, 0, step));
+        assert!(!toggle_accent(&mut notes, 36, 0, step, 60));
     }
 }

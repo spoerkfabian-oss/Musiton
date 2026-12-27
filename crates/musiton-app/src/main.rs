@@ -628,12 +628,13 @@ impl App {
             }
             app.save_settings();
         }
+        let mut crashed = false;
         if let Some(dir) = Settings::data_dir() {
             let autosave_for = |p: Option<&Path>| {
                 let doc = Document::with_path(p.map(Path::to_path_buf));
                 doc.autosave_path(Some(&dir))
             };
-            app.recovery = session::find_recoveries(&dir, &autosave_for);
+            (app.recovery, crashed) = session::find_recoveries(&dir, &autosave_for);
             app.session = session::SessionLock::acquire(&dir);
         }
         app.restart_audio();
@@ -645,12 +646,14 @@ impl App {
         app.plugins.installed.scan(false);
         app.win.updater.check(false);
         let at_start = app.settings.ui.at_start;
-        // Songs to recover come first: opening one of them again may be what failed.
-        let last = (at_start == AtStart::LastSong && app.recovery.is_empty())
+        // After a crash the start window comes instead of the last song, which may be what
+        // failed: it must not be opened again and again.
+        let last = (at_start == AtStart::LastSong && !crashed)
             .then(|| app.settings.recent_projects.iter().find(|p| p.is_file()))
             .flatten()
             .cloned();
-        app.win.start.open = open.is_none() && at_start == AtStart::Window;
+        app.win.start.open = open.is_none()
+            && (at_start == AtStart::Window || (at_start == AtStart::LastSong && last.is_none()));
         if let Some(path) = open.or(last) {
             app.open_path(&path);
         }

@@ -422,7 +422,7 @@ impl Transport {
         let r = ui
             .add(
                 egui::DragValue::new(&mut bpm)
-                    .range(20.0..=300.0)
+                    .range(crate::settings::NewSong::TEMPOS)
                     .speed(0.2)
                     .fixed_decimals(1),
             )
