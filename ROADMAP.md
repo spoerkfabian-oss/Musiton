@@ -238,11 +238,50 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Per-note pitch curves and vibrato drawn in the piano roll (Nota)
 - [x] Accompaniment players: bass, chords and arpeggio parts generated from the chord lane in the song's style, editable afterwards (Logic Session Players, Cubase pattern generator)
 - [ ] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
-- [ ] Stem separation: split a song into vocals, drums, bass and other (Ableton, FL, Bitwig, Cubase). Needs an owner decision before building: which free model, downloaded on demand like the sound library
 - [ ] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves
 - [ ] Score: an instrument track shown as sheet music, to print or export (perhaps MusicXML)
 - [ ] Learning book in the app (owner, 2026-12-26): well-structured pages, like a small book, with everything important about Musiton; look first at what is there (help, tooltips, README)
 - [ ] More, finer and more versatile settings (owner, 2026-12-26): look through the options and devices first, then list what is missing
+**Done when:** each item works from the UI and over MCP where it edits the song, with tests; the owner has tried them.
+
+## Phase 23 — Features from Ableton Live 12 and FL Studio 2025 (owner decisions 2026-12-27)
+Picked by the owner from a list of 36 questions; ideas only, no code. The open items of phase 22 come first: granular instrument, then the learning book and the settings. The order inside this phase is free ("egal"); planned from the smaller, daily things to the big ones.
+
+Notes and rhythm:
+- [ ] Capture notes: what was played on the keyboard without recording becomes a clip afterwards
+- [ ] Grooves: ready ones, and the timing and velocity of a clip as a groove for others
+- [ ] Notes with a probability
+- [ ] Pan and filter per note
+- [ ] Drums as a fourth accompaniment part
+
+Mixing and effects:
+- [ ] Stutter / tape stop / scratch effect on drawn patterns (Gross Beat)
+- [ ] Convolution reverb (rooms from impulse responses)
+- [ ] Vocoder (dropped earlier, wanted again)
+- [ ] Multiband distortion (Roar)
+- [ ] One-knob loudness effect (Soundgoodizer)
+- [ ] Parallel effect chains
+- [ ] The level of a track moves any knob (peak controller)
+- [ ] Formulas that move knobs
+- [ ] Macro snapshots: store the state of the macros and switch between them
+
+Voice and audio:
+- [ ] Live pitch correction, then a note editor for sung notes (NewTone)
+- [ ] Harmony voices from one voice
+- [ ] Stem separation into six parts (vocals, drums, bass, guitar, piano, other), the model downloaded only on a click. The free model needs an owner decision on its licence before building
+- [ ] Drum audio to notes
+- [ ] Audio editor with a spectral eraser (Edison)
+
+Instruments:
+- [ ] Additive synth
+- [ ] Layered instruments, split by keys and velocity
+- [ ] Own samples on key and velocity zones in the window
+
+Live:
+- [ ] Session view: a clip matrix with scenes, beside the arrangement (replaces or takes in the looper pads; to be planned first)
+
+Later: tunings from .scl files, removing room reverb, guitar amp and pedals, phone as a remote control, help chat (after the learning book). Only if the owner gets such a keyboard: MPE.
+Not wanted: images to sound, free patching (Patcher), music video pictures.
 **Done when:** each item works from the UI and over MCP where it edits the song, with tests; the owner has tried them.
 
 ## Phase 21 — MusiRaw (owner decision 2026-11-30)
