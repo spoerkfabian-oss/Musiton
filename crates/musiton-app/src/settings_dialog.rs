@@ -426,7 +426,8 @@ mod tests {
         s.export.tail = 7.0;
         s.view.chords = true;
         let kept = s.clone();
-        let changes: [(Page, fn(&mut Settings)); 5] = [
+        type Change = fn(&mut Settings);
+        let changes: [(Page, Change); 5] = [
             (Page::Look, |s| {
                 s.ui.theme = Theme::Light;
                 s.ui.scale = 1.5;
