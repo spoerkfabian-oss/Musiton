@@ -947,11 +947,7 @@ impl App {
                     sfz: t.type_id == musiton_devices::SFZ,
                     presets,
                     drum_param: sampler.then_some(musiton_devices::sampler::id::DRUM),
-                    root_param: match t.type_id {
-                        musiton_devices::SAMPLER => Some(musiton_devices::sampler::id::ROOT),
-                        musiton_devices::GRANULAR => Some(musiton_devices::granular::id::ROOT),
-                        _ => None,
-                    },
+                    root_param: musiton_devices::root_param(t.type_id),
                     sidechain_param: None,
                     pads: (t.type_id == musiton_devices::DRUM_RACK).then(drum_rack_layout),
                     layers: (t.type_id == musiton_devices::MORPH)

@@ -547,6 +547,10 @@ impl DevicePanel {
                     *params = values.clone();
                     *samples = old.to_vec();
                 }
+                // The root key belongs to the sample, not to the preset.
+                if let Some(root) = ty.root_param.filter(|_| !old.is_empty()) {
+                    d.set_param(root, slot.as_ref().and_then(|s| s.param(root)));
+                }
                 // Pads with a sample keep playing it under a new kit.
                 if let Some(layout) = ty.pads {
                     layout.keep_sample_pads(&mut d, old);

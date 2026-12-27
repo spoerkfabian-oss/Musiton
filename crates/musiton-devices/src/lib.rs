@@ -34,6 +34,15 @@ pub const GRANULAR: &str = "granular";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
+/// The parameter that holds the key at which an instrument plays its sample as it is.
+pub fn root_param(type_id: &str) -> Option<u64> {
+    match type_id {
+        SAMPLER => Some(sampler::id::ROOT),
+        GRANULAR => Some(granular::id::ROOT),
+        _ => None,
+    }
+}
+
 /// Makes an instrument from (key, audio) samples.
 pub type CreateInstrument = fn(&[(u8, Arc<AudioData>)]) -> Box<dyn AudioNode>;
 /// Makes an effect, with the analyzer its output feeds when it has a display.

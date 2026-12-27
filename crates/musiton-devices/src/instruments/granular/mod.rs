@@ -178,6 +178,7 @@ struct GrainVoice {
     tune: Tune,
     env: Adsr,
     key: f32,
+    /// By its velocity; taken over by the grains that start.
     gain: f32,
     /// How far it has wandered from "Position", in samples of the sound.
     head: f64,
@@ -280,7 +281,7 @@ impl Granular {
                 v.wait -= 1.0;
                 v.head += f64::from(self.p.get(id::SPEED)) * source.rate / f64::from(sr);
                 let dry = v.grains(self.sample.as_ref(), self.builtin);
-                let level = v.env.next_value() * v.gain;
+                let level = v.env.next_value();
                 for ((o, x), filter) in out.iter_mut().zip(dry).zip(&mut v.filters) {
                     filter.set_like(&self.filter);
                     *o += filter.process(x, FilterMode::LowPass) * level;
@@ -311,12 +312,6 @@ impl GrainVoice {
     ) {
         // Always the same number of random values, whatever the knobs say.
         let [place, pitch, octave, reverse, pan] = [(); 5].map(|()| noise.next_sample());
-        let mut size = p.get(id::SIZE);
-        let every = every
-            .unwrap_or_else(|| 1.0 / p.get(id::DENSITY).max(0.1))
-            .max(size / MAX_OVERLAP);
-        self.wait += f64::from((every * sr).max(1.0));
-
         let root = if own { p.target(id::ROOT) } else { 60.0 };
         let mut semis =
             self.key - root + p.get(id::TUNE) + self.tune.now + pitch * p.get(id::PITCH_SPREAD);
@@ -326,14 +321,19 @@ impl GrainVoice {
         let ratio = f64::from(semis / 12.0).exp2() * source.rate / f64::from(sr);
         let total = source.len as f64;
         // It must fit into the sound.
-        size = size.min((total * 0.9 / ratio) as f32 / sr);
+        let size = p.get(id::SIZE).min((total * 0.9 / ratio) as f32 / sr);
+        let every = every
+            .unwrap_or_else(|| 1.0 / p.get(id::DENSITY).max(0.1))
+            .max(size / MAX_OVERLAP);
+        self.wait += f64::from((every * sr).max(1.0));
         let len = (size * sr).max(8.0);
         let span = f64::from(len) * ratio;
 
         let spray = f64::from(place * p.get(id::SPRAY) * SPRAY) * source.rate;
-        let at = f64::from(p.get(id::POSITION)) * total + self.head + spray;
-        let room = (total - span - 2.0).max(1.0);
-        let start = 1.0 + at.rem_euclid(room);
+        // The same place for every pitch: a part of the whole, wrapped at the ends.
+        let position = f64::from(p.get(id::POSITION).min(0.999));
+        let at = (position + (self.head + spray) / total).rem_euclid(1.0);
+        let start = 1.0 + at * (total - span - 2.0).max(1.0);
         let backwards = reverse * 0.5 + 0.5 < p.get(id::REVERSE);
         let (pos, step) = if backwards {
             (start + span, -ratio)
@@ -344,7 +344,7 @@ impl GrainVoice {
         let min_fade = (MIN_FADE * sr / len).min(0.5);
         let fade = (0.5 * (1.0 - p.get(id::SHAPE))).max(min_fade);
         // Grains over each other add up like noise.
-        let gain = 1.0 / (size / every).max(1.0).sqrt();
+        let gain = self.gain / (size / every).max(1.0).sqrt();
         let side = pan * p.get(id::WIDTH);
         let grain = Grain {
             sound,
@@ -548,6 +548,33 @@ mod tests {
             for part in out[0][4_800..].chunks_exact(4_800) {
                 let peak = part.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
                 assert!(peak > 0.03, "{speed}: {peak}");
+            }
+        }
+    }
+
+    #[test]
+    fn short_samples_play_without_gaps() {
+        // Grains of 0.5 s do not fit into 20 ms: shorter ones come more often instead.
+        let s = sine(1_000.0, 0.02);
+        let out = play(Some(&s), &[(id::SIZE, 0.5)], 60, 256, SR);
+        for part in out[0][9_600..].chunks_exact(480) {
+            assert!(part.iter().any(|x| x.abs() > 0.02));
+        }
+    }
+
+    #[test]
+    fn every_key_starts_at_the_same_place() {
+        // Silence, but for the second half.
+        let mut s = (*sine(500.0, 1.0)).clone();
+        s.channels[0][..SR / 2].fill(0.0);
+        let s = Arc::new(s);
+        let still = [(id::SPEED, 0.0), (id::SPRAY, 0.0), (id::SIZE, 0.05)];
+        for key in [48, 60, 72] {
+            for (position, sounds) in [(0.3, false), (0.7, true), (1.0, true)] {
+                let settings = [still[0], still[1], still[2], (id::POSITION, position)];
+                let out = play(Some(&s), &settings, key, 256, 9_600);
+                let heard = out[0].iter().any(|x| x.abs() > 0.05);
+                assert_eq!(heard, sounds, "{key} {position}");
             }
         }
     }

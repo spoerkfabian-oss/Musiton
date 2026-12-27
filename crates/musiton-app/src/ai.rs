@@ -1206,9 +1206,10 @@ pub fn samples_json(p: &Project, d: &DeviceSlot) -> Value {
             })
             .collect();
     }
-    let drum = d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
-    let root_param = d
-        .param(musiton_devices::sampler::id::ROOT)
+    let drum = d.type_id() == musiton_devices::SAMPLER
+        && d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) > 0.5;
+    let root_param = musiton_devices::root_param(d.type_id())
+        .and_then(|id| d.param(id))
         .unwrap_or(60.0)
         .round();
     zones
@@ -3025,6 +3026,7 @@ mod tests {
         assert_eq!(d.type_id(), musiton_devices::GRANULAR);
         assert_eq!(d.samples().len(), 1);
         assert_eq!(d.param(musiton_devices::granular::id::ROOT), Some(36.0));
+        assert_eq!(samples_json(&p, d)[0]["root_key"], 36.0);
 
         // A drum rack keeps its type: files go onto pads, whose sound becomes Sample.
         apply(

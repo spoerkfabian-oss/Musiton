@@ -665,7 +665,7 @@ impl App {
         }
     }
 
-    /// Sets the root key of the sampler `device`, if it still plays the sample `asset`.
+    /// Sets the root key of the sampler or granular instrument `device`, if it still plays the sample `asset`.
     pub(crate) fn set_root_key(
         &mut self,
         device: musiton_core::ids::DeviceId,
@@ -682,7 +682,9 @@ impl App {
         };
         let (track, mut devices) = (t.id, t.devices.clone());
         for d in devices.iter_mut().filter(|d| d.id == device) {
-            d.set_param(musiton_devices::sampler::id::ROOT, Some(f32::from(key)));
+            if let Some(root) = musiton_devices::root_param(d.type_id()) {
+                d.set_param(root, Some(f32::from(key)));
+            }
         }
         let edit = musiton_project::Edit::SetDevices { track, devices };
         if let Err(e) = self.doc.perform(edit, false) {
@@ -814,16 +816,13 @@ fn tune_sampler(
     note: Option<musiton_dsp::analysis::Note>,
     has_notes: bool,
 ) -> RootKey {
-    use musiton_devices::{granular, sampler};
     let Some(d) = devices.first_mut() else {
         return RootKey::Keep;
     };
-    let root_id = match d.type_id() {
-        musiton_devices::GRANULAR => granular::id::ROOT,
-        musiton_devices::SAMPLER if d.param(sampler::id::DRUM).unwrap_or(0.0) < 0.5 => {
-            sampler::id::ROOT
-        }
-        _ => return RootKey::Keep,
+    let drum = d.type_id() == musiton_devices::SAMPLER
+        && d.param(musiton_devices::sampler::id::DRUM).unwrap_or(0.0) >= 0.5;
+    let Some(root_id) = musiton_devices::root_param(d.type_id()).filter(|_| !drum) else {
+        return RootKey::Keep;
     };
     let root = note.map_or(DEFAULT_ROOT, |n| f32::from(n.key));
     if d.param(root_id).unwrap_or(DEFAULT_ROOT).round() == root {
