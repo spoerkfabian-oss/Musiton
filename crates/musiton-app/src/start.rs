@@ -19,6 +19,8 @@ pub enum StartAction {
     Template(usize),
     /// Open the demo song.
     Demo,
+    /// Open the learning book.
+    Book,
 }
 
 /// The start window shown when Musiton starts without a song.
@@ -73,6 +75,13 @@ impl StartWindow {
                     }
                     if right.button("Demo song").clicked() {
                         action = Some(StartAction::Demo);
+                    }
+                    if right
+                        .button("Learning book")
+                        .on_hover_text("New to this? Start here (also in the Help menu)")
+                        .clicked()
+                    {
+                        action = Some(StartAction::Book);
                     }
                     right.add_space(6.0);
                     right.weak("From a template:");

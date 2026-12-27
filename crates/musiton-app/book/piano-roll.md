@@ -1,0 +1,31 @@
+# The piano roll
+Here you write notes. Up and down is the pitch, left to right is time. Double-click a clip to open it over the full height; Esc goes back.
+
+## Tools
+- `Draw` {key:tool_draw}: click to add a note, drag to set its length.
+- `Paint` {key:tool_paint}: drag to fill every step.
+- `Line` {key:tool_line}: a rising or falling run of notes.
+- `Select` {key:tool_select}: drag a box around notes.
+- `Pitch` {key:tool_pitch}: bend a single note.
+
+Shift + right-click deletes a note. A plain right-click opens its menu with slides, bends and vibrato.
+
+## Moving notes
+- The arrow keys move selected notes: {key:notes_up} and {key:notes_down} by a semitone, {key:notes_octave_up} and {key:notes_octave_down} by an octave.
+- Alt + drag copies notes.
+- {key:select_all_notes} selects all of them.
+
+## Velocity
+The bars below the notes show how hard each note is struck. Notes of equal strength sound like a machine. Make the first beat of a bar strongest and the notes between softer.
+
+## The Notes menu
+- `Quantize` {key:quantize} moves notes onto the grid.
+- `Arpeggiate` plays a chord one note after the other, `Strum` like a guitar.
+- `Chop` cuts long notes into a rhythm, `Stretch` makes a phrase longer or shorter.
+- `Lyrics…` writes words under the notes.
+- `Generate…` invents notes for you.
+
+> `Add` changes what a click adds: one note, or a whole chord.
+
+-> generators
+-> theory

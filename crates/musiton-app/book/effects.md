@@ -1,0 +1,36 @@
+# The effects
+Effects sit behind the instrument, and the sound runs through them from left to right. Add one with `+ Add effect` in the `Device` tab.
+
+!signal
+
+## Tone
+- `EQ`: louder or quieter at chosen heights. The most important effect of all.
+- `Saturation`: warmth up to distortion.
+- `Auto filter / wah`, `Bit crusher`, `Vintage`: colour and character.
+
+## Volume
+- `Compressor`: makes loud parts quieter, so the whole becomes more even.
+- `Limiter`: a ceiling that nothing passes.
+- `Gate`: silence between the notes.
+- `Transient shaper`: more or less attack on drums.
+- `Multiband dynamics`: a compressor for lows, mids and highs.
+- `Ducker (pumping)`: the volume dips on every beat, as in house music.
+
+## Space
+- `Reverb`: the room around a sound.
+- `Delay`: echoes, best on the beat.
+
+## Movement
+- `Chorus`, `Flanger`, `Phaser`: wide and swirling.
+- `Tremolo / auto pan`: volume or side in time with the song.
+- `Beat repeat`: stutters and fills.
+
+## Tools
+- `Utility`: volume, stereo width, mono. `Analyzer`: shows what you hear.
+
+## Quick results
+`Effect chains` in the same menu adds a finished row of effects, for example for a voice, a bass or the drums. `A/B` compares two settings.
+
+> When an effect sounds better, check whether it is only louder. Louder always seems better.
+
+-> mixing

@@ -30,6 +30,7 @@ mod demo;
 mod device_edits;
 mod document;
 mod export_dialog;
+mod learning_book;
 #[cfg(feature = "link")]
 mod link;
 mod notices;
@@ -1409,6 +1410,7 @@ impl App {
             C::Template(i) => self.request(Pending::Template(i)),
             C::Shortcuts => self.win.shortcuts = true,
             C::SongNotes => self.win.song_notes.open = true,
+            C::LearningBook => self.win.learning_book.open = true,
             C::Freeze | C::Bounce => match self.arrange.selected {
                 Some(track) => {
                     let selected = self.doc.project.track(track);
@@ -2251,6 +2253,7 @@ impl App {
             Some(start::StartAction::New) => self.request(Pending::New),
             Some(start::StartAction::Template(i)) => self.request(Pending::Template(i)),
             Some(start::StartAction::Demo) => self.open_demo(),
+            Some(start::StartAction::Book) => self.win.learning_book.open = true,
             None => {}
         }
         if self.win.updater.show(ctx) {
@@ -2276,6 +2279,9 @@ impl App {
 
         self.history_window(ctx);
         self.song_notes_window(ctx);
+        if let Some(action) = self.win.learning_book.show(ctx) {
+            self.run_command(ctx, action);
+        }
         self.update_measurement();
         match self.win.audio_dialog.show(ctx) {
             Some(audio_dialog::DialogAction::Apply(new)) => self.apply_audio_settings(new),

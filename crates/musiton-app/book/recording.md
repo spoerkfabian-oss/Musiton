@@ -1,0 +1,24 @@
+# Recording
+## Voice or guitar
+1. Open `Options` → `Audio settings…` and choose your microphone or interface as the `Input device`.
+2. Add an audio track and press its arm button (red dot).
+3. Speak or play at your loudest. The meter should not reach the top.
+4. Press {key:record}. `Recording` in the top bar sets a count-in.
+5. Stop. The clip is on the track.
+
+Use headphones, or the microphone records the song as well.
+
+`Retry` throws the take away and starts again from the same place.
+
+## The best of several takes
+Record with the loop on: every round is a take. Turn on `View` → `Takes` and drag over the parts you like.
+
+## Notes from a keyboard
+Plug it in and choose it as `MIDI input` in the audio settings. Arm an instrument track and record. `Overdub` adds to notes that are already there. Afterwards {key:quantize} in the piano roll straightens them.
+
+## Hearing yourself late?
+That is **latency**. Choose a smaller `Buffer size`, 128 or 256. If it crackles, go up again. `Measure` in the audio settings makes sure that recordings sit exactly in time.
+
+=> Audio and MIDI settings…
+
+-> problems
