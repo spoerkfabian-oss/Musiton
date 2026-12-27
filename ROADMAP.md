@@ -240,7 +240,7 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 - [x] Granular instrument: pads and textures from any sample (Logic Alchemy, Bitwig)
 - [ ] Melody to notes: a sung or played melody (audio clip) becomes notes, with its slides and vibrato as pitch curves
 - [ ] Score: an instrument track shown as sheet music, to print or export (perhaps MusicXML)
-- [ ] Learning book in the app (owner, 2026-12-26): well-structured pages, like a small book, with everything important about Musiton; look first at what is there (help, tooltips, README)
+- [x] Learning book in the app (owner, 2026-12-26): well-structured pages, like a small book, with everything important about Musiton; look first at what is there (help, tooltips, README)
 - [ ] More, finer and more versatile settings (owner, 2026-12-26): look through the options and devices first, then list what is missing
 **Done when:** each item works from the UI and over MCP where it edits the song, with tests; the owner has tried them.
 

@@ -90,12 +90,12 @@ enum Line<'a> {
     Picture(&'a str),
 }
 
-fn parse(line: &str) -> Option<Line<'_>> {
+fn parse<'a>(line: &'a str) -> Option<Line<'a>> {
     let line = line.trim();
     if line.is_empty() {
         return None;
     }
-    let marks: [(&str, fn(&str) -> Line<'_>); 7] = [
+    let marks: [(&str, fn(&'a str) -> Line<'a>); 7] = [
         ("## ", Line::Section),
         ("# ", Line::Title),
         ("- ", |t| Line::Item("•", t)),
@@ -134,8 +134,8 @@ enum Span<'a> {
     Keys(&'a str),
 }
 
-fn spans(mut text: &str) -> Vec<Span<'_>> {
-    let marks: [(&str, &str, fn(&str) -> Span<'_>); 3] = [
+fn spans<'a>(mut text: &'a str) -> Vec<Span<'a>> {
+    let marks: [(&str, &str, fn(&'a str) -> Span<'a>); 3] = [
         ("**", "**", Span::Bold),
         ("`", "`", Span::Name),
         ("{key:", "}", Span::Keys),
@@ -227,6 +227,7 @@ impl LearningBook {
         egui::Window::new("Learning book")
             .open(&mut open)
             .collapsible(false)
+            .default_pos([200.0, 70.0])
             .default_size([860.0_f32.min(room.x), 620.0_f32.min(room.y)])
             .min_size([480.0, 300.0])
             .show(ctx, |ui| {
@@ -310,6 +311,7 @@ impl LearningBook {
                     }
                     Line::Link(id) => {
                         if let Some(i) = pages().position(|p| p.id == id) {
+                            ui.add_space(4.0);
                             let title = pages().nth(i).map_or("", Page::title);
                             if ui.link(format!("Read on: {title}")).clicked() {
                                 turn = Some(i);
@@ -403,6 +405,7 @@ fn step_row(ui: &mut Ui, name: &str, steps: &str) {
     const NAME: f32 = 70.0;
     const STEP: f32 = 20.0;
     let count = steps.chars().count();
+    ui.add_space(2.0);
     let size = egui::vec2(NAME + count as f32 * STEP + 16.0, STEP);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter_at(rect);
@@ -719,7 +722,12 @@ mod tests {
     fn names_stand_in_the_window() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut known = std::collections::HashSet::new();
-        for c in ["musiton-app", "musiton-ui", "musiton-devices"] {
+        for c in [
+            "musiton-app",
+            "musiton-ui",
+            "musiton-devices",
+            "musiton-project",
+        ] {
             quoted(&crates.join(c).join("src"), &mut known);
         }
         let mut wrong = Vec::new();

@@ -1,6 +1,6 @@
 # Finishing and exporting
 ## Before the export
-The last step works on the whole song. Route the tracks into one bus (`+ Bus`) and add effects there, or use an effect chain called `Master (gentle)` or `Master (EDM loud)`.
+The last step works on the whole song. Make a bus (`+ Bus`), choose it as the output of every track in the `Mixer`, and add effects there, or use an effect chain called `Master (gentle)` or `Master (EDM loud)`.
 
 1. `EQ`: only small corrections, 1 or 2 dB.
 2. `Compressor`: 1 to 3 dB, to hold it together.

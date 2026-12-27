@@ -68,6 +68,7 @@ musiton/
 │                           # (`lib.rs` shares engine_graph, assets, export, templates, library,
 │                           # settings, warp, midi_record, dawproject, lmms, control and mcp with MusiRaw
 │                           # and the `musiton-mcp` binary)
+│                           # (`book/`: the pages of the learning book, shown by `learning_book.rs`)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
 │                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`, `app_freeze.rs`,
 │                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`, `app_profile.rs`,

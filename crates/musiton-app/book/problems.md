@@ -9,7 +9,7 @@
 - Choose a larger `Buffer size` (512 or 1024). You only need a small one while recording.
 - Freeze tracks with heavy instruments.
 - Close other programs, plug in the laptop.
-- `Dropouts` in the bottom line counts how often it happened.
+- The number of dropouts in the bottom line counts how often it happened.
 
 ## It sounds distorted
 A meter is red: something is too loud. Lower that track, or all of them. Look at the effects, too: `Saturation` and `Bit crusher` distort on purpose.
@@ -18,10 +18,10 @@ A meter is red: something is too loud. Lower that track, or all of them. Look at
 Look at the shaded keys in the piano roll: is it in the scale? If a whole sample is out of tune, set its `Root key`.
 
 ## Files are missing
-Musiton asks where they are. Show it one, and it looks for the others in the same folder.
+A window lists them. `Search folder…` looks for all of them in a folder and the folders inside it, `Locate…` lets you choose one file.
 
 ## A plugin does not appear
-Only 64-bit VST3 and CLAP plugins work. Scan again in `Options` → `Plugins…`.
+Only 64-bit VST3 and CLAP plugins work. Press `Scan for new plugins` in `Options` → `Plugins…`; `Rescan all` tries those again that failed before.
 
 ## Everything is tiny, or too big
 Interface size in the settings, or Ctrl + Plus and Ctrl + Minus.
