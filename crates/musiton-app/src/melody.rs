@@ -154,6 +154,7 @@ fn bend(s: &Sung) -> NoteBend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use musiton_core::time::TempoPoint;
     use musiton_dsp::analysis::melody::Wobble;
 
     fn sung(curve: impl Fn(f32) -> f32) -> Sung {
@@ -190,7 +191,10 @@ mod tests {
     #[test]
     fn notes_lie_in_the_song_where_they_are_heard() {
         // The tempo halves one second into the clip.
-        let tempo = TempoMap::new(vec![(Tick(0), 120.0), (Tick(3840 + 1920), 60.0)]);
+        let tempo = TempoMap::from_points(vec![
+            TempoPoint::step(Tick(0), 120.0),
+            TempoPoint::step(Tick(3840 + 1920), 60.0),
+        ]);
         let a = AudioClip {
             start: Tick(3840),
             length: Tick(3840),

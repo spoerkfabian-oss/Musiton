@@ -42,7 +42,7 @@ musiton/
 │  ├─ musiton-dsp/          # pure DSP: oscillators (PolyBLEP, noise), SVF + biquad + ladder filters, ADSR,
 │  │                        # delay line, smoothing, FFT, mipmap resampling, WSOLA time-stretch, anti-aliased
 │  │                        # waveshaper (ADAA), 2× oversampling, loudness (LUFS), sample analysis
-│  │                        # (`analysis/`: tempo, key, note, similarity). No threads, no I/O.
+│  │                        # (`analysis/`: tempo, key, note, melody, similarity). No threads, no I/O.
 │  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph (levels), transport,
 │  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
 │  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
@@ -75,7 +75,7 @@ musiton/
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
-│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, melody to notes in `melody.rs`, song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`, thread
 │                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates

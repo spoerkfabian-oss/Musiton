@@ -156,6 +156,10 @@ fn phrases(looks: &[Look]) -> Vec<Phrase> {
             continue;
         }
         right_octaves(&mut pitch);
+        right_attack(&mut pitch);
+        pitch.reverse();
+        right_attack(&mut pitch);
+        pitch.reverse();
         let level = looks[from..from + pitch.len()].iter().map(|l| l.level);
         out.push(Phrase {
             from,
@@ -191,6 +195,17 @@ fn right_octaves(pitch: &mut [f32]) {
         let mut w = [w[0], w[1], w[2]];
         w.sort_by(f32::total_cmp);
         *p = w[1];
+    }
+}
+
+/// While a tone starts, its pitch is often misheard: what leaps away within the first moments
+/// gets the pitch after the leap. No voice slides that fast.
+fn right_attack(pitch: &mut [f32]) {
+    let leap = |w: &[f32]| (w[1] - w[0]).abs() > 2.0;
+    let start = &pitch[..pitch.len().min(SHORTEST)];
+    if let Some(i) = start.windows(2).rposition(leap) {
+        let after = pitch[i + 1];
+        pitch[..=i].fill(after);
     }
 }
 
@@ -249,10 +264,18 @@ impl Phrase {
             }
         }
         let mut long: Vec<(usize, usize, f32)> = Vec::new();
-        // The mean also passes the keys inside a jump; the voice itself must have been there.
+        // The mean also passes the keys inside a jump or a slide; the voice itself must have
+        // stood there, or swayed around the key.
+        let step = |x: &[f32], i: usize| match (x.get(i), x.get(i + 1)) {
+            (Some(a), Some(b)) => (b - a).abs(),
+            _ => 0.0,
+        };
         let there = |r: &&(usize, usize, f32)| {
-            let near = |p: &&f32| (**p - tuning - r.2).abs() < 0.6;
-            self.pitch[r.0..r.1].iter().filter(near).count() >= SHORTEST
+            let held = |i: &usize| {
+                let near = (self.pitch[*i] - tuning - r.2).abs() < 0.6;
+                near && (step(&self.pitch, *i) < 0.08 || step(&self.calm, *i) < 0.03)
+            };
+            (r.0..r.1).filter(held).count() >= SHORTEST
         };
         for r in runs.iter().filter(there) {
             match long.last_mut() {
@@ -458,6 +481,24 @@ mod tests {
     }
 
     #[test]
+    fn sliding_into_a_note_makes_no_note_of_its_own() {
+        let x = voice(1.0, |t| (57.0 - 3.0 * (-t * 20.0).exp(), 1.0));
+        let notes = detect(&x, SR);
+        assert_eq!(keys(&notes), [57]);
+        assert!(notes[0].curve[2].1 < -1.0);
+    }
+
+    #[test]
+    fn a_rough_attack_is_not_heard_as_a_slide() {
+        // The first 40 ms sound an octave and a half lower.
+        let x = voice(1.0, |t| (if t < 0.04 { 52.0 } else { 70.0 }, 1.0));
+        let notes = detect(&x, SR);
+        assert_eq!(keys(&notes), [70]);
+        assert!(notes[0].start < 0.03);
+        assert!(notes[0].curve.iter().all(|c| c.1.abs() < 1.0));
+    }
+
+    #[test]
     fn the_same_key_struck_again_is_a_new_note() {
         let x = voice(2.0, |t| (69.0, (-(t % 0.5) * 6.0).exp()));
         let notes = detect(&x, SR);
@@ -485,7 +526,11 @@ mod tests {
     #[test]
     fn drums_chords_and_silence_have_no_melody() {
         assert!(detect(&[0.0; 48_000], SR).is_empty());
-        assert!(detect(&[], SR).is_empty());
+        for n in [0, 1, 400, 1_000, 5_000] {
+            assert!(detect(&vec![0.5; n], SR).is_empty(), "{n}");
+        }
+        let hiss: Vec<f32> = noise(9, 96_000).collect();
+        assert!(detect(&hiss, SR).is_empty());
         let beat = detect(&drums(120.0, 2, 0, 0.0), SR);
         assert!(beat.is_empty(), "{:?}", keys(&beat));
         let mut chord = vec![0.0; 96_000];
