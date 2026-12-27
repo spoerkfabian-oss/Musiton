@@ -180,6 +180,15 @@ pub enum UiAction {
         /// The clip.
         clip: musiton_core::ids::ClipId,
     },
+    /// Write the melody of an audio clip as notes onto a new instrument track.
+    MelodyToNotes {
+        /// Track of the clip.
+        track: musiton_core::ids::TrackId,
+        /// The clip.
+        clip: musiton_core::ids::ClipId,
+        /// With its slides and vibrato.
+        bends: bool,
+    },
     /// Cut an audio clip at its hits onto a new track that plays it as before.
     SliceClip {
         /// Track of the clip.

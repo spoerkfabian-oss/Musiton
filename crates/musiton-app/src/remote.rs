@@ -129,6 +129,20 @@ pub enum Command {
         #[serde(default)]
         mode: FreezeMode,
     },
+    /// Write the melody of an audio clip as notes onto a new track.
+    MelodyToNotes {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// The clip's id.
+        #[serde(default)]
+        clip: Option<u64>,
+        /// Instead of `clip`: a bar it starts at or covers.
+        #[serde(default)]
+        bar: Option<f64>,
+        /// Without slides and vibrato.
+        #[serde(default)]
+        plain: bool,
+    },
     /// Cut an audio clip at its hits onto a new track.
     SliceClip {
         /// The track.
@@ -690,7 +704,7 @@ mod tests {
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
             "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 50);
+        assert_eq!(names.len(), 51);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

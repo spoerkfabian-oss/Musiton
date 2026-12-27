@@ -141,7 +141,7 @@ fn cuts(audio: &AudioData, tempo: &TempoMap, start: Tick, end: Tick, most: usize
 }
 
 /// `audio` in one channel.
-fn mono(audio: &AudioData) -> Vec<f32> {
+pub(crate) fn mono(audio: &AudioData) -> Vec<f32> {
     let n = audio.channels.len().max(1) as f32;
     let channels = &audio.channels;
     (0..audio.frames())

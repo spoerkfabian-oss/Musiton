@@ -1853,6 +1853,28 @@ impl Arrange {
                 }
                 envelope_ui(ui, a, track_id, &mut self.pending);
                 self.link_menu(ui, clip);
+                ui.menu_button("Melody to notes", |ui| {
+                    for (bends, text, hover) in [
+                        (
+                            true,
+                            "With slides and vibrato",
+                            "A new track plays the melody as it was sung: every note with its \
+                             own pitch curve",
+                        ),
+                        (false, "Only the notes", "Straight notes, in tune"),
+                    ] {
+                        if ui.button(text).on_hover_text(hover).clicked() {
+                            if let Some(track) = track_id {
+                                self.pending.push(UiAction::MelodyToNotes {
+                                    track,
+                                    clip: a.id,
+                                    bends,
+                                });
+                            }
+                            ui.close();
+                        }
+                    }
+                });
                 ui.menu_button("Slice at hits", |ui| {
                     for (to, text, hover) in [
                         (

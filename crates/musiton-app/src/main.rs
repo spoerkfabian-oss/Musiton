@@ -34,6 +34,7 @@ mod hits;
 mod learning_book;
 #[cfg(feature = "link")]
 mod link;
+mod melody;
 mod notices;
 mod pads;
 mod plugin_check;
@@ -1587,14 +1588,14 @@ impl App {
                     }
                 }
                 UiAction::ReverseClip { track, clip } => self.reverse_clip(track, clip),
-                UiAction::SliceClip { track, clip, to } => match self.slice_clip(track, clip, to) {
-                    Ok((track, _)) => {
-                        let clips = self.doc.project.track(track).map(|t| &t.clips);
-                        if let Some(clip) = clips.and_then(|c| c.first()).map(|c| c.id()) {
-                            let full = false;
-                            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
-                        }
+                UiAction::MelodyToNotes { track, clip, bends } => {
+                    match self.melody_to_notes(track, clip, bends) {
+                        Ok((track, _)) => self.open_first_clip(track),
+                        Err(e) => self.set_status(e),
                     }
+                }
+                UiAction::SliceClip { track, clip, to } => match self.slice_clip(track, clip, to) {
+                    Ok((track, _)) => self.open_first_clip(track),
                     Err(e) => self.set_status(e),
                 },
                 UiAction::ConsolidateAudio { track, clips } => {
@@ -1897,6 +1898,15 @@ impl App {
                     .map_or(0, |i| usize::from(i.channels));
                 self.mixer.ui(ui, &self.doc.project, &levels)
             }
+        }
+    }
+
+    /// Shows the first clip of a new `track` in the editor.
+    fn open_first_clip(&mut self, track: musiton_core::ids::TrackId) {
+        let clips = self.doc.project.track(track).map(|t| &t.clips);
+        if let Some(clip) = clips.and_then(|c| c.first()).map(|c| c.id()) {
+            let full = false;
+            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
         }
     }
 

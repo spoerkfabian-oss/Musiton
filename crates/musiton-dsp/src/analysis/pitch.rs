@@ -46,7 +46,7 @@ pub fn detect(x: &[f32], sample_rate: f32) -> Option<Note> {
     let mut notes: Vec<f32> = (0..FRAMES)
         .filter_map(|i| {
             let at = room * i / (FRAMES - 1);
-            let hz = sample_rate / period(sound.get(at..)?, window, shortest, longest)?;
+            let hz = sample_rate / period(sound.get(at..)?, window, shortest, longest, CLEAR)?;
             Some(69.0 + 12.0 * (hz / 440.0).log2())
         })
         .collect();
@@ -66,9 +66,34 @@ pub fn detect(x: &[f32], sample_rate: f32) -> Option<Note> {
     })
 }
 
+/// The sum of the products of `a` and `b`, eight at a time.
+fn product(a: &[f32], b: &[f32]) -> f32 {
+    let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
+    let rest: f32 = a8
+        .remainder()
+        .iter()
+        .zip(b8.remainder())
+        .map(|(a, b)| a * b)
+        .sum();
+    let mut sums = [0.0_f32; 8];
+    for (a, b) in a8.zip(b8) {
+        for (s, (a, b)) in sums.iter_mut().zip(a.iter().zip(b)) {
+            *s += a * b;
+        }
+    }
+    sums.iter().sum::<f32>() + rest
+}
+
 /// The period in samples at the start of `x`: the first delay after which the wave is
 /// (almost) as much like itself as it ever gets (McLeod's normalised square difference).
-fn period(x: &[f32], window: usize, shortest: usize, longest: usize) -> Option<f32> {
+/// `None` if it is less alike than `clear` (1 = exactly).
+pub(super) fn period(
+    x: &[f32],
+    window: usize,
+    shortest: usize,
+    longest: usize,
+    clear: f32,
+) -> Option<f32> {
     let a = x.get(..window)?;
     let square = |v: &[f32]| v.iter().map(|s| f64::from(s * s)).sum::<f64>();
     let power = square(a);
@@ -77,7 +102,7 @@ fn period(x: &[f32], window: usize, shortest: usize, longest: usize) -> Option<f
     alike.push(1.0_f32);
     for lag in 1..=longest {
         let b = x.get(lag..lag + window)?;
-        let both: f32 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+        let both = product(a, b);
         let all = power + moved;
         alike.push(if all > 1e-9 {
             (2.0 * f64::from(both) / all) as f32
@@ -94,7 +119,7 @@ fn period(x: &[f32], window: usize, shortest: usize, longest: usize) -> Option<f
         .filter(|&i| alike[i] > alike[i - 1] && alike[i] >= alike[i + 1])
         .collect();
     let best = tops.iter().map(|&i| alike[i]).fold(0.0_f32, f32::max);
-    if best < CLEAR {
+    if best < clear {
         return None;
     }
     let i = *tops.iter().find(|&&i| alike[i] >= 0.93 * best)?;
