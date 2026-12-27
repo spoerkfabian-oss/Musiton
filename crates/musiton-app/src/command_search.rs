@@ -36,6 +36,7 @@ pub enum AppCommand {
     Template(usize),
     Shortcuts,
     SongNotes,
+    LearningBook,
     Quit,
 }
 
@@ -226,9 +227,19 @@ const ENTRIES: &[Entry] = &[
         "text ideas to-do credits lyrics",
         AppCommand::SongNotes,
     ),
+    app(
+        "Learning book",
+        "help manual tutorial how to learn guide explain",
+        AppCommand::LearningBook,
+    ),
     app("Keyboard shortcuts", "help keys", AppCommand::Shortcuts),
     app("Quit", "exit close", AppCommand::Quit),
 ];
+
+/// What the entry called `name` does.
+pub fn named(name: &str) -> Option<Action> {
+    ENTRIES.iter().find(|e| e.name == name).map(|e| e.action)
+}
 
 /// Whether every word of `query` appears in the entry's name or search words.
 fn matches(query: &str, e: &Entry) -> bool {

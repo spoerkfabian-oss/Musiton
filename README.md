@@ -41,6 +41,7 @@ A digital audio workstation (DAW) written in Rust. Windows 10/11 first; it also 
 - **Modulators:** under the device chain, "+ LFO", "+ Envelope" and "+ Macro" add a modulator to the track; drag its handle (":: LFO 1") onto any knob and it moves that knob (a purple ring shows how far, a dot where it is now). LFOs follow the tempo or run free (sine, triangle, saws, square, random); envelopes start with every note of the track's clips; a macro moves several knobs with one slider.
 - **Video:** File → Import video… shows the video in a window in sync with the song, and puts its sound on a new audio track. The video's start can be shifted.
 - **Export:** WAV 16/24/32f, FLAC 16/24, MP3 (320 kbit/s) and OGG Vorbis (MP3 and OGG use the bundled FFmpeg), with normalize, dither and stems; faster than real time, or in real time for cloud plugins.
+- **Learning book:** Help → Learning book… (also in the start window) explains making music with Musiton in 25 short pages: the first beat, the window, notes, chords, sounds, effects, mixing, export, recipes for genres, help when something is wrong and a small dictionary. It has a search, drawings, step patterns and "Try it" buttons, and shows the keys you have set. The text lies in `crates/musiton-app/book/`.
 - **Command search:** Ctrl+K finds any command, shortcut or setting by typing a few letters.
 - **Safety:** autosave, crash recovery, a dialog for relinking missing audio files, and error dialogs instead of crashes.
 - **Demo song:** Help → Open demo song.

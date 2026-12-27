@@ -56,7 +56,11 @@ const MOUSE: &[(&str, &str)] = &[
         "Piano roll: Alt+drag note end",
         "Stretch the selected notes as one phrase",
     ),
-    ("Piano roll: right-click note", "Delete note"),
+    (
+        "Piano roll: right-click note",
+        "Menu of the note (slides, vibrato)",
+    ),
+    ("Piano roll: Shift+right-click note", "Delete note"),
     ("Takes row: drag", "Use this take for the range (comping)"),
     ("Takes row: click a piece", "Use this take for that piece"),
     ("Steps: click / drag", "Turn steps on or off"),

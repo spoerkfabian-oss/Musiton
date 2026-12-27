@@ -361,6 +361,14 @@ impl App {
             self.win.command_search.open();
             ui.close();
         }
+        if ui
+            .button("Learning book…")
+            .on_hover_text("How to make music with Musiton, page by page")
+            .clicked()
+        {
+            self.win.learning_book.open = true;
+            ui.close();
+        }
         if ui.button("Open demo song").clicked() {
             self.open_demo();
         }
@@ -428,6 +436,7 @@ pub(crate) struct Windows {
     pub(crate) history: bool,
     /// Edit → Song notes.
     pub(crate) song_notes: crate::song_notes::SongNotes,
+    pub(crate) learning_book: crate::learning_book::LearningBook,
     /// The MIDI controller window is open.
     pub(crate) controller: bool,
     pub(crate) start: crate::start::StartWindow,
