@@ -58,20 +58,23 @@ impl PianoRoll {
         }
         ui.separator();
         let mut delete = None;
-        for (i, g) in self.grooves.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if ui.selectable_label(is_worn(g), &g.name).clicked() {
-                    wanted = Some(g.clone());
-                }
-                if ui
-                    .small_button("✕")
-                    .on_hover_text("Forget this groove")
-                    .clicked()
-                {
-                    delete = Some(i);
-                }
-            });
-        }
+        let own = egui::ScrollArea::vertical().max_height(120.0);
+        own.show(ui, |ui| {
+            for (i, g) in self.grooves.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(is_worn(g), &g.name).clicked() {
+                        wanted = Some(g.clone());
+                    }
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Forget this groove")
+                        .clicked()
+                    {
+                        delete = Some(i);
+                    }
+                });
+            }
+        });
         if let Some(i) = delete {
             self.grooves.remove(i);
         }

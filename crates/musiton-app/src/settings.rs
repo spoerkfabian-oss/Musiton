@@ -451,6 +451,7 @@ mod tests {
         /// Settings in which nothing is as it came.
         fn changed_for_tests() -> Self {
             Settings {
+                grooves: vec![(&musiton_project::groove::READY[2]).into()],
                 audio: AudioSettings {
                     output_device: Some("wasapi:{abc}".into()),
                     sample_rate: Some(48_000),
