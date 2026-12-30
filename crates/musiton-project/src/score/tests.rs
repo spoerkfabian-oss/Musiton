@@ -89,7 +89,8 @@ fn played_notes_get_clean_values() {
 
 #[test]
 fn values_show_the_beats() {
-    let cases: [(&[(u8, i64, i64)], &str); 6] = [
+    type Notes = [(u8, i64, i64)];
+    let cases: [(&Notes, &str); 6] = [
         // Eighth, quarter, eighth stays a syncopation, but not over the middle of the bar.
         (
             &[(72, 0, 480), (72, 480, 960), (72, 1440, 2400)],
