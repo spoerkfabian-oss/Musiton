@@ -29,6 +29,8 @@ pub struct Settings {
     pub export: ExportSettings,
     /// How the arrangement was shown last.
     pub view: ViewSettings,
+    /// Grooves kept from clips.
+    pub grooves: Vec<musiton_project::groove::Groove>,
 }
 
 /// Where the "Stop" button puts the song.

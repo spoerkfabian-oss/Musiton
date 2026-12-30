@@ -22,8 +22,19 @@ The bars below the notes show how hard each note is struck. Notes of equal stren
 - `Quantize` {key:quantize} moves notes onto the grid.
 - `Arpeggiate` plays a chord one note after the other, `Strum` like a guitar.
 - `Chop` cuts long notes into a rhythm, `Stretch` makes a phrase longer or shorter.
+- `Groove` lets the notes swing, see below.
 - `Lyrics…` writes words under the notes.
 - `Generate…` invents notes for you.
+
+## Groove
+Notes exactly on the grid sound stiff. A groove moves them a tiny bit and makes some louder.
+
+1. Open the clip and choose `Notes` → `Groove`.
+2. Click through the list while the song plays. Every click starts from your original notes.
+3. `Timing` and `Velocity` set how much of it you want.
+4. Give the bass the same groove as the drums, then they play together.
+
+`Keep this clip's groove` remembers how a clip is played, for example one you played yourself. It is then in the list for every other clip, in all songs.
 
 > `Add` changes what a click adds: one note, or a whole chord.
 

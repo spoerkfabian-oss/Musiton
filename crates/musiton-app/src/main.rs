@@ -636,6 +636,7 @@ impl App {
             .iter()
             .map(|t| (t.type_id, t.name))
             .collect();
+        app.piano_roll.grooves.clone_from(&app.settings.grooves);
         if let Some(dir) = app.settings.browser_dir.take() {
             if !app.settings.browser_places.contains(&dir) {
                 app.settings.browser_places.push(dir);
@@ -1955,6 +1956,10 @@ impl App {
             return actions;
         }
         actions.extend(self.piano_roll.ui(ui, &self.doc.project));
+        if self.piano_roll.grooves != self.settings.grooves {
+            self.settings.grooves.clone_from(&self.piano_roll.grooves);
+            self.save_settings();
+        }
         actions
     }
 

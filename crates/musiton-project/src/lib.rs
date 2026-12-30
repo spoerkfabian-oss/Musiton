@@ -9,6 +9,7 @@ mod edit;
 mod file;
 pub mod freeze;
 pub mod generate;
+pub mod groove;
 pub mod keys;
 pub mod links;
 pub mod lyrics;
