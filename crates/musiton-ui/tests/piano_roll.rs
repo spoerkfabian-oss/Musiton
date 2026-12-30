@@ -785,7 +785,7 @@ fn a_clip_follows_the_chords_from_the_notes_menu_and_is_kept_with_a_button() {
     {
         to.notes.clone_from(&from.notes);
     }
-    for name in ["Notes", "Follow the chords", "Bass"] {
+    for name in ["Notes", "Accompaniment", "Bass"] {
         let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
         // Submenu buttons have an arrow of their own.
         let actions = click_at(&ctx, &mut roll, &p, find(&texts, name), LEFT);

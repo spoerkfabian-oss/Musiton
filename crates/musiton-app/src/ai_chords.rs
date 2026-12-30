@@ -67,7 +67,7 @@ fn named<T: Copy>(what: &str, name: &str, all: &[(T, &str)]) -> Result<T, String
     })
 }
 
-/// The edit that lets a clip follow the chord lane (or ends that).
+/// The edit that makes a clip an accompaniment (or ends that).
 pub fn accompany(
     p: &Project,
     track: &TrackRef,
@@ -76,13 +76,17 @@ pub fn accompany(
 ) -> Result<(Edit, Value), String> {
     let track = find_track(p, track)?;
     let Clip::Midi(mut m) = find_clip(p, track, Some(clip), None)? else {
-        return Err("only MIDI clips can follow the chords".into());
+        return Err("only MIDI clips can be an accompaniment".into());
     };
     if s.part.trim().eq_ignore_ascii_case("none") {
         m.accompany = None;
     } else {
         let part = named("part", &s.part, &Part::ALL)?;
-        if p.chords.is_empty() {
+        let drums = p.tracks.iter().any(|t| t.id == track && t.is_drums());
+        if part == Part::Drums && !drums {
+            return Err("Drums need a drum track: drums, drumrack or a drum kit, or \"Drums\" in the track's name".into());
+        }
+        if p.chords.is_empty() && part != Part::Drums {
             return Err("the chord lane is empty; use set_chords first".into());
         }
         let old = m.accompany.take();
@@ -133,6 +137,16 @@ mod tests {
         let bass = json!({"action": "accompany", "track": "Low", "clip": id, "part": "bass",
             "style": "rock"});
         assert!(run(&mut p, bass.clone()).is_err(), "no chords yet");
+        let beat = json!({"action": "accompany", "track": "Low", "clip": id, "part": "drums"});
+        assert!(run(&mut p, beat).is_err(), "no drums");
+        let kit = json!({"action": "add_track", "name": "Beat", "instrument": "drumrack"});
+        run(&mut p, kit).unwrap();
+        let clip = json!({"action": "add_clip", "track": "Beat", "bar": 1, "bars": 2, "notes": []});
+        run(&mut p, clip).unwrap();
+        let beat = json!({"action": "accompany", "track": "Beat",
+            "clip": p.tracks[1].clips[0].id().0, "part": "drums"});
+        let count = run(&mut p, beat).expect("drums need no chords");
+        assert!(count["notes"].as_u64() > Some(8), "{count}");
         let chords = |names: [&str; 2]| {
             json!({"action": "set_chords", "chords": [{"bar": 2, "chord": names[1]},
                 {"bar": 1, "chord": names[0]}]})

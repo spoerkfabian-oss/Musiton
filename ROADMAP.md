@@ -253,7 +253,7 @@ Notes and rhythm:
 - [x] Grooves: ready ones, and the timing and velocity of a clip as a groove for others
 - [x] Notes with a probability
 - [x] Pan and filter per note
-- [ ] Drums as a fourth accompaniment part
+- [x] Drums as a fourth accompaniment part
 
 Mixing and effects:
 - [ ] Stutter / tape stop / scratch effect on drawn patterns (Gross Beat)
