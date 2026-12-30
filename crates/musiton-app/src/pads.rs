@@ -644,7 +644,7 @@ mod tests {
             .collect();
         // The early note moves to the start; the held note closes at the end.
         assert_eq!(notes, vec![(0, 220, 60), (960, BAR - 960, 64)]);
-        assert!(l.capture().is_none());
+        assert!(l.capture.is_none());
     }
 
     #[test]
