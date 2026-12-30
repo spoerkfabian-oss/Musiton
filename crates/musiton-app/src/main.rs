@@ -21,6 +21,7 @@ mod app_plugins;
 mod app_profile;
 mod app_received;
 mod app_remote;
+mod app_score;
 mod audio_dialog;
 mod auto_record;
 mod browser;
@@ -309,6 +310,7 @@ struct App {
     /// User presets per device type: (name, values).
     user_presets: presets::PresetMap,
     bottom_tab: BottomTab,
+    score: musiton_ui::score_view::ScoreView,
     /// The lower area (editor, device, mixer …) takes the whole height.
     editor_max: bool,
     /// A text field had the keyboard in the last frame.
@@ -558,6 +560,7 @@ enum BottomTab {
     Device,
     Mixer,
     Pads,
+    Score,
 }
 
 impl App {
@@ -595,6 +598,7 @@ impl App {
             device_panel: musiton_ui::device_panel::DevicePanel::default(),
             user_presets: presets::load_all(),
             bottom_tab: BottomTab::default(),
+            score: Default::default(),
             editor_max: false,
             was_typing: false,
             roll_window: false,
@@ -1764,6 +1768,8 @@ impl App {
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Mixer, "Mixer");
             ui.selectable_value(&mut self.bottom_tab, BottomTab::Pads, "Pads")
                 .on_hover_text("Looper pads: start and stop loops live, record into them");
+            ui.selectable_value(&mut self.bottom_tab, BottomTab::Score, "Score")
+                .on_hover_text("The selected instrument track as sheet music, to print or save");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let max = self.editor_max;
                 if ui
@@ -1880,6 +1886,7 @@ impl App {
                 actions.extend(panel.inner);
                 actions
             }
+            BottomTab::Score => self.score_panel(ui),
             BottomTab::Pads => {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 self.pads_panel(ui);

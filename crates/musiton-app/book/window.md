@@ -25,6 +25,7 @@ Time runs from left to right, every row is a track. The boxes on it are clips.
 - `Device`: the instrument and effects of the selected track.
 - `Mixer`: the volume of every track.
 - `Pads`: loops that you start with a click.
+- `Score`: the selected track as sheet music.
 
 `Full height` and `Hide browser` make room for the editor.
 
