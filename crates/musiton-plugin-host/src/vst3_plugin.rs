@@ -556,10 +556,16 @@ impl Processor for Vst3Processor {
                     self.expression(offset, ch, key, kTuningTypeID as u32, value);
                 }
                 EventKind::Shade { ch, key, shade } => {
-                    let share = |x: i8| 0.5 + f64::from(x) / 200.0;
-                    self.expression(offset, ch, key, kPanTypeID as u32, share(shade.pan));
-                    let tone = share(shade.tone);
-                    self.expression(offset, ch, key, kBrightnessTypeID as u32, tone);
+                    for (kind, value) in [
+                        (kPanTypeID as u32, shade.pan),
+                        (kBrightnessTypeID as u32, shade.tone),
+                    ] {
+                        // Not every plugin has its normal sound in the middle.
+                        if value != 0 {
+                            let value = 0.5 + f64::from(value) / 200.0;
+                            self.expression(offset, ch, key, kind, value);
+                        }
+                    }
                 }
                 EventKind::AllNotesOff => self.all_notes_off(offset),
                 EventKind::Cc { cc, val, .. } => {

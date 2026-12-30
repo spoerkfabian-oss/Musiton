@@ -414,6 +414,10 @@ impl Processor for ClapProcessor {
                         (NoteExpressionType::Pan, shade.pan),
                         (NoteExpressionType::Brightness, shade.tone),
                     ] {
+                        // Not every plugin has its normal sound in the middle.
+                        if value == 0 {
+                            continue;
+                        }
                         self.push(&NoteExpressionEvent::new(
                             t,
                             Pckn::new(0u16, u16::from(ch), u16::from(key), Match::All),
