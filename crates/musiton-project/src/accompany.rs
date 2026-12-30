@@ -586,6 +586,7 @@ fn note(pitch: i32, velocity: u8, from: i64, to: i64) -> Note {
         lyric: Default::default(),
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     }
 }
 

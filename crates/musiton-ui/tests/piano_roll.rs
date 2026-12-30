@@ -147,6 +147,7 @@ fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         });
     }
     let mut roll = PianoRoll::default();
@@ -265,6 +266,7 @@ fn chop_cuts_all_notes_with_its_key() {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -313,6 +315,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             })
             .collect();
     }
@@ -580,6 +583,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
         lyric: Default::default(),
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     };
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
         m.notes = vec![note(0), note(1)];

@@ -898,6 +898,7 @@ fn notes(pattern: &Node, sound: &Sound, offset: i64) -> Vec<Note> {
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             })
         })
         .collect()

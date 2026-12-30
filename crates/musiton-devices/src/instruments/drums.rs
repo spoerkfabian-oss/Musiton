@@ -9,7 +9,9 @@ use musiton_dsp::osc::{sin_turns, BlepOsc, Noise, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::Controllers;
+use crate::shade::Shade;
 use crate::voices::{split_block, Params};
+use musiton_core::shade::NoteShade;
 
 /// Output headroom.
 const HEADROOM: f32 = 0.5;
@@ -154,8 +156,9 @@ fn piece(key: u8) -> Option<Piece> {
 }
 
 /// A decaying hit: amplitude envelope with a short fade-in (no click when retriggered).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Hit {
+    shade: Shade,
     amp: f32,
     level: f32,
     vel: f32,
@@ -165,6 +168,7 @@ struct Hit {
 
 impl Hit {
     fn trigger(&mut self, vel: f32) {
+        self.shade.restart(self.active());
         self.amp = 1.0;
         self.vel = vel;
         self.age = 0;
@@ -231,7 +235,7 @@ impl Default for Drums {
             snare_hp: Svf::default(),
             clap: Hit::default(),
             clap_bp: Svf::default(),
-            toms: [Hit::default(); 3],
+            toms: Default::default(),
             tom_phase: [0.0; 3],
             hat: Hit::default(),
             open: false,
@@ -274,6 +278,25 @@ impl Drums {
         }
     }
 
+    /// Gives the drum on `key` its own pan and filter until it is hit again.
+    fn shade(&mut self, key: u8, shade: NoteShade) {
+        let hit = match piece(key) {
+            Some(Piece::Kick) => &mut self.kick,
+            Some(Piece::Rim) => &mut self.rim,
+            Some(Piece::Snare) => &mut self.snare,
+            Some(Piece::Clap) => &mut self.clap,
+            Some(Piece::Tom(t)) => match self.toms.get_mut(t) {
+                Some(h) => h,
+                None => return,
+            },
+            Some(Piece::ClosedHat | Piece::OpenHat) => &mut self.hat,
+            Some(Piece::Crash) => &mut self.crash,
+            Some(Piece::Cowbell) => &mut self.cowbell,
+            None => return,
+        };
+        hit.shade.set(shade);
+    }
+
     /// The filters whose frequency never changes, set once (the hat's tone filter follows
     /// its knob every 8 samples instead).
     fn set_fixed_filters(&mut self) {
@@ -301,9 +324,11 @@ impl Drums {
             let p = &self.p;
             let noise = self.noise.next_sample();
             let (mut l, mut r) = (0.0, 0.0);
-            let mut add = |x: f32, pan: f32| {
-                l += x * (1.0 - pan.max(0.0));
-                r += x * (1.0 + pan.min(0.0));
+            let mut add = |shade: &mut Shade, x: f32, pan: f32| {
+                let sides = [x * (1.0 - pan.max(0.0)), x * (1.0 + pan.min(0.0))];
+                let [a, b] = shade.stereo(sides, sr);
+                l += a;
+                r += b;
             };
 
             if self.kick.active() {
@@ -315,6 +340,7 @@ impl Drums {
                 let click = p.get(id::KICK_CLICK) * noise * (-age / 0.002).exp();
                 let body = sin_turns(self.kick_phase);
                 add(
+                    &mut self.kick.shade,
                     (body * 1.4 + click).tanh() * env * p.get(id::KICK_LEVEL),
                     0.0,
                 );
@@ -333,6 +359,7 @@ impl Drums {
                 let rattle = self.snare_hp.process(noise, FilterMode::HighPass);
                 let tone = p.get(id::SNARE_TONE);
                 add(
+                    &mut self.snare.shade,
                     (body * tone + rattle * (1.0 - 0.5 * tone)) * env * p.get(id::SNARE_LEVEL),
                     -0.1,
                 );
@@ -349,7 +376,11 @@ impl Drums {
                     1.0
                 };
                 let x = self.clap_bp.process(noise, FilterMode::BandPass);
-                add(x * burst * env * p.get(id::CLAP_LEVEL) * 2.0, 0.15);
+                add(
+                    &mut self.clap.shade,
+                    x * burst * env * p.get(id::CLAP_LEVEL) * 2.0,
+                    0.15,
+                );
             }
 
             for (t, (hit, ph)) in self.toms.iter_mut().zip(&mut self.tom_phase).enumerate() {
@@ -362,7 +393,11 @@ impl Drums {
                 let hz = p.get(id::TOM_TUNE) * ratio * (1.0 + 0.3 * (-age / 0.03).exp());
                 *ph = (*ph + hz / sr).fract();
                 let pan = [-0.4, 0.0, 0.4].get(t).copied().unwrap_or(0.0);
-                add(sin_turns(*ph) * env * p.get(id::TOM_LEVEL), pan);
+                add(
+                    &mut hit.shade,
+                    sin_turns(*ph) * env * p.get(id::TOM_LEVEL),
+                    pan,
+                );
             }
 
             // Hats and crash share the metallic oscillators.
@@ -390,7 +425,11 @@ impl Drums {
                     .hat_bp
                     .process(metal + 0.3 * noise, FilterMode::BandPass);
                 let x = self.hat_hp.process(x, FilterMode::HighPass);
-                add(x * env * p.get(id::HAT_LEVEL) * 3.0, 0.3);
+                add(
+                    &mut self.hat.shade,
+                    x * env * p.get(id::HAT_LEVEL) * 3.0,
+                    0.3,
+                );
             }
             if self.crash.active() {
                 let env = self
@@ -399,14 +438,18 @@ impl Drums {
                 let x = self
                     .crash_hp
                     .process(metal * 0.6 + noise * 0.6, FilterMode::HighPass);
-                add(x * env * p.get(id::CYMBAL_LEVEL) * 2.0, -0.3);
+                add(
+                    &mut self.crash.shade,
+                    x * env * p.get(id::CYMBAL_LEVEL) * 2.0,
+                    -0.3,
+                );
             }
 
             if self.rim.active() {
                 let age = self.rim.age as f32 / sr;
                 let env = self.rim.next(self.coef(0.03));
                 let x = sin_turns(age * 1_700.0) + 0.3 * noise;
-                add(x * env * p.get(id::PERC_LEVEL), 0.2);
+                add(&mut self.rim.shade, x * env * p.get(id::PERC_LEVEL), 0.2);
             }
             if self.cowbell.active() {
                 let env = self.cowbell.next(self.coef(0.35));
@@ -417,7 +460,11 @@ impl Drums {
                     .map(|(o, hz)| o.next_sample(Wave::Square, hz / sr))
                     .sum();
                 let y = self.bell_bp.process(x, FilterMode::BandPass);
-                add(y * env * p.get(id::PERC_LEVEL), -0.2);
+                add(
+                    &mut self.cowbell.shade,
+                    y * env * p.get(id::PERC_LEVEL),
+                    -0.2,
+                );
             }
 
             let k = HEADROOM * p.get(id::VOLUME) * gain;
@@ -479,6 +526,7 @@ impl AudioNode for Drums {
                 EventKind::Cc { cc, val, .. } => {
                     s.controllers.set(cc, val);
                 }
+                EventKind::Shade { key, shade, .. } => s.shade(key, shade),
                 // Drums are one-shots: releasing a key changes nothing.
                 // A drum hit keeps its pitch.
                 EventKind::NoteOff { .. } | EventKind::Tune { .. } | EventKind::AllNotesOff => {}

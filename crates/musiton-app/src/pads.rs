@@ -425,6 +425,7 @@ impl Launcher {
                     ch: n.channel.min(15),
                     bend: n.bend,
                     skip: n.skip.min(100),
+                    shade: n.shade.clamped(),
                 }));
         }
         out
@@ -449,6 +450,7 @@ fn pad_from(project: &Project, c: &Capture, to_tick: &dyn Fn(u64) -> Tick) -> Op
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             }
         })
         .collect();
@@ -496,6 +498,7 @@ mod tests {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         };
         p.pads = vec![None; 16];
         p.pads[0] = Some(Pad {
@@ -662,6 +665,7 @@ mod tests {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         };
         p.tracks[0]
             .clips

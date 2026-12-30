@@ -39,6 +39,8 @@ fn notes() -> Value {
                 "length": {"type": "number", "description": "Length in beats (default 1)"},
                 "velocity": {"type": "integer", "description": "1..127 (default 100)"},
                 "chance": {"type": "integer", "description": "1..100 (default 100): in how many percent of the rounds the note is played; good for ghost notes and fills"},
+                "pan": {"type": "integer", "description": "-100 (left) to 100 (right), for this note only (default 0; the organ ignores it)"},
+                "tone": {"type": "integer", "description": "Filter for this note only: below 0 darker (low-pass), above 0 thinner (high-pass), -100 to 100 (default 0)"},
                 "lyric": {"type": "string", "description": "Syllable sung on the note; ends with - when the word goes on"},
                 "bend": {
                     "type": "array",

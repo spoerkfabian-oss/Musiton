@@ -135,6 +135,7 @@ fn change_content(clip: &mut Clip, value: u8) {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         }),
     }
 }
@@ -311,6 +312,7 @@ fn to_edit(p: &mut Project, op: Op) -> Option<Edit> {
                             lyric: Default::default(),
                             bend: Default::default(),
                             skip: 0,
+                            shade: Default::default(),
                         })
                         .collect(),
                     cc: Vec::new(),
@@ -1070,6 +1072,7 @@ fn full_song() -> Project {
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             }],
             cc: vec![CcEvent {
                 tick: Tick(0),

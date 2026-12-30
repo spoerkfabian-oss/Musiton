@@ -12,7 +12,9 @@ use musiton_dsp::smooth::LinearRamp;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
+use crate::shade::Shade;
 use crate::voices::Tune;
+use musiton_core::shade::NoteShade;
 
 /// Number of voices.
 pub const VOICES: usize = 16;
@@ -142,8 +144,9 @@ impl Zone {
 
 /// The sound of a stolen voice, faded out over [`STEAL_FADE`] instead of cut off (a cut
 /// in the middle of a waveform clicks).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct Fade {
+    shade: Shade,
     zone: usize,
     pos: f64,
     ratio: f64,
@@ -168,6 +171,8 @@ struct Voice {
     key_ratio: f64,
     ratio: f64,
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     env: Adsr,
     gain: f32,
     age: u64,
@@ -199,7 +204,7 @@ impl Sampler {
             values: PARAMS.map(|p| p.default),
             zones,
             voices: Vec::new(),
-            fades: [None; FADES],
+            fades: std::array::from_fn(|_| None),
             sample_rate: 48_000.0,
             clock: 0,
             volume: LinearRamp::new(0.8, 1),
@@ -270,6 +275,7 @@ impl Sampler {
             // quietest fade when all are busy).
             let gain = v.gain * v.env.level();
             let fade = Fade {
+                shade: v.shade.clone(),
                 zone: v.zone,
                 pos: v.pos,
                 ratio: v.ratio,
@@ -278,7 +284,7 @@ impl Sampler {
             };
             let slot = self.fades.iter().position(Option::is_none).or_else(|| {
                 (0..FADES).min_by(|&a, &b| {
-                    let g = |i: usize| self.fades[i].map_or(0.0, |f| f.gain);
+                    let g = |i: usize| self.fades[i].as_ref().map_or(0.0, |f| f.gain);
                     g(a).total_cmp(&g(b))
                 })
             });
@@ -291,6 +297,7 @@ impl Sampler {
         v.pos = 0.0;
         (v.key_ratio, v.ratio) = (ratio, ratio);
         v.tune = Tune::default();
+        v.shade = Shade::default();
         v.gain = 1.0 - sens + sens * vel;
         v.age = clock;
         v.one_shot = drum;
@@ -315,6 +322,16 @@ impl Sampler {
         }
     }
 
+    fn shade(&mut self, key: u8, shade: NoteShade) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.shade.set(shade);
+        }
+    }
+
     fn tune(&mut self, key: u8, semis: f32) {
         for v in self
             .voices
@@ -336,8 +353,8 @@ impl Sampler {
     }
 
     fn render(&mut self, io: &mut AudioIo, from: usize, to: usize) {
+        let sr = self.sample_rate;
         if self.dirty {
-            let sr = self.sample_rate;
             let (a, d, s, r) = (
                 self.v(id::ATTACK),
                 self.v(id::DECAY),
@@ -370,10 +387,10 @@ impl Sampler {
                     if let Some(z) = self.zones.get(f.zone).filter(|z| f.pos < z.len as f64) {
                         let left = z.channels.first();
                         let right = z.channels.get(1).or(left);
-                        for (ch, src) in [left, right].into_iter().enumerate() {
-                            if let Some(m) = src {
-                                out[ch] += m.read(f.pos, f.ratio) * f.gain;
-                            }
+                        let sides = [left, right]
+                            .map(|c| c.map_or(0.0, |m| m.read(f.pos, f.ratio) * f.gain));
+                        for (o, x) in out.iter_mut().zip(f.shade.stereo(sides, sr)) {
+                            *o += x;
                         }
                     }
                     f.pos += f.ratio;
@@ -402,10 +419,10 @@ impl Sampler {
                 }
                 let left = z.channels.first();
                 let right = z.channels.get(1).or(left);
-                for (ch, src) in [left, right].into_iter().enumerate() {
-                    if let Some(m) = src {
-                        out[ch] += m.read(v.pos, v.ratio) * e * v.gain;
-                    }
+                let sides =
+                    [left, right].map(|c| c.map_or(0.0, |m| m.read(v.pos, v.ratio) * e * v.gain));
+                for (o, x) in out.iter_mut().zip(v.shade.stereo(sides, sr)) {
+                    *o += x;
                 }
                 v.pos += v.ratio;
                 if looping && v.key.is_some() {
@@ -447,7 +464,7 @@ impl AudioNode for Sampler {
     fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
         self.sample_rate = sample_rate;
         self.voices = vec![Voice::default(); VOICES];
-        self.fades = [None; FADES];
+        self.fades = std::array::from_fn(|_| None);
         self.volume = LinearRamp::with_time(self.v(id::VOLUME), 20.0, sample_rate);
         self.dirty = true;
     }
@@ -463,6 +480,7 @@ impl AudioNode for Sampler {
                 EventKind::NoteOn { key, vel, .. } => self.note_on(key, vel),
                 EventKind::NoteOff { key, .. } => self.note_off(key),
                 EventKind::Tune { key, semis, .. } => self.tune(key, semis),
+                EventKind::Shade { key, shade, .. } => self.shade(key, shade),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     for v in &mut self.voices {
@@ -482,7 +500,7 @@ impl AudioNode for Sampler {
         for v in &mut self.voices {
             *v = Voice::default();
         }
-        self.fades = [None; FADES];
+        self.fades = std::array::from_fn(|_| None);
         self.dirty = true;
     }
 

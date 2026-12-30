@@ -109,6 +109,7 @@ fn notes(sung: &[Sung], a: &AudioClip, tempo: &TempoMap, bends: bool) -> Vec<Not
                 length: Tick(to - from),
                 channel: 0,
                 skip: 0,
+                shade: Default::default(),
                 lyric: Default::default(),
                 bend: if bends { bend(s) } else { NoteBend::default() },
             })

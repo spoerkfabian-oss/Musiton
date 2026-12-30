@@ -422,8 +422,8 @@ impl MidiEffect for Arp {
                         out.push(*e);
                     }
                 }
-                EventKind::Tune { ch, key, .. } => {
-                    // The steps it makes of its own notes are too short to bend.
+                EventKind::Tune { ch, key, .. } | EventKind::Shade { ch, key, .. } => {
+                    // The steps it makes of its own notes are plain.
                     if !self.notes().iter().any(|h| h.ch == ch && h.key == key) {
                         out.push(*e);
                     }

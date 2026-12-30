@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use musiton_core::shade::NoteShade;
 use musiton_core::{MeterSegment, TempoMap, TimeSig};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,8 @@ const VALUE_REFRESH: Duration = Duration::from_millis(250);
 struct WireEvent {
     offset: u32,
     /// 0 note on, 1 note off, 2 controller, 3 all notes off, 4 parameter,
-    /// 5 pitch of a note ([`TUNE`]).
+    /// 5 pitch of a note ([`TUNE`]), 6 its pan and filter ([`SHADE`], `value` = pan * 256 +
+    /// tone).
     kind: u32,
     a: u32,
     b: u32,
@@ -484,6 +486,8 @@ impl SandboxProcessor {
 
 /// Kind of a [`WireEvent`] that moves the pitch of a sounding note.
 const TUNE: u32 = 5;
+/// Kind of a [`WireEvent`] with the pan and filter of a sounding note.
+const SHADE: u32 = 6;
 
 /// Controller number of the sustain pedal.
 const PEDAL: u32 = 64;
@@ -499,7 +503,7 @@ fn ends_notes(e: &WireEvent) -> bool {
 fn stash(pending: &mut Vec<WireEvent>, e: WireEvent) {
     let room = match e.kind {
         _ if ends_notes(&e) => 0,
-        TUNE => 2 * NOTE_OFF_RESERVE,
+        TUNE | SHADE => 2 * NOTE_OFF_RESERVE,
         _ => NOTE_OFF_RESERVE,
     };
     if pending.len() + room < MAX_EVENTS {
@@ -569,6 +573,10 @@ impl Processor for SandboxProcessor {
                 EventKind::AllNotesOff => (3, 0, 0, 0.0),
                 EventKind::Tune { ch, key, semis } => {
                     (TUNE, u32::from(ch), u32::from(key), f64::from(semis))
+                }
+                EventKind::Shade { ch, key, shade } => {
+                    let both = i32::from(shade.pan) * 256 + i32::from(shade.tone);
+                    (SHADE, u32::from(ch), u32::from(key), f64::from(both))
                 }
                 EventKind::Param { .. } => continue,
             };
@@ -1105,6 +1113,19 @@ fn serve_audio(
                     id: musiton_core::ids::ParamId(u64::from(w.a)),
                     val: w.value as f32,
                 },
+                SHADE => {
+                    let both = w.value as i32;
+                    let pan = (both + 128).div_euclid(256);
+                    let shade = NoteShade {
+                        pan: pan as i8,
+                        tone: (both - pan * 256) as i8,
+                    };
+                    EventKind::Shade {
+                        ch: w.a as u8,
+                        key: w.b as u8,
+                        shade: shade.clamped(),
+                    }
+                }
                 TUNE => EventKind::Tune {
                     ch: w.a as u8,
                     key: w.b as u8,

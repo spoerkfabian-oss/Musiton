@@ -12,6 +12,7 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{handle_event, note_hz, split_block, Drift, Params, Tune, Voice, Voices};
 
 /// Number of voices.
@@ -284,6 +285,8 @@ fn tables() -> Arc<Tables> {
 struct WtVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     vel: f32,
     phase: [f32; MAX_UNISON],
@@ -298,6 +301,7 @@ impl Default for WtVoice {
     fn default() -> Self {
         Self {
             tune: Tune::default(),
+            shade: Shade::default(),
             pitch: 0.0,
             vel: 0.0,
             phase: std::array::from_fn(|i| (i as f32 * 0.618_034).fract()),
@@ -313,6 +317,10 @@ impl Default for WtVoice {
 impl Voice for WtVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -511,8 +519,13 @@ impl Wavetable {
                     }
                 }
                 let [fl, fr] = &mut v.filter;
-                l += fl.process(sl + s, FilterMode::LowPass) * a;
-                r += fr.process(sr_ + s, FilterMode::LowPass) * a;
+                let sides = [
+                    fl.process(sl + s, FilterMode::LowPass) * a,
+                    fr.process(sr_ + s, FilterMode::LowPass) * a,
+                ];
+                let [a, b] = v.shade.stereo(sides, sr);
+                l += a;
+                r += b;
             }
             let k = HEADROOM * p.get(id::VOLUME) * gain;
             for (ch, y) in [l, r].into_iter().enumerate() {

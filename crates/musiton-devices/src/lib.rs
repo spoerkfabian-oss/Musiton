@@ -7,6 +7,7 @@ pub mod genres;
 pub mod instruments;
 pub mod midi_fx;
 pub mod plugin_presets;
+pub mod shade;
 pub mod voices;
 
 pub use instruments::{

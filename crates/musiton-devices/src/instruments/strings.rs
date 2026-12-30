@@ -13,6 +13,7 @@ use musiton_dsp::filter::{FilterMode, Svf};
 use musiton_dsp::osc::{sin_turns, BlepOsc, Noise, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{
     advance_phase, handle_event, note_hz, split_block, Drift, Params, Tune, Voice, Voices,
 };
@@ -91,6 +92,8 @@ pub const PARAMS: [ParamInfo; 13] = musiton_core::params::grouped(
 struct StringVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     vel: f32,
     /// Two saws at 8' and two at 4' (detuned pairs).
@@ -111,6 +114,7 @@ impl Default for StringVoice {
     fn default() -> Self {
         Self {
             tune: Tune::default(),
+            shade: Shade::default(),
             pitch: 0.0,
             vel: 0.0,
             osc: std::array::from_fn(|i| BlepOsc::with_phase(i as f32 * 0.31)),
@@ -131,6 +135,10 @@ impl Voice for StringVoice {
         &mut self.tune
     }
 
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
+    }
+
     fn release(&mut self) {
         self.env.gate_off();
     }
@@ -140,16 +148,53 @@ impl Voice for StringVoice {
     }
 }
 
+/// Tone, body and ensemble of one side.
+#[derive(Debug, Default)]
+struct Side {
+    tone: Svf,
+    body: [Biquad; 3],
+    lines: [DelayLine; 3],
+}
+
+impl Side {
+    /// Tone and body; the result also goes into the ensemble's lines.
+    #[inline]
+    fn next(&mut self, x: f32, body: f32) -> f32 {
+        let mut x = self.tone.process(x, FilterMode::LowPass) * HEADROOM;
+        if body > 0.0 {
+            let mut y = x;
+            for f in &mut self.body {
+                y = f.process(y);
+            }
+            x += (y - x) * body;
+        }
+        for line in &mut self.lines {
+            line.push(x);
+        }
+        x
+    }
+
+    /// Becomes the same as `other` (does not allocate).
+    fn follow(&mut self, other: &Self) {
+        self.tone = other.tone.clone();
+        self.body = other.body.clone();
+        for (l, o) in self.lines.iter_mut().zip(&other.lines) {
+            l.copy_from(o);
+        }
+    }
+}
+
 /// The string ensemble node (no inputs, stereo out).
 #[derive(Debug)]
 pub struct Strings {
     p: Params<13>,
     voices: Voices<StringVoice>,
     sample_rate: f32,
-    tone: Svf,
-    body: [Biquad; 3],
+    /// Left and right behind the voices. The right one only runs while a note has a pan of
+    /// its own (`wide`); without one both would play the same.
+    sides: [Side; 2],
+    wide: bool,
     noise: Noise,
-    lines: [DelayLine; 3],
     /// Slow and fast chorus LFO phases (turns).
     slow: f32,
     fast: f32,
@@ -165,10 +210,9 @@ impl Default for Strings {
             p: Params::new(&PARAMS),
             voices: Voices::default(),
             sample_rate: 48_000.0,
-            tone: Svf::default(),
-            body: Default::default(),
+            sides: Default::default(),
+            wide: false,
             noise: Noise::default(),
-            lines: Default::default(),
             slow: 0.0,
             fast: 0.0,
             notes: 0,
@@ -223,7 +267,8 @@ impl Strings {
             self.counter = self.counter.wrapping_add(1);
             let vibrato = p.get(id::VIBRATO);
             let bow = p.get(id::BOW);
-            let mut sum = 0.0;
+            let mut sum = [0.0_f32; 2];
+            let mut panned = false;
             for v in self.voices.active() {
                 let e = v.env.next_value() * v.vel;
                 v.age += 1.0 / sr;
@@ -251,35 +296,47 @@ impl Strings {
                 // The bow digs in: brighter as the note swells, and with a harder attack.
                 let bright = 0.15 + 0.85 * (e / v.vel.max(1e-3)).min(1.0) * (0.5 + 0.5 * v.vel);
                 v.lp += (s - v.lp) * bright;
-                sum += v.lp * e;
+                let y = v.lp * e;
+                for (s, y) in sum.iter_mut().zip(v.shade.stereo([y, y], sr)) {
+                    *s += y;
+                }
+                panned |= v.shade.is_panned();
+            }
+            let [left, right] = &mut self.sides;
+            if panned && !self.wide {
+                right.follow(left);
+                self.wide = true;
             }
             if filter_update {
-                self.tone.set(p.get(id::TONE), 0.1, sr);
+                left.tone.set(p.get(id::TONE), 0.1, sr);
+                right.tone.set_like(&left.tone);
             }
-            let mut x = self.tone.process(sum, FilterMode::LowPass) * HEADROOM;
             let body = p.get(id::BODY);
-            if body > 0.0 {
-                let mut y = x;
-                for f in &mut self.body {
-                    y = f.process(y);
-                }
-                x += (y - x) * body;
-            }
+            let x = left.next(sum[0], body);
+            let (x_r, lines_r) = if self.wide {
+                (right.next(sum[1], body), &right.lines)
+            } else {
+                (x, &left.lines)
+            };
             // Ensemble: three delay lines swept by a slow and a fast LFO, 120° apart.
             self.slow = (self.slow + 0.6 / sr).fract();
             self.fast = (self.fast + 5.8 / sr).fract();
             let depth = p.get(id::ENSEMBLE);
-            let mut taps = [0.0_f32; 3];
-            for (k, (line, tap)) in self.lines.iter_mut().zip(taps.iter_mut()).enumerate() {
-                line.push(x);
+            let tap = |k: usize, lines: &[DelayLine; 3]| {
                 let off = k as f32 / 3.0;
                 let m = 0.8 * sin_turns(self.slow + off) + 0.2 * sin_turns(self.fast + off);
-                *tap = line.read((CHORUS_BASE + CHORUS_DEPTH * depth * m) * sr);
-            }
-            let wet_l = (taps[0] + 0.5 * taps[1]) / 1.5;
-            let wet_r = (taps[2] + 0.5 * taps[1]) / 1.5;
+                let at = (CHORUS_BASE + CHORUS_DEPTH * depth * m) * sr;
+                lines.get(k).map_or(0.0, |l| l.read(at))
+            };
+            let middle = tap(1, &left.lines);
+            let middle_r = if self.wide { tap(1, lines_r) } else { middle };
+            let wet_l = (tap(0, &left.lines) + 0.5 * middle) / 1.5;
+            let wet_r = (tap(2, lines_r) + 0.5 * middle_r) / 1.5;
             let k = p.get(id::VOLUME) * gain;
-            let out = [(x + (wet_l - x) * depth) * k, (x + (wet_r - x) * depth) * k];
+            let out = [
+                (x + (wet_l - x) * depth) * k,
+                (x_r + (wet_r - x_r) * depth) * k,
+            ];
             for (ch, y) in out.into_iter().enumerate() {
                 if let Some(o) = io.output(ch).get_mut(i) {
                     *o = y;
@@ -299,7 +356,9 @@ impl AudioNode for Strings {
         self.slow = advance_phase(self.slow, 0.6, ctx.frames, self.sample_rate);
         self.fast = advance_phase(self.fast, 5.8, ctx.frames, self.sample_rate);
         self.counter = self.counter.wrapping_add(ctx.frames as u32);
-        self.tone.set(self.p.get(id::TONE), 0.1, self.sample_rate);
+        let [left, _] = &mut self.sides;
+        left.tone.set(self.p.get(id::TONE), 0.1, self.sample_rate);
+        self.wide = false;
     }
 
     fn num_inputs(&self) -> usize {
@@ -315,10 +374,12 @@ impl AudioNode for Strings {
         self.p.prepare(sample_rate);
         self.voices.prepare(VOICES);
         let len = ((CHORUS_BASE + CHORUS_DEPTH) * sample_rate) as usize + 4;
-        for (f, &(hz, db, q)) in self.body.iter_mut().zip(&BODY) {
-            f.set(Coefs::design(BandType::Bell, hz, db, q, sample_rate), false);
+        for side in &mut self.sides {
+            for (f, &(hz, db, q)) in side.body.iter_mut().zip(&BODY) {
+                f.set(Coefs::design(BandType::Bell, hz, db, q, sample_rate), false);
+            }
+            side.lines = std::array::from_fn(|_| DelayLine::new(len));
         }
-        self.lines = std::array::from_fn(|_| DelayLine::new(len));
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, events: &[Event]) {
@@ -340,13 +401,12 @@ impl AudioNode for Strings {
         for v in self.voices.all() {
             *v = StringVoice::default();
         }
-        for l in &mut self.lines {
-            l.clear();
+        for side in &mut self.sides {
+            side.lines.iter_mut().for_each(DelayLine::clear);
+            side.tone.reset();
+            side.body.iter_mut().for_each(Biquad::reset);
         }
-        self.tone.reset();
-        for f in &mut self.body {
-            f.reset();
-        }
+        self.wide = false;
     }
 
     fn params(&self) -> &[ParamInfo] {

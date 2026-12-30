@@ -11,6 +11,7 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
@@ -116,6 +117,8 @@ impl Str {
 struct PluckVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     vel: f32,
     strings: [Str; 2],
@@ -139,6 +142,10 @@ struct PluckVoice {
 impl Voice for PluckVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -261,8 +268,10 @@ impl Pluck {
                 if v.released && v.mute < 1e-3 {
                     v.level = 0.0;
                 }
-                l += ya * 0.75 + yb * 0.25;
-                r += yb * 0.75 + ya * 0.25;
+                let sides = [ya * 0.75 + yb * 0.25, yb * 0.75 + ya * 0.25];
+                let [a, b] = v.shade.stereo(sides, sr);
+                l += a;
+                r += b;
             }
             let body = p.get(id::BODY);
             let k = HEADROOM * p.get(id::VOLUME) * gain;

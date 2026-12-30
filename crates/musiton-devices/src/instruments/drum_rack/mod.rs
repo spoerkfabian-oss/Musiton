@@ -163,10 +163,11 @@ impl DrumRack {
                 let (a, b) = v.next(&x, sample);
                 let level = p.get(id::pad(pad, id::LEVEL));
                 let pan = p.get(id::pad(pad, id::PAN));
-                *last = [
+                let sides = [
                     a * level * (1.0 - pan.max(0.0)),
                     b * level * (1.0 + pan.min(0.0)),
                 ];
+                *last = v.shade.stereo(sides, sr);
                 l += last[0];
                 r += last[1];
             }
@@ -221,6 +222,16 @@ impl AudioNode for DrumRack {
                 EventKind::Param { id, val } => s.p.set(id, val),
                 EventKind::Cc { cc, val, .. } => {
                     s.controllers.set(cc, val);
+                }
+                EventKind::Shade { key, shade, .. } => {
+                    let pad = pad_of(key);
+                    let hits = s
+                        .voices
+                        .iter_mut()
+                        .filter(|v| v.is_on() && Some(v.pad) == pad);
+                    if let Some(v) = hits.max_by_key(|v| v.serial) {
+                        v.shade.set(shade);
+                    }
                 }
                 // Pads are one-shots: releasing a key changes nothing.
                 // A drum hit keeps its pitch.

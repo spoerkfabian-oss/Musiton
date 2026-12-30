@@ -279,6 +279,7 @@ mod tests {
             lyric: Syllable::NONE,
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         };
         starts.iter().map(note).collect()
     }

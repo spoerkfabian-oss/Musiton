@@ -7,6 +7,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
@@ -160,6 +161,8 @@ struct Mode {
 struct MalletVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     modes: [Mode; MODES],
     count: usize,
     /// Strike pulse: samples left and length.
@@ -175,6 +178,10 @@ struct MalletVoice {
 impl Voice for MalletVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -305,14 +312,18 @@ impl Mallets {
                     }
                 }
                 let mut peak = 0.0_f32;
+                let (mut a, mut b) = (0.0, 0.0);
                 for m in v.modes.iter_mut().take(v.count) {
                     let y = m.a1 * m.y1 - m.a2 * m.y2 + m.gain * input;
                     m.y2 = m.y1 * v.damp;
                     m.y1 = y * v.damp;
                     peak = peak.max(y.abs());
-                    l += y * m.left;
-                    r += y * (1.0 - m.left);
+                    a += y * m.left;
+                    b += y * (1.0 - m.left);
                 }
+                let [a, b] = v.shade.stereo([a, b], sr);
+                l += a;
+                r += b;
                 v.level = peak.max(v.level * 0.9995);
             }
             let k = 2.0 * HEADROOM * self.p.get(id::VOLUME) * gain * trem;

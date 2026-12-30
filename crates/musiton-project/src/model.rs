@@ -3,6 +3,7 @@
 use musiton_core::bend::NoteBend;
 use musiton_core::ids::{AssetId, ClipId, DeviceId, LinkId, MarkerId, TrackId};
 use musiton_core::scale::SongKeys;
+use musiton_core::shade::NoteShade;
 use musiton_core::{Meter, MeterChange, SamplePos, TempoMap, Tick, TimeSig};
 use serde::{Deserialize, Serialize};
 
@@ -1136,6 +1137,9 @@ pub struct Note {
     /// How often it is left out when the song plays (percent; 0 = always played).
     #[serde(default, skip_serializing_if = "never_skipped")]
     pub skip: u8,
+    /// Its own pan and filter.
+    #[serde(default, skip_serializing_if = "NoteShade::is_plain")]
+    pub shade: NoteShade,
 }
 
 fn never_skipped(skip: &u8) -> bool {

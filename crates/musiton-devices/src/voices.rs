@@ -9,6 +9,8 @@ use musiton_engine::node::{Event, EventKind};
 const SNAP: f32 = 1e-7;
 
 use crate::controllers::{Change, Controllers};
+use crate::shade::Shade;
+use musiton_core::shade::NoteShade;
 
 /// Samples a [`Tune`] takes to its next value: the distance of two pitch changes from a
 /// MIDI track, so a movement is one unbroken line.
@@ -53,6 +55,8 @@ impl Tune {
 pub trait Voice: Clone + Default {
     /// Its distance from the key; the voice ticks it once per sample.
     fn tune(&mut self) -> &mut Tune;
+    /// Its pan and filter; the voice puts every sample through it.
+    fn shade(&mut self) -> &mut Shade;
     /// The key was released (or the pedal let go of it).
     fn release(&mut self);
     /// Whether it still makes sound.
@@ -111,6 +115,8 @@ impl<V: Voice> Voices<V> {
         slot.age = self.clock;
         slot.pedal_held = false;
         *slot.voice.tune() = Tune::default();
+        let sounding = slot.voice.is_active();
+        slot.voice.shade().restart(sounding);
         Some(&mut slot.voice)
     }
 
@@ -122,6 +128,14 @@ impl<V: Voice> Voices<V> {
             .filter(|s| s.key == Some(key) && !s.pedal_held)
         {
             s.voice.tune().set(semis);
+        }
+    }
+
+    /// Gives `key` its own pan and filter.
+    pub fn shade(&mut self, key: u8, shade: NoteShade) {
+        let of_key = |s: &&mut Slot<V>| s.key == Some(key) && !s.pedal_held;
+        for s in self.slots.iter_mut().filter(of_key) {
+            s.voice.shade().set(shade);
         }
     }
 
@@ -306,6 +320,7 @@ pub fn handle_event<V: Voice, const N: usize>(
         EventKind::NoteOn { key, vel, .. } => return Some((key, vel)),
         EventKind::NoteOff { key, .. } => voices.note_off(key),
         EventKind::Tune { key, semis, .. } => voices.tune(key, semis),
+        EventKind::Shade { key, shade, .. } => voices.shade(key, shade),
         EventKind::AllNotesOff => {
             voices.controllers.sustain = false;
             voices.release_held(true);
@@ -440,11 +455,15 @@ mod tests {
     struct V {
         on: bool,
         tune: Tune,
+        shade: Shade,
     }
 
     impl Voice for V {
         fn tune(&mut self) -> &mut Tune {
             &mut self.tune
+        }
+        fn shade(&mut self) -> &mut Shade {
+            &mut self.shade
         }
         fn release(&mut self) {
             self.on = false;

@@ -164,6 +164,7 @@ mod tests {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         };
         for (i, device) in ["polysynth", "drumrack"].iter().enumerate() {
             let i = i as u64;

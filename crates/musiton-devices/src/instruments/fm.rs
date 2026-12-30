@@ -7,6 +7,7 @@ use musiton_dsp::env::Adsr;
 use musiton_dsp::osc::sin_turns;
 use musiton_engine::node::{AudioIo, AudioNode, EventKind, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{
     advance_phase, handle_event, note_hz, split_block, Params, Tune, Voice, Voices,
 };
@@ -218,6 +219,8 @@ pub const PARAMS: [ParamInfo; 28] = musiton_core::params::grouped(
 struct FmVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     vel: f32,
     phase: [f32; 4],
@@ -229,6 +232,10 @@ struct FmVoice {
 impl Voice for FmVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -314,8 +321,9 @@ impl Fm {
             let vol = p.get(id::VOLUME) * gain * HEADROOM / n_carriers.sqrt();
             let vib = vibrato * sin_turns(self.lfo);
             self.lfo = (self.lfo + 5.5 / sr).fract();
-            let mut out = 0.0;
+            let (mut l, mut r) = (0.0, 0.0);
             for v in self.voices.active() {
+                let mut out = 0.0;
                 v.tune.tick();
                 let base = note_hz(v.pitch + v.tune.now + vib) / sr;
                 let mut y = [0.0_f32; 4];
@@ -347,11 +355,13 @@ impl Fm {
                     }
                 }
                 v.fb = [y[3], v.fb[0]];
+                let [a, b] = v.shade.stereo([out, out], sr);
+                l += a;
+                r += b;
             }
-            let s = out * vol;
-            for ch in 0..2 {
+            for (ch, s) in [l, r].into_iter().enumerate() {
                 if let Some(o) = io.output(ch).get_mut(i) {
-                    *o = s;
+                    *o = s * vol;
                 }
             }
         }

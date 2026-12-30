@@ -18,7 +18,9 @@ use musiton_dsp::resample::cubic;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
+use crate::shade::Shade;
 use crate::voices::Tune;
+use musiton_core::shade::NoteShade;
 
 /// Number of voices (orchestral parts with release samples need many).
 pub const VOICES: usize = 128;
@@ -268,6 +270,8 @@ struct Voice {
     key_ratio: f64,
     ratio: f64,
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     env: Adsr,
     left: f32,
     right: f32,
@@ -500,6 +504,7 @@ impl SfzPlayer {
             key_ratio: ratio,
             ratio,
             tune: Tune::default(),
+            shade: Shade::default(),
             env: Adsr::default(),
             left,
             right,
@@ -548,6 +553,16 @@ impl SfzPlayer {
         }
         let vel = self.last_vel.get(key as usize).copied().unwrap_or(64);
         self.trigger(key, vel, true);
+    }
+
+    fn shade(&mut self, key: u8, shade: NoteShade) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.shade.set(shade);
+        }
     }
 
     fn tune(&mut self, key: u8, semis: f32) {
@@ -607,8 +622,10 @@ impl SfzPlayer {
                 let l = chans.first().map_or(0.0, |c| cubic(c, v.pos));
                 let r = chans.get(1).map_or(l, |c| cubic(c, v.pos));
                 let g = e * v.cut_gain;
-                out[0] += l * v.left * g;
-                out[1] += r * v.right * g;
+                let sides = [l * v.left * g, r * v.right * g];
+                for (o, x) in out.iter_mut().zip(v.shade.stereo(sides, self.sample_rate)) {
+                    *o += x;
+                }
                 v.pos += v.ratio;
                 let loops = match reg.looping {
                     Looping::Continuous => true,
@@ -675,6 +692,7 @@ impl AudioNode for SfzPlayer {
                 }
                 EventKind::NoteOff { key, .. } => self.note_off(key),
                 EventKind::Tune { key, semis, .. } => self.tune(key, semis),
+                EventKind::Shade { key, shade, .. } => self.shade(key, shade),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     for v in &mut self.voices {

@@ -47,7 +47,7 @@ pub struct Clock {
 fn room_for(kind: &EventKind, reserve: usize) -> usize {
     match kind {
         EventKind::NoteOn { .. } => reserve,
-        EventKind::Tune { .. } => 2 * reserve,
+        EventKind::Tune { .. } | EventKind::Shade { .. } => 2 * reserve,
         _ => 0,
     }
 }
