@@ -143,6 +143,22 @@ pub enum Command {
         #[serde(default)]
         plain: bool,
     },
+    /// Write a track as sheet music.
+    ExportScore {
+        /// The track.
+        track: crate::ai::TrackRef,
+        /// The `.pdf` or `.musicxml` file to write.
+        path: PathBuf,
+        /// Which staves (default: what fits the notes).
+        #[serde(default)]
+        staves: musiton_project::score::Staves,
+        /// Shortest note value: 8, 16 (default) or 32.
+        #[serde(default)]
+        shortest: Option<u8>,
+        /// Allow writing over an existing file.
+        #[serde(default)]
+        overwrite: bool,
+    },
     /// Cut an audio clip at its hits onto a new track.
     SliceClip {
         /// The track.
@@ -704,7 +720,7 @@ mod tests {
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
             "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 51);
+        assert_eq!(names.len(), 52);
         for name in names {
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

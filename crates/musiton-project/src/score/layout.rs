@@ -99,6 +99,10 @@ pub enum Item {
 pub struct System {
     /// Top and bottom of its staves.
     pub y: (f32, f32),
+    /// Top and bottom with everything that belongs to it.
+    pub area: (f32, f32),
+    /// Its part of [`Page::items`].
+    pub items: Range<usize>,
     /// Song positions (ticks) and where they stand, from left to right.
     pub places: Vec<(i64, f32)>,
 }
@@ -979,6 +983,8 @@ impl Drawing {
     fn put(self, page: &mut Page, x: f32, y: f32) {
         page.systems.push(System {
             y: (y, y + self.staves),
+            area: (y + self.top, y + self.bottom),
+            items: page.items.len()..page.items.len() + self.items.len(),
             places: self.places.iter().map(|(t, at)| (*t, at + x)).collect(),
         });
         page.items.extend(self.items.into_iter().map(|mut i| {

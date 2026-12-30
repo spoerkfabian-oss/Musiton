@@ -14,7 +14,7 @@ use crate::{Clip, Project};
 
 /// Most bars of a score (a wrong note far behind the song must not fill the memory).
 const MAX_BARS: i64 = 2_000;
-/// Between these keys (lowest, highest) one staff is easy to read.
+/// Where a piano score is split into two staves.
 const MIDDLE_C: u8 = 60;
 
 /// The clef of a staff.
@@ -45,7 +45,8 @@ impl Clef {
 }
 
 /// Which staves a score has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Staves {
     /// What fits the notes.
     #[default]

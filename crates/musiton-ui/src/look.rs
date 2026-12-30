@@ -12,8 +12,17 @@ pub const BRIGHT: Color32 = Color32::from_rgb(255, 210, 80);
 /// Controls that automation moves.
 pub const AUTOMATED: Color32 = Color32::from_rgb(110, 210, 130);
 
+/// The font of the window.
+pub const TEXT_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.otf");
+/// The font for titles.
+pub const STRONG_FONT: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.otf");
+/// Notes, clefs and other signs of sheet music (SMuFL codes).
+pub const MUSIC_FONT: &[u8] = include_bytes!("../assets/score/MusitonScore.otf");
+
 /// Name of the font for titles.
 const SEMIBOLD: &str = "semibold";
+/// Name of the font for sheet music.
+const MUSIC: &str = "music";
 
 /// Colours that `egui::Visuals` has no place for.
 #[derive(Debug, Clone, Copy)]
@@ -88,19 +97,19 @@ pub fn apply(ctx: &egui::Context) {
     }
 }
 
+/// The signs of sheet music; a `size` of four staff spaces fits the staff.
+pub fn music_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(MUSIC.into()))
+}
+
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    let inter = [
-        (
-            "inter",
-            &include_bytes!("../assets/fonts/Inter-Medium.otf")[..],
-        ),
-        (
-            SEMIBOLD,
-            &include_bytes!("../assets/fonts/Inter-SemiBold.otf")[..],
-        ),
+    let own = [
+        ("inter", TEXT_FONT),
+        (SEMIBOLD, STRONG_FONT),
+        (MUSIC, MUSIC_FONT),
     ];
-    for (name, bytes) in inter {
+    for (name, bytes) in own {
         let data = Arc::new(FontData::from_static(bytes));
         fonts.font_data.insert(name.to_owned(), data);
     }
@@ -122,6 +131,9 @@ fn fonts() -> FontDefinitions {
     fonts
         .families
         .insert(FontFamily::Name(SEMIBOLD.into()), titles);
+    fonts
+        .families
+        .insert(FontFamily::Name(MUSIC.into()), vec![MUSIC.to_owned()]);
     fonts
 }
 

@@ -342,11 +342,13 @@ mod tests {
 
     #[test]
     fn every_open_tag_is_closed_and_bars_are_full() {
-        let p = templates::by_name("House");
-        for t in &p.tracks {
-            let Some(score) = Score::of(&p, t.id, &ScoreOptions::default()) else {
-                continue;
-            };
+        let songs = templates::TEMPLATES.iter().map(|t| (t.build)());
+        let options = ScoreOptions::default();
+        let scores = songs.flat_map(|p| {
+            let score = |t: &musiton_project::Track| Score::of(&p, t.id, &options);
+            p.tracks.iter().filter_map(score).collect::<Vec<_>>()
+        });
+        for score in scores {
             let x = musicxml(&score, "A & B <1>");
             assert!(x.contains("A &amp; B &lt;1&gt;"));
             let mut open: Vec<&str> = Vec::new();

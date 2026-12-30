@@ -138,7 +138,8 @@ impl File {
         let mut end = format!("xref\n0 {count}\n0000000000 65535 f \n");
         for o in &self.offsets {
             // Writing to a string cannot fail.
-            let _ = write!(end, "{o:010} 00000 n \n");
+            // Every entry is 20 bytes long.
+            let _ = writeln!(end, "{o:010} 00000 n ");
         }
         let _ = write!(
             end,
@@ -172,9 +173,8 @@ const MUSIC: usize = 2;
 
 impl Ink {
     fn new() -> Result<Self, PdfError> {
-        let font = |bytes: &'static [u8]| {
-            FontRef::new(bytes).map_err(|e| PdfError::Font(e.to_string()))
-        };
+        let font =
+            |bytes: &'static [u8]| FontRef::new(bytes).map_err(|e| PdfError::Font(e.to_string()));
         Ok(Self {
             fonts: [font(TEXT_FONT)?, font(STRONG_FONT)?, font(MUSIC_FONT)?],
             signs: BTreeMap::new(),
@@ -187,7 +187,10 @@ impl Ink {
         self.signs.entry((font, c)).or_insert_with(|| {
             // A letter the font lacks becomes its empty box.
             let id = f.charmap().map(c).unwrap_or(GlyphId::NOTDEF);
-            let units = f32::from(f.metrics(Size::unscaled(), LocationRef::default()).units_per_em);
+            let units = f32::from(
+                f.metrics(Size::unscaled(), LocationRef::default())
+                    .units_per_em,
+            );
             let widths = f.glyph_metrics(Size::unscaled(), LocationRef::default());
             let mut pen = Path::default();
             if let Some(g) = f.outline_glyphs().get(id) {
@@ -210,13 +213,9 @@ impl Ink {
         let p = |a: &[f32; 2]| format!("{:.2} {:.2}", a[0] * SPACE, PAGE.1 - a[1] * SPACE);
         // Writing to a string cannot fail.
         let _ = match item {
-            Item::Line { from, to, width } => writeln!(
-                out,
-                "{:.2} w {} m {} l S",
-                width * SPACE,
-                p(from),
-                p(to)
-            ),
+            Item::Line { from, to, width } => {
+                writeln!(out, "{:.2} w {} m {} l S", width * SPACE, p(from), p(to))
+            }
             Item::Area([a, b, c, d]) => {
                 writeln!(out, "{} m {} l {} l {} l f", p(a), p(b), p(c), p(d))
             }
@@ -264,7 +263,11 @@ impl Ink {
         let s = self.sign(font, c);
         let k = size * SPACE / s.units;
         let (x, y) = (at[0] * SPACE, PAGE.1 - at[1] * SPACE);
-        let _ = writeln!(out, "q {k:.5} 0 0 {k:.5} {x:.2} {y:.2} cm /G{} Do Q", s.number);
+        let _ = writeln!(
+            out,
+            "q {k:.5} 0 0 {k:.5} {x:.2} {y:.2} cm /G{} Do Q",
+            s.number
+        );
     }
 }
 
@@ -300,10 +303,7 @@ impl OutlinePen for Path {
     }
 
     fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
-        let _ = writeln!(
-            self.text,
-            "{ax:.0} {ay:.0} {bx:.0} {by:.0} {x:.0} {y:.0} c"
-        );
+        let _ = writeln!(self.text, "{ax:.0} {ay:.0} {bx:.0} {by:.0} {x:.0} {y:.0} c");
         self.at = (x, y);
     }
 
@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_song_becomes_a_well_formed_file() {
-        let p = templates::by_name("House");
+        let p = (templates::TEMPLATES[2].build)();
         let track = p.tracks.iter().find_map(|t| {
             let score = Score::of(&p, t.id, &ScoreOptions::default());
             score.filter(|_| !t.is_drums())

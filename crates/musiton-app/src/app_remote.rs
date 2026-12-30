@@ -156,6 +156,23 @@ impl App {
                     Err(e) => fail(e),
                 }
             }
+            C::ExportScore {
+                track,
+                path,
+                staves,
+                shortest,
+                overwrite,
+            } => {
+                let options = musiton_project::score::ScoreOptions {
+                    staves,
+                    shortest: shortest.unwrap_or(16),
+                    ..Default::default()
+                };
+                match self.remote_score(&track, &path, &options, overwrite) {
+                    Ok(()) => Some(json!({"ok": true, "path": path.display().to_string()})),
+                    Err(e) => fail(e),
+                }
+            }
             C::SliceClip {
                 track,
                 clip,

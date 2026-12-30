@@ -3,6 +3,7 @@
 //! until closed.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -191,29 +192,35 @@ impl Notices {
 
 /// Shows `path` in the system's file manager (the file selected where the system can).
 pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
-    let mut cmd;
     if cfg!(target_os = "windows") {
-        cmd = std::process::Command::new("explorer");
         if path.is_file() {
-            cmd.arg(format!("/select,{}", path.display()));
-        } else {
-            cmd.arg(path);
+            let select = format!("/select,{}", path.display());
+            return start(Command::new("explorer").arg(select));
         }
     } else if cfg!(target_os = "macos") {
-        cmd = std::process::Command::new("open");
         if path.is_file() {
-            cmd.arg("-R");
+            return start(Command::new("open").arg("-R").arg(path));
         }
-        cmd.arg(path);
-    } else {
-        cmd = std::process::Command::new("xdg-open");
-        cmd.arg(if path.is_file() {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        });
+    } else if path.is_file() {
+        return open_file(path.parent().unwrap_or(path));
     }
-    cmd.spawn().map(|_| ())
+    open_file(path)
+}
+
+/// Opens `path` with the program the system has for it.
+pub fn open_file(path: &Path) -> std::io::Result<()> {
+    let opener = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    start(Command::new(opener).arg(path))
+}
+
+fn start(command: &mut Command) -> std::io::Result<()> {
+    command.spawn().map(|_| ())
 }
 
 #[cfg(test)]
