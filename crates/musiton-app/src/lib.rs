@@ -3,6 +3,7 @@
 //! settings.
 
 pub mod assets;
+pub mod capture;
 pub mod control;
 pub mod dawproject;
 pub mod engine_graph;

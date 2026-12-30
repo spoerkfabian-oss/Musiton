@@ -15,7 +15,6 @@ use crate::node::{AudioIo, AudioNode, Event, EventKind, ParamInfo, ProcessContex
 pub const MIDI_TRACK_LIVE: ParamId = ParamId(100);
 /// Parameter: 1 = send live MIDI to the tap even while not recording (a looper pad
 /// records), 0 = only while recording an armed track.
-pub const MIDI_TRACK_CAPTURE: ParamId = ParamId(101);
 /// Most events passed to the instrument per block.
 const MAX_EVENTS: usize = 1024;
 /// Samples between two pitch changes of a note that bends (about 1.3 ms). Counted from the
@@ -24,10 +23,7 @@ const TUNE_STEP: u64 = 64;
 /// Events pitch changes leave free for notes and controllers.
 const TUNE_ROOM: usize = 256;
 
-const PARAMS: [ParamInfo; 2] = [
-    ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false),
-    ParamInfo::toggle(MIDI_TRACK_CAPTURE.0, "Capture live input", false),
-];
+const PARAMS: [ParamInfo; 1] = [ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false)];
 
 /// A note on the timeline (absolute ticks, already cut to its clip).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +40,25 @@ pub struct MidiNote {
     pub ch: u8,
     /// How its pitch moves.
     pub bend: NoteBend,
+    /// How often it is left out (percent; 0 = always played).
+    pub skip: u8,
+}
+
+impl MidiNote {
+    /// Whether it sounds in round `pass` of the song. The same round always has the same
+    /// notes: an export sounds like playing from the start.
+    pub fn plays(&self, pass: u32) -> bool {
+        if self.skip == 0 {
+            return true;
+        }
+        // SplitMix64 of the note's place, its key and the round.
+        let place = (self.start.0 as u64) << 11 | u64::from(self.key) << 4 | u64::from(self.ch);
+        let mut z = place ^ u64::from(pass).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % 100 >= u64::from(self.skip)
+    }
 }
 
 /// A controller change on the timeline.
@@ -72,11 +87,17 @@ fn cc_default(cc: u8) -> f32 {
     }
 }
 
-/// A live MIDI event captured while recording.
+/// A live MIDI event as the track heard it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecMidi {
     /// Song position (samples).
     pub pos: u64,
+    /// Samples since the track's node began; runs on while the song stands still.
+    pub clock: u64,
+    /// Whether the song was playing.
+    pub playing: bool,
+    /// Whether it belongs to a recording (recording was on and the track armed).
+    pub recorded: bool,
     /// What was played.
     pub kind: EventKind,
 }
@@ -96,10 +117,12 @@ pub struct MidiTrack {
     rec: Option<rtrb::Producer<RecMidi>>,
     /// The track is armed: live MIDI goes to `rec` while recording.
     armed: bool,
-    /// Live MIDI goes to `rec` now (recording or not).
-    capture: bool,
+    /// Samples processed so far.
+    clock: u64,
     /// Position the next block must start at to count as continuous playback.
     expected: Option<u64>,
+    /// Jumps (rounds of a loop) since playing began: every round leaves out other notes.
+    pass: u32,
     /// First block not processed yet: switch every note off first. A rebuild hands a
     /// plugin instrument over with notes the old track (and its MIDI effects) started.
     fresh: bool,
@@ -322,8 +345,9 @@ impl MidiTrack {
             live: false,
             rec,
             armed: true,
-            capture: false,
+            clock: 0,
             expected: None,
+            pass: 0,
             fresh: true,
             sounding: [0; 128],
             release_clip_notes: false,
@@ -359,8 +383,7 @@ impl MidiTrack {
         self
     }
 
-    /// Whether live MIDI goes to the tap while recording (default true); a track that is
-    /// not armed still sends it while [`MIDI_TRACK_CAPTURE`] is on.
+    /// Whether live MIDI counts as recorded while recording is on (default true).
     pub fn armed(mut self, armed: bool) -> Self {
         self.armed = armed;
         self
@@ -489,6 +512,9 @@ impl AudioNode for MidiTrack {
             }
             self.sounding = [0; 128];
         }
+        if !continuous {
+            self.pass = self.expected.map_or(0, |_| self.pass.wrapping_add(1));
+        }
         self.expected = ctx.playing.then_some(pos + n);
 
         if ctx.playing {
@@ -534,7 +560,7 @@ impl AudioNode for MidiTrack {
                     break;
                 }
                 let (s, e) = (at(note.start), at(note.end));
-                if e <= s {
+                if e <= s || !note.plays(self.pass) {
                     continue;
                 }
                 if (pos..pos + n).contains(&e) {
@@ -570,7 +596,7 @@ impl AudioNode for MidiTrack {
                 let Some(note) = self.notes.get(i).filter(|n| n.start.0 <= end_tick) else {
                     break;
                 };
-                if note.bend.is_plain() {
+                if note.bend.is_plain() || !note.plays(self.pass) {
                     continue;
                 }
                 let (note, s, e) = (*note, at(note.start), at(note.end));
@@ -596,16 +622,19 @@ impl AudioNode for MidiTrack {
         if self.live {
             for e in ctx.live_midi {
                 self.push(e.offset as usize, e.kind);
-                if (ctx.recording && self.armed) || self.capture {
-                    if let Some(tx) = self.rec.as_mut() {
-                        let _ = tx.push(RecMidi {
-                            pos: pos + u64::from(e.offset),
-                            kind: e.kind,
-                        });
-                    }
+                if let Some(tx) = self.rec.as_mut() {
+                    let _ = tx.push(RecMidi {
+                        pos: pos + u64::from(e.offset),
+                        clock: self.clock + u64::from(e.offset),
+                        playing: ctx.playing,
+                        recorded: ctx.recording && self.armed,
+                        kind: e.kind,
+                    });
                 }
             }
         }
+
+        self.clock += n;
 
         // At the same sample: all-notes-off first, then controllers, offs, ons (a repeated
         // note retriggers, a chased pedal survives a jump); otherwise the order of arrival.
@@ -638,8 +667,6 @@ impl AudioNode for MidiTrack {
     fn set_param(&mut self, id: ParamId, value: f32) {
         if id == MIDI_TRACK_LIVE {
             self.live = value > 0.5;
-        } else if id == MIDI_TRACK_CAPTURE {
-            self.capture = value > 0.5;
         } else if id.0 >= MIDI_FX_PARAM_BASE {
             if let Some(chain) = self.midi_fx.as_deref_mut() {
                 chain.set_param(id.0, value);

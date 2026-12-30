@@ -69,6 +69,11 @@ const ENTRIES: &[Entry] = &[
     press("Return to start", "home rewind beginning", Command::ToStart),
     press("Loop on/off", "cycle repeat", Command::Loop),
     press("Record", "recording armed", Command::Record),
+    press(
+        "Capture what was played",
+        "keep midi keyboard retrospective",
+        Command::Capture,
+    ),
     press("Tap tempo", "bpm beat", Command::TapTempo),
     press(
         "Automation view on/off",

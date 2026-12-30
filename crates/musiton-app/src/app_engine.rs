@@ -19,7 +19,6 @@ impl App {
         let pad_notes = self
             .pads
             .notes(&self.doc.project, self.playhead().0.unwrap_or(0.0));
-        let capture = self.pads.capture().map(|c| c.track);
         let Some((_, engine)) = &mut self.output else {
             // Without an audio device the song can still be edited and exported.
             self.plugins.set.sync(&self.doc.project);
@@ -110,6 +109,7 @@ impl App {
                         self.graph.sent_pad_notes = pads::PadNotes::default();
                         self.graph.sent_automation = None;
                         self.graph.midi_taps = built.midi_taps;
+                        self.midi.capture.restart();
                         self.graph.info = built.info;
                     }
                     Err(e) => tracing::error!("building the engine graph failed: {e}"),
@@ -138,19 +138,13 @@ impl App {
             }
         }
         self.graph.sent_pad_notes = pad_notes;
-        // The values only change with the song, the live track or the capture track.
-        let from = (self.doc.revision, live, capture);
+        // The values only change with the song and the live track.
+        let from = (self.doc.revision, live);
         if self.graph.params_from == Some(from) {
             return;
         }
         self.graph.params_from = Some(from);
-        let mut params = self.graph.info.params(&self.doc.project, live);
-        for track in self.doc.project.tracks.iter().map(|t| t.id) {
-            if let Some(node) = self.graph.info.midi_node(track) {
-                let on = if capture == Some(track) { 1.0 } else { 0.0 };
-                params.insert((node, musiton_engine::nodes::MIDI_TRACK_CAPTURE), on);
-            }
-        }
+        let params = self.graph.info.params(&self.doc.project, live);
         for (key, value) in params {
             if self.graph.sent.get(&key) != Some(&value) {
                 let cmd = musiton_engine::EngineCommand::SetParam {

@@ -1081,6 +1081,7 @@ fn midi_data(t: &musiton_project::Track) -> MidiNotes {
                 vel: f32::from(n.velocity.min(127)) / 127.0,
                 ch: n.channel.min(15),
                 bend: played.bend,
+                skip: n.skip.min(100),
             });
         }
     }
@@ -1762,6 +1763,7 @@ mod tests {
                     channel: 0,
                     lyric: Default::default(),
                     bend: Default::default(),
+                    skip: 0,
                 }],
                 cc: Vec::new(),
                 link: None,
@@ -1823,6 +1825,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         }];
         project.tracks.push(Track {
             id: TrackId(1),
@@ -1998,6 +2001,7 @@ mod midi_fx_tests {
                 channel: 0,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             })
             .collect();
         p.tracks.push(Track {

@@ -1133,6 +1133,13 @@ pub struct Note {
     /// How its pitch moves (slides, bends, vibrato).
     #[serde(default, skip_serializing_if = "NoteBend::is_plain")]
     pub bend: NoteBend,
+    /// How often it is left out when the song plays (percent; 0 = always played).
+    #[serde(default, skip_serializing_if = "never_skipped")]
+    pub skip: u8,
+}
+
+fn never_skipped(skip: &u8) -> bool {
+    *skip == 0
 }
 
 impl Note {

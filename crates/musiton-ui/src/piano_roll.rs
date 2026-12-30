@@ -1,6 +1,7 @@
 //! Piano roll editor for one MIDI clip.
 
 mod bends;
+mod grooves;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -16,6 +17,7 @@ use crate::view::TimelineView;
 use crate::UiAction;
 use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
+use musiton_project::groove::{Amount, Groove};
 use musiton_project::lyrics;
 use musiton_project::note_edit::{self, ArpOrder};
 use musiton_project::note_tools::{self, Cells, RHYTHMS};
@@ -92,7 +94,8 @@ enum DragKind {
         line: bool,
     },
     Box,
-    Velocity {
+    /// The value of the lane (velocity or chance) of note `index`.
+    Level {
         index: usize,
     },
     /// A point of a note's pitch curve (`None` = a new one).
@@ -110,6 +113,36 @@ struct Drag {
     at: Pos2,
     orig: Vec<Note>,
     idx: Vec<usize>,
+}
+
+/// What the lane under the notes shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lane {
+    /// How hard each note is struck.
+    #[default]
+    Velocity,
+    /// How often each note is played.
+    Chance,
+    /// A controller.
+    Cc(u8),
+}
+
+impl Lane {
+    /// Value of `n` in this lane, from 0 to 1.
+    fn level(self, n: &Note) -> f32 {
+        match self {
+            Lane::Chance => 1.0 - f32::from(n.skip.min(100)) / 100.0,
+            _ => f32::from(n.velocity) / 127.0,
+        }
+    }
+
+    fn set_level(self, n: &mut Note, level: f32) {
+        match self {
+            // A note that is never played would only be confusing.
+            Lane::Chance => n.skip = 100 - (level * 100.0).round().clamp(1.0, 100.0) as u8,
+            _ => n.velocity = (level * 127.0).round().clamp(1.0, 127.0) as u8,
+        }
+    }
 }
 
 /// Piano roll state.
@@ -132,8 +165,8 @@ pub struct PianoRoll {
     center: bool,
     /// Keys that fitted into the view when `top_key` was last moved for its height.
     keys_shown: Option<i32>,
-    /// What the lane under the notes shows: velocities (`None`) or a controller.
-    pub lane: Option<u8>,
+    /// What the lane under the notes shows.
+    pub lane: Lane,
     /// Controller changes while a stroke is being drawn (committed on release).
     cc_working: Option<Vec<CcEvent>>,
     /// Last pointer position of the stroke: (tick, value).
@@ -175,6 +208,10 @@ pub struct PianoRoll {
     /// The notes after the last move of a vibrato slider: while they are still the same,
     /// further moves join its undo step.
     sliding: Option<Vec<Note>>,
+    /// Grooves kept from clips (the app stores them).
+    pub grooves: Vec<Groove>,
+    groove_amount: Amount,
+    worn: Option<grooves::Worn>,
     /// The right-click menu is the one of notes, not of an empty spot.
     menu_of_notes: bool,
     /// Seconds per tick at the clip's start.
@@ -185,6 +222,7 @@ pub struct PianoRoll {
     pub playhead: Option<f64>,
     /// Colour of the clip's track: its notes have it too.
     color: Color32,
+    track_name: String,
     /// What the user likes, read once per frame.
     prefs: crate::prefs::Prefs,
     /// The key under the mouse.
@@ -265,7 +303,7 @@ impl Default for PianoRoll {
             last_len: 240,
             center: false,
             keys_shown: None,
-            lane: None,
+            lane: Lane::Velocity,
             cc_working: None,
             cc_stroke: None,
             clipboard: Vec::new(),
@@ -286,11 +324,15 @@ impl Default for PianoRoll {
             generate: GeneratePanel::default(),
             lyrics: LyricsField::default(),
             sliding: None,
+            grooves: Vec::new(),
+            groove_amount: Amount::default(),
+            worn: None,
             menu_of_notes: false,
             tick_secs: 60.0 / (120.0 * musiton_core::PPQ as f32),
             dismissing: false,
             playhead: None,
             color: Color32::from_rgb(120, 160, 220),
+            track_name: String::new(),
             prefs: Default::default(),
             hover_key: None,
         }
@@ -331,6 +373,7 @@ impl PianoRoll {
         if let Some(t) = project.track(track) {
             let [r, g, b] = t.color;
             self.color = Color32::from_rgb(r, g, b);
+            self.track_name.clone_from(&t.name);
         }
         if clip.notes != self.seen {
             if self.committed.take().as_ref() != Some(&clip.notes) {
@@ -480,8 +523,8 @@ impl PianoRoll {
         self.keyboard(ui, keys, &mut actions);
         self.grid_ui(ui, grid, track, &clip, &notes, sig, &mut actions);
         match self.lane {
-            None => self.velocity_ui(ui, vel_rect, &notes),
-            Some(controller) => {
+            Lane::Velocity | Lane::Chance => self.level_ui(ui, vel_rect, &notes),
+            Lane::Cc(controller) => {
                 self.cc_ui(ui, vel_rect, track, &clip, controller, sig, &mut actions);
             }
         }
@@ -627,7 +670,7 @@ impl PianoRoll {
                 })
                 .0
                 .on_hover_text(
-                    "Quantize, transpose, arpeggiate, strum, chop, stretch and generate \
+                    "Quantize, transpose, arpeggiate, strum, chop, stretch, groove and generate \
                      (also with a right-click on an empty spot)",
                 );
             egui::containers::menu::MenuButton::new("View")
@@ -709,6 +752,13 @@ impl PianoRoll {
             ui.close();
         }
         self.shape_menus(ui, track, clip, sig, actions);
+        ui.menu_button("Groove", |ui| {
+            self.groove_menu(ui, track, clip, sig, actions);
+        })
+        .response
+        .on_hover_text(
+            "Swing and feel: moves the notes a little beside the grid and makes some louder",
+        );
         ui.menu_button("Pitch", |ui| self.bend_menu(ui, track, clip, &sel, actions))
             .response
             .on_hover_text("Slides, bends and vibrato (or draw them with the Pitch tool)");
@@ -761,8 +811,45 @@ impl PianoRoll {
             return;
         }
         ui.separator();
+        self.chance_slider(ui, track, clip, actions);
+        ui.separator();
         ui.weak("Pitch");
         self.bend_menu(ui, track, clip, &self.sel(), actions);
+    }
+
+    /// How often the selected notes are played.
+    fn chance_slider(
+        &mut self,
+        ui: &mut Ui,
+        track: TrackId,
+        clip: &MidiClip,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let sel = self.sel();
+        let Some(first) = sel.first().and_then(|&i| clip.notes.get(i)) else {
+            return;
+        };
+        let old = 100 - first.skip.min(99);
+        let mut chance = old;
+        let slider = egui::Slider::new(&mut chance, 1..=100).suffix(" %");
+        ui.add(slider.text("Chance"))
+            .on_hover_text("How often the note is played: at 50 % it is left out half of the time");
+        if chance == old {
+            return;
+        }
+        let mut notes = clip.notes.clone();
+        for &i in &sel {
+            if let Some(n) = notes.get_mut(i) {
+                n.skip = 100 - chance;
+            }
+        }
+        let merge = self.sliding.as_ref() == Some(&clip.notes);
+        self.sliding = Some(notes.clone());
+        let mut action = Self::commit(track, clip, notes);
+        if let UiAction::Edit { merge: m, .. } = &mut action {
+            *m = merge;
+        }
+        actions.push(action);
     }
 
     fn delete_selected(&mut self, track: TrackId, clip: &MidiClip) -> UiAction {
@@ -785,27 +872,33 @@ impl PianoRoll {
 
     /// Chooses what the lane under the notes shows (inside the "View" menu).
     fn lane_picker(&mut self, ui: &mut Ui, clip: &MidiClip) {
-        let label = |lane: Option<u8>| match lane {
-            None => "Velocity".to_owned(),
-            Some(c) => {
+        let label = |lane: Lane| match lane {
+            Lane::Velocity => "Velocity".to_owned(),
+            Lane::Chance => "Chance".to_owned(),
+            Lane::Cc(c) => {
                 // Controllers that have changes in this clip are marked.
                 let used = clip.cc.iter().any(|e| e.controller == c);
                 format!("{}{}", cc_edit::name(c), if used { " *" } else { "" })
             }
         };
         ui.weak("Lane under the notes");
-        ui.radio_value(&mut self.lane, None, label(None));
+        ui.radio_value(&mut self.lane, Lane::Velocity, label(Lane::Velocity));
+        ui.radio_value(&mut self.lane, Lane::Chance, label(Lane::Chance))
+            .on_hover_text(
+                "How often each note is played: a note at half height is left out in half of \
+                 the rounds",
+            );
         ui.menu_button(
             match self.lane {
-                Some(c) => format!("Controller: {}", label(Some(c))),
-                None => "Controller".to_owned(),
+                Lane::Cc(c) => format!("Controller: {}", label(Lane::Cc(c))),
+                _ => "Controller".to_owned(),
             },
             |ui| {
                 egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .show(ui, |ui| {
                         for (c, _) in cc_edit::NAMED {
-                            ui.radio_value(&mut self.lane, Some(c), label(Some(c)));
+                            ui.radio_value(&mut self.lane, Lane::Cc(c), label(Lane::Cc(c)));
                         }
                         // Other controllers this clip uses (e.g. from an imported MIDI file).
                         let mut others: Vec<u8> = clip
@@ -817,14 +910,14 @@ impl PianoRoll {
                         others.sort_unstable();
                         others.dedup();
                         for c in others {
-                            ui.radio_value(&mut self.lane, Some(c), label(Some(c)));
+                            ui.radio_value(&mut self.lane, Lane::Cc(c), label(Lane::Cc(c)));
                         }
                     });
             },
         )
         .response
         .on_hover_text("The lane shows and edits a MIDI controller (* = used in this clip)");
-        if let Some(c) = &mut self.lane {
+        if let Lane::Cc(c) = &mut self.lane {
             ui.add(egui::DragValue::new(c).range(0..=127).prefix("CC "))
                 .on_hover_text("Controller number");
         }
@@ -1424,6 +1517,7 @@ impl PianoRoll {
                 channel: 0,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             };
             let r = self.note_rect(grid, &ghost);
             if r.intersects(grid) {
@@ -1436,7 +1530,12 @@ impl PianoRoll {
                 continue;
             }
             let selected = self.selected.contains(&i);
-            let fill = note_color(v, self.color, n.velocity, selected);
+            let mut fill = note_color(v, self.color, n.velocity, selected);
+            if n.skip > 0 {
+                // Rarely played notes are pale.
+                let missing = f32::from(n.skip.min(100)) / 100.0;
+                fill = blend(fill, crate::look::gray(v, 16), 0.2 + 0.5 * missing);
+            }
             painter.rect_filled(r, 0.0, fill);
             let (width, edge) = if selected {
                 (2.0, v.strong_text_color())
@@ -1903,6 +2002,7 @@ impl PianoRoll {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         }
     }
 
@@ -1917,7 +2017,8 @@ impl PianoRoll {
         }
     }
 
-    fn velocity_ui(&mut self, ui: &mut Ui, rect: Rect, notes: &[Note]) {
+    /// The lane with one bar per note: velocity or chance.
+    fn level_ui(&mut self, ui: &mut Ui, rect: Rect, notes: &[Note]) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, crate::look::gray(ui.visuals(), 16));
         painter.hline(
@@ -1930,7 +2031,7 @@ impl PianoRoll {
             if !rect.x_range().contains(x) {
                 continue;
             }
-            let h = (rect.height() - 4.0) * f32::from(n.velocity) / 127.0;
+            let h = (rect.height() - 4.0) * self.lane.level(n);
             let c = if self.selected.contains(&i) {
                 ui.visuals().strong_text_color()
             } else {
@@ -1957,7 +2058,7 @@ impl PianoRoll {
                         vec![i]
                     };
                     self.drag = Some(Drag {
-                        kind: DragKind::Velocity { index: i },
+                        kind: DragKind::Level { index: i },
                         origin: p,
                         at: p,
                         orig: notes.to_vec(),
@@ -2020,14 +2121,12 @@ impl PianoRoll {
                 let new = (to - first).max(note_edit::MIN_NOTE);
                 Some(note_tools::stretched(&d.orig, &d.idx, end - first, new))
             }
-            DragKind::Velocity { .. } => {
-                let v = ((vel.bottom() - p.y) / (vel.height() - 4.0) * 127.0)
-                    .round()
-                    .clamp(1.0, 127.0) as u8;
+            DragKind::Level { .. } => {
+                let level = ((vel.bottom() - p.y) / (vel.height() - 4.0)).clamp(0.0, 1.0);
                 let mut out = d.orig.clone();
                 for &i in &d.idx {
                     if let Some(n) = out.get_mut(i) {
-                        n.velocity = v;
+                        self.lane.set_level(n, level);
                     }
                 }
                 Some(out)

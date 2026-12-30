@@ -21,7 +21,7 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 20 — Ideas from LYNX, Nota, OpenDaw | done (2026-12-22) |
 | 21 — MusiRaw | first version built (2026-11-30) |
 | 22 — Features from other DAWs (2026) | done (2026-12-30) |
-| 23 — Features from Ableton Live 12 and FL Studio 2025 | next (owner decisions 2026-12-27) |
+| 23 — Features from Ableton Live 12 and FL Studio 2025 | in progress (owner decisions 2026-12-27) |
 
 Work order from here (owner, 2026-11-30, 2026-12-16): phase 20 in the order of its list, then phase 22, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 
@@ -249,9 +249,9 @@ Picked by the owner from the 2026 releases of Ableton Live 12.4, FL Studio 2026,
 Picked by the owner from a list of 36 questions; ideas only, no code. The open items of phase 22 come first: granular instrument, then the learning book and the settings. The order inside this phase is free ("egal"); planned from the smaller, daily things to the big ones.
 
 Notes and rhythm:
-- [ ] Capture notes: what was played on the keyboard without recording becomes a clip afterwards
-- [ ] Grooves: ready ones, and the timing and velocity of a clip as a groove for others
-- [ ] Notes with a probability
+- [x] Capture notes: what was played on the keyboard without recording becomes a clip afterwards
+- [x] Grooves: ready ones, and the timing and velocity of a clip as a groove for others
+- [x] Notes with a probability
 - [ ] Pan and filter per note
 - [ ] Drums as a fourth accompaniment part
 

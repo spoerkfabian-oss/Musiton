@@ -54,6 +54,7 @@ fn instruments_wake_up_as_if_they_had_never_slept() {
     // Two short notes, 11 s apart (120 bpm: 1920 ticks are a second).
     let note = |start| MidiNote {
         bend: Default::default(),
+        skip: 0,
         start: Tick(start),
         end: Tick(start + 200),
         key: 36,

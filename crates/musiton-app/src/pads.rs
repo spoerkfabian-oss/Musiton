@@ -102,11 +102,6 @@ impl Launcher {
         }
     }
 
-    /// The pad being recorded, if any.
-    pub fn capture(&self) -> Option<&Capture> {
-        self.capture.as_ref()
-    }
-
     /// Adds live MIDI from `track`'s tap; returns false when no recording wants it.
     pub fn take_event(&mut self, track: TrackId, ev: RecMidi) -> bool {
         match &mut self.capture {
@@ -429,6 +424,7 @@ impl Launcher {
                     vel: f32::from(n.velocity.min(127)) / 127.0,
                     ch: n.channel.min(15),
                     bend: n.bend,
+                    skip: n.skip.min(100),
                 }));
         }
         out
@@ -452,6 +448,7 @@ fn pad_from(project: &Project, c: &Capture, to_tick: &dyn Fn(u64) -> Tick) -> Op
                 channel,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             }
         })
         .collect();
@@ -498,6 +495,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         };
         p.pads = vec![None; 16];
         p.pads[0] = Some(Pad {
@@ -608,6 +606,9 @@ mod tests {
         let to_tick = |pos: u64| Tick(pos as i64);
         let on = |pos: i64, key| RecMidi {
             pos: pos as u64,
+            clock: pos as u64,
+            playing: true,
+            recorded: false,
             kind: EventKind::NoteOn {
                 ch: 0,
                 key,
@@ -616,6 +617,9 @@ mod tests {
         };
         let off = |pos: i64, key| RecMidi {
             pos: pos as u64,
+            clock: pos as u64,
+            playing: true,
+            recorded: false,
             kind: EventKind::NoteOff { ch: 0, key },
         };
         for ev in [on(BAR - 20, 60), off(BAR + 200, 60), on(BAR + 960, 64)] {
@@ -643,7 +647,7 @@ mod tests {
             .collect();
         // The early note moves to the start; the held note closes at the end.
         assert_eq!(notes, vec![(0, 220, 60), (960, BAR - 960, 64)]);
-        assert!(l.capture().is_none());
+        assert!(l.capture.is_none());
     }
 
     #[test]
@@ -657,6 +661,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         };
         p.tracks[0]
             .clips

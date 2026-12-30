@@ -192,6 +192,7 @@ mod tests {
             channel: 2,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         }
     }
 

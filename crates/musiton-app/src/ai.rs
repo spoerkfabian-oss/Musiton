@@ -52,6 +52,10 @@ fn velocity() -> u8 {
     100
 }
 
+fn always() -> u8 {
+    100
+}
+
 /// One note, placed in beats from the clip start.
 #[derive(Debug, Clone, Deserialize)]
 pub struct NoteSpec {
@@ -71,6 +75,9 @@ pub struct NoteSpec {
     /// Points of its pitch curve: position in the note (0..1), semitones from the key.
     #[serde(default)]
     pub bend: Vec<(f32, f32)>,
+    /// How often it is played (percent, default 100).
+    #[serde(default = "always")]
+    pub chance: u8,
     /// Wobble of its pitch.
     #[serde(default)]
     pub vibrato: Option<VibratoSpec>,
@@ -357,6 +364,31 @@ pub enum SongEdit {
         #[serde(default)]
         to_beat: Option<f64>,
     },
+    /// Give notes a groove.
+    GrooveNotes {
+        /// The track.
+        track: TrackRef,
+        /// Clip id.
+        clip: u64,
+        /// Name of a ready groove.
+        #[serde(default)]
+        groove: Option<String>,
+        /// Instead: id of the MIDI clip whose groove it is.
+        #[serde(default)]
+        from_clip: Option<u64>,
+        /// How much of its timing (0 to 1, default 1).
+        #[serde(default)]
+        timing: Option<f32>,
+        /// How much of its loudness (0 to 1, default 1).
+        #[serde(default)]
+        velocity: Option<f32>,
+        /// Range start in beats from the clip start.
+        #[serde(default)]
+        from_beat: Option<f64>,
+        /// Range end in beats.
+        #[serde(default)]
+        to_beat: Option<f64>,
+    },
     /// Make a phrase longer or shorter.
     StretchNotes {
         /// The track.
@@ -618,6 +650,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 channel: 0,
                 lyric: n.lyric.as_deref().map(Syllable::one).unwrap_or_default(),
                 bend: note_bend(n)?,
+                skip: 100 - n.chance.clamp(1, 100),
             })
         })
         .collect()
@@ -1394,6 +1427,28 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 to_beat,
             };
             crate::ai_notes::chop_edit(p, &part, step.as_deref(), rhythm.as_deref())?
+        }
+        SongEdit::GrooveNotes {
+            track,
+            clip,
+            groove,
+            from_clip,
+            timing,
+            velocity,
+            from_beat,
+            to_beat,
+        } => {
+            let part = Part {
+                track,
+                clip,
+                from_beat,
+                to_beat,
+            };
+            let amount = musiton_project::groove::Amount {
+                timing: timing.unwrap_or(1.0),
+                velocity: velocity.unwrap_or(1.0),
+            };
+            crate::ai_notes::groove_edit(p, &part, groove.as_deref(), from_clip, amount)?
         }
         SongEdit::StretchNotes {
             track,
@@ -3074,7 +3129,7 @@ mod tests {
         apply(
             &mut p,
             clip(json!([
-                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]]},
+                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]], "chance": 40},
                 {"pitch": 62, "beat": 1, "vibrato": {"semitones": 0.3, "from": 0.5}},
                 {"pitch": 64, "beat": 2}
             ])),
@@ -3082,6 +3137,7 @@ mod tests {
         let Clip::Midi(m) = &p.tracks[0].clips[0] else {
             panic!("no MIDI clip");
         };
+        assert_eq!((m.notes[0].skip, m.notes[1].skip), (60, 0));
         let at = |i: usize, x| m.notes[i].bend.curve(x);
         assert_eq!((at(0, 0.0), at(0, 0.2), at(0, 1.0)), (-2.0, 0.0, 0.0));
         let v = m.notes[1].bend.vibrato;
@@ -3207,9 +3263,20 @@ mod tests {
         assert_eq!(spans(&p), [(0, 320), (320, 320), (640, 320), (960, 960)]);
         apply(&mut p, edit("stretch_notes", json!({"factor": 0.5})));
         assert_eq!(spans(&p), [(0, 160), (160, 160), (320, 160), (480, 480)]);
+        apply(
+            &mut p,
+            edit(
+                "groove_notes",
+                json!({"groove": "shuffle 1/8", "from_beat": 0.5}),
+            ),
+        );
+        assert_eq!(spans(&p)[3], (640, 480));
         for bad in [
             edit("chop_notes", json!({"rhythm": "5+5"})),
             edit("chop_notes", json!({"from_beat": 3})),
+            edit("groove_notes", json!({"groove": "Polka"})),
+            edit("groove_notes", json!({"from_clip": 999})),
+            edit("groove_notes", json!({})),
             edit("stretch_notes", json!({"factor": 10})),
             edit("stretch_notes", json!({"factor": 0})),
             edit("stretch_notes", json!({"factor": 1})),

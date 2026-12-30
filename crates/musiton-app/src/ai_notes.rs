@@ -1,7 +1,8 @@
-//! The assistant's note tools: chopping and stretching the notes of a clip.
+//! The assistant's note tools: chopping, stretching and grooving the notes of a clip.
 
 use musiton_core::ids::ClipId;
 use musiton_core::PPQ;
+use musiton_project::groove::{Amount, Groove, READY};
 use musiton_project::note_tools::{chop, stretched, RHYTHMS};
 use musiton_project::{Clip, Edit, MidiClip, Project};
 use serde_json::{json, Value};
@@ -79,6 +80,43 @@ pub fn chop_edit(
             return Err("nothing to cut: the notes are not longer than the first piece".into());
         }
         Ok(notes)
+    })
+}
+
+/// Gives notes a ready groove or that of the clip `from`.
+pub fn groove_edit(
+    p: &Project,
+    part: &Part,
+    name: Option<&str>,
+    from: Option<u64>,
+    amount: Amount,
+) -> Result<(Edit, Value), String> {
+    let bar_of = |clip: &MidiClip| p.meter().sig_at(clip.start).ticks_per_bar();
+    let groove = match (name, from) {
+        (Some(name), None) => {
+            let ready = READY.iter().find(|r| r.0.eq_ignore_ascii_case(name));
+            ready.map(Groove::from).ok_or_else(|| {
+                let all: Vec<&str> = READY.iter().map(|r| r.0).collect();
+                format!("unknown groove {name:?}; use one of {}", all.join(", "))
+            })?
+        }
+        (None, Some(id)) => {
+            let mut clips = p.tracks.iter().flat_map(|t| &t.clips);
+            let Some(Clip::Midi(source)) = clips.find(|c| c.id() == ClipId(id)) else {
+                return Err(format!("there is no MIDI clip {id}"));
+            };
+            Groove::of(
+                &source.notes,
+                source.length.0,
+                bar_of(source),
+                String::new(),
+            )
+            .ok_or_else(|| format!("clip {id} has no notes"))?
+        }
+        _ => return Err("give either groove or from_clip".into()),
+    };
+    change_notes(p, part, |clip, idx| {
+        Ok(groove.apply(&clip.notes, idx, bar_of(clip), amount))
     })
 }
 

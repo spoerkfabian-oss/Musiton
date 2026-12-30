@@ -25,7 +25,7 @@ use musiton_core::ids::ParamId;
 
 use crate::command::EngineCommand;
 use crate::graph::NodeIdx;
-use crate::nodes::{MIDI_TRACK_CAPTURE, MIDI_TRACK_LIVE};
+use crate::nodes::MIDI_TRACK_LIVE;
 
 /// Capacity of the urgent lane.
 pub(crate) const URGENT_CAPACITY: usize = 1024;
@@ -124,9 +124,9 @@ impl EngineCommand {
     }
 }
 
-/// The live-input switches of a MIDI track: they decide where live notes (urgent) go.
+/// The live-input switch of a MIDI track: it decides where live notes (urgent) go.
 fn is_live_switch(id: ParamId) -> bool {
-    id == MIDI_TRACK_LIVE || id == MIDI_TRACK_CAPTURE
+    id == MIDI_TRACK_LIVE
 }
 
 /// Commands waiting for room in one lane, in order, with replace-in-place by target.
