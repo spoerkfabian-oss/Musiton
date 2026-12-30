@@ -240,7 +240,10 @@ fn live_notes_are_recorded_with_their_position() {
         256,
     );
     let got: Vec<RecMidi> = std::iter::from_fn(|| rx.pop().ok()).collect();
-    assert_eq!(got.len(), 2);
+    let recorded: Vec<bool> = got.iter().map(|e| e.recorded).collect();
+    assert_eq!(recorded, [true, true, false]);
+    let clock: Vec<u64> = got.iter().map(|e| e.clock).collect();
+    assert_eq!(clock, [0, 256, 512]);
     assert_eq!((got[0].pos, got[0].kind), (1000, on.kind));
     assert_eq!((got[1].pos, got[1].kind), (1256, off.kind));
 }

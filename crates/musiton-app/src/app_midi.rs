@@ -417,6 +417,10 @@ impl App {
 
     /// Collects recorded live MIDI; when recording ends, turns it into MIDI clips.
     pub(crate) fn finish_midi_recordings(&mut self) {
+        if self.midi.capture_song != self.doc.serial {
+            self.midi.capture_song = self.doc.serial;
+            self.midi.capture.clear();
+        }
         for (track, rx) in &mut self.graph.midi_taps {
             let armed = self
                 .doc
@@ -425,8 +429,13 @@ impl App {
                 .is_some_and(|t| t.record.armed);
             while let Ok(ev) = rx.pop() {
                 // A looper pad recording takes it; otherwise only armed tracks record.
-                if !self.pads.take_event(*track, ev) && armed {
+                if self.pads.take_event(*track, ev) {
+                    continue;
+                }
+                if ev.recorded && armed {
                     self.rec.midi.entry(*track).or_default().push(ev);
+                } else {
+                    self.midi.capture.push(*track, ev);
                 }
             }
         }
@@ -459,9 +468,44 @@ impl App {
     }
 }
 
+impl App {
+    /// "Capture": what was just played becomes a clip, and the editor shows it.
+    pub(crate) fn capture_played(&mut self) {
+        let Some((out, engine)) = &self.output else {
+            return;
+        };
+        let place = musiton_app::capture::Place {
+            playhead: engine.shared().playhead(),
+            sample_rate: f64::from(engine.sample_rate()),
+            latency: i64::from(out.info().buffer_size.unwrap_or(256)),
+        };
+        let Some(got) = self.midi.capture.take(&mut self.doc.project, &place) else {
+            self.set_status("Nothing was played on the MIDI keyboard yet.");
+            return;
+        };
+        if let Err(e) = self.doc.perform(got.edit, false) {
+            self.set_status(format!("Capture failed: {e}"));
+            return;
+        }
+        self.midi.capture.clear();
+        let track = self.doc.project.track(got.track);
+        // The newest clip has the highest number.
+        let clip = track.and_then(|t| t.clips.iter().map(|c| c.id()).max_by_key(|id| id.0));
+        if let Some(clip) = clip {
+            let (track, full) = (got.track, false);
+            self.apply_actions(vec![UiAction::OpenEditor { track, clip, full }]);
+        }
+        let tempo = got.bpm.map_or(String::new(), |b| format!(" at {b} BPM"));
+        self.set_status(format!("Captured {} notes{tempo}", got.notes));
+    }
+}
+
 /// MIDI input and controller learning.
 #[derive(Default)]
 pub(crate) struct MidiState {
+    /// What was played without recording, and the song it was played to.
+    pub(crate) capture: musiton_app::capture::Capture,
+    capture_song: u64,
     pub(crate) port: Option<musiton_io::midi::MidiInputStream>,
     pub(crate) error: Option<String>,
     /// The knob waiting for a MIDI controller ("Link to MIDI controller").

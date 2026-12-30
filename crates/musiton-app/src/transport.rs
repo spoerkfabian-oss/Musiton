@@ -112,6 +112,8 @@ pub struct TransportOutput {
     pub retry: Option<u64>,
     /// The count-in length was changed (bars).
     pub count_in_changed: Option<u8>,
+    /// "Capture" was pressed.
+    pub capture: bool,
     /// The song's key was changed.
     pub keys: Option<SongKeys>,
 }
@@ -125,6 +127,8 @@ pub struct Transport {
     pub overdub: bool,
     /// Start or stop playback on the next frame, like the Play button (remote control).
     pub toggle_play: bool,
+    /// There is something for "Capture" to keep.
+    pub can_capture: bool,
     /// List every instrument and preset, not only those of the song's genre.
     pub show_all: bool,
     /// Bars counted in before recording starts from a standing song (0 = none).
@@ -366,6 +370,18 @@ impl Transport {
             })
             .response
             .on_hover_text("Count-in, overdub and punch in/out");
+            let capture = egui::Button::new("Capture");
+            out.capture = ui
+                .add_enabled(self.can_capture, capture)
+                .on_hover_text(keymap::hint(
+                    &ctx,
+                    "Make a clip of what you just played on the MIDI keyboard, although \
+                     nothing was recorded",
+                    Command::Capture,
+                ))
+                .on_disabled_hover_text("Play something on your MIDI keyboard first")
+                .clicked()
+                || key(Command::Capture);
             if self.count_in_bars != before {
                 out.count_in_changed = Some(self.count_in_bars);
             }

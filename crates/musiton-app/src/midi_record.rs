@@ -161,6 +161,9 @@ mod tests {
     fn ev(pos: u64, on: bool, key: u8) -> RecMidi {
         RecMidi {
             pos,
+            clock: pos,
+            playing: true,
+            recorded: true,
             kind: if on {
                 EventKind::NoteOn {
                     ch: 0,
@@ -286,6 +289,9 @@ mod tests {
         let mut p = project();
         let cc = |pos: u64, val: f32| RecMidi {
             pos,
+            clock: pos,
+            playing: true,
+            recorded: true,
             kind: EventKind::Cc { ch: 0, cc: 1, val },
         };
         // One beat = 24 000 samples at 120 BPM / 48 kHz.

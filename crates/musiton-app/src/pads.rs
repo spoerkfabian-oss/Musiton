@@ -102,11 +102,6 @@ impl Launcher {
         }
     }
 
-    /// The pad being recorded, if any.
-    pub fn capture(&self) -> Option<&Capture> {
-        self.capture.as_ref()
-    }
-
     /// Adds live MIDI from `track`'s tap; returns false when no recording wants it.
     pub fn take_event(&mut self, track: TrackId, ev: RecMidi) -> bool {
         match &mut self.capture {
@@ -608,6 +603,9 @@ mod tests {
         let to_tick = |pos: u64| Tick(pos as i64);
         let on = |pos: i64, key| RecMidi {
             pos: pos as u64,
+            clock: pos as u64,
+            playing: true,
+            recorded: false,
             kind: EventKind::NoteOn {
                 ch: 0,
                 key,
@@ -616,6 +614,9 @@ mod tests {
         };
         let off = |pos: i64, key| RecMidi {
             pos: pos as u64,
+            clock: pos as u64,
+            playing: true,
+            recorded: false,
             kind: EventKind::NoteOff { ch: 0, key },
         };
         for ev in [on(BAR - 20, 60), off(BAR + 200, 60), on(BAR + 960, 64)] {

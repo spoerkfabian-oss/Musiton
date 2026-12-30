@@ -15,7 +15,6 @@ use crate::node::{AudioIo, AudioNode, Event, EventKind, ParamInfo, ProcessContex
 pub const MIDI_TRACK_LIVE: ParamId = ParamId(100);
 /// Parameter: 1 = send live MIDI to the tap even while not recording (a looper pad
 /// records), 0 = only while recording an armed track.
-pub const MIDI_TRACK_CAPTURE: ParamId = ParamId(101);
 /// Most events passed to the instrument per block.
 const MAX_EVENTS: usize = 1024;
 /// Samples between two pitch changes of a note that bends (about 1.3 ms). Counted from the
@@ -24,10 +23,7 @@ const TUNE_STEP: u64 = 64;
 /// Events pitch changes leave free for notes and controllers.
 const TUNE_ROOM: usize = 256;
 
-const PARAMS: [ParamInfo; 2] = [
-    ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false),
-    ParamInfo::toggle(MIDI_TRACK_CAPTURE.0, "Capture live input", false),
-];
+const PARAMS: [ParamInfo; 1] = [ParamInfo::toggle(MIDI_TRACK_LIVE.0, "Live input", false)];
 
 /// A note on the timeline (absolute ticks, already cut to its clip).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -72,11 +68,17 @@ fn cc_default(cc: u8) -> f32 {
     }
 }
 
-/// A live MIDI event captured while recording.
+/// A live MIDI event as the track heard it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecMidi {
     /// Song position (samples).
     pub pos: u64,
+    /// Samples since the track's node began; runs on while the song stands still.
+    pub clock: u64,
+    /// Whether the song was playing.
+    pub playing: bool,
+    /// Whether it belongs to a recording (recording was on and the track armed).
+    pub recorded: bool,
     /// What was played.
     pub kind: EventKind,
 }
@@ -96,8 +98,8 @@ pub struct MidiTrack {
     rec: Option<rtrb::Producer<RecMidi>>,
     /// The track is armed: live MIDI goes to `rec` while recording.
     armed: bool,
-    /// Live MIDI goes to `rec` now (recording or not).
-    capture: bool,
+    /// Samples processed so far.
+    clock: u64,
     /// Position the next block must start at to count as continuous playback.
     expected: Option<u64>,
     /// First block not processed yet: switch every note off first. A rebuild hands a
@@ -322,7 +324,7 @@ impl MidiTrack {
             live: false,
             rec,
             armed: true,
-            capture: false,
+            clock: 0,
             expected: None,
             fresh: true,
             sounding: [0; 128],
@@ -359,8 +361,7 @@ impl MidiTrack {
         self
     }
 
-    /// Whether live MIDI goes to the tap while recording (default true); a track that is
-    /// not armed still sends it while [`MIDI_TRACK_CAPTURE`] is on.
+    /// Whether live MIDI counts as recorded while recording is on (default true).
     pub fn armed(mut self, armed: bool) -> Self {
         self.armed = armed;
         self
@@ -596,16 +597,19 @@ impl AudioNode for MidiTrack {
         if self.live {
             for e in ctx.live_midi {
                 self.push(e.offset as usize, e.kind);
-                if (ctx.recording && self.armed) || self.capture {
-                    if let Some(tx) = self.rec.as_mut() {
-                        let _ = tx.push(RecMidi {
-                            pos: pos + u64::from(e.offset),
-                            kind: e.kind,
-                        });
-                    }
+                if let Some(tx) = self.rec.as_mut() {
+                    let _ = tx.push(RecMidi {
+                        pos: pos + u64::from(e.offset),
+                        clock: self.clock + u64::from(e.offset),
+                        playing: ctx.playing,
+                        recorded: ctx.recording && self.armed,
+                        kind: e.kind,
+                    });
                 }
             }
         }
+
+        self.clock += n;
 
         // At the same sample: all-notes-off first, then controllers, offs, ons (a repeated
         // note retriggers, a chased pedal survives a jump); otherwise the order of arrival.
@@ -638,8 +642,6 @@ impl AudioNode for MidiTrack {
     fn set_param(&mut self, id: ParamId, value: f32) {
         if id == MIDI_TRACK_LIVE {
             self.live = value > 0.5;
-        } else if id == MIDI_TRACK_CAPTURE {
-            self.capture = value > 0.5;
         } else if id.0 >= MIDI_FX_PARAM_BASE {
             if let Some(chain) = self.midi_fx.as_deref_mut() {
                 chain.set_param(id.0, value);

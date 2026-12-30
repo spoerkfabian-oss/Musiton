@@ -520,13 +520,9 @@ struct GraphState {
     info: engine_graph::GraphInfo,
     /// Parameter values already sent to the engine.
     sent: std::collections::HashMap<engine_graph::ParamKey, f32>,
-    /// What the values were last compared from (revision, live track, capture track);
+    /// What the values were last compared from (revision, live track);
     /// `None` forces the next comparison.
-    params_from: Option<(
-        u64,
-        Option<musiton_core::ids::TrackId>,
-        Option<musiton_core::ids::TrackId>,
-    )>,
+    params_from: Option<(u64, Option<musiton_core::ids::TrackId>)>,
     /// Recording chunks the disk could not keep up with.
     record_dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Automation last sent to the engine.
@@ -1548,7 +1544,11 @@ impl App {
                 UiAction::SetPluginSandbox { device, on } => self.set_plugin_sandbox(device, on),
                 UiAction::PreviewNote { on, key } => {
                     if let Some((_, e)) = &mut self.output {
-                        e.send(musiton_engine::EngineCommand::PreviewNote { on, key, vel: 0.8 });
+                        e.send(musiton_engine::EngineCommand::PreviewNote {
+                            on,
+                            key,
+                            vel: musiton_app::capture::CLICKED,
+                        });
                     }
                 }
                 UiAction::NewDevice { track, mut devices } => {
@@ -2172,6 +2172,7 @@ impl App {
         row.show(ui, |ui| {
             let engine = self.output.as_mut().map(|(_, e)| e);
             self.transport.on_stop = self.settings.ui.on_stop;
+            self.transport.can_capture = self.midi.capture.has_notes();
             out = self.transport.ui(ui, &mut self.doc.project, engine);
         });
         if let Some(keys) = out.keys.take() {
@@ -2191,6 +2192,9 @@ impl App {
         }
         if let Some(start) = out.retry {
             self.rec.retry = Some(start);
+        }
+        if out.capture {
+            self.capture_played();
         }
     }
 
