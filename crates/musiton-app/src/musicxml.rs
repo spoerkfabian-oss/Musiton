@@ -24,6 +24,8 @@ pub fn musicxml(score: &Score, title: &str) -> String {
         escaped(&score.part)
     );
     let mut before: Option<&Measure> = None;
+    // Per staff and voice: the syllable before ended with a hyphen.
+    let mut in_word = vec![[false; 2]; score.clefs.len()];
     for m in &score.measures {
         let _ = writeln!(x, "<measure number=\"{}\">", m.number);
         attributes(&mut x, score, m, before);
@@ -63,7 +65,8 @@ pub fn musicxml(score: &Score, title: &str) -> String {
                         drums: score.clefs.get(staff) == Some(&Clef::Percussion),
                         two_staves: score.clefs.len() > 1,
                     };
-                    note(&mut x, e, &place);
+                    let word = in_word.get_mut(staff).and_then(|w| w.get_mut(v));
+                    note(&mut x, e, &place, word.unwrap_or(&mut false));
                     at += e.len;
                 }
             }
@@ -224,7 +227,7 @@ struct Place<'a> {
     two_staves: bool,
 }
 
-fn note(x: &mut String, e: &Event, p: &Place) {
+fn note(x: &mut String, e: &Event, p: &Place, in_word: &mut bool) {
     let kind = ["whole", "half", "quarter", "eighth", "16th", "32nd"];
     let kind = kind[usize::from(e.value.power).min(5)];
     // What comes after the pitch, in the order the format wants.
@@ -326,9 +329,15 @@ fn note(x: &mut String, e: &Event, p: &Place) {
             let _ = write!(
                 x,
                 "<lyric><syllabic>{}</syllabic><text>{}</text></lyric>",
-                if goes_on { "begin" } else { "single" },
+                match (*in_word, goes_on) {
+                    (false, false) => "single",
+                    (false, true) => "begin",
+                    (true, true) => "middle",
+                    (true, false) => "end",
+                },
                 escaped(e.lyric.trim_end_matches('-'))
             );
+            *in_word = goes_on;
         }
         x.push_str("</note>\n");
     }
@@ -365,6 +374,31 @@ mod tests {
             assert!(open.is_empty(), "{open:?}");
             assert_eq!(x.matches("<measure ").count(), score.measures.len());
         }
+    }
+
+    #[test]
+    fn words_keep_their_syllables_together() {
+        let mut p = (templates::TEMPLATES[2].build)();
+        let track = p.tracks.iter_mut().find(|t| !t.is_drums()).unwrap();
+        let id = track.id;
+        let Some(musiton_project::Clip::Midi(clip)) = track.clips.first_mut() else {
+            panic!("no notes");
+        };
+        let first = clip.notes[0].clone();
+        clip.notes = (0..4)
+            .zip(["Mu-", "si-", "ton", "ja"])
+            .map(|(i, text)| musiton_project::Note {
+                start: musiton_core::Tick(i * PPQ),
+                length: musiton_core::Tick(PPQ),
+                lyric: musiton_project::lyrics::Syllable::new(text),
+                ..first.clone()
+            })
+            .collect();
+        let score = Score::of(&p, id, &ScoreOptions::default()).unwrap();
+        let x = musicxml(&score, "");
+        let kinds = x.split("<syllabic>").skip(1);
+        let kinds: Vec<_> = kinds.map(|k| k.split('<').next().unwrap()).collect();
+        assert_eq!(kinds, ["begin", "middle", "end", "single"]);
     }
 
     #[test]

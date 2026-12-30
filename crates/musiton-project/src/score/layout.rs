@@ -145,8 +145,8 @@ struct Column<'a> {
     new_time: bool,
     /// Moments with something in them (ticks after its start).
     moments: Vec<Moment>,
-    /// Width of the signs at its start.
-    lead: f32,
+    /// Width of the key and time signature at its start.
+    lead: (f32, f32),
 }
 
 /// What starts at one moment needs this space.
@@ -160,13 +160,24 @@ struct Moment {
 }
 
 impl Column<'_> {
-    fn width(&self, stretch: f32) -> f32 {
+    /// Space for the signs at its start. The key of the `first` bar in a line stands
+    /// before it.
+    fn lead(&self, first: bool) -> f32 {
+        let (key, time) = self.lead;
+        if first {
+            time
+        } else {
+            key + time
+        }
+    }
+
+    fn width(&self, stretch: f32, first: bool) -> f32 {
         let notes: f32 = self
             .moments
             .iter()
             .map(|m| m.before + m.after * stretch)
             .sum();
-        self.lead + 1.0 + notes
+        self.lead(first) + 1.0 + notes
     }
 }
 
@@ -196,9 +207,9 @@ pub fn lay_out(score: &Score, paper: &Paper) -> Vec<Page> {
         let prefix = prefix_width(score, start, first);
         let room = paper.width - 2.0 * paper.margin - prefix;
         let mut count = 1;
-        let mut used = start.width(1.0);
+        let mut used = start.width(1.0, true);
         while let Some(c) = left.get(count) {
-            used += c.width(1.0);
+            used += c.width(1.0, false);
             if used > room {
                 break;
             }
@@ -206,8 +217,12 @@ pub fn lay_out(score: &Score, paper: &Paper) -> Vec<Page> {
         }
         let (now, rest) = left.split_at(count);
         left = rest;
-        let fixed: f32 = now.iter().map(|c| c.width(0.0)).sum();
-        let free: f32 = now.iter().map(|c| c.width(1.0)).sum::<f32>() - fixed;
+        let width = |stretch: f32| {
+            let widths = now.iter().enumerate();
+            widths.map(|(i, c)| c.width(stretch, i == 0)).sum::<f32>()
+        };
+        let fixed = width(0.0);
+        let free = width(1.0) - fixed;
         let mut stretch = (room - fixed) / free.max(0.1);
         if left.is_empty() {
             // The last line is not pulled apart.
@@ -244,13 +259,13 @@ fn columns(score: &Score) -> Vec<Column<'_>> {
         let rest = if rest >= LONG_REST { rest } else { 0 };
         let bars = rest.max(1);
         let len = m.sig.ticks_per_bar() * bars as i64;
-        let mut lead = 0.0;
+        let mut lead = (0.0, 0.0);
         if let (Some(old), true) = (key_change, !score.clefs.contains(&Clef::Percussion)) {
-            lead += key_width(old, m.fifths) + 0.8;
+            lead.0 = key_width(old, m.fifths) + 0.8;
         }
         // The first time signature belongs to the start of the line.
         if new_time && before.is_some() {
-            lead += time_width(m) + 0.8;
+            lead.1 = time_width(m) + 0.8;
         }
         out.push(Column {
             first: m,
@@ -294,8 +309,10 @@ fn moments(m: &Measure) -> Vec<Moment> {
         let mut before = 0.0_f32;
         for e in events().filter(|e| e.pos == pos) {
             let marks = accidental_columns(&e.heads);
-            before = before.max(1.15 * marks as f32);
             let seconds = e.heads.windows(2).any(|h| h[1].step - h[0].step < 2);
+            // Heads on the left of the stem push the accidentals further out.
+            let aside = if seconds { HEAD } else { 0.0 };
+            before = before.max(1.15 * marks as f32 + aside);
             let dots = 0.8 * f32::from(e.value.dots);
             let body = HEAD * if seconds { 2.0 } else { 1.0 };
             after = after.max(body + dots + 0.5);
@@ -428,12 +445,12 @@ impl Drawing {
             bottom: 4.0,
             staves: 4.0,
         };
-        let width = prefix + columns.iter().map(|c| c.width(stretch)).sum::<f32>();
+
         // The x of every moment of every column.
         let mut x = prefix;
         let mut xs: Vec<(f32, Vec<f32>)> = Vec::new();
-        for c in columns {
-            let mut at = x + c.lead + 1.0;
+        for (i, c) in columns.iter().enumerate() {
+            let mut at = x + c.lead(i == 0) + 1.0;
             let mut places = Vec::new();
             for m in &c.moments {
                 at += m.before;
@@ -442,8 +459,9 @@ impl Drawing {
                 at += m.after * stretch;
             }
             xs.push((x, places));
-            x += c.width(stretch);
+            x += c.width(stretch, i == 0);
         }
+        let width = x;
         if let Some(c) = columns.last() {
             d.places.push((c.first.tick.0 + c.len, x));
         }
@@ -592,25 +610,19 @@ impl Drawing {
         }
         let mut lyrics = Vec::new();
         let mut ties: Vec<OpenTie> = Vec::new();
-        for (c, (left, places)) in columns.iter().zip(xs) {
+        for (i, (c, (left, places))) in columns.iter().zip(xs).enumerate() {
             let mut x = left + 0.8;
-            if let Some(old) = c.key_change.filter(|_| clef != Clef::Percussion) {
-                // At the start of a line it already stands there.
-                if *left > xs.first().map_or(0.0, |x| x.0) {
-                    self.key(clef, x, old, c.first.fifths);
-                }
-                x += key_width(old, c.first.fifths) + 0.8;
+            let change = c.key_change.filter(|_| i > 0 && clef != Clef::Percussion);
+            if let Some(old) = change {
+                x = self.key(clef, x, old, c.first.fifths) + 0.8;
             }
+            let lead = c.lead(i == 0);
+            let right = xs.get(i + 1).map_or(width, |next| next.0);
             if c.new_time {
                 self.time(c.first, x);
             }
             if c.rest > 0 {
-                self.long_rest(
-                    c.rest,
-                    left + c.lead,
-                    c.width_from(xs, *left, width),
-                    &mut reach,
-                );
+                self.long_rest(c.rest, left + lead, right, &mut reach);
                 continue;
             }
             let Some(voices) = c.first.staves.get(staff) else {
@@ -620,7 +632,7 @@ impl Drawing {
                 let i = c.moments.iter().position(|m| m.pos == pos);
                 i.and_then(|i| places.get(i)).copied().unwrap_or(*left)
             };
-            let right = left + c.width_from(xs, *left, width);
+
             let highest = highest_voice(voices);
             for (v, events) in voices.iter().enumerate() {
                 let up = highest.map(|h| h == v);
@@ -629,7 +641,7 @@ impl Drawing {
                     measure: c.first,
                     clef,
                     up,
-                    middle: (left + c.lead + right) / 2.0,
+                    middle: (left + lead + right) / 2.0,
                     staff,
                 };
                 self.voice(&bar, &x_of, &mut reach, &mut ties);
@@ -687,8 +699,8 @@ impl Drawing {
         }
     }
 
-    fn long_rest(&mut self, bars: usize, x: f32, width: f32, reach: &mut Reach) {
-        let (from, to) = (x + 1.2, x + width - 1.2);
+    fn long_rest(&mut self, bars: usize, left: f32, right: f32, reach: &mut Reach) {
+        let (from, to) = (left + 1.2, right - 1.2);
         self.line([from, 2.0], [to, 2.0], 0.8);
         for x in [from, to] {
             self.line([x, 1.0], [x, 3.0], STEM);
@@ -991,14 +1003,6 @@ impl Drawing {
             shift(&mut i, x, y);
             i
         }));
-    }
-}
-
-impl Column<'_> {
-    /// Its width in a line whose bars start at `xs` and which is `width` wide.
-    fn width_from(&self, xs: &[(f32, Vec<f32>)], left: f32, width: f32) -> f32 {
-        let next = xs.iter().map(|x| x.0).find(|x| *x > left);
-        next.unwrap_or(width) - left - if self.rest > 0 { self.lead } else { 0.0 }
     }
 }
 

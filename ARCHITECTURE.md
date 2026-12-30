@@ -56,9 +56,9 @@ musiton/
 │  ├─ musiton-io/           # cpal audio in/out, midir MIDI, file decode (symphonia), resample (rubato),
 │  │                        # recording disk thread, WAV/FLAC export, video via an ffmpeg child process
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
-│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), cc_edit, comp, snap; accompany (clips that follow the chord lane: `UndoStack` calls `follow` after every edit, undo and redo), links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
+│  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), score (a track as notation: rhythm, voices, spelling; `score/layout.rs` places it on paper as lines, signs and texts), cc_edit, comp, snap; accompany (clips that follow the chord lane: `UndoStack` calls `follow` after every edit, undo and redo), links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, audio clip editor (`audio_view.rs`), mixer, device panel (+ device_picture:
-│  │                        # live pictures), step sequencer, chord lane, key flags and popup, looper pads, GM names;
+│  │                        # live pictures), step sequencer, sheet music (`score_view.rs`), chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
 │  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
@@ -75,7 +75,7 @@ musiton/
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
 │                           # `MidiState`, `PluginState`, `RemoteState`); clip tools in
-│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, melody to notes in `melody.rs`, song versions in `versions.rs`, Ableton Link in
+│                           # `clip_tools.rs`, slicing loops in `slicing.rs`, melody to notes in `melody.rs`, sheet music in `app_score.rs` (files: `score_pdf.rs`, `musicxml.rs`), song versions in `versions.rs`, Ableton Link in
 │                           # `link.rs`, MIDI controllers in `controller.rs`, thread
 │                           # priority and full power on Linux in `power.rs`),
 │                           # project → engine graph translation, export, demo song and genre templates

@@ -32,7 +32,8 @@ const PARTS: &[(&str, &[Page])] = &[
             "drums",
             "theory",
             "chords",
-            "generators"
+            "generators",
+            "score"
         ],
     ),
     (
