@@ -40,12 +40,13 @@ pub(super) fn song(notes: &[(u8, i64, i64)]) -> Project {
 
 fn written(p: &Project) -> Score {
     let score = Score::of(p, TrackId(1), &ScoreOptions::default()).unwrap();
-    // Every first voice fills its bar exactly.
+    // The leading voice of every staff fills its bar exactly.
     for m in &score.measures {
         for staff in &m.staves {
             let mut at = 0;
-            for e in &staff[0] {
-                assert_eq!(e.pos, at, "bar {}: {:?}", m.number, staff[0]);
+            let leading = staff.iter().find(|v| !v.is_empty()).unwrap();
+            for e in leading {
+                assert_eq!(e.pos, at, "bar {}: {leading:?}", m.number);
                 at += e.len;
             }
             assert_eq!(at, m.sig.ticks_per_bar(), "bar {}", m.number);
@@ -318,6 +319,37 @@ fn chords_and_lyrics_stand_over_and_under_their_notes() {
     let s = Score::of(&p, TrackId(1), &bare).unwrap();
     assert!(s.measures[0].chords.is_empty());
     assert!(s.measures[0].staves[0][0][0].lyric.is_empty());
+}
+
+#[test]
+fn a_note_rounded_to_the_end_of_the_song_stays() {
+    let s = written(&song(&[(72, 0, 960), (74, 3835, 5)]));
+    let last = s.measures[0].staves[0][0].last().unwrap();
+    assert_eq!((last.pos, last.heads[0].pitch), (3600, 74));
+}
+
+#[test]
+fn a_tied_note_keeps_its_voice() {
+    // The low note begins under the held high one and goes on alone.
+    let options = ScoreOptions {
+        staves: Staves::Treble,
+        ..Default::default()
+    };
+    let p = song(&[(76, 0, 3840), (60, 1920, 5760)]);
+    let s = Score::of(&p, TrackId(1), &options).unwrap();
+    let [first, second] = &s.measures[1].staves[0];
+    assert!(first.is_empty() && second[0].heads[0].tie_from);
+    assert!(s.measures[0].staves[0][1][0].heads[0].tie_to);
+}
+
+#[test]
+fn drums_hit_together_share_a_stem() {
+    let mut p = song(&[(36, 0, 960), (42, 0, 100), (42, 480, 100)]);
+    p.tracks[0].name = "Drums".into();
+    let s = written(&p);
+    let [first, second] = &s.measures[0].staves[0];
+    assert_eq!((first[0].heads.len(), second.len()), (2, 0));
+    assert_eq!(text(&s, 0, 0), "e e rq rh");
 }
 
 #[test]

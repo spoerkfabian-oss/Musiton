@@ -68,6 +68,8 @@ pub struct ScoreView {
     page: Option<(Key, Option<Page>)>,
     /// The line the playhead was in.
     line: Option<usize>,
+    /// Whether the song played in the last frame.
+    played: bool,
 }
 
 impl Default for ScoreView {
@@ -79,6 +81,7 @@ impl Default for ScoreView {
             staves: HashMap::new(),
             page: None,
             line: None,
+            played: false,
         }
     }
 }
@@ -160,7 +163,9 @@ impl ScoreView {
                     painter.vline(x, y, Stroke::new(1.5, look::BRIGHT));
                 }
             }
-            if line != self.line {
+            let played = std::mem::replace(&mut self.played, input.playing);
+            let started = input.playing && !played;
+            if started || line != self.line {
                 self.line = line;
                 if let Some(s) = line.and_then(|l| page.systems.get(l)) {
                     if input.playing {

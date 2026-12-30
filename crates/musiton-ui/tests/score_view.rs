@@ -41,6 +41,7 @@ struct Tab {
     view: ScoreView,
     song: Project,
     playhead: f64,
+    playing: bool,
 }
 
 impl Tab {
@@ -52,6 +53,7 @@ impl Tab {
             view: ScoreView::default(),
             song,
             playhead: 0.0,
+            playing: true,
         };
         // The fonts arrive with the second frame.
         tab.frame(vec![]);
@@ -71,7 +73,7 @@ impl Tab {
             song: 1,
             revision: 1,
             playhead: Some(self.playhead),
-            playing: true,
+            playing: self.playing,
         };
         let mut actions = Vec::new();
         let mut out = self.ctx.run_ui(raw, |ui| {
@@ -136,7 +138,14 @@ fn the_buttons_ask_for_files() {
 fn the_page_follows_the_song() {
     let mut tab = Tab::new(song(64));
     let first = tab.heads();
+    // Stopped, the page stays where the user put it; it moves when playing starts.
+    tab.playing = false;
     tab.playhead = 60.0 * 4.0 * PPQ as f64;
+    for _ in 0..60 {
+        tab.frame(vec![]);
+    }
+    assert_eq!(tab.heads(), first);
+    tab.playing = true;
     // Scrolling glides for a few frames.
     for _ in 0..60 {
         tab.frame(vec![]);

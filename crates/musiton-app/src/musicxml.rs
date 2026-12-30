@@ -384,14 +384,14 @@ mod tests {
         let Some(musiton_project::Clip::Midi(clip)) = track.clips.first_mut() else {
             panic!("no notes");
         };
-        let first = clip.notes[0].clone();
+        let first = clip.notes[0];
         clip.notes = (0..4)
             .zip(["Mu-", "si-", "ton", "ja"])
             .map(|(i, text)| musiton_project::Note {
                 start: musiton_core::Tick(i * PPQ),
                 length: musiton_core::Tick(PPQ),
                 lyric: musiton_project::lyrics::Syllable::new(text),
-                ..first.clone()
+                ..first
             })
             .collect();
         let score = Score::of(&p, id, &ScoreOptions::default()).unwrap();

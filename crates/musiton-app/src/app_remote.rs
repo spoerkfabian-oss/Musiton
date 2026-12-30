@@ -163,9 +163,13 @@ impl App {
                 shortest,
                 overwrite,
             } => {
+                let shortest = shortest.unwrap_or(16);
+                if ![8, 16, 32].contains(&shortest) {
+                    return fail("shortest must be 8, 16 or 32".into());
+                }
                 let options = musiton_project::score::ScoreOptions {
                     staves,
-                    shortest: shortest.unwrap_or(16),
+                    shortest,
                     ..Default::default()
                 };
                 match self.remote_score(&track, &path, &options, overwrite) {

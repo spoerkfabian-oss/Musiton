@@ -20,7 +20,8 @@ Each phase ends with something the owner can **run and test**. "Done when" = acc
 | 19 — Bigger features | modulators done; the rest planned |
 | 20 — Ideas from LYNX, Nota, OpenDaw | done (2026-12-22) |
 | 21 — MusiRaw | first version built (2026-11-30) |
-| 22 — Features from other DAWs (2026) | in progress (owner decisions 2026-12-16) |
+| 22 — Features from other DAWs (2026) | done (2026-12-30) |
+| 23 — Features from Ableton Live 12 and FL Studio 2025 | next (owner decisions 2026-12-27) |
 
 Work order from here (owner, 2026-11-30, 2026-12-16): phase 20 in the order of its list, then phase 22, then MusiRaw; the owner's test of phase 12 (Vital, Valhalla, real sound) and phase 14's fresh-install check whenever the owner has time, with fixes from those tests first.
 

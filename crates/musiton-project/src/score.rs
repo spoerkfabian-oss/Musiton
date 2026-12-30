@@ -242,9 +242,16 @@ impl Score {
         let bars: Vec<(i64, Tick, TimeSig)> = (0..=meter.bar_index(Tick(end - 1)))
             .map(|b| (b, meter.bar_tick(b), meter.sig_of_bar(b)))
             .collect();
-        let grid = Grid::new(&bars, &notes, i64::from(options.shortest.clamp(4, 32)));
+        let shortest = match options.shortest {
+            value @ (8 | 32) => i64::from(value),
+            _ => 16,
+        };
+        let grid = Grid::new(&bars, &notes, shortest);
+        // A note just before the end must not be rounded out of the last bar.
+        let last = bars.last().map_or(0, |b| b.1 .0 + b.2.ticks_per_bar());
+        let latest = last - grid.at(last - 1).cell;
         for n in &mut notes {
-            let start = grid.snap(n.start);
+            let start = grid.snap(n.start).min(latest);
             n.end = grid.snap(n.end).max(start + grid.at(start).cell);
             n.start = start;
         }
@@ -276,7 +283,14 @@ impl Score {
             let staves = voices.iter().map(|v| {
                 let mut staff = [0, 1].map(|i| grid.bar(&v[i], tick.0, sig, i == 0));
                 let empty = |v: &[Event]| v.iter().all(Event::is_rest);
-                if empty(&staff[0]) && !empty(&staff[1]) {
+                // A tied note stays in the voice it began in.
+                let tied = |v: &[Event]| {
+                    let mut heads = v.iter().flat_map(|e| &e.heads);
+                    heads.any(|h| h.tie_from || h.tie_to)
+                };
+                if empty(&staff[0]) && tied(&staff[1]) {
+                    staff = [Vec::new(), grid.bar(&v[1], tick.0, sig, true)];
+                } else if empty(&staff[0]) && !empty(&staff[1]) {
                     staff = [grid.bar(&v[1], tick.0, sig, true), Vec::new()];
                 }
                 write_pitches(&mut staff, fifths, drums);
@@ -413,7 +427,9 @@ impl Grid {
         let end = tick + len;
         let mut out = Vec::new();
         let mut at = tick;
-        for s in struck.iter().filter(|s| s.end > tick && s.start < end) {
+        let first = struck.partition_point(|s| s.end <= tick);
+        let here = struck.iter().skip(first).take_while(|s| s.start < end);
+        for s in here {
             let (from, to) = (s.start.max(tick), s.end.min(end));
             if rests && from > at {
                 self.write(None, at, from, tick, sig, &mut out);
@@ -546,9 +562,9 @@ fn voices(notes: Vec<Played>, grid: &Grid, drums: bool) -> [Vec<Struck>; 2] {
         while let Some(n) = notes.next_if(|n| n.start == start) {
             set.push(n);
         }
-        // Those that end with the highest one, and the rest.
+        // Those that end with the highest one, and the rest. Drums share one stem.
         let top = set.last().map_or(start, |n| n.end);
-        let (upper, lower): (Vec<_>, Vec<_>) = set.into_iter().partition(|n| n.end == top);
+        let (upper, lower): (Vec<_>, Vec<_>) = set.into_iter().partition(|n| drums || n.end == top);
         let mut groups = vec![upper];
         if !lower.is_empty() {
             groups.push(lower);
@@ -556,6 +572,7 @@ fn voices(notes: Vec<Played>, grid: &Grid, drums: bool) -> [Vec<Struck>; 2] {
         for (i, group) in groups.into_iter().enumerate() {
             let free = |v: &[Struck]| v.last().is_none_or(|s| s.end <= start);
             let voice = match (i, free(&out[0]), free(&out[1])) {
+                _ if drums => 0,
                 (0, true, _) => 0,
                 (_, _, true) => 1,
                 // Both sound: what is nearer to its end gives way.

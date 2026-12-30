@@ -351,8 +351,9 @@ fn time_width(m: &Measure) -> f32 {
 /// Width of clef, key and time at the start of a line.
 fn prefix_width(score: &Score, c: &Column, first: bool) -> f32 {
     let mut width = 4.0;
-    if c.first.fifths != 0 && !score.clefs.contains(&Clef::Percussion) {
-        width += key_width(0, c.first.fifths) + 0.6;
+    let old = c.key_change.unwrap_or(0);
+    if (c.first.fifths != 0 || old != 0) && !score.clefs.contains(&Clef::Percussion) {
+        width += key_width(old, c.first.fifths) + 0.6;
     }
     if first {
         width += time_width(c.first) + 0.6;
@@ -601,8 +602,10 @@ impl Drawing {
         }
         let mut x = 4.0;
         if let Some(c) = columns.first() {
-            if clef != Clef::Percussion && c.first.fifths != 0 {
-                x = self.key(clef, x, 0, c.first.fifths) + 0.6;
+            // Without sharps or flats, naturals take back the key of the line before.
+            let old = c.key_change.unwrap_or(0);
+            if clef != Clef::Percussion && (c.first.fifths != 0 || old != 0) {
+                x = self.key(clef, x, old, c.first.fifths) + 0.6;
             }
             if first {
                 self.time(c.first, x);
@@ -1162,6 +1165,23 @@ mod tests {
         // The 19 over the long rest.
         assert_eq!(signs(&pages, '\u{E081}').len(), 1);
         assert_eq!(signs(&pages, '\u{E089}').len(), 1);
+    }
+
+    #[test]
+    fn a_change_to_c_major_shows_naturals_wherever_it_falls() {
+        for bars in 2..30 {
+            let notes: Vec<_> = (0..40).map(|i| (74, i * 3840, 3840)).collect();
+            let mut p = song(&notes);
+            let mark = |tick, root| musiton_core::scale::KeyMark {
+                tick: musiton_core::Tick(tick),
+                root,
+                scale: 0,
+            };
+            p.keys = vec![mark(0, 2), mark(bars * 3840, 0)].into();
+            let score = Score::of(&p, TrackId(1), &ScoreOptions::default()).unwrap();
+            let naturals = signs(&lay_out(&score, &a4()), '\u{E261}');
+            assert_eq!(naturals.len(), 2, "after {bars} bars");
+        }
     }
 
     #[test]
