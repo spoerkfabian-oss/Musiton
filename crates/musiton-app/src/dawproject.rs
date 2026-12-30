@@ -615,6 +615,7 @@ fn read_clips(
                             channel: n.num("channel").unwrap_or(0.0).clamp(0.0, 15.0) as u8,
                             lyric: Default::default(),
                             bend: Default::default(),
+                            skip: 0,
                         })
                     })
                     .collect();
@@ -789,6 +790,7 @@ mod tests {
                         channel: 0,
                         lyric: Default::default(),
                         bend: Default::default(),
+                        skip: 0,
                     },
                     Note {
                         pitch: 67,
@@ -798,6 +800,7 @@ mod tests {
                         channel: 0,
                         lyric: Default::default(),
                         bend: Default::default(),
+                        skip: 0,
                     },
                 ],
                 cc: Vec::new(),

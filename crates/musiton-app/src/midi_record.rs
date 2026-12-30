@@ -126,6 +126,7 @@ pub fn to_edit(
             channel,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         })
         .collect();
     clip_notes.sort_by_key(|n| (n.start, n.pitch));
@@ -267,6 +268,7 @@ mod tests {
                 channel: 0,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             }],
             link: Some(musiton_core::ids::LinkId(9)),
             ..MidiClip::default()

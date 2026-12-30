@@ -18,6 +18,11 @@ Shift + right-click deletes a note. A plain right-click opens its menu with slid
 ## Velocity
 The bars below the notes show how hard each note is struck. Notes of equal strength sound like a machine. Make the first beat of a bar strongest and the notes between softer.
 
+## Chance
+A loop that is the same every time gets boring. Right-click a note and pull `Chance` down: at 50 % it is left out in about half of the rounds. Pale notes are the ones with a chance. `View` → `Chance` shows a bar for every note to drag.
+
+Good for soft extra snares, open hi-hats and single melody notes. Playing from the start always gives the same result, and so does the export.
+
 ## The Notes menu
 - `Quantize` {key:quantize} moves notes onto the grid.
 - `Arpeggiate` plays a chord one note after the other, `Strum` like a guitar.

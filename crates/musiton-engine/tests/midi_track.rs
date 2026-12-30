@@ -40,6 +40,7 @@ fn note(start: i64, len: i64, key: u8) -> MidiNote {
         vel: 0.8,
         ch: 0,
         bend: Default::default(),
+        skip: 0,
     }
 }
 
@@ -411,6 +412,50 @@ fn a_new_track_first_switches_every_note_off() {
         256,
     );
     assert_eq!(*log.lock().unwrap(), vec![(0, EventKind::AllNotesOff)]);
+}
+
+#[test]
+fn notes_with_a_chance_are_left_out_in_some_rounds_and_never_hang() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut maybe = note(0, PPQ / 2, 60);
+    maybe.skip = 75;
+    // Two notes of one key: the end of a note left out must not cut the other.
+    let notes = vec![maybe, note(PPQ / 4, PPQ / 2, 60)];
+    let round = || Run {
+        playing: true,
+        pos: 0,
+        frames: 24_000,
+        live: vec![],
+        recording: false,
+    };
+    let stopped = || Run {
+        playing: false,
+        ..round()
+    };
+    let mut rounds = Vec::new();
+    let mut t = MidiTrack::new(notes, Box::new(Spy(log.clone(), false)), None);
+    for k in 0..401 {
+        if k == 400 {
+            run(&mut t, &[stopped()], 256);
+        }
+        log.lock().unwrap().clear();
+        run(&mut t, &[round()], 256);
+        let count = |on: bool| {
+            let log = log.lock().unwrap();
+            let is = |e: &&(u64, EventKind)| match e.1 {
+                EventKind::NoteOn { .. } => on,
+                EventKind::NoteOff { .. } => !on,
+                _ => false,
+            };
+            log.iter().filter(is).count()
+        };
+        assert_eq!(count(true), count(false), "round {k}");
+        rounds.push(count(true) == 2);
+    }
+    let played = rounds[..400].iter().filter(|p| **p).count();
+    assert!((70..130).contains(&played), "{played} of 400");
+    // From the start again: the same notes as the first time.
+    assert_eq!(rounds[400], rounds[0]);
 }
 
 /// Plays one note of a beat (24 000 samples) from `start` on, in blocks of `block`.

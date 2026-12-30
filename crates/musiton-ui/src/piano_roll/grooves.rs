@@ -15,8 +15,11 @@ use crate::UiAction;
 pub(super) struct Worn {
     groove: Groove,
     before: Vec<Note>,
-    after: Vec<Note>,
+    /// The clip after it.
+    after: MidiClip,
     idx: Vec<usize>,
+    /// It changed something: the next one joins its undo step.
+    changed: bool,
 }
 
 impl PianoRoll {
@@ -28,9 +31,7 @@ impl PianoRoll {
         sig: TimeSig,
         actions: &mut Vec<UiAction>,
     ) {
-        if self.worn.as_ref().is_some_and(|w| w.after != clip.notes) {
-            self.worn = None;
-        }
+        self.keep_worn(clip);
         let percent = |v: f64, _| format!("{:.0} %", v * 100.0);
         let mut amount = self.groove_amount;
         for (value, text) in [
@@ -91,12 +92,25 @@ impl PianoRoll {
             let free = |n: &String| self.grooves.iter().all(|g| g.name != *n);
             let mut names = (1..).map(|i| format!("{} {i}", self.track_name));
             let name = names.find(free).unwrap_or_default();
-            self.grooves
-                .extend(Groove::of(&clip.notes, sig.ticks_per_bar(), name));
+            self.grooves.extend(Groove::of(
+                &clip.notes,
+                clip.length.0,
+                sig.ticks_per_bar(),
+                name,
+            ));
         }
         if let Some(groove) = wanted {
             self.wear(track, clip, sig, groove, actions);
         }
+    }
+
+    /// Forgets the last groove if the clip or the selection is another one by now.
+    fn keep_worn(&mut self, clip: &MidiClip) {
+        let idx = self.sel_or_all(clip);
+        self.worn = self
+            .worn
+            .take()
+            .filter(|w| w.after == *clip && w.idx == idx);
     }
 
     /// Gives the selected notes (or all) `groove`, in place of the one they just got.
@@ -108,16 +122,18 @@ impl PianoRoll {
         groove: Groove,
         actions: &mut Vec<UiAction>,
     ) {
-        let again = self.worn.take();
-        let merge = again.is_some();
-        let (before, idx) = again.map_or_else(
-            || (clip.notes.clone(), self.sel_or_all(clip)),
-            |w| (w.before, w.idx),
+        self.keep_worn(clip);
+        let (before, idx, merge) = self.worn.take().map_or_else(
+            || (clip.notes.clone(), self.sel_or_all(clip), false),
+            |w| (w.before, w.idx, w.changed),
         );
         let bar = sig.ticks_per_bar();
-        let after = groove.apply(&before, &idx, bar, self.groove_amount);
-        if after != clip.notes {
-            let mut action = Self::commit(track, clip, after.clone());
+        let notes = groove.apply(&before, &idx, bar, self.groove_amount);
+        let changes = notes != clip.notes;
+        let mut after = clip.clone();
+        if changes {
+            after.notes.clone_from(&notes);
+            let mut action = Self::commit(track, clip, notes);
             if let UiAction::Edit { merge: m, .. } = &mut action {
                 *m = merge;
             }
@@ -128,6 +144,7 @@ impl PianoRoll {
             before,
             after,
             idx,
+            changed: merge || changes,
         });
     }
 }
@@ -152,6 +169,7 @@ mod tests {
                 channel: 0,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             }],
             cc: Vec::new(),
             link: None,
@@ -182,5 +200,37 @@ mod tests {
         assert_eq!(wear("Swing 1/16", &mut clip), Some((278, true)));
         assert_eq!(wear("Swing 1/16", &mut clip), None);
         assert_eq!(wear("Accents", &mut clip), Some((240, true)));
+        // Another edit in between, or a groove that changed nothing, is its own step.
+        clip.length = Tick(7680);
+        assert_eq!(wear("Accents", &mut clip), None);
+        assert_eq!(wear("Shuffle 1/16", &mut clip), Some((320, false)));
+        // Other notes selected: they start from what they are now.
+        clip.notes.push(Note {
+            pitch: 46,
+            ..clip.notes[0]
+        });
+        assert_eq!(wear("Accents", &mut clip), Some((240, false)));
+        roll.selected.insert(1);
+        let mut wear_one = Vec::new();
+        let ready = READY.iter().find(|r| r.0 == "Shuffle 1/16").unwrap();
+        roll.wear(
+            TrackId(1),
+            &clip,
+            TimeSig::default(),
+            ready.into(),
+            &mut wear_one,
+        );
+        let Some(UiAction::Edit {
+            edit:
+                Edit::ReplaceClip {
+                    clip: Clip::Midi(c),
+                    ..
+                },
+            merge: false,
+        }) = wear_one.pop()
+        else {
+            panic!("no step of its own");
+        };
+        assert_eq!((c.notes[0].start.0, c.notes[1].start.0), (240, 320));
     }
 }

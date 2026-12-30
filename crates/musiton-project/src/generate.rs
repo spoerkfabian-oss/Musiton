@@ -470,6 +470,7 @@ fn note(pitch: u8, velocity: u8, start: i64, length: i64, cx: &Context) -> Note 
         channel: 0,
         lyric: Default::default(),
         bend: Default::default(),
+        skip: 0,
     }
 }
 

@@ -251,7 +251,7 @@ Picked by the owner from a list of 36 questions; ideas only, no code. The open i
 Notes and rhythm:
 - [x] Capture notes: what was played on the keyboard without recording becomes a clip afterwards
 - [x] Grooves: ready ones, and the timing and velocity of a clip as a groove for others
-- [ ] Notes with a probability
+- [x] Notes with a probability
 - [ ] Pan and filter per note
 - [ ] Drums as a fourth accompaniment part
 

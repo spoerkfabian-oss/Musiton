@@ -38,6 +38,7 @@ fn notes() -> Value {
                 "beat": {"type": "number", "description": "Start in beats from the clip start (0 = first beat)"},
                 "length": {"type": "number", "description": "Length in beats (default 1)"},
                 "velocity": {"type": "integer", "description": "1..127 (default 100)"},
+                "chance": {"type": "integer", "description": "1..100 (default 100): in how many percent of the rounds the note is played; good for ghost notes and fills"},
                 "lyric": {"type": "string", "description": "Syllable sung on the note; ends with - when the word goes on"},
                 "bend": {
                     "type": "array",

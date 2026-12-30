@@ -17,6 +17,7 @@ fn song(bars: i64) -> Project {
         channel: 0,
         lyric: Default::default(),
         bend: Default::default(),
+        skip: 0,
     };
     let mut p = Project::default();
     p.tracks.push(Track {

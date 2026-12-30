@@ -52,6 +52,10 @@ fn velocity() -> u8 {
     100
 }
 
+fn always() -> u8 {
+    100
+}
+
 /// One note, placed in beats from the clip start.
 #[derive(Debug, Clone, Deserialize)]
 pub struct NoteSpec {
@@ -71,6 +75,9 @@ pub struct NoteSpec {
     /// Points of its pitch curve: position in the note (0..1), semitones from the key.
     #[serde(default)]
     pub bend: Vec<(f32, f32)>,
+    /// How often it is played (percent, default 100).
+    #[serde(default = "always")]
+    pub chance: u8,
     /// Wobble of its pitch.
     #[serde(default)]
     pub vibrato: Option<VibratoSpec>,
@@ -643,6 +650,7 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 channel: 0,
                 lyric: n.lyric.as_deref().map(Syllable::one).unwrap_or_default(),
                 bend: note_bend(n)?,
+                skip: 100 - n.chance.clamp(1, 100),
             })
         })
         .collect()
@@ -3121,7 +3129,7 @@ mod tests {
         apply(
             &mut p,
             clip(json!([
-                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]]},
+                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]], "chance": 40},
                 {"pitch": 62, "beat": 1, "vibrato": {"semitones": 0.3, "from": 0.5}},
                 {"pitch": 64, "beat": 2}
             ])),
@@ -3129,6 +3137,7 @@ mod tests {
         let Clip::Midi(m) = &p.tracks[0].clips[0] else {
             panic!("no MIDI clip");
         };
+        assert_eq!((m.notes[0].skip, m.notes[1].skip), (60, 0));
         let at = |i: usize, x| m.notes[i].bend.curve(x);
         assert_eq!((at(0, 0.0), at(0, 0.2), at(0, 1.0)), (-2.0, 0.0, 0.0));
         let v = m.notes[1].bend.vibrato;

@@ -213,6 +213,7 @@ impl MidiEffect for Trigger {
 fn note(start: i64, len: i64, key: u8) -> MidiNote {
     MidiNote {
         bend: Default::default(),
+        skip: 0,
         start: Tick(start),
         end: Tick(start + len),
         key,

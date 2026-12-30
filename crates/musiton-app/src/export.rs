@@ -559,6 +559,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         }];
         project.tracks.push(Track {
             id: TrackId(1),

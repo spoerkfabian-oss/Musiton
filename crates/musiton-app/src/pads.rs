@@ -424,6 +424,7 @@ impl Launcher {
                     vel: f32::from(n.velocity.min(127)) / 127.0,
                     ch: n.channel.min(15),
                     bend: n.bend,
+                    skip: n.skip.min(100),
                 }));
         }
         out
@@ -447,6 +448,7 @@ fn pad_from(project: &Project, c: &Capture, to_tick: &dyn Fn(u64) -> Tick) -> Op
                 channel,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             }
         })
         .collect();
@@ -493,6 +495,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         };
         p.pads = vec![None; 16];
         p.pads[0] = Some(Pad {
@@ -658,6 +661,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         };
         p.tracks[0]
             .clips

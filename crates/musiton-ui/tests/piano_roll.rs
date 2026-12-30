@@ -4,7 +4,7 @@ use egui::{Pos2, RawInput, Rect};
 use musiton_core::ids::{ClipId, TrackId};
 use musiton_core::{Tick, PPQ};
 use musiton_project::{Clip, Edit, MidiClip, Project, Track, TrackKind};
-use musiton_ui::piano_roll::PianoRoll;
+use musiton_ui::piano_roll::{Lane, PianoRoll};
 use musiton_ui::UiAction;
 
 fn project() -> Project {
@@ -95,7 +95,7 @@ fn drawing_in_the_controller_lane_adds_changes_and_right_drag_erases_them() {
     let mut p = project();
     let mut roll = PianoRoll::default();
     roll.open(TrackId(1), ClipId(2));
-    roll.lane = Some(1);
+    roll.lane = Lane::Cc(1);
     frame(&ctx, &mut roll, &p, vec![]);
 
     // The lane is the bottom 60 px of the panel; draw upwards from left to right.
@@ -129,8 +129,43 @@ fn drawing_in_the_controller_lane_adds_changes_and_right_drag_erases_them() {
     );
 
     // The velocity lane leaves the controller data alone.
-    roll.lane = None;
+    roll.lane = Lane::Velocity;
     assert!(drag(&ctx, &mut roll, &p, egui::PointerButton::Primary, stroke).is_none());
+}
+
+#[test]
+fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
+    let ctx = egui::Context::default();
+    let mut p = project();
+    if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
+        m.notes.push(musiton_project::Note {
+            pitch: 60,
+            velocity: 77,
+            start: Tick(0),
+            length: Tick(PPQ),
+            channel: 0,
+            lyric: Default::default(),
+            bend: Default::default(),
+            skip: 0,
+        });
+    }
+    let mut roll = PianoRoll::default();
+    roll.open(TrackId(1), ClipId(2));
+    roll.lane = Lane::Chance;
+    frame(&ctx, &mut roll, &p, vec![]);
+    // The bar stands at the left end of the lane: look for it.
+    let found = (0..200).step_by(4).find_map(|x| {
+        let x = x as f32;
+        let stroke = (Pos2::new(x, 850.0), Pos2::new(x, 860.0));
+        drag(&ctx, &mut roll, &p, egui::PointerButton::Primary, stroke)
+    });
+    let clip = found.expect("no bar in the lane");
+    assert!(
+        (20..90).contains(&clip.notes[0].skip),
+        "{}",
+        clip.notes[0].skip
+    );
+    assert_eq!(clip.notes[0].velocity, 77);
 }
 
 /// Presses `key` with the mouse over the notes.
@@ -229,6 +264,7 @@ fn chop_cuts_all_notes_with_its_key() {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -276,6 +312,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 channel: 0,
                 lyric: Default::default(),
                 bend: Default::default(),
+                skip: 0,
             })
             .collect();
     }
@@ -542,6 +579,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
         channel: 0,
         lyric: Default::default(),
         bend: Default::default(),
+        skip: 0,
     };
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
         m.notes = vec![note(0), note(1)];

@@ -63,6 +63,7 @@ impl App {
                         channel: n.channel,
                         lyric: Default::default(),
                         bend: Default::default(),
+                        skip: 0,
                     })
                     .collect(),
                 cc: t
@@ -436,6 +437,7 @@ impl App {
                     self.rec.midi.entry(*track).or_default().push(ev);
                 } else {
                     self.midi.capture.push(*track, ev);
+                    self.midi.played_at = Some(std::time::Instant::now());
                 }
             }
         }
@@ -474,9 +476,15 @@ impl App {
         let Some((out, engine)) = &self.output else {
             return;
         };
+        let rate = f64::from(engine.sample_rate());
+        let waited = self
+            .midi
+            .played_at
+            .map_or(0.0, |t| t.elapsed().as_secs_f64());
         let place = musiton_app::capture::Place {
+            waited: (waited * rate) as u64,
             playhead: engine.shared().playhead(),
-            sample_rate: f64::from(engine.sample_rate()),
+            sample_rate: rate,
             latency: i64::from(out.info().buffer_size.unwrap_or(256)),
         };
         let Some(got) = self.midi.capture.take(&mut self.doc.project, &place) else {
@@ -506,6 +514,8 @@ pub(crate) struct MidiState {
     /// What was played without recording, and the song it was played to.
     pub(crate) capture: musiton_app::capture::Capture,
     capture_song: u64,
+    /// When something was played last.
+    played_at: Option<std::time::Instant>,
     pub(crate) port: Option<musiton_io::midi::MidiInputStream>,
     pub(crate) error: Option<String>,
     /// The knob waiting for a MIDI controller ("Link to MIDI controller").

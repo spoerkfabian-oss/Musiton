@@ -19,6 +19,13 @@ const MAX_EVENTS: usize = 20_000;
 const PAUSE: f64 = 10.0;
 /// Samples a loop jump may be off.
 const SLACK: u64 = 64;
+/// Controllers moved this long (seconds) before and after the notes belong to them.
+const NEAR: f64 = 2.0;
+/// How much later or earlier (seconds) a note may come in the next round of a loop.
+const LOOSE: f64 = 0.1;
+/// Samples between what was played before and after the song was rebuilt: nobody knows how
+/// long it really was.
+const BREAK: u64 = 1 << 40;
 
 /// What was played lately.
 #[derive(Debug, Default)]
@@ -26,6 +33,8 @@ pub struct Capture {
     events: VecDeque<(TrackId, RecMidi)>,
     /// Note-ons in `events`.
     notes: usize,
+    /// Added to the clock of new events, which starts again when the song is rebuilt.
+    offset: u64,
 }
 
 /// Where a captured phrase goes.
@@ -37,6 +46,8 @@ pub struct Place {
     pub sample_rate: f64,
     /// How much later than the song the keys are heard (samples).
     pub latency: i64,
+    /// How long ago the last key moved (samples).
+    pub waited: u64,
 }
 
 /// A phrase as a clip.
@@ -54,7 +65,8 @@ pub struct Captured {
 
 impl Capture {
     /// Remembers what came from the keyboard on `track`.
-    pub fn push(&mut self, track: TrackId, event: RecMidi) {
+    pub fn push(&mut self, track: TrackId, mut event: RecMidi) {
+        event.clock = event.clock.saturating_add(self.offset);
         if matches!(event.kind, EventKind::NoteOn { vel, .. } if vel == CLICKED) {
             return;
         }
@@ -64,6 +76,16 @@ impl Capture {
         }
         self.notes += usize::from(is_on(&event));
         self.events.push_back((track, event));
+    }
+
+    /// The song was rebuilt: the clock of the events starts again.
+    pub fn restart(&mut self) {
+        self.offset = self.clock().saturating_add(BREAK);
+    }
+
+    /// The clock of the last event.
+    fn clock(&self) -> u64 {
+        self.events.back().map_or(0, |e| e.1.clock)
     }
 
     /// Whether any note was played.
@@ -93,16 +115,17 @@ impl Capture {
             let at = |t: Tick| project.tempo.tick_to_sample(t.0 as f64, sr).round() as u64;
             (at(a), at(b))
         });
-        let phrase = phrase(&events, &last, sr, lap);
+        let now = self.clock().saturating_add(place.waited);
+        let phrase = phrase(&events, now, sr, lap);
         if last.playing {
-            let events = in_song(phrase, lap);
+            let events = phrase.in_song(lap, sr);
             return clip(project, track, &events, place.latency, sr, None);
         }
-        let first = phrase.iter().find(|e| is_on(e))?.clock;
+        let first = phrase.notes.first()?.on.clock;
         let empty = project.tracks.iter().all(|t| t.clips.is_empty());
         let bpm = if empty {
-            let onsets = phrase.iter().filter(|e| is_on(e));
-            let secs: Vec<f64> = onsets.map(|e| (e.clock - first) as f64 / sr).collect();
+            let onsets = phrase.notes.iter();
+            let secs: Vec<f64> = onsets.map(|n| (n.on.clock - first) as f64 / sr).collect();
             tempo_of(&secs)
         } else {
             None
@@ -112,8 +135,10 @@ impl Capture {
         let now = tempo.sample_to_tick(place.playhead as f64, sr).round() as i64;
         let mut start = meter.bar_start(Tick(now));
         let sample = |t: Tick| tempo.tick_to_sample(t.0 as f64, sr).round() as u64;
+        let ends = phrase.notes.iter().map(|n| n.on.clock - first + n.len);
+        let long = ends.max().unwrap_or(0);
         let end_of = |start: Tick| {
-            let end = sample(start) + phrase.last().map_or(0, |e| e.clock.saturating_sub(first));
+            let end = sample(start) + long;
             tempo.sample_to_tick(end as f64, sr) as i64
         };
         let clips = &project.track(track)?.clips;
@@ -124,7 +149,7 @@ impl Capture {
             let end = clips.iter().map(|c| c.end()).max()?;
             start = meter.bar_ceil(end);
         }
-        let events = from(phrase, first, sample(start));
+        let events = phrase.from(sample(start));
         clip(project, track, &events, 0, sr, bpm)
     }
 }
@@ -133,126 +158,149 @@ fn is_on(e: &RecMidi) -> bool {
     matches!(e.kind, EventKind::NoteOn { .. })
 }
 
-/// The events that belong together with `last`: up to a pause, or since playing began.
-/// `lap`: the loop the song runs in (samples).
-fn phrase<'a>(
-    events: &'a [RecMidi],
-    last: &RecMidi,
-    sample_rate: f64,
-    lap: Option<(u64, u64)>,
-) -> &'a [RecMidi] {
-    let end = events.iter().rposition(|e| e == last).unwrap_or(0);
+/// A key that was pressed and let go.
+#[derive(Debug, Clone, Copy)]
+struct Played {
+    on: RecMidi,
+    ch: u8,
+    key: u8,
+    /// How long it was down (samples).
+    len: u64,
+}
+
+/// The notes and controller moves that belong together.
+struct Phrase {
+    notes: Vec<Played>,
+    controls: Vec<RecMidi>,
+}
+
+/// The notes of `events` in the order they were struck; keys still down last until `now`.
+fn notes_of(events: &[RecMidi], now: u64) -> Vec<Played> {
+    let mut open: HashMap<(u8, u8), RecMidi> = HashMap::new();
+    let mut out = Vec::new();
+    let mut close = |(ch, key): (u8, u8), on: RecMidi, end: u64| {
+        let len = end.saturating_sub(on.clock).max(1);
+        out.push(Played { on, ch, key, len });
+    };
+    for e in events {
+        match e.kind {
+            EventKind::NoteOn { ch, key, .. } => {
+                if let Some(on) = open.insert((ch, key), *e) {
+                    close((ch, key), on, e.clock);
+                }
+            }
+            EventKind::NoteOff { ch, key } => {
+                if let Some(on) = open.remove(&(ch, key)) {
+                    close((ch, key), on, e.clock);
+                }
+            }
+            _ => {}
+        }
+    }
+    for (k, on) in open {
+        close(k, on, now);
+    }
+    out.sort_by_key(|n| (n.on.clock, n.key));
+    out
+}
+
+/// The last notes of `events` that belong together: up to a pause, or since playing began.
+/// `lap`: the loop the song runs in (samples); `now`: the clock at this moment.
+fn phrase(events: &[RecMidi], now: u64, sample_rate: f64, lap: Option<(u64, u64)>) -> Phrase {
+    let mut notes = notes_of(events, now);
     let pause = (PAUSE * sample_rate) as u64;
-    let joined = |a: &RecMidi, b: &RecMidi| {
-        // The clock starts again when the song is rebuilt.
-        let Some(passed) = b.clock.checked_sub(a.clock) else {
-            return false;
-        };
-        if a.playing != b.playing {
+    let joined = |a: &Played, b: &Played| {
+        let passed = b.on.clock.saturating_sub(a.on.clock);
+        if a.on.playing != b.on.playing || passed >= BREAK {
             return false;
         }
-        if a.playing {
-            let Some(back) = (a.pos + passed + SLACK).checked_sub(b.pos) else {
+        if a.on.playing {
+            let Some(back) = (a.on.pos + passed + SLACK).checked_sub(b.on.pos) else {
                 return false;
             };
             // On, or whole rounds back.
             let round = lap.map_or(0, |(a, b)| b.saturating_sub(a));
             return back <= 2 * SLACK || (round > 0 && back % round <= 2 * SLACK);
         }
-        passed <= pause || !is_on(b)
+        passed <= a.len.saturating_add(pause)
     };
-    let mut start = end;
-    while start > 0 {
-        let (Some(a), Some(b)) = (events.get(start - 1), events.get(start)) else {
-            break;
-        };
+    let mut start = notes.len().saturating_sub(1);
+    while let Some([a, b]) = start.checked_sub(1).and_then(|s| notes.get(s..start + 1)) {
         if !joined(a, b) {
             break;
         }
         start -= 1;
     }
-    // Keys that were let go after the last note.
-    let mut stop = end + 1;
-    while let (Some(a), Some(b)) = (events.get(stop - 1), events.get(stop)) {
-        if !joined(a, b) {
-            break;
-        }
-        stop += 1;
-    }
-    events.get(start..stop).unwrap_or_default()
-}
-
-/// Notes of `events` as pairs of on and off, with lengths that were really played: on, off
-/// (time after the on).
-fn pairs(events: &[RecMidi]) -> Vec<(RecMidi, RecMidi, u64)> {
-    let mut open: HashMap<(u8, u8), RecMidi> = HashMap::new();
-    let mut out = Vec::new();
-    let now = events.last().map_or(0, |e| e.clock);
-    for e in events {
-        match e.kind {
-            EventKind::NoteOn { ch, key, .. } => {
-                open.insert((ch, key), *e);
-            }
-            EventKind::NoteOff { ch, key } => {
-                if let Some(on) = open.remove(&(ch, key)) {
-                    out.push((on, *e, e.clock - on.clock));
-                }
-            }
-            _ => {}
-        }
-    }
-    // Keys still down.
-    for ((ch, key), on) in open {
-        let off = RecMidi {
-            kind: EventKind::NoteOff { ch, key },
-            ..on
-        };
-        out.push((on, off, now.saturating_sub(on.clock).max(1)));
-    }
-    out.sort_by_key(|n| n.0.clock);
-    out
-}
-
-fn controllers(events: &[RecMidi]) -> impl Iterator<Item = &RecMidi> {
-    let is_cc = |e: &&RecMidi| matches!(e.kind, EventKind::Cc { .. });
-    events.iter().filter(is_cc)
-}
-
-/// The events at their places in the song. If a loop went round, only its last round.
-fn in_song(events: &[RecMidi], lap: Option<(u64, u64)>) -> Vec<RecMidi> {
-    let looped = events.windows(2).any(|w| w[1].pos < w[0].pos);
-    let lap = lap.filter(|_| looped);
-    let last = events.iter().rfind(|e| is_on(e)).map_or(0, |e| e.clock);
-    let since = lap.map_or(0, |(a, b)| (last + 1).saturating_sub(b.saturating_sub(a)));
-    let recent = |e: &&RecMidi| e.clock >= since;
-    let mut out: Vec<RecMidi> = controllers(events).filter(recent).copied().collect();
-    for (on, off, len) in pairs(events) {
-        if !recent(&&on) {
-            continue;
-        }
-        let mut end = on.pos + len;
-        if let Some((_, b)) = lap.filter(|l| on.pos < l.1) {
-            end = end.min(b.max(on.pos + 1));
-        }
-        out.extend([on, RecMidi { pos: end, ..off }]);
-    }
-    out
-}
-
-/// The events moved so that the moment `first` lies at song position `start`.
-fn from(events: &[RecMidi], first: u64, start: u64) -> Vec<RecMidi> {
-    let at = |e: &RecMidi| RecMidi {
-        // A pedal pressed before the first note counts from the start.
-        pos: start + e.clock.saturating_sub(first),
-        ..*e
+    let notes = notes.split_off(start);
+    // Pedals are pressed a little before and let go a little after the notes.
+    let near = (NEAR * sample_rate) as u64;
+    let begin = notes.first().map_or(0, |n| n.on.clock);
+    let end = notes.iter().map(|n| n.on.clock + n.len).max().unwrap_or(0);
+    let near = begin.saturating_sub(near)..=end.saturating_add(near);
+    let playing = notes.last().is_some_and(|n| n.on.playing);
+    let is_near = |e: &&RecMidi| {
+        let control = matches!(e.kind, EventKind::Cc { .. });
+        control && e.playing == playing && near.contains(&e.clock)
     };
-    let mut out: Vec<RecMidi> = controllers(events).map(at).collect();
-    for (on, off, len) in pairs(events) {
-        let on = at(&on);
-        let pos = on.pos + len;
-        out.extend([on, RecMidi { pos, ..off }]);
+    let controls = events.iter().filter(is_near).copied().collect();
+    Phrase { notes, controls }
+}
+
+impl Phrase {
+    /// The events at their places in the song. If a loop went round, only its last round.
+    fn in_song(&self, lap: Option<(u64, u64)>, sample_rate: f64) -> Vec<RecMidi> {
+        let looped = self
+            .notes
+            .windows(2)
+            .any(|w| matches!(w, [a, b] if b.on.pos < a.on.pos));
+        let lap = lap.filter(|_| looped);
+        let last = self.notes.last().map_or(0, |n| n.on.clock);
+        let since = lap.map_or(0, |(a, b)| {
+            let round = b.saturating_sub(a);
+            // Nobody plays the last note at the same moment twice: a little less than a
+            // round, or it comes from the round before as well.
+            let loose = ((LOOSE * sample_rate) as u64).min(round / 4);
+            (last + loose).saturating_sub(round)
+        });
+        let controls = self.controls.iter().filter(|e| e.clock >= since);
+        let mut out: Vec<RecMidi> = controls.copied().collect();
+        for n in self.notes.iter().filter(|n| n.on.clock >= since) {
+            let mut end = n.on.pos + n.len;
+            if let Some((_, b)) = lap.filter(|l| n.on.pos < l.1) {
+                end = end.min(b.max(n.on.pos + 1));
+            }
+            out.extend([n.on, n.off(end)]);
+        }
+        out
     }
-    out
+
+    /// The events moved so that the first note lies at song position `start`.
+    fn from(&self, start: u64) -> Vec<RecMidi> {
+        let first = self.notes.first().map_or(0, |n| n.on.clock);
+        let at = |e: &RecMidi| RecMidi {
+            // A pedal pressed before the first note counts from the start.
+            pos: start + e.clock.saturating_sub(first),
+            ..*e
+        };
+        let mut out: Vec<RecMidi> = self.controls.iter().map(at).collect();
+        for n in &self.notes {
+            let on = at(&n.on);
+            out.extend([on, n.off(on.pos + n.len)]);
+        }
+        out
+    }
+}
+
+impl Played {
+    /// The event that ends it at `pos`.
+    fn off(&self, pos: u64) -> RecMidi {
+        let (ch, key) = (self.ch, self.key);
+        RecMidi {
+            pos,
+            kind: EventKind::NoteOff { ch, key },
+            ..self.on
+        }
+    }
 }
 
 fn clip(
@@ -365,6 +413,7 @@ mod tests {
             playhead,
             sample_rate: SR,
             latency: 0,
+            waited: 0,
         }
     }
 
@@ -417,6 +466,75 @@ mod tests {
         play(&mut c, &[(5.0, 0.5, 62)], Some(&|clock| clock - 192_000));
         let (start, notes) = take(&c, &mut song(), 0);
         assert_eq!((start, notes), (0, vec![(1920, 960, 62)]));
+    }
+
+    /// One event at `at` seconds.
+    fn event(at: f64, playing: bool, kind: EventKind) -> RecMidi {
+        let clock = (at * SR) as u64;
+        RecMidi {
+            pos: if playing { clock } else { 0 },
+            clock,
+            playing,
+            recorded: false,
+            kind,
+        }
+    }
+
+    #[test]
+    fn loose_playing_in_a_loop_gives_every_note_once() {
+        let mut p = song();
+        p.loop_range = Some((Tick(0), Tick(3840)));
+        p.loop_enabled = true;
+        let mut c = Capture::default();
+        let pos = |clock: u64| clock % 96_000;
+        let notes = [
+            (0.5, 0.2, 60),
+            (1.5, 0.2, 62),
+            (2.52, 0.2, 60),
+            (3.49, 0.2, 62),
+        ];
+        play(&mut c, &notes, Some(&pos));
+        assert_eq!(take(&c, &mut p, 0).1.len(), 2);
+    }
+
+    #[test]
+    fn a_pedal_after_a_pause_does_not_join_two_phrases() {
+        let mut c = Capture::default();
+        play(&mut c, &[(0.0, 0.5, 60)], None);
+        let pedal = |val| EventKind::Cc { ch: 0, cc: 64, val };
+        c.push(T, event(60.0, false, pedal(1.0)));
+        play(&mut c, &[(60.5, 0.5, 62)], None);
+        c.push(T, event(200.0, false, pedal(0.0)));
+        assert_eq!(take(&c, &mut song(), 0), (0, vec![(0, 960, 62)]));
+    }
+
+    #[test]
+    fn held_keys_last_until_now_or_until_they_are_let_go_after_the_stop() {
+        let (ch, key, vel) = (0, 60, 0.5);
+        let mut c = Capture::default();
+        c.push(T, event(1.0, true, EventKind::NoteOn { ch, key, vel }));
+        let place = Place {
+            waited: 48_000,
+            ..place(0)
+        };
+        let mut p = song();
+        let got = c.take(&mut p, &place).unwrap();
+        UndoStack::new().perform(&mut p, got.edit, false).unwrap();
+        let Some(Clip::Midi(m)) = p.tracks[0].clips.last() else {
+            panic!("no clip");
+        };
+        assert_eq!(m.notes[0].length.0, 1920);
+        c.push(T, event(1.5, false, EventKind::NoteOff { ch, key }));
+        assert_eq!(take(&c, &mut song(), 0).1, [(1920, 960, 60)]);
+    }
+
+    #[test]
+    fn what_was_played_before_a_rebuild_is_another_phrase() {
+        let mut c = Capture::default();
+        play(&mut c, &[(3.0, 0.5, 60)], None);
+        c.restart();
+        play(&mut c, &[(8.0, 0.5, 62)], None);
+        assert_eq!(take(&c, &mut song(), 0), (0, vec![(0, 960, 62)]));
     }
 
     #[test]

@@ -40,6 +40,25 @@ pub struct MidiNote {
     pub ch: u8,
     /// How its pitch moves.
     pub bend: NoteBend,
+    /// How often it is left out (percent; 0 = always played).
+    pub skip: u8,
+}
+
+impl MidiNote {
+    /// Whether it sounds in round `pass` of the song. The same round always has the same
+    /// notes: an export sounds like playing from the start.
+    pub fn plays(&self, pass: u32) -> bool {
+        if self.skip == 0 {
+            return true;
+        }
+        // SplitMix64 of the note's place, its key and the round.
+        let place = (self.start.0 as u64) << 11 | u64::from(self.key) << 4 | u64::from(self.ch);
+        let mut z = place ^ u64::from(pass).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) % 100 >= u64::from(self.skip)
+    }
 }
 
 /// A controller change on the timeline.
@@ -102,6 +121,8 @@ pub struct MidiTrack {
     clock: u64,
     /// Position the next block must start at to count as continuous playback.
     expected: Option<u64>,
+    /// Jumps (rounds of a loop) since playing began: every round leaves out other notes.
+    pass: u32,
     /// First block not processed yet: switch every note off first. A rebuild hands a
     /// plugin instrument over with notes the old track (and its MIDI effects) started.
     fresh: bool,
@@ -326,6 +347,7 @@ impl MidiTrack {
             armed: true,
             clock: 0,
             expected: None,
+            pass: 0,
             fresh: true,
             sounding: [0; 128],
             release_clip_notes: false,
@@ -490,6 +512,9 @@ impl AudioNode for MidiTrack {
             }
             self.sounding = [0; 128];
         }
+        if !continuous {
+            self.pass = self.expected.map_or(0, |_| self.pass.wrapping_add(1));
+        }
         self.expected = ctx.playing.then_some(pos + n);
 
         if ctx.playing {
@@ -535,7 +560,7 @@ impl AudioNode for MidiTrack {
                     break;
                 }
                 let (s, e) = (at(note.start), at(note.end));
-                if e <= s {
+                if e <= s || !note.plays(self.pass) {
                     continue;
                 }
                 if (pos..pos + n).contains(&e) {
@@ -571,7 +596,7 @@ impl AudioNode for MidiTrack {
                 let Some(note) = self.notes.get(i).filter(|n| n.start.0 <= end_tick) else {
                     break;
                 };
-                if note.bend.is_plain() {
+                if note.bend.is_plain() || !note.plays(self.pass) {
                     continue;
                 }
                 let (note, s, e) = (*note, at(note.start), at(note.end));

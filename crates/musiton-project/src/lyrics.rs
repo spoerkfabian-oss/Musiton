@@ -278,6 +278,7 @@ mod tests {
             channel: 0,
             lyric: Syllable::NONE,
             bend: Default::default(),
+            skip: 0,
         };
         starts.iter().map(note).collect()
     }

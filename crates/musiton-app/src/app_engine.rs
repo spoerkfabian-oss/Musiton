@@ -109,6 +109,7 @@ impl App {
                         self.graph.sent_pad_notes = pads::PadNotes::default();
                         self.graph.sent_automation = None;
                         self.graph.midi_taps = built.midi_taps;
+                        self.midi.capture.restart();
                         self.graph.info = built.info;
                     }
                     Err(e) => tracing::error!("building the engine graph failed: {e}"),

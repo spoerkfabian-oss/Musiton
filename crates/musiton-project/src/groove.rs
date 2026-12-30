@@ -178,27 +178,33 @@ impl From<&Ready> for Groove {
 }
 
 impl Groove {
-    /// The groove that `notes` (of a clip) have; `bar`: ticks per bar. `None` without
-    /// notes. Steps no note plays get the average of the same place in the other beats.
-    pub fn of(notes: &[Note], bar: i64, name: String) -> Option<Self> {
-        let notes: Vec<&Note> = notes.iter().filter(|n| n.start.0 >= 0).collect();
+    /// The groove of the `notes` of a clip `length` ticks long; `bar`: ticks per bar. `None`
+    /// without notes. Steps no note plays get the average of the same place in the other beats.
+    pub fn of(notes: &[Note], length: i64, bar: i64, name: String) -> Option<Self> {
+        let notes: Vec<&Note> = notes
+            .iter()
+            .filter(|n| (0..length).contains(&n.start.0))
+            .collect();
         // The coarsest grid that keeps all notes apart: an eighth shuffle is one of eighths.
         let grids = [EIGHTH, SIXTEENTH, SIXTEENTH / 2];
         let step = grids.into_iter().find(|&s| fits(&notes, s));
         let step = step.unwrap_or(SIXTEENTH);
-        let last = notes.iter().map(|n| nearest(n.start.0, step)).max()?;
         let per_bar = (bar / step).max(1) as usize;
+        let steps = (length.max(1) as u64).div_ceil(step as u64) as usize;
+        let steps = steps.next_multiple_of(per_bar) as i64;
+        // An early first beat at the clip's end belongs to its start.
+        let step_of = |n: &Note| {
+            let k = nearest(n.start.0, step);
+            (k % steps, n.start.0 - k * step)
+        };
+        let last = notes.iter().map(|n| step_of(n).0).max()?;
         let count = (last as usize + 1).next_multiple_of(per_bar).min(MAX_STEPS);
         // Sum of lateness, sum of velocity, notes.
         let mut sums = vec![(0i64, 0.0f32, 0u16); count];
         for n in &notes {
-            let k = nearest(n.start.0, step);
+            let (k, late) = step_of(n);
             if let Some(s) = sums.get_mut(k as usize) {
-                *s = (
-                    s.0 + n.start.0 - k * step,
-                    s.1 + f32::from(n.velocity),
-                    s.2 + 1,
-                );
+                *s = (s.0 + late, s.1 + f32::from(n.velocity), s.2 + 1);
             }
         }
         let played = || sums.iter().filter(|s| s.2 > 0);
@@ -363,6 +369,7 @@ mod tests {
             channel: 0,
             lyric: Default::default(),
             bend: Default::default(),
+            skip: 0,
         }
     }
 
@@ -431,7 +438,7 @@ mod tests {
             .enumerate()
             .map(|(i, &t)| note(t, 100, 42, if i % 2 == 0 { 110 } else { 70 }))
             .collect();
-        let g = Groove::of(&played, BAR, "Mine".into()).unwrap();
+        let g = Groove::of(&played, BAR, BAR, "Mine".into()).unwrap();
         assert_eq!((g.step, g.steps.len()), (480, 8));
         let straight: Vec<Note> = (0..16).map(|i| note(i * 480, 100, 60, 90)).collect();
         let got = all(&g, &straight, Amount::default());
@@ -439,10 +446,17 @@ mod tests {
         assert_eq!(starts(&got[..8]), bar);
         assert_eq!(starts(&got[8..]), bar.map(|t| t + BAR));
         assert_eq!((got[0].velocity, got[1].velocity), (110, 70));
-        assert!(Groove::of(&[], BAR, String::new()).is_none());
+        assert!(Groove::of(&[], BAR, BAR, String::new()).is_none());
+        // A first beat played early, at the end of the clip.
+        let early = [note(960, 60, 42, 100), note(BAR - 40, 60, 42, 100)];
+        let g = Groove::of(&early, BAR, BAR, String::new()).unwrap();
+        assert_eq!((g.steps.len(), g.steps[0].late), (8, -40));
         // Sixteenths need the finer grid.
         let fine = [note(0, 60, 42, 100), note(255, 60, 42, 100)];
-        assert_eq!(Groove::of(&fine, BAR, String::new()).unwrap().step, 240);
+        assert_eq!(
+            Groove::of(&fine, BAR, BAR, String::new()).unwrap().step,
+            240
+        );
     }
 
     #[test]

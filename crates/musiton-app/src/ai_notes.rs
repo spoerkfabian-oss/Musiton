@@ -105,8 +105,13 @@ pub fn groove_edit(
             let Some(Clip::Midi(source)) = clips.find(|c| c.id() == ClipId(id)) else {
                 return Err(format!("there is no MIDI clip {id}"));
             };
-            Groove::of(&source.notes, bar_of(source), String::new())
-                .ok_or_else(|| format!("clip {id} has no notes"))?
+            Groove::of(
+                &source.notes,
+                source.length.0,
+                bar_of(source),
+                String::new(),
+            )
+            .ok_or_else(|| format!("clip {id} has no notes"))?
         }
         _ => return Err("give either groove or from_clip".into()),
     };

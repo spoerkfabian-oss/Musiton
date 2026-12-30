@@ -56,6 +56,7 @@ fn a_full_chain_does_not_allocate_and_ends_every_note() {
             key,
             vel: 0.8,
             ch: 0,
+            skip: 0,
         })
         .collect();
     let chain = MIDI_EFFECTS
