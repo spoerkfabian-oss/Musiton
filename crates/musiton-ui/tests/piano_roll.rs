@@ -134,7 +134,7 @@ fn drawing_in_the_controller_lane_adds_changes_and_right_drag_erases_them() {
 }
 
 #[test]
-fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
+fn dragging_in_a_lane_sets_what_belongs_to_the_note() {
     let ctx = egui::Context::default();
     let mut p = project();
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
@@ -167,6 +167,20 @@ fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
         clip.notes[0].skip
     );
     assert_eq!(clip.notes[0].velocity, 77);
+    for lane in [Lane::Pan, Lane::Filter] {
+        roll.lane = lane;
+        let found = (0..200).step_by(4).find_map(|x| {
+            let x = x as f32;
+            let stroke = (Pos2::new(x, 850.0), Pos2::new(x, 885.0));
+            drag(&ctx, &mut roll, &p, egui::PointerButton::Primary, stroke)
+        });
+        let shade = found.expect("no bar in the lane").notes[0].shade;
+        let (moved, other) = match lane {
+            Lane::Pan => (shade.pan, shade.tone),
+            _ => (shade.tone, shade.pan),
+        };
+        assert!(moved < -40 && other == 0, "{shade:?}");
+    }
 }
 
 /// Presses `key` with the mouse over the notes.

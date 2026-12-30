@@ -307,11 +307,7 @@ fn every_instrument_gives_single_notes_their_pan_and_filter() {
         if t.name != "Organ" {
             let left = sides(&sound(&[note(0, key, true), shade(0, key, -100, 0)]));
             let right = sides(&sound(&[note(0, key, true), shade(0, key, 100, 0)]));
-            assert!(
-                left.1 < 0.1 * r && left.0 > 0.5 * l,
-                "{}: {left:?}",
-                t.name
-            );
+            assert!(left.1 < 0.1 * r && left.0 > 0.5 * l, "{}: {left:?}", t.name);
             assert!(
                 right.0 < 0.1 * l && right.1 > 0.5 * r,
                 "{}: {right:?}",

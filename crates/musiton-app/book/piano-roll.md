@@ -23,6 +23,11 @@ A loop that is the same every time gets boring. Right-click a note and pull `Cha
 
 Good for soft extra snares, open hi-hats and single melody notes. Playing from the start always gives the same result, and so does the export.
 
+## Pan and filter of single notes
+Right-click a note: `Pan` moves only this note to the left or right, `Filter` makes only this note darker (below 0) or thinner (above 0). With `View` → `Pan` or `Filter` you drag a bar for every note instead; the middle line means unchanged.
+
+Try it on hi-hats: every second one a little to the left, the others a little to the right.
+
 ## The Notes menu
 - `Quantize` {key:quantize} moves notes onto the grid.
 - `Arpeggiate` plays a chord one note after the other, `Strum` like a guitar.

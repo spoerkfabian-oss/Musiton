@@ -2,6 +2,7 @@
 
 mod bends;
 mod grooves;
+mod lane;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -15,6 +16,7 @@ use crate::generate_panel::{GeneratePanel, Inputs};
 use crate::keymap::{self, Command};
 use crate::view::TimelineView;
 use crate::UiAction;
+pub use lane::Lane;
 use musiton_core::scale::{Scale, Snap as ScaleSnap, SongKeys, KEY_NAMES, SCALES};
 use musiton_project::cc_edit;
 use musiton_project::groove::{Amount, Groove};
@@ -94,7 +96,7 @@ enum DragKind {
         line: bool,
     },
     Box,
-    /// The value of the lane (velocity or chance) of note `index`.
+    /// The value of the lane of note `index`.
     Level {
         index: usize,
     },
@@ -113,36 +115,6 @@ struct Drag {
     at: Pos2,
     orig: Vec<Note>,
     idx: Vec<usize>,
-}
-
-/// What the lane under the notes shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Lane {
-    /// How hard each note is struck.
-    #[default]
-    Velocity,
-    /// How often each note is played.
-    Chance,
-    /// A controller.
-    Cc(u8),
-}
-
-impl Lane {
-    /// Value of `n` in this lane, from 0 to 1.
-    fn level(self, n: &Note) -> f32 {
-        match self {
-            Lane::Chance => 1.0 - f32::from(n.skip.min(100)) / 100.0,
-            _ => f32::from(n.velocity) / 127.0,
-        }
-    }
-
-    fn set_level(self, n: &mut Note, level: f32) {
-        match self {
-            // A note that is never played would only be confusing.
-            Lane::Chance => n.skip = 100 - (level * 100.0).round().clamp(1.0, 100.0) as u8,
-            _ => n.velocity = (level * 127.0).round().clamp(1.0, 127.0) as u8,
-        }
-    }
 }
 
 /// Piano roll state.
@@ -523,10 +495,10 @@ impl PianoRoll {
         self.keyboard(ui, keys, &mut actions);
         self.grid_ui(ui, grid, track, &clip, &notes, sig, &mut actions);
         match self.lane {
-            Lane::Velocity | Lane::Chance => self.level_ui(ui, vel_rect, &notes),
             Lane::Cc(controller) => {
                 self.cc_ui(ui, vel_rect, track, &clip, controller, sig, &mut actions);
             }
+            _ => self.level_ui(ui, vel_rect, &notes),
         }
         if let Some(at) = self.playhead {
             let x = grid.left() + self.view.x(at - clip.start.0 as f64);
@@ -811,45 +783,10 @@ impl PianoRoll {
             return;
         }
         ui.separator();
-        self.chance_slider(ui, track, clip, actions);
+        self.own_sliders(ui, track, clip, actions);
         ui.separator();
         ui.weak("Pitch");
         self.bend_menu(ui, track, clip, &self.sel(), actions);
-    }
-
-    /// How often the selected notes are played.
-    fn chance_slider(
-        &mut self,
-        ui: &mut Ui,
-        track: TrackId,
-        clip: &MidiClip,
-        actions: &mut Vec<UiAction>,
-    ) {
-        let sel = self.sel();
-        let Some(first) = sel.first().and_then(|&i| clip.notes.get(i)) else {
-            return;
-        };
-        let old = 100 - first.skip.min(99);
-        let mut chance = old;
-        let slider = egui::Slider::new(&mut chance, 1..=100).suffix(" %");
-        ui.add(slider.text("Chance"))
-            .on_hover_text("How often the note is played: at 50 % it is left out half of the time");
-        if chance == old {
-            return;
-        }
-        let mut notes = clip.notes.clone();
-        for &i in &sel {
-            if let Some(n) = notes.get_mut(i) {
-                n.skip = 100 - chance;
-            }
-        }
-        let merge = self.sliding.as_ref() == Some(&clip.notes);
-        self.sliding = Some(notes.clone());
-        let mut action = Self::commit(track, clip, notes);
-        if let UiAction::Edit { merge: m, .. } = &mut action {
-            *m = merge;
-        }
-        actions.push(action);
     }
 
     fn delete_selected(&mut self, track: TrackId, clip: &MidiClip) -> UiAction {
@@ -873,21 +810,18 @@ impl PianoRoll {
     /// Chooses what the lane under the notes shows (inside the "View" menu).
     fn lane_picker(&mut self, ui: &mut Ui, clip: &MidiClip) {
         let label = |lane: Lane| match lane {
-            Lane::Velocity => "Velocity".to_owned(),
-            Lane::Chance => "Chance".to_owned(),
             Lane::Cc(c) => {
                 // Controllers that have changes in this clip are marked.
                 let used = clip.cc.iter().any(|e| e.controller == c);
                 format!("{}{}", cc_edit::name(c), if used { " *" } else { "" })
             }
+            _ => lane.name().to_owned(),
         };
         ui.weak("Lane under the notes");
-        ui.radio_value(&mut self.lane, Lane::Velocity, label(Lane::Velocity));
-        ui.radio_value(&mut self.lane, Lane::Chance, label(Lane::Chance))
-            .on_hover_text(
-                "How often each note is played: a note at half height is left out in half of \
-                 the rounds",
-            );
+        for (lane, what) in Lane::OF_NOTES {
+            ui.radio_value(&mut self.lane, lane, lane.name())
+                .on_hover_text(what);
+        }
         ui.menu_button(
             match self.lane {
                 Lane::Cc(c) => format!("Controller: {}", label(Lane::Cc(c))),
@@ -2019,7 +1953,7 @@ impl PianoRoll {
         }
     }
 
-    /// The lane with one bar per note: velocity or chance.
+    /// The lane with one bar per note, for what belongs to the note itself.
     fn level_ui(&mut self, ui: &mut Ui, rect: Rect, notes: &[Note]) {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, crate::look::gray(ui.visuals(), 16));
@@ -2028,21 +1962,28 @@ impl PianoRoll {
             rect.top(),
             Stroke::new(1.0, crate::look::gray(ui.visuals(), 60)),
         );
+        if self.lane.rest() > 0.0 {
+            let middle = rect.bottom() - (rect.height() - 4.0) * self.lane.rest();
+            let line = Stroke::new(1.0, crate::look::gray(ui.visuals(), 48));
+            painter.hline(rect.x_range(), middle, line);
+        }
         for (i, n) in notes.iter().enumerate() {
             let x = rect.left() + self.view.x(n.start.0 as f64);
             if !rect.x_range().contains(x) {
                 continue;
             }
-            let h = (rect.height() - 4.0) * self.lane.level(n);
+            let y = |level: f32| rect.bottom() - (rect.height() - 4.0) * level;
+            let (from, to) = (y(self.lane.rest()), y(self.lane.level(n)));
             let c = if self.selected.contains(&i) {
                 ui.visuals().strong_text_color()
             } else {
                 note_color(ui.visuals(), self.color, n.velocity, false)
             };
-            painter.line_segment(
-                [Pos2::new(x, rect.bottom()), Pos2::new(x, rect.bottom() - h)],
-                Stroke::new(3.0, c),
-            );
+            painter.line_segment([Pos2::new(x, from), Pos2::new(x, to)], Stroke::new(3.0, c));
+            if self.lane.rest() > 0.0 {
+                // Notes in the middle have no bar.
+                painter.circle_filled(Pos2::new(x, to), 2.5, c);
+            }
         }
         let resp = ui.interact(rect, ui.scope_id().with("pr_vel"), Sense::drag());
         if resp.drag_started() {

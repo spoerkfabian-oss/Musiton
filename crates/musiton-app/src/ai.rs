@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 
 use crate::ai_notes::Part;
 use musiton_core::bend::{BendPoint, NoteBend, Vibrato, FULL, MAX_POINTS};
-use musiton_core::shade::NoteShade;
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
+use musiton_core::shade::NoteShade;
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_project::links;
 use musiton_project::lyrics::{self, Syllable};
