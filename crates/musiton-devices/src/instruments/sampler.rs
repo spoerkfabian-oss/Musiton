@@ -323,11 +323,10 @@ impl Sampler {
     }
 
     fn shade(&mut self, key: u8, shade: NoteShade) {
-        for v in self
-            .voices
-            .iter_mut()
-            .filter(|v| v.key == Some(key) && !v.pedal_held)
-        {
+        // One-shots of earlier hits may still sound.
+        let of_key = |v: &&mut Voice| v.playing && v.key == Some(key) && !v.pedal_held;
+        let newest = self.voices.iter_mut().filter(of_key).max_by_key(|v| v.age);
+        if let Some(v) = newest {
             v.shade.set(shade);
         }
     }
@@ -768,6 +767,30 @@ mod tests {
             out[9_600..].iter().all(|x| *x == 0.0),
             "key without pad is silent"
         );
+    }
+
+    #[test]
+    fn a_pan_leaves_earlier_hits_that_still_sound_alone() {
+        let pan = |offset, pan| Event {
+            offset,
+            kind: EventKind::Shade {
+                ch: 0,
+                key: 36,
+                shade: NoteShade { pan, tone: 0 },
+            },
+        };
+        let hits = |second: &[Event]| {
+            let mut s = sampler(vec![Zone::new(36, &sine(100.0, 0.5))], &[(id::DRUM, 1.0)]);
+            let mut events = vec![ev(0, 36, true, 1.0), pan(0, 100)];
+            events.extend_from_slice(second);
+            // The left side.
+            render(&mut s, &events, 9_600)
+        };
+        assert!(hits(&[]).iter().all(|x| *x == 0.0));
+        let both = hits(&[ev(4_800, 36, true, 1.0), pan(4_800, -100)]);
+        let mut alone = sampler(vec![Zone::new(36, &sine(100.0, 0.5))], &[(id::DRUM, 1.0)]);
+        let alone = render(&mut alone, &[ev(4_800, 36, true, 1.0)], 9_600);
+        assert_eq!(both, alone, "only the second hit is heard on the left");
     }
 
     #[test]

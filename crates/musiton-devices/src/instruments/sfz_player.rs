@@ -296,6 +296,8 @@ pub struct SfzPlayer {
     voices: Vec<Voice>,
     /// Velocity of the last note-on per key (for release samples).
     last_vel: [u8; 128],
+    /// Pan and filter of the last note per key (for release samples).
+    shades: [NoteShade; 128],
     /// Key switches and controller values (0 … 127).
     setup: SfzSetup,
     switch: Option<u8>,
@@ -337,6 +339,7 @@ impl SfzPlayer {
             by_key,
             voices: Vec::new(),
             last_vel: [64; 128],
+            shades: [NoteShade::default(); 128],
             switch: setup.keyswitch_default,
             cc,
             setup,
@@ -514,6 +517,10 @@ impl SfzPlayer {
             playing: true,
             pedal_held: false,
         };
+        if release {
+            let own = self.shades.get(usize::from(key)).copied();
+            v.shade.set(own.unwrap_or_default());
+        }
         // No decay time: hold the attack level (sustain = 1).
         let (decay, sustain) = if decay <= 0.0 {
             (0.01, 1.0)
@@ -556,6 +563,9 @@ impl SfzPlayer {
     }
 
     fn shade(&mut self, key: u8, shade: NoteShade) {
+        if let Some(own) = self.shades.get_mut(usize::from(key)) {
+            *own = shade;
+        }
         for v in self
             .voices
             .iter_mut()
@@ -682,6 +692,9 @@ impl AudioNode for SfzPlayer {
             match e.kind {
                 EventKind::NoteOn { key, vel, .. } => {
                     let vel = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
+                    if let Some(own) = self.shades.get_mut(usize::from(key)) {
+                        *own = NoteShade::default();
+                    }
                     if let Some(slot) = self.last_vel.get_mut(key as usize) {
                         *slot = vel;
                     }
@@ -901,6 +914,27 @@ mod tests {
         );
         assert!(magnitude(&out[..4_800], 1000.0) < 0.1 * magnitude(&out[..4_800], 440.0));
         assert!(magnitude(&out[7_200..], 1000.0) > 10.0 * magnitude(&out[7_200..], 440.0));
+    }
+
+    #[test]
+    fn a_release_sample_is_heard_where_its_note_was() {
+        let body = SfzRegion::new(sine(440.0, 0.05));
+        let tail = SfzRegion {
+            on_release: true,
+            ..SfzRegion::new(sine(1000.0, 0.5))
+        };
+        let tail_level = |pan| {
+            let shade = NoteShade { pan, tone: 0 };
+            let (ch, key) = (0, 60);
+            let kind = EventKind::Shade { ch, key, shade };
+            let on = ev(0, 60, true, 0.8);
+            let events = [on, Event { offset: 0, kind }, ev(4_800, 60, false, 0.0)];
+            let mut p = player(vec![body.clone(), tail.clone()]);
+            // The left side.
+            rms(&render(&mut p, &events, 19_200)[7_200..])
+        };
+        assert!(tail_level(-100) > 0.05);
+        assert!(tail_level(100) < 1e-6);
     }
 
     #[test]

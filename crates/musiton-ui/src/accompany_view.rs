@@ -35,11 +35,12 @@ fn step(edit: Edit) -> UiAction {
 /// Whether `track` can play `part`: a beat needs drums.
 fn suits(project: &Project, track: TrackId, part: Part) -> bool {
     let mut tracks = project.tracks.iter();
-    part != Part::Drums || tracks.any(|t| t.id == track && t.is_drums())
+    part != Part::Drums || tracks.any(|t| t.id == track && t.has_drum_kit())
 }
 
-const NO_DRUMS: &str = "For tracks with drums: a drum synth, a drum rack or a drum kit. If yours \
-                        plays drums anyway, put \"Drums\" into the track's name";
+const NO_DRUMS: &str =
+    "For tracks with a drum synth, a drum rack or a drum kit. If a plugin plays \
+                        your drums, put \"Drums\" into the track's name";
 
 /// The menu entry that makes `clip` an accompaniment. An empty chord lane is filled from the
 /// notes of the song first.
@@ -107,8 +108,11 @@ pub fn bar(ui: &mut Ui, project: &Project, track: TrackId, clip: &MidiClip) -> O
         for (part, name) in Part::ALL {
             let on = new.part == part;
             let button = egui::Button::selectable(on, name);
-            let button = ui.add_enabled(on || suits(project, track, part), button);
-            if button.on_disabled_hover_text(NO_DRUMS).clicked() {
+            let drums = part == Part::Drums;
+            let can = suits(project, track, part) && (drums || !project.chords.is_empty());
+            let button = ui.add_enabled(on || can, button);
+            let why = if drums { NO_DRUMS } else { NO_CHORDS };
+            if button.on_disabled_hover_text(why).clicked() {
                 new.part = part;
             }
         }

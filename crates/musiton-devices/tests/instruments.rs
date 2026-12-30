@@ -382,6 +382,24 @@ fn a_moving_pitch_is_smooth_and_independent_of_the_block_size() {
 }
 
 #[test]
+fn the_acid_bass_goes_back_to_the_pan_of_a_held_note() {
+    let acid = synths().find(|t| t.type_id == "acid").unwrap();
+    let events = [
+        note(0, 45, true),
+        shade(0, 45, -100, 0),
+        note(4_800, 57, true),
+        note(9_600, 57, false),
+    ];
+    let out = play(&acid, &[], &events, 24_000);
+    let right = |from: usize, to: usize| energy(&out[1][from..to]);
+    assert!(
+        right(5_000, 9_000) > 0.1,
+        "the second note is in the middle"
+    );
+    assert!(right(9_700, 24_000) < 1e-9, "the first one is left again");
+}
+
+#[test]
 fn a_bent_note_of_the_acid_bass_stays_when_an_older_one_ends() {
     let acid = synths().find(|t| t.type_id == "acid").unwrap();
     let render = |old_ends: &[(usize, Event)]| {

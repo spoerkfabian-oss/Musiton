@@ -82,9 +82,9 @@ pub fn accompany(
         m.accompany = None;
     } else {
         let part = named("part", &s.part, &Part::ALL)?;
-        let drums = p.tracks.iter().any(|t| t.id == track && t.is_drums());
+        let drums = p.tracks.iter().any(|t| t.id == track && t.has_drum_kit());
         if part == Part::Drums && !drums {
-            return Err("Drums need a drum track: drums, drumrack or a drum kit, or \"Drums\" in the track's name".into());
+            return Err("Drums need a track with drums, drumrack or a drum kit (a plugin: \"Drums\" in the track's name)".into());
         }
         if p.chords.is_empty() && part != Part::Drums {
             return Err("the chord lane is empty; use set_chords first".into());

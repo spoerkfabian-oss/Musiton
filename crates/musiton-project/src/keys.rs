@@ -10,13 +10,23 @@ use crate::{ChordMark, Clip, Edit, Note, Project, Track, TrackKind};
 impl Track {
     /// Whether the track plays drums: its keys are sounds, not pitches.
     pub fn is_drums(&self) -> bool {
-        let first = self.devices.first();
-        let by_device = first.is_some_and(|d| match d.type_id() {
+        self.has_drum_device() || names_drums(&self.name)
+    }
+
+    fn has_drum_device(&self) -> bool {
+        self.devices.first().is_some_and(|d| match d.type_id() {
             "drums" | "drumrack" => true,
             "sampler" => d.param(SAMPLER_DRUM_MODE).is_some_and(|v| v >= 0.5),
             _ => d.sfz().is_some_and(is_drum_kit),
-        });
-        by_device || names_drums(&self.name)
+        })
+    }
+
+    /// Whether the track has a whole drum kit, a drum on each key: a synth on a track called
+    /// "Kick" has none, a plugin or sample instrument is taken at the track's word.
+    pub fn has_drum_kit(&self) -> bool {
+        let first = self.devices.first();
+        let unknown = first.is_some_and(|d| d.is_plugin() || d.sfz().is_some());
+        self.has_drum_device() || (unknown && names_drums(&self.name))
     }
 }
 
@@ -247,6 +257,7 @@ mod tests {
             devices: vec![DeviceSlot::builtin(DeviceId(1), device)],
             ..Track::default()
         };
+        assert!(track("Beat", "drumrack").has_drum_kit());
         for name in [
             "Hi-hat",
             "Kick 2",
@@ -257,6 +268,7 @@ mod tests {
             "808 Claps",
         ] {
             assert!(track(name, "polysynth").is_drums(), "{name}");
+            assert!(!track(name, "polysynth").has_drum_kit(), "{name}");
         }
         for name in [
             "Phantom Bass",
