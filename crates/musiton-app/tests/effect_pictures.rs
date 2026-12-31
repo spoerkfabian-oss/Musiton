@@ -43,3 +43,69 @@ fn every_effect_draws_inside_its_picture() {
         }
     }
 }
+
+#[test]
+fn the_picture_of_the_loudness_effect_shows_what_it_does() {
+    use musiton_core::{MeterSegment, TempoMap};
+    use musiton_engine::node::{AudioIo, ProcessContext};
+    const FRAMES: usize = 48_000;
+    let info = musiton_devices::EFFECTS
+        .iter()
+        .find(|t| t.type_id == "loudness")
+        .unwrap();
+    let tempo = TempoMap::constant(120.0);
+    for (character, amount) in [(0.0, 0.5), (1.0, 1.0), (2.0, 0.7), (3.0, 1.0)] {
+        let value = |p: &ParamInfo| {
+            if p.name == "Amount" {
+                amount
+            } else {
+                character
+            }
+        };
+        let picture = &pictures(&Look {
+            type_id: info.type_id,
+            params: info.params,
+            value: &value,
+            bpm: 120.0,
+            time: None,
+            beat: None,
+            bar: 4.0,
+            key: None,
+        })[0];
+        let curve = &picture.lines.last().unwrap().points;
+        for level in [-55.0_f32, -40.0, -25.0, -10.0] {
+            let gain = 10.0_f32.powf(level / 20.0);
+            let sine = |i| gain * (i as f32 * 1_000.0 / 48_000.0 * std::f32::consts::TAU).sin();
+            let input = vec![(0..FRAMES).map(sine).collect::<Vec<f32>>(); 2];
+            let mut out = vec![vec![0.0; FRAMES]; 2];
+            let values = [(0, amount), (1, character)];
+            let mut fx = musiton_devices::create_effect("loudness", &values).0;
+            fx.prepare(48_000.0, FRAMES);
+            let ctx = ProcessContext {
+                sample_rate: 48_000.0,
+                frames: FRAMES,
+                playing: true,
+                sample_pos: 0,
+                tempo: &tempo,
+                meter: MeterSegment::default(),
+                key: None,
+                metronome: None,
+                inputs: &[],
+                recording: false,
+                punch: None,
+                live_midi: &[],
+            };
+            fx.process(&ctx, &mut AudioIo::new(&input, &mut out, FRAMES), &[]);
+            let peak = out[0][FRAMES / 2..]
+                .iter()
+                .fold(0.0_f32, |m, x| m.max(x.abs()));
+            let heard = 20.0 * peak.log10();
+            let at = ((level + 60.0) / 60.0 * (curve.len() - 1) as f32).round() as usize;
+            let drawn = curve[at][1] * 60.0 - 60.0;
+            assert!(
+                (heard - drawn).abs() < 1.5,
+                "character {character} at {level} dB: drawn {drawn}, heard {heard}"
+            );
+        }
+    }
+}

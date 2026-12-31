@@ -13,6 +13,7 @@ pub mod ducker;
 pub mod eq;
 pub mod gate;
 pub mod limiter;
+pub mod loudness;
 pub mod modulation;
 pub mod multiband;
 pub mod phaser;

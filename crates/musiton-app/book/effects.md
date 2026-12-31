@@ -13,6 +13,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 - `Limiter`: a ceiling that nothing passes.
 - `Gate`: silence between the notes.
 - `Transient shaper`: more or less attack on drums.
+- `Loudness (one knob)`: turn it up until it is loud enough. Good on drums or as the last effect of a song. Too much makes everything flat.
 - `Multiband dynamics`: a compressor for lows, mids and highs.
 - `Ducker (pumping)`: the volume dips on every beat, as in house music.
 

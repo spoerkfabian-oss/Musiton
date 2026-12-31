@@ -32,6 +32,7 @@ fn golden_renders() {
         "tremolo",
         "bitcrusher",
         "multiband",
+        "loudness",
         "vintage",
     ] {
         let out = render(name, &[], &input);

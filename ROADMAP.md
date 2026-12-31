@@ -260,7 +260,7 @@ Mixing and effects:
 - [ ] Convolution reverb (rooms from impulse responses)
 - [ ] Vocoder (dropped earlier, wanted again)
 - [ ] Multiband distortion (Roar)
-- [ ] One-knob loudness effect (Soundgoodizer)
+- [x] One-knob loudness effect (Soundgoodizer)
 - [ ] Parallel effect chains
 - [ ] The level of a track moves any knob (peak controller)
 - [ ] Formulas that move knobs
