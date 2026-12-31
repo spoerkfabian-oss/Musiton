@@ -1,4 +1,4 @@
-//! Small radix-2 FFT for spectrum displays (not used on the audio thread).
+//! Small radix-2 FFT for spectrum displays and convolution.
 
 use std::f32::consts::TAU;
 
@@ -43,6 +43,30 @@ fn fft(re: &mut [f32], im: &mut [f32], twiddles: &[(f32, f32)]) {
             }
         }
         len *= 2;
+    }
+}
+
+/// An FFT of one length with its tables (made off the audio thread, then allocation-free).
+#[derive(Debug, Clone)]
+pub struct Fft {
+    turns: Vec<(f32, f32)>,
+}
+
+impl Fft {
+    /// For `n` points (rounded up to a power of two, at least 2).
+    pub fn new(n: usize) -> Self {
+        Self {
+            turns: twiddles(n.max(2).next_power_of_two()),
+        }
+    }
+
+    /// In-place FFT of `re` + i·`im`. Swapping the two gives the inverse, `n` times as large.
+    /// Does nothing when they are not as long as the FFT.
+    pub fn run(&self, re: &mut [f32], im: &mut [f32]) {
+        let n = 2 * self.turns.len();
+        if re.len() == n && im.len() == n {
+            fft(re, im, &self.turns);
+        }
     }
 }
 

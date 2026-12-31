@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod biquad;
+pub mod convolve;
 pub mod crossover;
 pub mod delay;
 pub mod env;
