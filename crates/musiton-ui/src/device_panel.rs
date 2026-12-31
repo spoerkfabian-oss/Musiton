@@ -1370,10 +1370,40 @@ fn param_knobs(
             size,
         },
     );
+    let steps = ty.type_id == "timeshaper";
+    if steps {
+        let beat = playhead.map(|tick| (tick - meter.tick as f64) / musiton_core::PPQ as f64);
+        let id = egui::Id::unique(("time-steps", d.id));
+        let at = |p: &ParamInfo| {
+            let auto = playhead.and_then(|tick| automated_value(t, d.id, p, tick));
+            let set = d.param(p.id.0).unwrap_or(p.default);
+            crate::time_steps::Value {
+                now: auto.unwrap_or(set),
+                set,
+                automated: auto.is_some(),
+            }
+        };
+        if let Some(drawn) = crate::time_steps::show(ui, id, ty.params, &at, beat, size) {
+            let set = |&(param, value): &(u64, f32)| {
+                let default = ty.params.iter().find(|p| p.id.0 == param);
+                Edit::SetDeviceParam {
+                    track,
+                    device: d.id,
+                    param,
+                    value: (default.map(|p| p.default) != Some(value)).then_some(value),
+                }
+            };
+            actions.push(UiAction::Edit {
+                edit: Edit::Batch(drawn.values.iter().map(set).collect()),
+                merge: drawn.merge,
+            });
+        }
+    }
     let mut shown: Vec<&ParamInfo> = ty
         .params
         .iter()
         .filter(|p| Some(p.id.0) != ty.sidechain_param && show(p.id.0))
+        .filter(|p| !(steps && crate::time_steps::shows(p.name)))
         .collect();
     // An A/B instrument shows its own knobs (Morph, Volume) before the layer's.
     if let Some(n) = ty.layers {

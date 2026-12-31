@@ -1,5 +1,5 @@
-//! Behaviour of the colour and dynamics effects of phase 20: bit crusher, multiband
-//! dynamics and vintage. (Golden renders: `effects_more.rs`; preset ranges, knobs, block
+//! Behaviour of the colour and dynamics effects: bit crusher, multiband dynamics, vintage
+//! and loudness. (Golden renders: `effects_more.rs`; preset ranges, knobs, block
 //! sizes and allocation: the tests that cover every effect.)
 
 mod common;
@@ -8,7 +8,7 @@ use common::*;
 use musiton_core::ids::ParamId;
 use musiton_core::{MeterSegment, TempoMap};
 use musiton_devices::create_effect;
-use musiton_devices::effects::{bitcrusher, multiband, vintage};
+use musiton_devices::effects::{bitcrusher, loudness, multiband, vintage};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 use musiton_engine::nodes::FxSlot;
 
@@ -473,4 +473,77 @@ fn vintage_hiss_is_as_loud_at_every_sample_rate() {
         let change = 20.0 * (hiss(rate) / base).log10();
         assert!(change.abs() < 1.0, "{rate} Hz: {change} dB");
     }
+}
+
+/// Two seconds like a small song: a kick on every half beat, a bass, a chord and hiss.
+fn small_song() -> [Vec<f32>; 2] {
+    let mut noise = 1_u32;
+    let x: Vec<f32> = (0..96_000)
+        .map(|i| {
+            let t = i as f32 / SR;
+            let tone = |hz: f32| (std::f32::consts::TAU * hz * t).sin();
+            let beat = (t * 4.0).fract() / 4.0;
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = noise as f32 / u32::MAX as f32 - 0.5;
+            0.4 * (-beat * 20.0).exp() * (330.0 * beat).sin()
+                + 0.1 * tone(55.0)
+                + 0.03 * (tone(440.0) + tone(554.4) + tone(659.3))
+                + 0.05 * (-beat * 40.0).exp() * hiss
+        })
+        .collect();
+    [x.clone(), x]
+}
+
+fn lufs(x: &[Vec<f32>; 2]) -> f64 {
+    let measured = musiton_dsp::loudness::measure(x, f64::from(SR));
+    measured.integrated.expect("not silent")
+}
+
+#[test]
+fn loudness_grows_with_the_knob_and_never_clips() {
+    let input = small_song();
+    let before = lufs(&input);
+    for character in 0..4 {
+        let mut last = before - 0.5;
+        for amount in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let p = [
+                (loudness::id::AMOUNT, amount),
+                (loudness::id::CHARACTER, character as f32),
+            ];
+            let out = render("loudness", &p, &input);
+            let now = lufs(&out);
+            println!("{character} {amount}: {:.1} dB", now - before);
+            assert!(now > last, "character {character} at {amount}");
+            assert!(peak(&out[0]) <= 0.967, "ceiling of -0.3 dB");
+            last = now;
+        }
+        assert!(
+            (8.0..16.0).contains(&(last - before)),
+            "{character}: {last}"
+        );
+    }
+}
+
+#[test]
+fn loudness_at_zero_only_delays_by_the_reported_latency() {
+    let mut fx = create_effect("loudness", &[(loudness::id::AMOUNT, 0.0)]).0;
+    let out = run(
+        fx.as_mut(),
+        &sine(1_000.0, 0.3, 48_000),
+        256,
+        &[],
+        &mut |_, _| {},
+    );
+    assert!((rms(&out[0][24_000..]) - 0.3 / 2.0_f32.sqrt()).abs() < 0.002);
+    let mut impulse = [vec![0.0; 9_600], vec![0.0; 9_600]];
+    impulse.iter_mut().for_each(|x| x[4_800] = 0.3);
+    let out = render("loudness", &[(loudness::id::AMOUNT, 0.0)], &impulse);
+    let top = out[0].iter().map(|x| x.abs()).enumerate();
+    let at = top.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap().0;
+    assert!(at.abs_diff(4_800 + fx.latency() as usize) <= 1, "{at}");
+}
+
+#[test]
+fn loudness_wakes_up_the_same_at_every_block_size() {
+    waking_ignores_the_block_size("loudness", &[(loudness::id::AMOUNT, 1.0)]);
 }

@@ -13,6 +13,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 - `Limiter`: a ceiling that nothing passes.
 - `Gate`: silence between the notes.
 - `Transient shaper`: more or less attack on drums.
+- `Loudness (one knob)`: turn it up until it is loud enough. Good on drums or as the last effect of a song. Too much makes everything flat.
 - `Multiband dynamics`: a compressor for lows, mids and highs.
 - `Ducker (pumping)`: the volume dips on every beat, as in house music.
 
@@ -24,6 +25,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 - `Chorus`, `Flanger`, `Phaser`: wide and swirling.
 - `Tremolo / auto pan`: volume or side in time with the song.
 - `Beat repeat`: stutters and fills.
+- `Time shaper`: tape stops, stutters, scratches and reversed sound on steps you paint. Choose an action beside `Paint` and draw it over the steps. The bars below are the level of each step, good for a rhythmic gate. In 3/4 set `Steps` to 12.
 
 ## Tools
 - `Utility`: volume, stereo width, mono. `Analyzer`: shows what you hear.

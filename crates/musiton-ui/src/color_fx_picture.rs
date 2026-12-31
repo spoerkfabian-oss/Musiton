@@ -1,5 +1,5 @@
-//! Live pictures of the colour and dynamics effects: bit crusher, multiband dynamics and
-//! vintage.
+//! Live pictures of the colour and dynamics effects: bit crusher, multiband dynamics,
+//! loudness and vintage.
 
 use crate::device_picture::{db_to_gain, Ink, Look, Picture, N};
 
@@ -94,6 +94,28 @@ pub(crate) fn multiband(look: &Look) -> Vec<Picture> {
             .line(Ink::Main, points);
     }
     vec![bands, levels]
+}
+
+/// What the loudness effect does to quiet and loud sound in the mids (−60 … 0 dB in and
+/// out). `musiton-app/tests/effect_pictures.rs` compares it with the effect.
+pub(crate) fn loudness(look: &Look) -> Picture {
+    let amount = look.or("Amount", 0.4).clamp(0.0, 1.0);
+    // Ratio, drive, and gain of the mids with the makeup, as in the effect.
+    let (ratio, drive, gain) = match look.option("Character") {
+        Some("Warm") => (3.0, 1.8, 12.0),
+        Some("Bright") => (3.0, 1.5, 12.0),
+        Some("Heavy") => (8.0, 2.4, 11.0),
+        _ => (3.0_f32, 1.4_f32, 12.0),
+    };
+    Picture::new("Quiet and loud")
+        .line(Ink::Guide, vec![[0.0, 0.0], [1.0, 1.0]])
+        .curve(Ink::Main, N, move |x| {
+            let level = x * 60.0 - 60.0;
+            let bands = bend(-40.0 - level, 2.0).min(24.0) - bend(level + 26.0, ratio);
+            let v = db_to_gain(level + amount * (bands + gain));
+            let v = v + ((v * drive).tanh() / drive.tanh() - v) * amount;
+            (20.0 * v.max(1e-6).log10().min(0.0) + 60.0) / 60.0
+        })
 }
 
 /// How many dB a level `over` dB beyond a threshold is pulled back at `ratio` (6 dB knee).

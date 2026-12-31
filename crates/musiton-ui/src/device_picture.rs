@@ -167,8 +167,9 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
     }
     let mut out = Vec::new();
     match look.type_id {
-        "eq" => {}       // The EQ has its own curve over the spectrum.
-        "analyzer" => {} // It has a view of its own (`analyzer_view`).
+        "eq" => {}         // The EQ has its own curve over the spectrum.
+        "analyzer" => {}   // It has a view of its own (`analyzer_view`).
+        "timeshaper" => {} // Its steps are the picture (`time_steps`).
         "compressor" => out.push(compressor(look)),
         "gate" => out.push(gate(look)),
         "limiter" => out.push(limiter(look)),
@@ -182,6 +183,7 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "tremolo" => out.push(tremolo(look)),
         "bitcrusher" => out.push(crate::color_fx_picture::bitcrusher(look)),
         "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
+        "loudness" => out.push(crate::color_fx_picture::loudness(look)),
         "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
         "granular" => {
             out.push(grains(look));

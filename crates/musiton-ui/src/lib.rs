@@ -28,6 +28,7 @@ pub mod score_view;
 pub mod shortcuts;
 pub mod step_seq;
 pub(crate) mod tempo_fx_picture;
+pub mod time_steps;
 pub mod view;
 pub mod window_bar;
 

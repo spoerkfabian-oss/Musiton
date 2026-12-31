@@ -83,6 +83,23 @@ impl Beats<'_> {
         }
         self.from + self.step * (pos % STEP) as f64
     }
+
+    /// Samples from beat `from` to beat `to`, along the tempo curve.
+    pub(crate) fn samples(&self, from: f64, to: f64) -> f64 {
+        if let Some((_, step)) = self.grid {
+            return (to - from) / step.max(1e-9);
+        }
+        let sample = |beat: f64| {
+            let tick = self.origin + beat * PPQ as f64;
+            self.tempo.tick_to_sample(tick, self.sample_rate)
+        };
+        sample(to) - sample(from)
+    }
+
+    /// Beats per sample where [`Self::at`] was asked last.
+    pub(crate) fn per_sample(&self) -> f64 {
+        self.grid.map_or(self.step, |(_, step)| step)
+    }
 }
 
 #[cfg(test)]
