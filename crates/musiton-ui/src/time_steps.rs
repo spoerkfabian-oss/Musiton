@@ -17,6 +17,17 @@ pub fn shows(name: &str) -> bool {
     name.starts_with("Action ") || name.starts_with("Level ")
 }
 
+/// Where a parameter stands.
+#[derive(Debug, Clone, Copy)]
+pub struct Value {
+    /// What is heard (and shown).
+    pub now: f32,
+    /// What it is set to.
+    pub set: f32,
+    /// Automation moves it: it cannot be drawn.
+    pub automated: bool,
+}
+
 /// What was drawn: new values of one row, and whether they belong to the stroke before.
 pub struct Drawn {
     /// (parameter id, value) of every step of the row.
@@ -75,15 +86,16 @@ fn color(action: usize) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// Draws the pattern of `params` with their values; `beat` is the song position while
+/// Draws the pattern of `params`, which stand at `value`; `beat` is the song position while
 /// playing. Returns what was drawn with the mouse.
 pub fn show(
     ui: &mut Ui,
     id: Id,
     params: &[ParamInfo],
-    value: &dyn Fn(&ParamInfo) -> f32,
+    at: &dyn Fn(&ParamInfo) -> Value,
     beat: Option<f64>,
 ) -> Option<Drawn> {
+    let value = |p: &ParamInfo| at(p).now;
     let row = |start: &str| -> Vec<&ParamInfo> {
         params
             .iter()
@@ -175,14 +187,14 @@ pub fn show(
             .clone()
             .on_hover_text_at_pointer(format!("Step {}: {name}", k + 1));
     }
-    let painted = stroke(ui, &paint, &actions, value, |pos, old| {
+    let painted = stroke(ui, &paint, &actions, at, |pos, old| {
         let k = step_at(pos.x);
         // A click on what is there already takes it away.
         let there = actions.get(k).map(|p| value(p).round() as usize) == Some(brush);
         let paint = old.unwrap_or(if there { 0.0 } else { brush as f32 });
         (k, paint)
     });
-    let drawn = stroke(ui, &draw, &levels, value, |pos, _| {
+    let drawn = stroke(ui, &draw, &levels, at, |pos, _| {
         let level = ((bottom.bottom() - pos.y) / bottom.height()).clamp(0.0, 1.0);
         let level = if level > 1.0 - SNAP { 1.0 } else { level };
         (step_at(pos.x), if level < SNAP { 0.0 } else { level })
@@ -196,7 +208,7 @@ fn stroke(
     ui: &Ui,
     response: &Response,
     row: &[&ParamInfo],
-    value: &dyn Fn(&ParamInfo) -> f32,
+    value: &dyn Fn(&ParamInfo) -> Value,
     at: impl Fn(Pos2, Option<f32>) -> (usize, f32),
 ) -> Option<Drawn> {
     let id = response.id.with("stroke");
@@ -210,7 +222,7 @@ fn stroke(
     let before: Option<Drag> = ui.data(|d| d.get_temp(id));
     let (k, new) = at(pos, before.map(|b| b.paint));
     let (from, start) = before.map_or((k, new), |b| b.at);
-    let mut values: Vec<(u64, f32)> = row.iter().map(|p| (p.id.0, value(p))).collect();
+    let mut values: Vec<(u64, f32)> = row.iter().map(|p| (p.id.0, value(p).set)).collect();
     let mut changed = false;
     // A fast mouse skips steps: they lie on the line between.
     for j in from.min(k)..=from.max(k) {
@@ -219,7 +231,8 @@ fn stroke(
         } else {
             j.abs_diff(from) as f32 / k.abs_diff(from) as f32
         };
-        if let Some((_, old)) = values.get_mut(j) {
+        let fixed = row.get(j).is_none_or(|p| value(p).automated);
+        if let Some((_, old)) = values.get_mut(j).filter(|_| !fixed) {
             let v = start + (new - start) * share;
             changed |= *old != v;
             *old = v;

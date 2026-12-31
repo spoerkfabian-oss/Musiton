@@ -11,7 +11,7 @@ use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use super::song_clock::SongClock;
+use super::song_clock::{Beats, SongClock};
 use crate::voices::Params;
 
 /// Steps of a pattern at most.
@@ -220,8 +220,8 @@ pub const PRESETS: super::presets::Presets = &[
 
 /// Cross-fade before a jump, and after a change of the pattern (seconds).
 const FADE_SECS: f64 = 0.003;
-/// The oldest sound that can be played (seconds).
-const MEMORY_SECS: f64 = 10.0;
+/// The oldest sound that can be played (seconds): the longest pattern backwards at 120 bpm.
+const MEMORY_SECS: f64 = 16.0;
 
 /// The pattern as it is set.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -268,6 +268,7 @@ impl Pattern {
             step: k,
             left,
             delay: 0.0,
+            cell: None,
             jump: f64::INFINITY,
             after: 0.0,
         };
@@ -280,6 +281,7 @@ impl Pattern {
         now.delay = action.delay(t, len);
         now.jump = len - t;
         if let Action::Repeat(cell) = action {
+            now.cell = Some(t - now.delay);
             let next = ((t / cell).floor() + 1.0) * cell;
             if next < len - 1e-9 {
                 now.jump = next - t;
@@ -294,6 +296,8 @@ struct Moment {
     step: usize,
     left: f64,
     delay: f64,
+    /// Beats since this repeat began.
+    cell: Option<f64>,
     jump: f64,
     after: f64,
 }
@@ -373,6 +377,8 @@ impl TimeShaper {
         let back = delay.ceil() as usize;
         let t = (back as f64 - delay) as f32;
         let len = self.memory[0].len();
+        // The memory ends softly.
+        let gain = ((len as f64 - 4.0 - delay) / f64::from(self.fade)).clamp(0.0, 1.0) as f32;
         [0, 1].map(|ch| {
             // The sample `back - k` samples ago.
             let at = |k: isize| {
@@ -389,13 +395,13 @@ impl TimeShaper {
             };
             let y1 = at(0);
             if t == 0.0 {
-                return y1;
+                return y1 * gain;
             }
             let (y0, y2, y3) = (at(-1), at(1), at(2));
             let a = -0.5 * y0 + 1.5 * y1 - 1.5 * y2 + 0.5 * y3;
             let b = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
             let c = -0.5 * y0 + 0.5 * y2;
-            ((a * t + b) * t + c) * t + y1
+            (((a * t + b) * t + c) * t + y1) * gain
         })
     }
 
@@ -403,22 +409,30 @@ impl TimeShaper {
         self.p.get(id::LEVEL + step as u64)
     }
 
-    /// The sound at `beat`, where a beat has `len` samples.
-    fn sound(&mut self, beat: f64, len: f64) -> [f32; 2] {
+    /// The sound at `beat`, where a beat has about `len` samples.
+    fn sound(&mut self, beats: &Beats, beat: f64, len: f64) -> [f32; 2] {
         let now = self.pattern.at(beat);
-        // Repeats are exact copies: a whole number of samples.
-        let samples = |step: usize, delay: f64| match self.pattern.action(step) {
-            Action::Repeat(_) => (delay * len).round(),
-            _ => delay * len,
+        // `delay` in samples. A repeat that began at beat `cell` was a whole number of them
+        // late then, so at a steady tempo it is an exact copy.
+        let samples = |delay: f64, cell: Option<f64>| {
+            if delay <= 0.0 {
+                return 0.0;
+            }
+            let whole = cell.map_or(0.0, |cell| {
+                let exact = beats.samples(cell - delay, cell);
+                // Not at .5, where rounding would flip to and fro.
+                (exact - 0.01).round() - exact
+            });
+            (beats.samples(beat - delay, beat) + whole).max(0.0)
         };
-        let delay = samples(now.step, now.delay);
+        let delay = samples(now.delay, now.cell.map(|t| beat - t));
         let mut y = self.read(delay);
         let fade = f64::from(self.fade);
-        // Not over more than half of a short cell.
         let left = now.jump * len;
         if left < fade {
             let share = (1.0 - left / fade) as f32;
-            let next = self.read(samples(now.step, now.after));
+            let cell = now.cell.map(|_| beat + now.jump);
+            let next = self.read(samples(now.after, cell));
             for (y, n) in y.iter_mut().zip(next) {
                 *y += (n - *y) * share;
             }
@@ -488,7 +502,6 @@ impl AudioNode for TimeShaper {
             self.pattern = pattern;
             self.jumped = true;
         }
-        let rate = f64::from(self.sample_rate);
         let mut beats = self.clock.block(ctx, n);
         for i in 0..n {
             self.p.tick();
@@ -503,8 +516,7 @@ impl AudioNode for TimeShaper {
                 self.jumped = true;
             }
             self.expected = Some(beat + per_sample);
-            // Nothing older than the memory (very slow songs).
-            let wet = self.sound(beat, (1.0 / per_sample).min(60.0 * rate));
+            let wet = self.sound(&beats, beat, 1.0 / per_sample);
             let mix = self.p.get(id::MIX);
             for ch in 0..2 {
                 if let Some(o) = io.output(ch).get_mut(i) {
@@ -538,6 +550,7 @@ impl AudioNode for TimeShaper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use musiton_core::{MeterSegment, TempoMap, TempoPoint, Tick};
 
     fn set(actions: &[u8; STEPS]) -> Pattern {
         let mut p = Params::new(&PARAMS);
@@ -559,6 +572,75 @@ mod tests {
         assert_eq!(p.at(2.8).delay, 0.0);
         // The pattern starts again after a bar.
         assert_eq!(p.at(4.0 + 2.3).delay, p.at(2.3).delay);
+    }
+
+    /// A 110 Hz tone through the preset `name` in a song with `tempo`.
+    fn render(name: &str, tempo: Vec<TempoPoint>, secs: usize, block: usize) -> Vec<f32> {
+        const SR: f32 = 48_000.0;
+        let mut fx = TimeShaper::default();
+        let (_, values) = PRESETS.iter().find(|(n, _)| *n == name).unwrap();
+        for &(id, v) in *values {
+            fx.set_param(ParamId(id), v);
+        }
+        fx.prepare(SR, block);
+        let tempo = TempoMap::from(tempo);
+        let mut out = Vec::new();
+        while out.len() < secs * SR as usize {
+            let tone =
+                |i| 0.5 * ((out.len() + i) as f32 * 110.0 / SR * std::f32::consts::TAU).sin();
+            let ins = vec![(0..block).map(tone).collect::<Vec<f32>>(); 2];
+            let mut outs = vec![vec![0.0; block]; 2];
+            let ctx = ProcessContext {
+                sample_rate: SR,
+                frames: block,
+                playing: true,
+                sample_pos: out.len() as u64,
+                tempo: &tempo,
+                meter: MeterSegment::default(),
+                key: None,
+                metronome: None,
+                inputs: &[],
+                recording: false,
+                punch: None,
+                live_midi: &[],
+            };
+            fx.process(&ctx, &mut AudioIo::new(&ins, &mut outs, block), &[]);
+            out.extend_from_slice(&outs[0]);
+        }
+        out.truncate(secs * SR as usize);
+        out
+    }
+
+    fn steepest(x: &[f32]) -> f32 {
+        x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+    }
+
+    #[test]
+    fn a_change_of_tempo_does_not_click() {
+        let at = |beat: i64, bpm| TempoPoint::step(Tick(beat * musiton_core::PPQ), bpm);
+        let step = vec![at(0, 120.0), at(6, 90.0)];
+        let ramp = vec![
+            TempoPoint {
+                ramp: true,
+                ..at(0, 120.0)
+            },
+            at(8, 180.0),
+        ];
+        for tempo in [step, ramp] {
+            for name in ["Half time", "Roll into the drop", "Long tape stop"] {
+                let x = render(name, tempo.clone(), 5, 256);
+                // The tone itself moves by 0.0072.
+                assert!(steepest(&x) < 0.03, "{name}: {}", steepest(&x));
+                assert_eq!(x, render(name, tempo.clone(), 5, 61), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pattern_longer_than_the_memory_ends_softly() {
+        let slow = vec![TempoPoint::step(Tick(0), 20.0)];
+        let x = render("Half time", slow, 40, 480);
+        assert!(steepest(&x) < 0.03, "{}", steepest(&x));
     }
 
     #[test]

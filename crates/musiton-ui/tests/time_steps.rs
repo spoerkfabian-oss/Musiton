@@ -2,7 +2,7 @@
 
 use egui::{Pos2, RawInput, Rect};
 use musiton_core::params::ParamInfo;
-use musiton_ui::time_steps::{show, Drawn};
+use musiton_ui::time_steps::{show, Drawn, Value};
 
 const OPTIONS: &[&str] = &["Play", "Repeat 1/8", "Tape stop"];
 const PARAMS: [ParamInfo; 8] = [
@@ -15,6 +15,9 @@ const PARAMS: [ParamInfo; 8] = [
     ParamInfo::new(6, "Level 3", 0.0, 1.0, 1.0),
     ParamInfo::new(7, "Level 4", 0.0, 1.0, 1.0),
 ];
+
+/// The first level is automated: it is at 0.2, whatever it is set to.
+const AUTOMATED: u64 = 4;
 
 /// Moves the pressed mouse along `path`, one frame each, and applies what is drawn.
 fn drag(ctx: &egui::Context, values: &mut [f32; 8], path: &[(f32, f32)]) -> Vec<Drawn> {
@@ -46,7 +49,15 @@ fn drag(ctx: &egui::Context, values: &mut [f32; 8], path: &[(f32, f32)]) -> Vec<
         };
         let mut drawn = None;
         let mut out = ctx.run_ui(raw, |ui| {
-            let value = |p: &ParamInfo| values[p.id.0 as usize];
+            let value = |p: &ParamInfo| {
+                let set = values[p.id.0 as usize];
+                let automated = p.id.0 == AUTOMATED;
+                Value {
+                    now: if automated { 0.2 } else { set },
+                    set,
+                    automated,
+                }
+            };
             drawn = show(ui, egui::Id::unique("steps"), &PARAMS, &value, None);
         });
         out.textures_delta.clear();
@@ -94,7 +105,8 @@ fn levels_are_drawn_as_a_line() {
     let (_, top) = rows(&ctx);
     let mut values = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     drag(&ctx, &mut values, &[(20.0, top + 55.0), (110.0, top + 1.0)]);
-    assert_eq!((values[4], values[6], values[7]), (0.0, 1.0, 1.0));
+    // The automated one keeps what it is set to.
+    assert_eq!((values[4], values[6], values[7]), (1.0, 1.0, 1.0));
     assert!((values[5] - 0.5).abs() < 0.02, "{values:?}");
     assert_eq!(values[..4], [0.0; 4]);
 }
