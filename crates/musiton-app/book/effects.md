@@ -24,6 +24,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 - `Chorus`, `Flanger`, `Phaser`: wide and swirling.
 - `Tremolo / auto pan`: volume or side in time with the song.
 - `Beat repeat`: stutters and fills.
+- `Time shaper`: tape stops, stutters, scratches and reversed sound on steps you paint. Choose an action beside `Paint` and draw it over the steps. The bars below are the level of each step, good for a rhythmic gate. In 3/4 set `Steps` to 12.
 
 ## Tools
 - `Utility`: volume, stereo width, mono. `Analyzer`: shows what you hear.

@@ -256,7 +256,7 @@ Notes and rhythm:
 - [x] Drums as a fourth accompaniment part
 
 Mixing and effects:
-- [ ] Stutter / tape stop / scratch effect on drawn patterns (Gross Beat)
+- [x] Stutter / tape stop / scratch effect on drawn patterns (Gross Beat)
 - [ ] Convolution reverb (rooms from impulse responses)
 - [ ] Vocoder (dropped earlier, wanted again)
 - [ ] Multiband distortion (Roar)
