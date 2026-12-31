@@ -805,10 +805,16 @@ pub fn build(
                     None => continue,
                 }
             } else {
-                let recording = d.samples().first();
-                let recording = recording
-                    .and_then(|z| assets.audio_at(z.asset, sample_rate as u32))
-                    .cloned();
+                // Without its file a reverb adds nothing: another room would be a surprise.
+                let recording = d.samples().first().map(|z| {
+                    let audio = assets.audio_at(z.asset, sample_rate as u32);
+                    audio.cloned().unwrap_or_else(|| {
+                        Arc::new(musiton_core::audio::AudioData {
+                            sample_rate: sample_rate as u32,
+                            channels: Vec::new(),
+                        })
+                    })
+                });
                 musiton_devices::create_effect_with(d.type_id(), &effect_params(d), recording)
             };
             let takes_sidechain = effect.num_inputs() >= 4;
@@ -1742,20 +1748,29 @@ mod tests {
     fn another_room_needs_a_new_graph_but_a_knob_does_not() {
         use musiton_devices::effects::convolution::id;
         use musiton_project::{DeviceKind, DeviceSlot, ParamTarget};
-        let mut p = Project::new("t", 48_000);
-        let mut track = Track::new(TrackId(1), TrackKind::Audio, "A");
+        let mut p = Project::default();
+        let mut track = Track {
+            id: TrackId(1),
+            ..Track::default()
+        };
         let device = musiton_core::ids::DeviceId(7);
         track.devices = vec![DeviceSlot::builtin(device, musiton_devices::CONVOLUTION)];
         p.tracks.push(track);
         let before = structure(&p, 0);
-        let mut changed = |change: &dyn Fn(&mut DeviceSlot)| {
+        let changed = |change: &dyn Fn(&mut DeviceSlot)| {
             let mut p = p.clone();
             change(&mut p.tracks[0].devices[0]);
             structure(&p, 0) != before
         };
-        assert!(changed(&|d| d.set_param(id::ROOM, Some(5.0))));
-        assert!(changed(&|d| d.set_param(id::LENGTH, Some(2.0))));
-        assert!(!changed(&|d| d.set_param(id::MIX, Some(0.9))));
+        assert!(changed(&|d| {
+            d.set_param(id::ROOM, Some(5.0));
+        }));
+        assert!(changed(&|d| {
+            d.set_param(id::LENGTH, Some(2.0));
+        }));
+        assert!(!changed(&|d| {
+            d.set_param(id::MIX, Some(0.9));
+        }));
         assert!(changed(&|d| {
             if let DeviceKind::Builtin { samples, .. } = &mut d.kind {
                 samples.push(SampleZone::new(60, musiton_core::ids::AssetId(3)));

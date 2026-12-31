@@ -252,7 +252,9 @@ fn recording(audio: &AudioData, rate: f32) -> [Vec<f32>; 2] {
         };
         let x = x.get(first..).unwrap_or(&[]);
         let frames = ((x.len() as f64 / step) as usize).min((MAX_SECS * rate) as usize);
-        (0..frames).map(|i| cubic(x, i as f64 * step)).collect()
+        // A broken value in the file would never leave the filters again.
+        let value = |i: usize| Some(cubic(x, i as f64 * step)).filter(|x| x.is_finite());
+        (0..frames).map(|i| value(i).unwrap_or(0.0)).collect()
     };
     [channel(0), channel(1)]
 }
@@ -384,6 +386,22 @@ mod tests {
         assert_eq!(peak(&l), 32);
         assert_eq!(peak(&l[1_000..]) + 1_000, 32 + 19_200);
         assert!(finish(recording(&audio, 48_000.0), 0.5)[0].len() < l.len() / 2 + 2);
+    }
+
+    #[test]
+    fn a_missing_or_broken_recording_does_no_harm() {
+        let audio = |channels| AudioData {
+            sample_rate: 48_000,
+            channels,
+        };
+        let [l, r] = finish(recording(&audio(Vec::new()), 48_000.0), 1.0);
+        assert!(l.iter().chain(&r).all(|x| *x == 0.0));
+        let mut x = vec![0.1; 1_000];
+        x[500] = f32::NAN;
+        x[600] = f32::INFINITY;
+        let [l, _] = finish(recording(&audio(vec![x]), 48_000.0), 1.0);
+        assert!(l.len() == 1_000 && l.iter().all(|x| x.is_finite()));
+        assert!(l[100] > 0.0);
     }
 
     #[test]

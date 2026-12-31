@@ -1731,6 +1731,19 @@ fn set_param_edit(
             )
         })?;
     let v = param_value(info, &value)?;
+    let room = d.type_id() == musiton_devices::CONVOLUTION
+        && info.id.0 == musiton_devices::effects::convolution::id::ROOM;
+    if room && !d.samples().is_empty() {
+        // The chosen room takes the place of the recording.
+        let mut devices = t.devices.clone();
+        for x in devices.iter_mut().filter(|x| x.id == d.id) {
+            x.set_param(info.id.0, Some(v));
+            if let musiton_project::DeviceKind::Builtin { samples, .. } = &mut x.kind {
+                samples.clear();
+            }
+        }
+        return Ok((Edit::SetDevices { track: id, devices }, json!({"value": v})));
+    }
     Ok((
         Edit::SetDeviceParam {
             track: id,
@@ -2372,6 +2385,38 @@ mod tests {
             "generator": "seed", "scale": "Nope"}))
             .contains("unknown scale")
         );
+    }
+
+    #[test]
+    fn choosing_a_room_drops_the_recording_and_rooms_are_not_automated() {
+        let mut p = Project::default();
+        let added = json!({"action": "add_track", "name": "Lead", "instrument": "polysynth"});
+        let t = apply(&mut p, added)["track"].as_u64().unwrap();
+        let effect = json!({"action": "add_effect", "track": t, "effect": "convolution"});
+        apply(&mut p, effect);
+        let id = TrackId(t);
+        let mut devices = p.track(id).unwrap().devices.clone();
+        if let musiton_project::DeviceKind::Builtin { samples, .. } = &mut devices[1].kind {
+            let asset = musiton_core::ids::AssetId(99);
+            samples.push(musiton_project::SampleZone::new(60, asset));
+        }
+        p.tracks[0].devices = devices;
+        let set = |param: &str, value: Value| {
+            json!({"action": "set_param", "track": t, "device": 1,
+                "param": param, "value": value})
+        };
+        apply(&mut p, set("Mix", json!(0.5)));
+        assert_eq!(p.track(id).unwrap().devices[1].samples().len(), 1);
+        apply(&mut p, set("Room", json!("Church")));
+        let d = &p.track(id).unwrap().devices[1];
+        assert!(d.samples().is_empty());
+        let room = musiton_devices::effects::convolution::id::ROOM;
+        assert_eq!(d.param(room), Some(4.0));
+        let lane = json!({"action": "set_automation", "track": t, "device": 1,
+            "param": "Room", "points": [{"beat": 0.0, "value": "Church"}]});
+        let lane: SongEdit = serde_json::from_value(lane).unwrap();
+        let refused = edit_for(&mut p, lane).map(|_| ()).unwrap_err();
+        assert!(refused.contains("cannot be automated"), "{refused}");
     }
 
     #[test]
