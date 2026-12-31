@@ -2,6 +2,7 @@
 
 use egui::{Pos2, RawInput, Rect};
 use musiton_core::params::ParamInfo;
+use musiton_ui::device_picture::PicSize;
 use musiton_ui::time_steps::{show, Drawn, Value};
 
 const OPTIONS: &[&str] = &["Play", "Repeat 1/8", "Tape stop"];
@@ -58,7 +59,14 @@ fn drag(ctx: &egui::Context, values: &mut [f32; 8], path: &[(f32, f32)]) -> Vec<
                     automated,
                 }
             };
-            drawn = show(ui, egui::Id::unique("steps"), &PARAMS, &value, None);
+            drawn = show(
+                ui,
+                egui::Id::unique("steps"),
+                &PARAMS,
+                &value,
+                None,
+                PicSize::L,
+            );
         });
         out.textures_delta.clear();
         if let Some(d) = drawn {

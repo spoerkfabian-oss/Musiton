@@ -1383,7 +1383,7 @@ fn param_knobs(
                 automated: auto.is_some(),
             }
         };
-        if let Some(drawn) = crate::time_steps::show(ui, id, ty.params, &at, beat) {
+        if let Some(drawn) = crate::time_steps::show(ui, id, ty.params, &at, beat, size) {
             let set = |&(param, value): &(u64, f32)| {
                 let default = ty.params.iter().find(|p| p.id.0 == param);
                 Edit::SetDeviceParam {

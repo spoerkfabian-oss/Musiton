@@ -4,11 +4,10 @@
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, Ui};
 use musiton_core::params::{ParamInfo, ParamKind};
 
-/// Heights of the two rows.
+use crate::device_picture::PicSize;
+
+/// Height of the actions.
 const ACTIONS: f32 = 28.0;
-const LEVELS: f32 = 56.0;
-/// Widest a step gets.
-const WIDEST: f32 = 48.0;
 /// A level this near the top is the top.
 const SNAP: f32 = 0.04;
 
@@ -94,6 +93,7 @@ pub fn show(
     params: &[ParamInfo],
     at: &dyn Fn(&ParamInfo) -> Value,
     beat: Option<f64>,
+    size: PicSize,
 ) -> Option<Drawn> {
     let value = |p: &ParamInfo| at(p).now;
     let row = |start: &str| -> Vec<&ParamInfo> {
@@ -136,12 +136,18 @@ pub fn show(
     ui.data_mut(|d| d.insert_temp(brush_id, brush));
 
     let n = actions.len().max(1);
-    let width = crate::device_picture::visible_width(ui).min(WIDEST * n as f32);
-    let size = egui::vec2(width, ACTIONS + 4.0 + LEVELS);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    // The widest a step gets, and the height of the levels.
+    let (widest, height) = match size {
+        PicSize::S => (32.0, 32.0),
+        PicSize::L => (48.0, 56.0),
+        PicSize::XL => (f32::INFINITY, 120.0),
+    };
+    let width = crate::device_picture::visible_width(ui).min(widest * n as f32);
+    let all = egui::vec2(width, ACTIONS + 4.0 + height);
+    let (rect, _) = ui.allocate_exact_size(all, Sense::hover());
     let (top, bottom) = rect.split_top_bottom_at_y(rect.top() + ACTIONS + 2.0);
     let top = top.with_max_y(rect.top() + ACTIONS);
-    let bottom = bottom.with_min_y(rect.bottom() - LEVELS);
+    let bottom = bottom.with_min_y(rect.bottom() - height);
     let step = width / n as f32;
     let cell = |row: Rect, k: usize| {
         let x = rect.left() + k as f32 * step;
