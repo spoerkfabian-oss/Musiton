@@ -297,7 +297,7 @@ pub fn create_midi_effect(
 }
 
 /// All built-in effects.
-pub const EFFECTS: [EffectType; 20] = [
+pub const EFFECTS: [EffectType; 21] = [
     EffectType {
         type_id: "eq",
         create: || {
@@ -452,6 +452,14 @@ pub const EFFECTS: [EffectType; 20] = [
         params: &effects::beatrepeat::PARAMS,
         sidechain_param: None,
         presets: effects::beatrepeat::PRESETS,
+    },
+    EffectType {
+        type_id: "timeshaper",
+        create: || (Box::<effects::timeshaper::TimeShaper>::default(), None),
+        name: "Time shaper",
+        params: &effects::timeshaper::PARAMS,
+        sidechain_param: None,
+        presets: effects::timeshaper::PRESETS,
     },
     EffectType {
         type_id: "analyzer",

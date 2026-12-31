@@ -20,6 +20,7 @@ pub mod presets;
 pub mod reverb;
 pub mod saturation;
 pub(crate) mod song_clock;
+pub mod timeshaper;
 pub(crate) mod tone;
 pub mod transient;
 pub mod tremolo;

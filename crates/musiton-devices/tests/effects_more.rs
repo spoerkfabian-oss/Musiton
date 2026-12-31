@@ -4,8 +4,9 @@
 mod common;
 
 use common::*;
+use musiton_core::ids::ParamId;
 use musiton_devices::create_effect;
-use musiton_devices::effects::{autofilter, beatrepeat, gate, phaser, transient};
+use musiton_devices::effects::{autofilter, beatrepeat, gate, phaser, timeshaper, transient};
 use musiton_engine::node::AudioNode;
 
 fn render(type_id: &str, params: &[(u64, f32)], input: &[Vec<f32>; 2]) -> [Vec<f32>; 2] {
@@ -50,6 +51,84 @@ fn golden_beat_repeat() {
     let out = render("beatrepeat", &p, &test_signal());
     assert!(out.iter().flatten().all(|s| s.is_finite()));
     assert_golden("beatrepeat", &out);
+}
+
+/// Repeats, a stop and a gap in the half second of the test signal.
+#[test]
+fn golden_time_shaper() {
+    let p = [
+        (timeshaper::id::STEP, 0.0),
+        (timeshaper::id::STEPS, 8.0),
+        (timeshaper::id::ACTION + 1, 4.0),
+        (timeshaper::id::ACTION + 2, 4.0),
+        (timeshaper::id::ACTION + 4, 5.0),
+        (timeshaper::id::ACTION + 5, 5.0),
+        (timeshaper::id::ACTION + 6, 7.0),
+        (timeshaper::id::LEVEL + 7, 0.0),
+    ];
+    let out = render("timeshaper", &p, &test_signal());
+    assert!(out.iter().flatten().all(|s| s.is_finite()));
+    assert_golden("timeshaper", &out);
+}
+
+/// The time shaper with one action on some of its sixteenths (6 000 samples each).
+fn shaped(action: f32, steps: std::ops::Range<u64>, input: &[Vec<f32>; 2]) -> Vec<f32> {
+    let p: Vec<_> = steps
+        .map(|k| (timeshaper::id::ACTION + k, action))
+        .collect();
+    let [left, _] = render("timeshaper", &p, input);
+    left
+}
+
+#[test]
+fn the_time_shaper_repeats_reverses_and_slows_down() {
+    // Every sample is another value, slow enough for exact interpolation.
+    let ramp: Vec<f32> = (0..30_000).map(|i| i as f32 / 30_000.0).collect();
+    let input = [ramp.clone(), ramp];
+    let near = |x: f32, sample: f32| (x * 30_000.0 - sample).abs() < 0.1;
+    assert_eq!(
+        shaped(0.0, 0..16, &input),
+        input[0],
+        "\"Play\" is untouched"
+    );
+    // Steps 2 to 4 repeat the first of them, exactly on the grid.
+    let x = shaped(2.0, 1..4, &input);
+    assert!(near(x[7_000], 7_000.0) && near(x[12_000], 6_000.0) && near(x[19_000], 7_000.0));
+    assert!(near(x[24_000], 24_000.0));
+    let x = shaped(7.0, 2..4, &input);
+    assert!(near(x[13_000], 11_000.0) && near(x[20_000], 4_000.0));
+    let x = shaped(8.0, 2..4, &input);
+    assert!(near(x[20_000], 16_000.0));
+    // A stop over 12 000 samples is 6 000 behind at its end (just before the fade).
+    let x = shaped(5.0, 2..4, &input);
+    let t = 23_800.0 - 12_000.0;
+    assert!(near(x[23_800], 23_800.0 - t * t / 24_000.0));
+    let x = shaped(6.0, 2..4, &input);
+    assert!(near(x[18_000], 15_000.0));
+}
+
+#[test]
+fn the_time_shaper_does_not_click_and_ignores_the_block_size() {
+    let input = sine(110.0, 0.5, 96_000);
+    for (name, values) in timeshaper::PRESETS {
+        let render = |block| {
+            let mut fx = create_effect("timeshaper", values).0;
+            run(fx.as_mut(), &input, block, &[], &mut |_, _| {})
+        };
+        let a = render(256);
+        assert_eq!(a, render(61), "{name}");
+        // The sine itself moves by 0.007, twice as fast by 0.015.
+        assert!(max_step(&a[0]) < 0.04, "{name}: {}", max_step(&a[0]));
+    }
+    // Painting while it plays.
+    let mut fx = create_effect("timeshaper", &[]).0;
+    let out = run(fx.as_mut(), &input, 256, &[], &mut |k, fx| {
+        if k % 7 == 0 {
+            let id = timeshaper::id::ACTION + (k as u64 / 3) % 16;
+            fx.set_param(ParamId(id), ((k / 7) % 10) as f32);
+        }
+    });
+    assert!(max_step(&out[0]) < 0.04, "{}", max_step(&out[0]));
 }
 
 #[test]

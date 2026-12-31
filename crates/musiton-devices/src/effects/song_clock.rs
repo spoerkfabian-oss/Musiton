@@ -83,6 +83,11 @@ impl Beats<'_> {
         }
         self.from + self.step * (pos % STEP) as f64
     }
+
+    /// Beats per sample where [`Self::at`] was asked last.
+    pub(crate) fn per_sample(&self) -> f64 {
+        self.grid.map_or(self.step, |(_, step)| step)
+    }
 }
 
 #[cfg(test)]
