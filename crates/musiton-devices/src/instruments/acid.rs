@@ -10,7 +10,9 @@ use musiton_dsp::osc::{BlepOsc, Wave};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 use crate::controllers::{Change, Controllers};
+use crate::shade::Shade;
 use crate::voices::{note_hz, split_block, Params, Tune};
+use musiton_core::shade::NoteShade;
 
 /// Output headroom.
 const HEADROOM: f32 = 0.5;
@@ -95,6 +97,10 @@ pub struct Acid {
     accent: bool,
     /// How far the sounding note is moved from its pitch.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
+    /// Those of every key, for going back to one still held.
+    shades: [NoteShade; 128],
     counter: u32,
     slide: Last,
     decay: Last,
@@ -114,6 +120,8 @@ impl Default for Acid {
             released: 0,
             pitch: 36.0,
             tune: Tune::default(),
+            shade: Shade::default(),
+            shades: [NoteShade::default(); 128],
             target: 36.0,
             amp: 0.0,
             gate: false,
@@ -129,6 +137,10 @@ impl Default for Acid {
 
 impl Acid {
     fn note_on(&mut self, key: u8, vel: f32) {
+        self.shade.restart(self.gate || self.amp > 1e-7);
+        if let Some(s) = self.shades.get_mut(usize::from(key)) {
+            *s = NoteShade::default();
+        }
         self.released &= !(1u128 << (key & 127));
         // A key struck again (e.g. under the pedal) is held once, not twice.
         if let Some(i) = self.stack.iter().take(self.held).position(|&k| k == key) {
@@ -180,7 +192,11 @@ impl Acid {
         self.held -= 1;
         match self.held.checked_sub(1).and_then(|i| self.stack.get(i)) {
             // Back to the key still held: slide there (unless an older one ended).
-            Some(&k) if f32::from(k) != self.target => self.go_to(k),
+            Some(&k) if f32::from(k) != self.target => {
+                self.go_to(k);
+                let own = self.shades.get(usize::from(k)).copied();
+                self.shade.set(own.unwrap_or_default());
+            }
             Some(_) => {}
             None => self.gate = false,
         }
@@ -263,7 +279,8 @@ impl Acid {
             let shaped = (y * drive).tanh() / drive.sqrt();
             let level = p.get(id::VOLUME) * gain * HEADROOM * (1.0 + 0.6 * self.accent());
             let s = shaped * self.amp * level;
-            for ch in 0..2 {
+            let sides = self.shade.stereo([s, s], self.sample_rate);
+            for (ch, s) in sides.into_iter().enumerate() {
                 if let Some(o) = io.output(ch).get_mut(i) {
                     *o = s;
                 }
@@ -337,6 +354,14 @@ impl AudioNode for Acid {
                 EventKind::Tune { key, semis, .. } => {
                     if s.gate && s.target == f32::from(key) {
                         s.tune.set(semis);
+                    }
+                }
+                EventKind::Shade { key, shade, .. } => {
+                    if let Some(own) = s.shades.get_mut(usize::from(key)) {
+                        *own = shade;
+                    }
+                    if s.gate && s.target == f32::from(key) {
+                        s.shade.set(shade);
                     }
                 }
                 EventKind::AllNotesOff => {

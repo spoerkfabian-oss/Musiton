@@ -17,6 +17,7 @@ pub(super) fn song(notes: &[(u8, i64, i64)]) -> Project {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         })
         .collect();
     let end = notes.iter().map(|n| n.start.0 + n.length.0).max();

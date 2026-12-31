@@ -214,6 +214,7 @@ fn note(start: i64, len: i64, key: u8) -> MidiNote {
     MidiNote {
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
         start: Tick(start),
         end: Tick(start + len),
         key,

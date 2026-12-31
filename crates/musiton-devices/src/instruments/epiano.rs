@@ -9,6 +9,7 @@ use musiton_core::params::ParamInfo;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{handle_event, note_hz, split_block, Params, Tune, Voice, Voices};
 
 /// Number of voices.
@@ -75,6 +76,8 @@ const THUMP_SECS: f32 = 0.004;
 struct EpVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     vel: f32,
     tine: f32,
@@ -99,6 +102,10 @@ struct EpVoice {
 impl Voice for EpVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -216,8 +223,10 @@ impl EPiano {
                 let x = tine * v.vel * v.level;
                 let s = x + growl * 1.2 * x * x + bell_part * v.vel * v.level + thump;
                 let side = width * ((v.pitch - 60.0) / 36.0).clamp(-1.0, 1.0) * 0.5;
-                l += s * (1.0 - side);
-                r += s * (1.0 + side);
+                let sides = [s * (1.0 - side), s * (1.0 + side)];
+                let [a, b] = v.shade.stereo(sides, sr);
+                l += a;
+                r += b;
             }
             let k = HEADROOM * p.get(id::VOLUME) * gain;
             let mut out = [l * k * (1.0 - pan.max(0.0)), r * k * (1.0 + pan.min(0.0))];

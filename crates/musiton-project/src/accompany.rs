@@ -1,12 +1,12 @@
 //! Accompaniment: MIDI clips whose notes are played from the chord lane (a bass, chords or
-//! an arpeggio in a style). Such a clip carries its settings in [`MidiClip::accompany`]; its
+//! an arpeggio in a style) or, for drums, from the bars of the song. Such a clip carries its settings in [`MidiClip::accompany`]; its
 //! notes are ordinary notes that [`follow`] writes anew whenever the chords, the key, the
 //! meter, the clip's place or its settings change. Once the user changes the notes
 //! themselves, the clip loses its settings and is theirs.
 //!
 //! Everything here is deterministic, so undo brings back the notes as they were.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use musiton_core::ids::ClipId;
 use musiton_core::scale::SongKeys;
@@ -27,14 +27,17 @@ pub enum Part {
     Chords,
     /// The tones of the chord one after another.
     Arpeggio,
+    /// A beat with fills, on the keys of General MIDI. It needs no chords.
+    Drums,
 }
 
 impl Part {
     /// All parts with their names (used by name over MCP).
-    pub const ALL: [(Self, &'static str); 3] = [
+    pub const ALL: [(Self, &'static str); 4] = [
         (Self::Bass, "Bass"),
         (Self::Chords, "Chords"),
         (Self::Arpeggio, "Arpeggio"),
+        (Self::Drums, "Drums"),
     ];
 
     /// Its name.
@@ -142,7 +145,28 @@ pub struct Style {
     arp_step: i64,
     /// Its tones, counted from the lowest one up.
     arp: &'static [u8],
+    /// Key of each hit of the drums.
+    drums: &'static [Hit<u8>],
+    /// What the drums play at the end of every fourth bar, in place of their pattern from
+    /// its first hit on.
+    fill: &'static [Hit<u8>],
+    /// A crash cymbal opens a new part.
+    crash: bool,
+    /// Eighths swing: the second one of a beat comes a triplet late.
+    swing: bool,
 }
+
+/// Keys of the drums (General MIDI; all of the drum synth and the drum rack).
+const KICK: u8 = 36;
+const RIM: u8 = 37;
+const SNARE: u8 = 38;
+const CLAP: u8 = 39;
+const CLOSED: u8 = 42;
+const LOW_TOM: u8 = 43;
+const MID_TOM: u8 = 45;
+const OPEN: u8 = 46;
+const HIGH_TOM: u8 = 48;
+const CRASH: u8 = 49;
 
 use Tone::{Fifth, Lead, Octave, Root, Third};
 
@@ -166,6 +190,33 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 2,
         arp: &[0, 2, 3, 4, 3, 2, 3, 2],
+        drums: &[
+            (0, 1, KICK, 110, 0),
+            (2, 1, KICK, 78, 2),
+            (8, 1, KICK, 104, 0),
+            (10, 1, KICK, 92, 1),
+            (4, 1, SNARE, 108, 0),
+            (12, 1, SNARE, 108, 0),
+            (15, 1, SNARE, 54, 2),
+            (0, 1, CLOSED, 86, 0),
+            (2, 1, CLOSED, 64, 1),
+            (4, 1, CLOSED, 82, 0),
+            (6, 1, CLOSED, 64, 1),
+            (8, 1, CLOSED, 86, 0),
+            (10, 1, CLOSED, 64, 1),
+            (12, 1, CLOSED, 82, 0),
+            (14, 1, CLOSED, 66, 1),
+            (14, 2, OPEN, 70, 2),
+        ],
+        fill: &[
+            (12, 1, SNARE, 104, 1),
+            (12, 1, KICK, 96, 1),
+            (13, 1, SNARE, 76, 2),
+            (14, 1, HIGH_TOM, 96, 1),
+            (15, 1, LOW_TOM, 100, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Ballad",
@@ -178,6 +229,28 @@ pub const STYLES: &[Style] = &[
         chords: &[(0, 0, (), 76, 0), (8, 0, (), 66, 2)],
         arp_step: 2,
         arp: &[0, 2, 3, 4, 5, 4, 3, 2],
+        drums: &[
+            (0, 1, KICK, 96, 0),
+            (8, 1, SNARE, 88, 0),
+            (10, 1, KICK, 80, 1),
+            (0, 1, CLOSED, 66, 0),
+            (4, 1, CLOSED, 60, 0),
+            (8, 1, CLOSED, 66, 0),
+            (12, 1, CLOSED, 60, 0),
+            (2, 1, CLOSED, 46, 1),
+            (6, 1, CLOSED, 46, 1),
+            (10, 1, CLOSED, 46, 1),
+            (14, 1, CLOSED, 48, 1),
+            (7, 1, KICK, 66, 2),
+            (15, 1, RIM, 56, 2),
+        ],
+        fill: &[
+            (12, 1, HIGH_TOM, 74, 1),
+            (13, 1, HIGH_TOM, 58, 2),
+            (14, 1, LOW_TOM, 82, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Rock",
@@ -202,6 +275,36 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 2,
         arp: &[0, 1, 2, 3, 2, 1, 2, 1],
+        drums: &[
+            (0, 1, KICK, 116, 0),
+            (8, 1, KICK, 112, 0),
+            (10, 1, KICK, 102, 1),
+            (6, 1, KICK, 92, 2),
+            (4, 1, SNARE, 116, 0),
+            (12, 1, SNARE, 116, 0),
+            (0, 1, CLOSED, 100, 0),
+            (4, 1, CLOSED, 96, 0),
+            (8, 1, CLOSED, 100, 0),
+            (12, 1, CLOSED, 96, 0),
+            (2, 1, CLOSED, 82, 1),
+            (6, 1, CLOSED, 82, 1),
+            (10, 1, CLOSED, 82, 1),
+            (14, 1, CLOSED, 84, 1),
+            (14, 2, OPEN, 92, 2),
+        ],
+        fill: &[
+            (8, 1, SNARE, 108, 1),
+            (8, 1, KICK, 104, 1),
+            (9, 1, SNARE, 86, 2),
+            (10, 1, SNARE, 100, 1),
+            (11, 1, HIGH_TOM, 96, 2),
+            (12, 1, HIGH_TOM, 108, 1),
+            (13, 1, HIGH_TOM, 98, 2),
+            (14, 1, LOW_TOM, 112, 1),
+            (15, 1, LOW_TOM, 106, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Funk",
@@ -226,6 +329,42 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 1,
         arp: &[0, 3, 2, 3, 1, 3, 2, 4],
+        drums: &[
+            (0, 1, KICK, 114, 0),
+            (3, 1, KICK, 88, 1),
+            (10, 1, KICK, 104, 0),
+            (13, 1, KICK, 84, 2),
+            (4, 1, SNARE, 112, 0),
+            (12, 1, SNARE, 112, 0),
+            (7, 1, SNARE, 42, 1),
+            (9, 1, SNARE, 46, 1),
+            (15, 1, SNARE, 40, 2),
+            (0, 1, CLOSED, 92, 0),
+            (2, 1, CLOSED, 76, 0),
+            (4, 1, CLOSED, 88, 0),
+            (6, 1, CLOSED, 76, 0),
+            (8, 1, CLOSED, 92, 0),
+            (10, 1, CLOSED, 76, 0),
+            (12, 1, CLOSED, 88, 0),
+            (14, 1, CLOSED, 76, 0),
+            (1, 1, CLOSED, 48, 2),
+            (3, 1, CLOSED, 50, 1),
+            (5, 1, CLOSED, 48, 2),
+            (7, 1, CLOSED, 50, 1),
+            (9, 1, CLOSED, 48, 2),
+            (11, 1, CLOSED, 50, 1),
+            (13, 1, CLOSED, 48, 2),
+            (6, 2, OPEN, 84, 2),
+        ],
+        fill: &[
+            (12, 1, SNARE, 110, 1),
+            (13, 1, SNARE, 62, 1),
+            (14, 1, KICK, 100, 1),
+            (14, 2, OPEN, 90, 1),
+            (15, 1, SNARE, 92, 2),
+        ],
+        crash: false,
+        swing: false,
     },
     Style {
         name: "House",
@@ -248,6 +387,38 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 1,
         arp: &[0, 2, 1, 3, 2, 4, 3, 1],
+        drums: &[
+            (0, 1, KICK, 116, 0),
+            (4, 1, KICK, 114, 0),
+            (8, 1, KICK, 116, 0),
+            (12, 1, KICK, 114, 0),
+            (4, 1, CLAP, 102, 0),
+            (12, 1, CLAP, 102, 0),
+            (2, 2, OPEN, 88, 0),
+            (6, 2, OPEN, 86, 0),
+            (10, 2, OPEN, 88, 0),
+            (14, 2, OPEN, 86, 0),
+            (0, 1, CLOSED, 62, 1),
+            (1, 1, CLOSED, 54, 2),
+            (4, 1, CLOSED, 62, 1),
+            (5, 1, CLOSED, 54, 2),
+            (8, 1, CLOSED, 62, 1),
+            (9, 1, CLOSED, 54, 2),
+            (12, 1, CLOSED, 62, 1),
+            (13, 1, CLOSED, 54, 2),
+            (7, 1, RIM, 70, 1),
+            (11, 1, RIM, 64, 2),
+        ],
+        fill: &[
+            (12, 1, KICK, 114, 1),
+            (12, 1, CLAP, 102, 1),
+            (13, 1, CLAP, 64, 2),
+            (14, 1, CLAP, 80, 1),
+            (14, 2, OPEN, 88, 1),
+            (15, 1, CLAP, 92, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Techno",
@@ -274,6 +445,41 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 1,
         arp: &[0, 0, 3, 0, 2, 0, 4, 2],
+        drums: &[
+            (0, 1, KICK, 120, 0),
+            (4, 1, KICK, 118, 0),
+            (8, 1, KICK, 120, 0),
+            (12, 1, KICK, 118, 0),
+            (2, 1, OPEN, 84, 0),
+            (6, 1, OPEN, 84, 0),
+            (10, 1, OPEN, 84, 0),
+            (14, 1, OPEN, 84, 0),
+            (4, 1, CLAP, 84, 1),
+            (12, 1, CLAP, 84, 1),
+            (0, 1, CLOSED, 60, 1),
+            (1, 1, CLOSED, 48, 2),
+            (3, 1, CLOSED, 54, 1),
+            (4, 1, CLOSED, 60, 1),
+            (5, 1, CLOSED, 48, 2),
+            (7, 1, CLOSED, 54, 1),
+            (8, 1, CLOSED, 60, 1),
+            (9, 1, CLOSED, 48, 2),
+            (11, 1, CLOSED, 54, 1),
+            (12, 1, CLOSED, 60, 1),
+            (13, 1, CLOSED, 48, 2),
+            (15, 1, CLOSED, 54, 1),
+            (3, 1, RIM, 66, 2),
+            (11, 1, RIM, 72, 2),
+        ],
+        fill: &[
+            (12, 1, CLOSED, 70, 1),
+            (13, 1, CLOSED, 60, 1),
+            (14, 2, OPEN, 96, 1),
+            (14, 1, RIM, 70, 2),
+            (15, 1, RIM, 84, 1),
+        ],
+        crash: false,
+        swing: false,
     },
     Style {
         name: "Hip-hop",
@@ -287,6 +493,36 @@ pub const STYLES: &[Style] = &[
         chords: &[(0, 0, (), 84, 0), (7, 0, (), 70, 2), (10, 0, (), 74, 1)],
         arp_step: 2,
         arp: &[3, 2, 1, 2, 0, 2, 1, 2],
+        drums: &[
+            (0, 1, KICK, 116, 0),
+            (7, 1, KICK, 92, 1),
+            (10, 1, KICK, 108, 0),
+            (8, 1, SNARE, 112, 0),
+            (8, 1, CLAP, 86, 1),
+            (0, 1, CLOSED, 84, 0),
+            (2, 1, CLOSED, 64, 1),
+            (4, 1, CLOSED, 78, 0),
+            (6, 1, CLOSED, 64, 1),
+            (8, 1, CLOSED, 84, 0),
+            (10, 1, CLOSED, 64, 1),
+            (12, 1, CLOSED, 78, 0),
+            (14, 1, CLOSED, 66, 1),
+            (5, 1, CLOSED, 52, 2),
+            (7, 1, CLOSED, 54, 2),
+            (13, 1, CLOSED, 56, 2),
+            (15, 1, CLOSED, 60, 2),
+            (14, 1, SNARE, 58, 2),
+        ],
+        fill: &[
+            (12, 1, CLOSED, 72, 1),
+            (13, 1, CLOSED, 80, 1),
+            (14, 1, CLOSED, 88, 1),
+            (14, 1, KICK, 92, 2),
+            (15, 1, CLOSED, 96, 1),
+            (15, 1, SNARE, 84, 1),
+        ],
+        crash: false,
+        swing: false,
     },
     Style {
         name: "EDM",
@@ -311,6 +547,37 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 1,
         arp: &[0, 1, 2, 3, 4, 3, 2, 1],
+        drums: &[
+            (0, 1, KICK, 122, 0),
+            (4, 1, KICK, 120, 0),
+            (8, 1, KICK, 122, 0),
+            (12, 1, KICK, 120, 0),
+            (4, 1, CLAP, 110, 0),
+            (12, 1, CLAP, 110, 0),
+            (2, 2, OPEN, 94, 1),
+            (6, 2, OPEN, 94, 1),
+            (10, 2, OPEN, 94, 1),
+            (14, 2, OPEN, 94, 1),
+            (0, 1, CLOSED, 66, 2),
+            (1, 1, CLOSED, 58, 2),
+            (4, 1, CLOSED, 66, 2),
+            (5, 1, CLOSED, 58, 2),
+            (8, 1, CLOSED, 66, 2),
+            (9, 1, CLOSED, 58, 2),
+            (12, 1, CLOSED, 66, 2),
+            (13, 1, CLOSED, 58, 2),
+        ],
+        fill: &[
+            (8, 1, KICK, 118, 1),
+            (8, 1, SNARE, 84, 1),
+            (10, 1, SNARE, 92, 1),
+            (12, 1, SNARE, 100, 1),
+            (13, 1, SNARE, 104, 1),
+            (14, 1, SNARE, 110, 1),
+            (15, 1, SNARE, 116, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Film",
@@ -323,6 +590,28 @@ pub const STYLES: &[Style] = &[
         chords: &[(0, 0, (), 80, 0), (12, 0, (), 72, 2)],
         arp_step: 1,
         arp: &[0, 2, 3, 2, 4, 2, 3, 2],
+        drums: &[
+            (0, 2, KICK, 110, 0),
+            (0, 2, LOW_TOM, 100, 0),
+            (6, 1, LOW_TOM, 76, 1),
+            (8, 2, LOW_TOM, 92, 0),
+            (10, 1, MID_TOM, 72, 2),
+            (11, 1, MID_TOM, 78, 2),
+            (12, 1, LOW_TOM, 86, 1),
+            (14, 1, MID_TOM, 80, 1),
+            (3, 1, MID_TOM, 64, 2),
+        ],
+        fill: &[
+            (8, 1, KICK, 104, 1),
+            (8, 1, LOW_TOM, 96, 1),
+            (10, 1, MID_TOM, 88, 1),
+            (12, 1, LOW_TOM, 100, 1),
+            (13, 1, LOW_TOM, 92, 2),
+            (14, 1, MID_TOM, 106, 1),
+            (15, 1, HIGH_TOM, 110, 1),
+        ],
+        crash: true,
+        swing: false,
     },
     Style {
         name: "Jazz",
@@ -342,6 +631,29 @@ pub const STYLES: &[Style] = &[
         ],
         arp_step: 2,
         arp: &[0, 1, 2, 3, 4, 3, 2, 1],
+        drums: &[
+            (0, 1, CLOSED, 84, 0),
+            (4, 1, CLOSED, 92, 0),
+            (6, 1, CLOSED, 68, 0),
+            (8, 1, CLOSED, 84, 0),
+            (12, 1, CLOSED, 92, 0),
+            (14, 1, CLOSED, 68, 0),
+            (0, 1, KICK, 58, 0),
+            (8, 1, KICK, 52, 1),
+            (6, 1, SNARE, 44, 1),
+            (14, 1, KICK, 62, 2),
+            (10, 1, SNARE, 50, 2),
+            (12, 1, RIM, 58, 1),
+        ],
+        fill: &[
+            (8, 1, SNARE, 72, 1),
+            (10, 1, SNARE, 60, 1),
+            (12, 1, HIGH_TOM, 78, 1),
+            (14, 1, LOW_TOM, 84, 1),
+            (14, 1, KICK, 70, 2),
+        ],
+        crash: false,
+        swing: true,
     },
 ];
 
@@ -420,7 +732,8 @@ pub(crate) fn follow(p: &mut Project, before: &Before) {
     p.tracks = tracks;
 }
 
-/// The notes clip `m` plays by its settings (none where the lane has no chord yet).
+/// The notes clip `m` plays by its settings (none where the lane has no chord yet; drums
+/// need none).
 pub fn notes(p: &Project, m: &MidiClip) -> Vec<Note> {
     let Some(a) = &m.accompany else {
         return m.notes.clone();
@@ -440,6 +753,7 @@ pub fn notes(p: &Project, m: &MidiClip) -> Vec<Note> {
         Part::Bass => bass(style, a, &chords, &bars, p, m.start.0),
         Part::Chords => chord_part(style, a, &chords, &bars),
         Part::Arpeggio => arpeggio(style, a, &chords, &bars),
+        Part::Drums => drums(style, a.energy, &bars),
     };
     out.retain(|n| n.length.0 >= MIN_NOTE);
     out.sort_by_key(|n| (n.start, n.pitch));
@@ -488,6 +802,18 @@ const MAX_BARS: usize = 4096;
 
 const SIXTEENTH: i64 = PPQ / 4;
 
+/// Where a sixteenth of a bar lies (ticks from its start).
+fn place(step: i64, swing: bool) -> i64 {
+    let straight = step * SIXTEENTH;
+    // The first half of a beat takes two thirds of it.
+    match step % 4 {
+        1 if swing => straight + PPQ / 12,
+        2 if swing => straight + PPQ / 6,
+        3 if swing => straight + PPQ / 12,
+        _ => straight,
+    }
+}
+
 /// A hit in the clip.
 struct Played<T> {
     from: i64,
@@ -501,14 +827,14 @@ struct Played<T> {
 impl Bars {
     /// The hits of `pattern` played with `energy`. One that began before the clip sounds on
     /// in it.
-    fn hits<T: Copy>(&self, pattern: &[Hit<T>], energy: Energy) -> Vec<Played<T>> {
+    fn hits<T: Copy>(&self, pattern: &[Hit<T>], energy: Energy, swing: bool) -> Vec<Played<T>> {
         let mut hits: Vec<Played<T>> = Vec::new();
         for &(bar, start, bar_len) in &self.list {
             // Every fourth bar ends with a little more.
             let fourth = bar.rem_euclid(4) == 3;
             for repeat in 0..=(bar_len - 1) / (16 * SIXTEENTH) {
                 for &(step, len, what, vel, level) in pattern {
-                    let at = (repeat * 16 + step) * SIXTEENTH;
+                    let at = place(repeat * 16 + step, swing);
                     let fill = fourth && at * 2 >= bar_len;
                     let energy = if fill { energy.next() } else { energy };
                     if at >= bar_len || level > energy as u8 {
@@ -527,7 +853,7 @@ impl Bars {
                         to: if held {
                             i64::MAX
                         } else {
-                            from + len * SIXTEENTH
+                            start + place(repeat * 16 + step + len, swing)
                         },
                         what,
                         vel: vel.round().clamp(1.0, 127.0) as u8,
@@ -586,6 +912,7 @@ fn note(pitch: i32, velocity: u8, from: i64, to: i64) -> Note {
         lyric: Default::default(),
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     }
 }
 
@@ -607,7 +934,11 @@ fn bass(
     };
     let root = |class: i32| base + (class - base).rem_euclid(12);
     let mut out = Vec::new();
-    for hit in all_chords(bars.hits(style.bass, a.energy), chords, Tone::Root) {
+    for hit in all_chords(
+        bars.hits(style.bass, a.energy, style.swing),
+        chords,
+        Tone::Root,
+    ) {
         for (k, (from, to, i)) in over(chords, &hit).into_iter().enumerate() {
             let (Some(chord), Some(low)) = (chords.get(i).map(|s| s.chord), class(i)) else {
                 continue;
@@ -662,7 +993,7 @@ fn chord_part(style: &Style, a: &Accompany, chords: &[Segment], bars: &Bars) -> 
         voices.push(voiced(&tones, center(a), before).unwrap_or_default());
     }
     let mut out = Vec::new();
-    for hit in all_chords(bars.hits(style.chords, a.energy), chords, ()) {
+    for hit in all_chords(bars.hits(style.chords, a.energy, style.swing), chords, ()) {
         for (from, to, i) in over(chords, &hit) {
             let keys = voices.get(i).into_iter().flatten();
             out.extend(keys.map(|k| note(i32::from(*k), hit.vel, from, to)));
@@ -674,11 +1005,12 @@ fn chord_part(style: &Style, a: &Accompany, chords: &[Segment], bars: &Bars) -> 
 fn arpeggio(style: &Style, a: &Accompany, chords: &[Segment], bars: &Bars) -> Vec<Note> {
     let step = match a.energy {
         Energy::Calm => style.arp_step * 2,
-        Energy::Lively => 1,
-        Energy::Normal => style.arp_step,
+        // Sixteenths do not swing.
+        Energy::Lively if !style.swing => 1,
+        Energy::Normal | Energy::Lively => style.arp_step,
     };
-    // Lively sixteenths of a style that has them anyway climb an octave higher.
-    let climbs = a.energy == Energy::Lively && style.arp_step == 1;
+    // A lively one that gets no more notes climbs an octave higher.
+    let climbs = a.energy == Energy::Lively && style.arp_step == step;
     let order = style.arp.len().max(1) as i64;
     let steps = 16 / step;
     let pattern: Vec<Hit<u8>> = (0..steps)
@@ -696,7 +1028,7 @@ fn arpeggio(style: &Style, a: &Accompany, chords: &[Segment], bars: &Bars) -> Ve
         .collect();
     let lowest = i32::from(center(a)) - 5;
     let mut out = Vec::new();
-    for hit in bars.hits(&pattern, a.energy) {
+    for hit in bars.hits(&pattern, a.energy, style.swing) {
         let Some(&(from, to, i)) = over(chords, &hit).first() else {
             continue;
         };
@@ -723,6 +1055,53 @@ fn arpeggio(style: &Style, a: &Accompany, chords: &[Segment], bars: &Bars) -> Ve
         let to = to - (to - from) / 10;
         out.push(note(pitch, hit.vel, from, to));
     }
+    out
+}
+
+fn drums(style: &Style, energy: Energy, bars: &Bars) -> Vec<Note> {
+    let mut out: Vec<Note> = Vec::new();
+    for &(bar, start, bar_len) in &bars.list {
+        let mut hit = |step: i64, len: i64, key: u8, vel: u8| {
+            let (from, to) = (place(step, style.swing), place(step + len, style.swing));
+            if from >= bar_len || start + from < 0 {
+                return;
+            }
+            let mut rng = Rng::new(bar as u64, (from * 128) as u64 + u64::from(key));
+            let vel = f32::from(vel) + (rng.unit() - 0.5) * 8.0;
+            let vel = vel.round().clamp(1.0, 127.0) as u8;
+            let to = (start + to).min(bars.end);
+            out.push(note(i32::from(key), vel, start + from, to));
+        };
+        let steps = (bar_len + SIXTEENTH - 1) / SIXTEENTH;
+        // Fills are made for whole bars of 4/4.
+        let fills = energy > Energy::Calm && steps == 16 && bar.rem_euclid(4) == 3;
+        let fill = if fills { style.fill } else { &[] };
+        let pattern_ends = fill.first().map_or(steps, |h| h.0);
+        for repeat in 0..=(steps - 1) / 16 {
+            for &(step, len, key, vel, level) in style.drums {
+                let step = repeat * 16 + step;
+                if step < pattern_ends && level <= energy as u8 {
+                    hit(step, len, key, vel);
+                }
+            }
+        }
+        for &(step, len, key, vel, level) in fill {
+            if level <= energy as u8 {
+                hit(step, len, key, vel);
+            }
+        }
+        let every = if energy == Energy::Lively { 4 } else { 8 };
+        if style.crash && energy > Energy::Calm && bar.rem_euclid(every) == 0 {
+            hit(0, 4, CRASH, 100);
+        }
+    }
+    // One hand plays the hi-hat: an open one takes the place of a closed one.
+    let open: HashSet<i64> = out
+        .iter()
+        .filter(|n| n.pitch == OPEN)
+        .map(|n| n.start.0)
+        .collect();
+    out.retain(|n| n.pitch != CLOSED || !open.contains(&n.start.0));
     out
 }
 
@@ -794,7 +1173,7 @@ mod tests {
     #[test]
     fn every_style_plays_tones_of_the_chords_without_overlaps() {
         for style in STYLES {
-            for (part, name) in Part::ALL {
+            for (part, name) in Part::ALL.into_iter().filter(|p| p.0 != Part::Drums) {
                 let mut counts = Vec::new();
                 for (energy, _) in Energy::ALL {
                     let a = Accompany {
@@ -819,6 +1198,7 @@ mod tests {
                             Part::Bass => 27..=52,
                             Part::Chords => 48..=76,
                             Part::Arpeggio => 55..=96,
+                            Part::Drums => 0..=0,
                         };
                         assert!(range.contains(&n.pitch), "{label}: {n:?}");
                     }
@@ -841,6 +1221,71 @@ mod tests {
                     style.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_style_has_a_beat_with_fills_and_needs_no_chords() {
+        for style in STYLES {
+            let mut counts = Vec::new();
+            for (energy, _) in Energy::ALL {
+                let a = Accompany {
+                    style: style.name.into(),
+                    energy,
+                    ..Accompany::new(Part::Drums, None)
+                };
+                let (mut p, mut undo) = song(a);
+                let label = format!("{} {energy:?}", style.name);
+                let notes = clip(&p, 0).notes.clone();
+                undo.perform(&mut p, Edit::SetChords(Vec::new()), false)
+                    .unwrap();
+                assert_eq!(clip(&p, 0).notes, notes, "{label}: chords change nothing");
+                assert!(clip(&p, 0).accompany.is_some());
+                counts.push(notes.len());
+                let of_bar = |bar: i64| {
+                    let inside = notes.iter().filter(move |n| n.start.0 / BAR == bar);
+                    inside.map(move |n| (n.start.0 - bar * BAR, n.pitch))
+                };
+                for bar in 0..4 {
+                    assert!(of_bar(bar).any(|n| n.1 == KICK), "{label}: kick in {bar}");
+                }
+                let same = of_bar(1).eq(of_bar(3));
+                assert_eq!(same, energy == Energy::Calm, "{label}: fill");
+                assert!(of_bar(1).eq(of_bar(2)), "{label}");
+                for (i, a) in notes.iter().enumerate() {
+                    assert!((KICK..=51).contains(&a.pitch), "{label}: {a:?}");
+                    assert!(a.start.0 + a.length.0 <= 4 * BAR, "{label}: {a:?}");
+                    let again = notes[i + 1..].iter().find(|b| b.pitch == a.pitch);
+                    let over = again.is_some_and(|b| b.start.0 < a.start.0 + a.length.0);
+                    assert!(!over, "{label}: {a:?} {again:?}");
+                }
+            }
+            assert!(
+                counts[0] < counts[1] && counts[1] < counts[2],
+                "{} {counts:?}",
+                style.name
+            );
+        }
+    }
+
+    #[test]
+    fn drums_keep_to_short_bars_and_jazz_swings() {
+        let a = Accompany {
+            style: "Jazz".into(),
+            ..Accompany::new(Part::Drums, None)
+        };
+        let (mut p, mut undo) = song(a);
+        let starts = |p: &Project| -> Vec<i64> {
+            let hats = clip(p, 0).notes.iter().filter(|n| n.pitch == CLOSED);
+            hats.map(|n| n.start.0).collect()
+        };
+        assert!(starts(&p).contains(&(PPQ + PPQ * 2 / 3)));
+        assert!(!starts(&p).contains(&(PPQ + PPQ / 2)));
+        let waltz = TimeSig { num: 3, den: 4 };
+        undo.perform(&mut p, Edit::SetTimeSig(waltz), false)
+            .unwrap();
+        for bar in 0..5 {
+            assert!(starts(&p).contains(&(bar * 3 * PPQ)), "{bar}");
         }
     }
 

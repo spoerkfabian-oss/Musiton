@@ -21,7 +21,7 @@ Press {key:play}. With {key:loop_clips} the selected clip repeats while you chan
 ## Chords
 1. Add a third track, for example with `Electric piano`.
 2. Turn on `View` → `Chords` above the tracks and double-click in the chord lane to add Am, F, C and G, one in each bar.
-3. Make a clip on the new track, right-click it and choose `Follow the chords`. Musiton plays them for you.
+3. Make a clip on the new track, right-click it and choose `Accompaniment`. Musiton plays them for you.
 
 > Too loud or too quiet? The `Mixer` tab has a fader for every track. Pull tracks down rather than pushing others up.
 

@@ -284,6 +284,79 @@ fn every_instrument_with_keys_follows_the_pitch_of_a_note() {
     }
 }
 
+fn shade(at: usize, key: u8, pan: i8, tone: i8) -> (usize, Event) {
+    let shade = musiton_core::shade::NoteShade { pan, tone };
+    let kind = EventKind::Shade { ch: 0, key, shade };
+    (at, Event { offset: 0, kind })
+}
+
+fn energy(x: &[f32]) -> f64 {
+    x.iter().map(|v| f64::from(*v).powi(2)).sum()
+}
+
+#[test]
+fn every_instrument_gives_single_notes_their_pan_and_filter() {
+    for t in synths() {
+        let key = if is_drums(&t) { 38 } else { 57 };
+        let sound = |events: &[(usize, Event)]| play(&t, &[], events, 24_000);
+        let plain = sound(&[note(0, key, true)]);
+        let sides = |x: &[Vec<f32>]| (energy(&x[0]), energy(&x[1]));
+        let (l, r) = sides(&plain);
+        // All notes of the organ go through one rotary speaker. The polysynth keeps its
+        // lows in the middle.
+        if t.name != "Organ" {
+            let left = sides(&sound(&[note(0, key, true), shade(0, key, -100, 0)]));
+            let right = sides(&sound(&[note(0, key, true), shade(0, key, 100, 0)]));
+            assert!(left.1 < 0.1 * r && left.0 > 0.5 * l, "{}: {left:?}", t.name);
+            assert!(
+                right.0 < 0.1 * l && right.1 > 0.5 * r,
+                "{}: {right:?}",
+                t.name
+            );
+        }
+        // Highs: the energy of the differences between samples, against all of it.
+        let highs = |x: &[Vec<f32>]| {
+            let steps: Vec<f32> = x[0].windows(2).map(|w| w[1] - w[0]).collect();
+            energy(&steps) / energy(&x[0]).max(1e-12)
+        };
+        let dark = highs(&sound(&[note(0, key, true), shade(0, key, 0, -70)]));
+        let thin = highs(&sound(&[note(0, key, true), shade(0, key, 0, 70)]));
+        let normal = highs(&plain);
+        assert!(
+            dark < normal && normal < thin,
+            "{}: {dark} {normal} {thin}",
+            t.name
+        );
+        // Another note stays as it is, and so does the next one of the same key.
+        let other = sound(&[note(0, key, true), shade(0, key + 1, -100, -100)]);
+        assert_eq!(other, plain, "{}", t.name);
+        let zero = sound(&[note(0, key, true), shade(0, key, 0, 0)]);
+        assert_eq!(zero, plain, "{}", t.name);
+    }
+}
+
+#[test]
+fn a_shaded_note_does_not_depend_on_the_block_size() {
+    let events = [
+        note(0, 38, true),
+        shade(0, 38, -60, -50),
+        shade(5_000, 38, 80, 40),
+        note(9_000, 38, false),
+        note(10_000, 38, true),
+    ];
+    let silence = [vec![0.0; 16_000], vec![0.0; 16_000]];
+    for t in synths() {
+        let render = |block| {
+            let mut n = create_instrument(t.type_id, &[], &[]);
+            run(n.as_mut(), &silence, block, &events, &mut |_, _| {})
+        };
+        let (a, b) = (render(256), render(61));
+        for (x, y) in a.iter().flatten().zip(b.iter().flatten()) {
+            assert!((x - y).abs() < 1e-5, "{}", t.name);
+        }
+    }
+}
+
 #[test]
 fn a_moving_pitch_is_smooth_and_independent_of_the_block_size() {
     // Two semitones up within 0.25 s, sent every 64 samples.
@@ -306,6 +379,24 @@ fn a_moving_pitch_is_smooth_and_independent_of_the_block_size() {
             assert!(worst < 1e-4, "{} at block {block}: {worst}", t.name);
         }
     }
+}
+
+#[test]
+fn the_acid_bass_goes_back_to_the_pan_of_a_held_note() {
+    let acid = synths().find(|t| t.type_id == "acid").unwrap();
+    let events = [
+        note(0, 45, true),
+        shade(0, 45, -100, 0),
+        note(4_800, 57, true),
+        note(9_600, 57, false),
+    ];
+    let out = play(&acid, &[], &events, 24_000);
+    let right = |from: usize, to: usize| energy(&out[1][from..to]);
+    assert!(
+        right(5_000, 9_000) > 0.1,
+        "the second note is in the middle"
+    );
+    assert!(right(9_700, 24_000) < 1e-9, "the first one is left again");
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 use musiton_core::bend::NoteBend;
 use musiton_core::ids::ParamId;
+use musiton_core::shade::NoteShade;
 use musiton_core::Tick;
 
 use super::fx_slot::{SILENCE, SLEEP_AFTER_SECS};
@@ -42,6 +43,8 @@ pub struct MidiNote {
     pub bend: NoteBend,
     /// How often it is left out (percent; 0 = always played).
     pub skip: u8,
+    /// Its own pan and filter.
+    pub shade: NoteShade,
 }
 
 impl MidiNote {
@@ -447,7 +450,7 @@ fn rank(kind: &EventKind) -> u8 {
         EventKind::AllNotesOff => 0,
         EventKind::NoteOff { .. } => 2,
         EventKind::NoteOn { .. } => 3,
-        EventKind::Tune { .. } => 4,
+        EventKind::Tune { .. } | EventKind::Shade { .. } => 4,
         _ => 1,
     }
 }
@@ -587,6 +590,16 @@ impl AudioNode for MidiTrack {
                             vel: note.vel,
                         },
                     );
+                    if !note.shade.is_plain() {
+                        self.push(
+                            s.saturating_sub(pos) as usize,
+                            EventKind::Shade {
+                                ch: note.ch,
+                                key: note.key,
+                                shade: note.shade,
+                            },
+                        );
+                    }
                     if let Some(b) = self.sounding.get_mut(usize::from(note.key)) {
                         *b |= bit;
                     }

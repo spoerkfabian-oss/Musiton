@@ -16,6 +16,7 @@ use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_dsp::resample::Mipmap;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{handle_event, split_block, Params, Tune, Voice, Voices};
 pub use presets::PRESETS;
 
@@ -176,6 +177,8 @@ struct Grain {
 #[derive(Debug, Clone, Default)]
 struct GrainVoice {
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     env: Adsr,
     key: f32,
     /// By its velocity; taken over by the grains that start.
@@ -191,6 +194,10 @@ struct GrainVoice {
 impl Voice for GrainVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -282,9 +289,13 @@ impl Granular {
                 v.head += f64::from(self.p.get(id::SPEED)) * source.rate / f64::from(sr);
                 let dry = v.grains(self.sample.as_ref(), self.builtin);
                 let level = v.env.next_value();
-                for ((o, x), filter) in out.iter_mut().zip(dry).zip(&mut v.filters) {
+                let mut sides = [0.0_f32; 2];
+                for ((o, x), filter) in sides.iter_mut().zip(dry).zip(&mut v.filters) {
                     filter.set_like(&self.filter);
-                    *o += filter.process(x, FilterMode::LowPass) * level;
+                    *o = filter.process(x, FilterMode::LowPass) * level;
+                }
+                for (o, x) in out.iter_mut().zip(v.shade.stereo(sides, sr)) {
+                    *o += x;
                 }
             }
             let k = HEADROOM * self.p.get(id::VOLUME) * gain;

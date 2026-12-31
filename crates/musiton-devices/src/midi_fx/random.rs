@@ -219,12 +219,13 @@ impl MidiEffect for Random {
                         out.push(*e);
                     }
                 }
-                EventKind::Tune { ch, key, semis } => {
+                EventKind::Tune { ch, key, .. } | EventKind::Shade { ch, key, .. } => {
                     let h = self.held(ch, key).map(|h| *h).unwrap_or_default();
-                    let moved = EventKind::Tune {
-                        ch,
-                        key: h.key,
-                        semis,
+                    let key = h.key;
+                    let moved = match e.kind {
+                        EventKind::Tune { semis, .. } => EventKind::Tune { ch, key, semis },
+                        EventKind::Shade { shade, .. } => EventKind::Shade { ch, key, shade },
+                        other => other,
                     };
                     match h.state {
                         PLAYED if h.delay == 0 => {

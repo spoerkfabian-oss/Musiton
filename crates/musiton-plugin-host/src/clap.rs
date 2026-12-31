@@ -408,6 +408,24 @@ impl Processor for ClapProcessor {
                         f64::from(semis),
                     ));
                 }
+                EventKind::Shade { ch, key, shade } => {
+                    // 0 … 1, 0.5 is the middle.
+                    for (kind, value) in [
+                        (NoteExpressionType::Pan, shade.pan),
+                        (NoteExpressionType::Brightness, shade.tone),
+                    ] {
+                        // Not every plugin has its normal sound in the middle.
+                        if value == 0 {
+                            continue;
+                        }
+                        self.push(&NoteExpressionEvent::new(
+                            t,
+                            Pckn::new(0u16, u16::from(ch), u16::from(key), Match::All),
+                            kind,
+                            0.5 + f64::from(value) / 200.0,
+                        ));
+                    }
+                }
                 EventKind::Cc { ch, cc, val } if cc == musiton_engine::node::PITCH_BEND => {
                     let v = (val.clamp(0.0, 1.0) * 16_383.0).round() as u16;
                     self.push(&MidiEvent::new(

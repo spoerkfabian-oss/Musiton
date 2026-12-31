@@ -90,9 +90,14 @@ fn soundify_plays_and_understands_its_own_texts() {
             key,
             semis: 2.0,
         });
+        let shade = musiton_core::shade::NoteShade { pan: 50, tone: 20 };
+        let shade = event(EventKind::Shade { ch, key, shade });
         let off = event(EventKind::NoteOff { ch, key });
-        let ended = sound(&load(), &[&[note, tune], &[tune, off]], 400);
-        assert!(peak(&ended[..24_000]) > 0.01, "{file}: a tuned note sounds");
+        let ended = sound(&load(), &[&[note, tune, shade], &[tune, off]], 400);
+        assert!(
+            peak(&ended[..24_000]) > 0.01,
+            "{file}: a tuned and panned note sounds"
+        );
         assert!(peak(&ended[90_000..]) < 1e-3, "{file}: the note ends");
 
         for p in plugin.params() {

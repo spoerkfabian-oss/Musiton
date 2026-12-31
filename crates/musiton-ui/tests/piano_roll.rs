@@ -134,7 +134,7 @@ fn drawing_in_the_controller_lane_adds_changes_and_right_drag_erases_them() {
 }
 
 #[test]
-fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
+fn dragging_in_a_lane_sets_what_belongs_to_the_note() {
     let ctx = egui::Context::default();
     let mut p = project();
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
@@ -147,6 +147,7 @@ fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         });
     }
     let mut roll = PianoRoll::default();
@@ -166,6 +167,20 @@ fn dragging_in_the_chance_lane_sets_how_often_a_note_plays() {
         clip.notes[0].skip
     );
     assert_eq!(clip.notes[0].velocity, 77);
+    for lane in [Lane::Pan, Lane::Filter] {
+        roll.lane = lane;
+        let found = (0..200).step_by(4).find_map(|x| {
+            let x = x as f32;
+            let stroke = (Pos2::new(x, 850.0), Pos2::new(x, 885.0));
+            drag(&ctx, &mut roll, &p, egui::PointerButton::Primary, stroke)
+        });
+        let shade = found.expect("no bar in the lane").notes[0].shade;
+        let (moved, other) = match lane {
+            Lane::Pan => (shade.pan, shade.tone),
+            _ => (shade.tone, shade.pan),
+        };
+        assert!(moved < -40 && other == 0, "{shade:?}");
+    }
 }
 
 /// Presses `key` with the mouse over the notes.
@@ -265,6 +280,7 @@ fn chop_cuts_all_notes_with_its_key() {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         });
     }
     let actions = press(&ctx, &mut roll, &p, egui::Key::C);
@@ -313,6 +329,7 @@ fn set_notes(p: &mut Project, new: &[(i64, i64, u8)]) {
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             })
             .collect();
     }
@@ -580,6 +597,7 @@ fn typed_lyrics_go_under_the_notes_and_are_one_undo_step() {
         lyric: Default::default(),
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     };
     if let Clip::Midi(m) = &mut p.tracks[0].clips[0] {
         m.notes = vec![note(0), note(1)];
@@ -767,7 +785,7 @@ fn a_clip_follows_the_chords_from_the_notes_menu_and_is_kept_with_a_button() {
     {
         to.notes.clone_from(&from.notes);
     }
-    for name in ["Notes", "Follow the chords", "Bass"] {
+    for name in ["Notes", "Accompaniment", "Bass"] {
         let (_, texts) = frame_texts(&ctx, &mut roll, &p, vec![]);
         // Submenu buttons have an arrow of their own.
         let actions = click_at(&ctx, &mut roll, &p, find(&texts, name), LEFT);

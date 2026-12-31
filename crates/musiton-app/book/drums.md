@@ -1,6 +1,9 @@
 # Drums and rhythm
 Three ways to drums: the `Drum rack` (16 pads, each a sound you choose), the `Drum synth` (ready kits, no samples) and loops from the browser.
 
+## A beat by itself
+Make a clip on a drum track, right-click it and choose `Accompaniment` → `Drums`. Above the notes you choose the style and how much it plays. Every fourth bar ends with a fill. Change a note and the beat is yours.
+
 ## The step grid
 Open a clip and click the `Steps` tab. Sixteen boxes are one bar of 4/4. Shift + click makes a step loud (an accent).
 

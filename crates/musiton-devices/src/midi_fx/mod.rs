@@ -225,16 +225,20 @@ pub(crate) fn map_notes(
             EventKind::NoteOff { ch, key } => {
                 release(e.offset, ch, key, keys, ledger, out, true);
             }
-            EventKind::Tune { ch, key, semis } => match keys.sounding(ch, key) {
-                Some(sent) => {
-                    for &key in sent {
-                        out.push_at(e.offset, EventKind::Tune { ch, key, semis });
-                    }
-                }
-                None => {
+            EventKind::Tune { ch, key, .. } | EventKind::Shade { ch, key, .. } => {
+                let Some(sent) = keys.sounding(ch, key) else {
                     out.push(*e);
+                    continue;
+                };
+                for &key in sent {
+                    let kind = match e.kind {
+                        EventKind::Tune { semis, .. } => EventKind::Tune { ch, key, semis },
+                        EventKind::Shade { shade, .. } => EventKind::Shade { ch, key, shade },
+                        other => other,
+                    };
+                    out.push_at(e.offset, kind);
                 }
-            },
+            }
             EventKind::AllNotesOff => {
                 keys.clear();
                 ledger.clear();

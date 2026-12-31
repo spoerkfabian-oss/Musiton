@@ -10,6 +10,7 @@ use musiton_core::bend::{BendPoint, NoteBend, Vibrato, FULL, MAX_POINTS};
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
+use musiton_core::shade::NoteShade;
 use musiton_core::{TempoMap, Tick, PPQ};
 use musiton_project::links;
 use musiton_project::lyrics::{self, Syllable};
@@ -78,6 +79,12 @@ pub struct NoteSpec {
     /// How often it is played (percent, default 100).
     #[serde(default = "always")]
     pub chance: u8,
+    /// Its own pan, -100 (left) to 100 (right).
+    #[serde(default)]
+    pub pan: i8,
+    /// Its own filter, -100 (dark) to 100 (thin).
+    #[serde(default)]
+    pub tone: i8,
     /// Wobble of its pitch.
     #[serde(default)]
     pub vibrato: Option<VibratoSpec>,
@@ -651,6 +658,11 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
                 lyric: n.lyric.as_deref().map(Syllable::one).unwrap_or_default(),
                 bend: note_bend(n)?,
                 skip: 100 - n.chance.clamp(1, 100),
+                shade: NoteShade {
+                    pan: n.pan,
+                    tone: n.tone,
+                }
+                .clamped(),
             })
         })
         .collect()
@@ -3129,7 +3141,7 @@ mod tests {
         apply(
             &mut p,
             clip(json!([
-                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]], "chance": 40},
+                {"pitch": 60, "beat": 0, "bend": [[0, -2], [0.2, 0]], "chance": 40, "pan": -120, "tone": 30},
                 {"pitch": 62, "beat": 1, "vibrato": {"semitones": 0.3, "from": 0.5}},
                 {"pitch": 64, "beat": 2}
             ])),
@@ -3138,6 +3150,9 @@ mod tests {
             panic!("no MIDI clip");
         };
         assert_eq!((m.notes[0].skip, m.notes[1].skip), (60, 0));
+        let shade = m.notes[0].shade;
+        assert_eq!((shade.pan, shade.tone), (-100, 30));
+        assert!(m.notes[1].shade.is_plain());
         let at = |i: usize, x| m.notes[i].bend.curve(x);
         assert_eq!((at(0, 0.0), at(0, 0.2), at(0, 1.0)), (-2.0, 0.0, 0.0));
         let v = m.notes[1].bend.vibrato;

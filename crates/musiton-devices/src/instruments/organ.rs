@@ -10,6 +10,7 @@ use musiton_dsp::delay::DelayLine;
 use musiton_dsp::osc::{sin_turns, Noise};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
+use crate::shade::Shade;
 use crate::voices::{
     advance_phase, handle_event, note_hz, split_block, Params, Tune, Voice, Voices,
 };
@@ -112,6 +113,8 @@ pub const PARAMS: [ParamInfo; 17] = musiton_core::params::grouped(
 struct OrganVoice {
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     pitch: f32,
     phase: [f32; 9],
     /// Key contact (0 … 1, a few milliseconds each way).
@@ -124,6 +127,10 @@ struct OrganVoice {
 impl Voice for OrganVoice {
     fn tune(&mut self) -> &mut Tune {
         &mut self.tune
+    }
+
+    fn shade(&mut self) -> &mut Shade {
+        &mut self.shade
     }
 
     fn release(&mut self) {
@@ -244,7 +251,8 @@ impl Organ {
                 v.perc *= perc_decay;
                 let click = v.click * self.noise.next_sample() * 0.5;
                 v.click *= click_decay;
-                out += (s + click) * v.level;
+                // All notes go through the same drive and speaker, so they have no pan.
+                out += v.shade.mono((s + click) * v.level, sr);
             }
             // Gentle tube-like drive.
             let drive = 1.0 + 4.0 * p.get(id::DRIVE);

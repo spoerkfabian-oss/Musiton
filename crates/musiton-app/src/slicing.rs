@@ -210,6 +210,7 @@ fn sliced_track(
         lyric: Default::default(),
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     });
     let notes = notes.collect();
     let mut strip = source.strip.clone();

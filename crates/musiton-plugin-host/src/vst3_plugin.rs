@@ -18,7 +18,7 @@ use vst3::Steinberg::Vst::{
     IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerTrait, IEventList,
     IMidiMapping, IMidiMappingTrait, IParameterChanges,
     MediaTypes_::{kAudio, kEvent},
-    NoteExpressionTypeIDs_::kTuningTypeID,
+    NoteExpressionTypeIDs_::{kBrightnessTypeID, kPanTypeID, kTuningTypeID},
     NoteExpressionValueEvent, NoteOffEvent, NoteOnEvent, ParameterInfo,
     ParameterInfo_::ParameterFlags_,
     ProcessContext as VstContext,
@@ -491,15 +491,14 @@ impl Vst3Processor {
     }
 
     /// Moves the pitch of a sounding note (a note expression; plugins without it ignore it).
-    fn tune(&mut self, offset: i32, ch: u8, key: u8, semis: f32) {
+    fn expression(&mut self, offset: i32, ch: u8, key: u8, kind: u32, value: f64) {
         let mut e: VstEvent = zeroed();
         e.sampleOffset = offset;
         e.r#type = EventTypes_::kNoteExpressionValueEvent as u16;
         e.__field0.noteExpressionValue = NoteExpressionValueEvent {
-            typeId: kTuningTypeID as u32,
+            typeId: kind,
             noteId: note_id(ch, key),
-            // 0 … 1 stands for 120 semitones down to 120 up.
-            value: (0.5 + f64::from(semis) / 240.0).clamp(0.0, 1.0),
+            value: value.clamp(0.0, 1.0),
         };
         // SAFETY: audio thread, between process calls.
         unsafe { self.events.push(e) };
@@ -551,7 +550,23 @@ impl Processor for Vst3Processor {
             match e.kind {
                 EventKind::NoteOn { ch, key, vel } => self.note(offset, true, ch, key, vel),
                 EventKind::NoteOff { ch, key } => self.note(offset, false, ch, key, 0.0),
-                EventKind::Tune { ch, key, semis } => self.tune(offset, ch, key, semis),
+                EventKind::Tune { ch, key, semis } => {
+                    // 0 … 1 stands for 120 semitones down to 120 up.
+                    let value = 0.5 + f64::from(semis) / 240.0;
+                    self.expression(offset, ch, key, kTuningTypeID as u32, value);
+                }
+                EventKind::Shade { ch, key, shade } => {
+                    for (kind, value) in [
+                        (kPanTypeID as u32, shade.pan),
+                        (kBrightnessTypeID as u32, shade.tone),
+                    ] {
+                        // Not every plugin has its normal sound in the middle.
+                        if value != 0 {
+                            let value = 0.5 + f64::from(value) / 200.0;
+                            self.expression(offset, ch, key, kind, value);
+                        }
+                    }
+                }
                 EventKind::AllNotesOff => self.all_notes_off(offset),
                 EventKind::Cc { cc, val, .. } => {
                     if let Some(Some(id)) = self.cc_params.get(usize::from(cc)) {

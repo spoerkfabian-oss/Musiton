@@ -41,6 +41,7 @@ fn note(start: i64, len: i64, key: u8) -> MidiNote {
         ch: 0,
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
     }
 }
 
@@ -456,6 +457,41 @@ fn notes_with_a_chance_are_left_out_in_some_rounds_and_never_hang() {
     assert!((70..130).contains(&played), "{played} of 400");
     // From the start again: the same notes as the first time.
     assert_eq!(rounds[400], rounds[0]);
+}
+
+#[test]
+fn pan_and_filter_of_a_note_follow_its_start() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let mut n = note(PPQ, PPQ, 60);
+    n.shade = musiton_core::shade::NoteShade { pan: -40, tone: 7 };
+    let mut t = MidiTrack::new(
+        vec![note(0, PPQ, 62), n],
+        Box::new(Spy(log.clone(), false)),
+        None,
+    );
+    let play = Run {
+        playing: true,
+        pos: 0,
+        frames: 30_000,
+        live: vec![],
+        recording: false,
+    };
+    run(&mut t, &[play], 256);
+    let log = log.lock().unwrap();
+    let at = log
+        .iter()
+        .position(|e| matches!(e.1, EventKind::Shade { .. }))
+        .unwrap();
+    let (ch, key, shade) = (0, 60, n.shade);
+    assert_eq!(log[at], (24_000, EventKind::Shade { ch, key, shade }));
+    assert!(matches!(
+        log[at - 1],
+        (24_000, EventKind::NoteOn { key: 60, .. })
+    ));
+    let shades = log
+        .iter()
+        .filter(|e| matches!(e.1, EventKind::Shade { .. }));
+    assert_eq!(shades.count(), 1);
 }
 
 /// Plays one note of a beat (24 000 samples) from `start` on, in blocks of `block`.

@@ -55,6 +55,7 @@ fn instruments_wake_up_as_if_they_had_never_slept() {
     let note = |start| MidiNote {
         bend: Default::default(),
         skip: 0,
+        shade: Default::default(),
         start: Tick(start),
         end: Tick(start + 200),
         key: 36,

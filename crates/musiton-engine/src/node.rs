@@ -3,6 +3,7 @@
 use musiton_core::ids::ParamId;
 pub use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::Scale;
+use musiton_core::shade::NoteShade;
 use musiton_core::{MeterSegment, TempoMap};
 
 /// Everything a node may know about the current block. Positions refer to the first frame.
@@ -103,6 +104,16 @@ pub enum EventKind {
         key: u8,
         /// Distance from the key in semitones.
         semis: f32,
+    },
+    /// Pan and filter of a sounding note: at once if the note has just begun, else within 64
+    /// samples. Other notes stay as they are.
+    Shade {
+        /// MIDI channel 0..15.
+        ch: u8,
+        /// MIDI key 0..127.
+        key: u8,
+        /// Its pan and filter.
+        shade: NoteShade,
     },
     /// Controller change; value 0..1.
     Cc {

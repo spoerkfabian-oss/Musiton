@@ -627,6 +627,7 @@ mod tests {
                 lyric: Default::default(),
                 bend: Default::default(),
                 skip: 0,
+                shade: Default::default(),
             }],
             cc: Vec::new(),
             link: None,

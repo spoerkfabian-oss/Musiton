@@ -7,6 +7,7 @@ pub mod modulation;
 pub mod params;
 pub mod profile;
 pub mod scale;
+pub mod shade;
 pub mod time;
 pub mod units;
 

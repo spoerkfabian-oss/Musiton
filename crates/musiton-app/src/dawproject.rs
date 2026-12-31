@@ -616,6 +616,7 @@ fn read_clips(
                             lyric: Default::default(),
                             bend: Default::default(),
                             skip: 0,
+                            shade: Default::default(),
                         })
                     })
                     .collect();
@@ -791,6 +792,7 @@ mod tests {
                         lyric: Default::default(),
                         bend: Default::default(),
                         skip: 0,
+                        shade: Default::default(),
                     },
                     Note {
                         pitch: 67,
@@ -801,6 +803,7 @@ mod tests {
                         lyric: Default::default(),
                         bend: Default::default(),
                         skip: 0,
+                        shade: Default::default(),
                     },
                 ],
                 cc: Vec::new(),

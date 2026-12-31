@@ -17,7 +17,9 @@ use musiton_dsp::shaper::{Curve, Shaper};
 use musiton_dsp::smooth::LinearRamp;
 
 use crate::controllers::{Change, Controllers};
+use crate::shade::Shade;
 use crate::voices::{advance_phase, Tune};
+use musiton_core::shade::NoteShade;
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
 
 /// Number of voices.
@@ -405,6 +407,8 @@ struct Voice {
     pitch: f32,
     /// How far its pitch is moved.
     tune: Tune,
+    /// Its pan and filter.
+    shade: Shade,
     target: f32,
     vel_gain: f32,
     age: u64,
@@ -464,6 +468,7 @@ impl Default for Voice {
             fenv: Adsr::default(),
             pitch: 0.0,
             tune: Tune::default(),
+            shade: Shade::default(),
             target: 0.0,
             vel_gain: 0.0,
             age: 0,
@@ -692,6 +697,7 @@ impl Polysynth {
         let p = f32::from(key);
         v.key = Some(key);
         v.tune = Tune::default();
+        v.shade.restart(v.amp.is_active());
         v.target = p;
         v.pitch = match (glide, from) {
             (true, Some(f)) => f,
@@ -839,6 +845,16 @@ impl Polysynth {
             }
         }
         self.retune(None);
+    }
+
+    fn shade(&mut self, key: u8, shade: NoteShade) {
+        for v in self
+            .voices
+            .iter_mut()
+            .filter(|v| v.key == Some(key) && !v.pedal_held)
+        {
+            v.shade.set(shade);
+        }
     }
 
     fn tune(&mut self, key: u8, semis: f32) {
@@ -1045,21 +1061,22 @@ impl Polysynth {
                     yl = v.filter2.process(yl, mode);
                 }
                 let yl = yl * a * v.vel_gain;
-                if stereo {
+                let yr = if stereo {
                     let mut yr = v.filter_r.process(sr_, mode);
                     if steep {
                         yr = v.filter2_r.process(yr, mode);
                     }
-                    out_l += yl;
-                    out_r += yr * a * v.vel_gain;
+                    yr * a * v.vel_gain
                 } else {
                     // Keep the right filters in step so turning the width up mid-note
                     // does not click.
                     v.filter_r = v.filter.clone();
                     v.filter2_r = v.filter2.clone();
-                    out_l += yl;
-                    out_r += yl;
-                }
+                    yl
+                };
+                let [yl, yr] = v.shade.stereo([yl, yr], sr);
+                out_l += yl;
+                out_r += yr;
             }
             // Drive: anti-aliased shaping, crossfaded in over the first 5 % of the knob so
             // that 0 is exactly clean; the make-up gain keeps the level about the same.
@@ -1183,6 +1200,7 @@ impl AudioNode for Polysynth {
                 EventKind::NoteOn { key, vel, .. } => self.note_on(key, vel),
                 EventKind::NoteOff { key, .. } => self.note_off(key),
                 EventKind::Tune { key, semis, .. } => self.tune(key, semis),
+                EventKind::Shade { key, shade, .. } => self.shade(key, shade),
                 EventKind::AllNotesOff => {
                     self.controllers.sustain = false;
                     self.release_held(true);

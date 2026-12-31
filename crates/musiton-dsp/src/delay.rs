@@ -28,6 +28,14 @@ impl DelayLine {
         }
     }
 
+    /// Becomes the same as `other`, a line of the same length (does not allocate).
+    pub fn copy_from(&mut self, other: &Self) {
+        if self.buf.len() == other.buf.len() {
+            self.buf.copy_from_slice(&other.buf);
+            self.write = other.write;
+        }
+    }
+
     /// Goes on by `n` samples of silence, if the line holds nothing but silence already:
     /// fractional reads round by position, so a skipped stretch must move the line too.
     pub fn skip_silence(&mut self, n: usize) {

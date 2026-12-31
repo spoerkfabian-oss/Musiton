@@ -560,6 +560,7 @@ mod tests {
             lyric: Default::default(),
             bend: Default::default(),
             skip: 0,
+            shade: Default::default(),
         }];
         project.tracks.push(Track {
             id: TrackId(1),

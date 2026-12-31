@@ -3,6 +3,7 @@
 //! play the same sound tuned differently. They are copies on purpose: the drum synth
 //! shares its oscillators between pieces and its golden renders must not change.
 
+use crate::shade::Shade;
 use std::sync::Arc;
 
 use musiton_core::audio::AudioData;
@@ -123,6 +124,8 @@ pub(super) struct Voice {
     pub group: u8,
     /// Order of the hit (higher = newer).
     pub serial: u64,
+    /// Its pan and filter.
+    pub shade: Shade,
     recipe: Recipe,
     amp: f32,
     level: f32,
@@ -170,6 +173,7 @@ impl Voice {
         self.pad = pad;
         self.group = group;
         self.serial = serial;
+        self.shade = Shade::default();
         self.recipe = rc;
         self.amp = 1.0;
         self.level = 0.0;
