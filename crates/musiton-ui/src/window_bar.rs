@@ -337,7 +337,9 @@ mod tests {
             });
             out.textures_delta.clear();
             for v in std::mem::take(&mut out.viewport_output).into_values() {
-                sent.extend(v.commands);
+                // egui reports its theme by itself.
+                let theme = |c: &ViewportCommand| matches!(c, ViewportCommand::SetTheme(_));
+                sent.extend(v.commands.into_iter().filter(|c| !theme(c)));
             }
         }
         sent
