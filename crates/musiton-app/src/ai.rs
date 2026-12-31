@@ -2413,7 +2413,7 @@ mod tests {
         let room = musiton_devices::effects::convolution::id::ROOM;
         assert_eq!(d.param(room), Some(4.0));
         let lane = json!({"action": "set_automation", "track": t, "device": 1,
-            "param": "Room", "points": [{"beat": 0.0, "value": "Church"}]});
+            "param": "Room", "points": [{"bar": 1.0, "value": "Church"}]});
         let lane: SongEdit = serde_json::from_value(lane).unwrap();
         let refused = edit_for(&mut p, lane).map(|_| ()).unwrap_err();
         assert!(refused.contains("cannot be automated"), "{refused}");
