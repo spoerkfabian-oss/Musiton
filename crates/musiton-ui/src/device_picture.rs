@@ -185,6 +185,7 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
         "loudness" => out.push(crate::color_fx_picture::loudness(look)),
         "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
+        "convolution" => out.push(crate::color_fx_picture::echo_tone(look)),
         "granular" => {
             out.push(grains(look));
             out.push(envelope(look));

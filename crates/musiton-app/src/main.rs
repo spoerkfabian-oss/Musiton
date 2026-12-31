@@ -401,8 +401,8 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
             type_id: t.type_id,
             name: t.name,
             params: t.params,
-            uses_samples: false,
-            own_sound: false,
+            uses_samples: t.type_id == musiton_devices::CONVOLUTION,
+            own_sound: t.type_id == musiton_devices::CONVOLUTION,
             listed: true,
             sfz: false,
             presets: t
@@ -1613,6 +1613,7 @@ impl App {
                 }
                 UiAction::DropDevice { track, drop } => self.drop_device(track, drop),
                 UiAction::LoadSample { track, key } => self.load_sample(track, key),
+                UiAction::LoadRoom { track, device } => self.load_room(track, device),
                 UiAction::LoadSfz { track } => self.load_sfz(track),
                 UiAction::LoadGm {
                     track,

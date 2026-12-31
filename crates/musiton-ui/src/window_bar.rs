@@ -132,7 +132,7 @@ fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
 
 /// Where a window keeps the place of its buttons between [`rest_of_row`] and [`frame`].
 fn place_id(ctx: &egui::Context) -> egui::Id {
-    egui::Id::new(("window buttons", ctx.viewport_id()))
+    egui::Id::unique(("window buttons", ctx.viewport_id()))
 }
 
 /// The rest of a window's top row: `title` in the middle, room for the buttons ([`frame`]

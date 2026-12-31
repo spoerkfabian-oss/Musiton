@@ -8,7 +8,7 @@ use common::*;
 use musiton_core::ids::ParamId;
 use musiton_core::{MeterSegment, TempoMap};
 use musiton_devices::create_effect;
-use musiton_devices::effects::{bitcrusher, loudness, multiband, vintage};
+use musiton_devices::effects::{bitcrusher, convolution, loudness, multiband, vintage};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 use musiton_engine::nodes::FxSlot;
 
@@ -546,4 +546,45 @@ fn loudness_at_zero_only_delays_by_the_reported_latency() {
 #[test]
 fn loudness_wakes_up_the_same_at_every_block_size() {
     waking_ignores_the_block_size("loudness", &[(loudness::id::AMOUNT, 1.0)]);
+}
+
+#[test]
+fn a_room_wakes_up_the_same_at_every_block_size() {
+    for room in [0.0, 7.0, 9.0] {
+        waking_ignores_the_block_size("convolution", &[(convolution::id::ROOM, room)]);
+    }
+}
+
+#[test]
+fn a_recording_replaces_the_room() {
+    // A click and its echo after 0.1 s, half as loud.
+    let mut room = vec![0.0; 9_600];
+    room[0] = 0.8;
+    room[4_800] = 0.4;
+    let room = std::sync::Arc::new(musiton_core::audio::AudioData {
+        sample_rate: SR as u32,
+        channels: vec![room],
+    });
+    let values = [(convolution::id::MIX, 1.0), (convolution::id::ROOM, 5.0)];
+    let mut fx = musiton_devices::create_effect_with("convolution", &values, Some(room)).0;
+    let mut click = vec![0.0; 24_000];
+    click[1_000] = 0.5;
+    let out = run(
+        fx.as_mut(),
+        &[click.clone(), click],
+        256,
+        &[],
+        &mut |_, _| {},
+    );
+    let top = |r: std::ops::Range<usize>| {
+        let all = out[0][r.clone()].iter().map(|x| x.abs()).enumerate();
+        let (i, x) = all.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        (r.start + i, x)
+    };
+    let (first, second) = (top(0..5_000), top(5_000..24_000));
+    assert_eq!((first.0, second.0), (1_000, 5_800));
+    assert!(
+        (second.1 / first.1 - 0.5).abs() < 0.01,
+        "{first:?} {second:?}"
+    );
 }

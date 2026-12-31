@@ -184,7 +184,11 @@ fn echoes(room: &Room, rate: f32, out: &mut [Vec<f32>; 2]) {
                 // The head shades the far ear; every other echo is upside down.
                 let side = (mirror(0, a) - at[0] * size[0]).signum() as f32;
                 let near = if (ch == 0) == (side < 0.0) { 1.0 } else { 0.7 };
-                let sign = if (a + 2 * b + 3 * c) % 2 == 0 { 1.0 } else { -1.0 };
+                let sign = if (a + 2 * b + 3 * c) % 2 == 0 {
+                    1.0
+                } else {
+                    -1.0
+                };
                 if let Some(x) = x.get_mut(i) {
                     *x += gain * near * sign;
                 }
@@ -312,9 +316,8 @@ pub fn kernel(source: &Source, share: f32, rate: f32) -> Arc<Kernel> {
     let find = || {
         let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
         known.retain(|k| k.kernel.strong_count() > 0);
-        let same = |k: &&Known| {
-            (k.room, k.share, k.rate) == (room, share, rate) && k.own.ptr_eq(&own)
-        };
+        let same =
+            |k: &&Known| (k.room, k.share, k.rate) == (room, share, rate) && k.own.ptr_eq(&own);
         known.iter().find(same).and_then(|k| k.kernel.upgrade())
     };
     if let Some(kernel) = find() {
@@ -351,7 +354,10 @@ mod tests {
                 let energy = |x: &[f32]| x.iter().map(|x| x * x).sum::<f32>();
                 let (left, right) = (energy(&l), energy(&r));
                 assert!((left + right - 2.0).abs() < 0.01, "{name}");
-                assert!((left / right).clamp(0.6, 1.6) == left / right, "{name}: {left} {right}");
+                assert!(
+                    (left / right).clamp(0.6, 1.6) == left / right,
+                    "{name}: {left} {right}"
+                );
                 let (early, late) = l.split_at(l.len() / 2);
                 let later_is_louder = energy(late) > energy(early);
                 assert_eq!(later_is_louder, *name == "Backwards", "{name}");

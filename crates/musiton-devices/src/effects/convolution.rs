@@ -119,6 +119,52 @@ impl Slope {
     }
 }
 
+/// Seconds a change of the pre-delay takes.
+const FADE: f32 = 0.03;
+
+/// The pre-delay: a new one fades in over the old one, because a delay that slides from one
+/// to the other would bend the pitch.
+#[derive(Debug, Clone, Copy, Default)]
+struct PreDelay {
+    /// Delays in samples.
+    from: f32,
+    to: f32,
+    /// How far the fade is (1 = done), and its step per sample.
+    fade: f32,
+    step: f32,
+}
+
+impl PreDelay {
+    fn new(delay: f32, sample_rate: f32) -> Self {
+        Self {
+            from: delay,
+            to: delay,
+            fade: 1.0,
+            step: 1.0 / (FADE * sample_rate),
+        }
+    }
+
+    /// Moves on by a sample; `wanted` is the delay the knob asks for.
+    #[inline]
+    fn tick(&mut self, wanted: f32) {
+        if self.fade < 1.0 {
+            self.fade = (self.fade + self.step).min(1.0);
+        } else if self.to != wanted {
+            (self.from, self.to, self.fade) = (self.to, wanted, 0.0);
+        }
+    }
+
+    #[inline]
+    fn read(&self, line: &DelayLine) -> f32 {
+        let new = line.read(self.to);
+        if self.fade >= 1.0 {
+            return new;
+        }
+        let old = line.read(self.from);
+        old + (new - old) * self.fade
+    }
+}
+
 /// The convolution reverb.
 #[derive(Debug, Default)]
 pub struct Convolution {
@@ -129,7 +175,7 @@ pub struct Convolution {
     low_cut: [Slope; 2],
     high_cut: [Slope; 2],
     sample_rate: f32,
-    predelay: OnePole,
+    predelay: PreDelay,
     /// Coefficients of the two filters.
     low: OnePole,
     high: OnePole,
@@ -186,7 +232,7 @@ impl AudioNode for Convolution {
         self.convolver = Some(Convolver::new(kernel));
         let longest = (MAX_PREDELAY * sample_rate) as usize + 4;
         self.pre = [DelayLine::new(longest), DelayLine::new(longest)];
-        self.predelay = OnePole::new(self.v(id::PREDELAY) * sample_rate, 100.0, sample_rate);
+        self.predelay = PreDelay::new(self.v(id::PREDELAY) * sample_rate, sample_rate);
         self.low = OnePole::new(self.coef(id::LOW_CUT), 20.0, sample_rate);
         self.high = OnePole::new(self.coef(id::HIGH_CUT), 20.0, sample_rate);
         self.width = OnePole::new(self.v(id::WIDTH), 20.0, sample_rate);
@@ -195,7 +241,7 @@ impl AudioNode for Convolution {
     }
 
     fn process(&mut self, _ctx: &ProcessContext, io: &mut AudioIo, _events: &[Event]) {
-        self.predelay.set(self.v(id::PREDELAY) * self.sample_rate);
+        let wanted = self.v(id::PREDELAY) * self.sample_rate;
         self.low.set(self.coef(id::LOW_CUT));
         self.high.set(self.coef(id::HIGH_CUT));
         self.width.set(self.v(id::WIDTH));
@@ -205,10 +251,10 @@ impl AudioNode for Convolution {
         };
         for i in 0..io.frames() {
             let x = [0, 1].map(|ch| io.input(ch).get(i).copied().unwrap_or(0.0));
-            let pre = self.predelay.next_value();
+            self.predelay.tick(wanted);
             let late = [0, 1].map(|ch| {
                 self.pre[ch].push(x[ch]);
-                self.pre[ch].read(pre)
+                self.predelay.read(&self.pre[ch])
             });
             let (low, high) = (self.low.next_value(), self.high.next_value());
             let wet = convolver.process(late);

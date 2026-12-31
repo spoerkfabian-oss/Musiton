@@ -1,5 +1,5 @@
 //! Live pictures of the colour and dynamics effects: bit crusher, multiband dynamics,
-//! loudness and vintage.
+//! loudness, vintage and the convolution reverb.
 
 use crate::device_picture::{db_to_gain, Ink, Look, Picture, N};
 
@@ -115,6 +115,24 @@ pub(crate) fn loudness(look: &Look) -> Picture {
             let v = db_to_gain(level + amount * (bands + gain));
             let v = v + ((v * drive).tanh() / drive.tanh() - v) * amount;
             (20.0 * v.max(1e-6).log10().min(0.0) + 60.0) / 60.0
+        })
+}
+
+/// What the low and high cut of the convolution reverb leave of the echo.
+pub(crate) fn echo_tone(look: &Look) -> Picture {
+    let low_cut = look.or("Low cut", 100.0).max(1.0);
+    let high_cut = look.or("High cut", 12_000.0).max(1.0);
+    let mut tone = Picture::new("Tone of the echo");
+    tone.freq_axis = true;
+    // −36 … +18 dB, like the filter pictures.
+    let zero = 36.0 / 54.0;
+    tone.line(Ink::Guide, vec![[0.0, zero], [1.0, zero]])
+        .curve(Ink::Main, N, move |x| {
+            let hz = 20.0 * 1_000.0_f32.powf(x);
+            // Two one-pole filters each way.
+            let cut = |w: f32| 1.0 / (1.0 + w * w);
+            let gain = cut(low_cut / hz) * cut(hz / high_cut);
+            (20.0 * gain.max(1e-6).log10() + 36.0) / 54.0
         })
 }
 

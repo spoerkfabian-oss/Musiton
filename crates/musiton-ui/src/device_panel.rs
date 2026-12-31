@@ -1160,6 +1160,15 @@ fn rack(
             if folded {
                 return;
             }
+            if ty.is_some_and(|ty| ty.uses_samples) {
+                if let Some(own) = room_row(ui, t.id, d, input, actions) {
+                    let mut c = chain.clone();
+                    if let Some(x) = c.get_mut(i) {
+                        *x = own;
+                    }
+                    actions.push(set_chain(c));
+                }
+            }
             if let Some(view) = input.eq_views.get(&d.id) {
                 eq_display(ui, view);
             }
@@ -1185,6 +1194,43 @@ fn rack(
             }
         });
     }
+}
+
+/// The recording a reverb takes its room from: its name, and buttons to load or drop one.
+/// Returns the effect without its recording if the user drops it.
+fn room_row(
+    ui: &mut Ui,
+    track: TrackId,
+    d: &DeviceSlot,
+    input: &PanelInput,
+    actions: &mut Vec<UiAction>,
+) -> Option<DeviceSlot> {
+    let mut dropped = None;
+    ui.horizontal(|ui| {
+        let own = d.samples().first();
+        match own {
+            Some(z) => ui.label(format!("Room: {}", (input.asset_name)(z.asset))),
+            None => ui.label("Room: the one chosen below"),
+        };
+        let load = ui.button("Load recording…").on_hover_text(
+            "An impulse response: a short recording of a room's echo, as WAV, FLAC or another \
+             audio file",
+        );
+        if load.clicked() {
+            actions.push(UiAction::LoadRoom {
+                track,
+                device: d.id,
+            });
+        }
+        if own.is_some() && ui.button("Use a built-in room").clicked() {
+            let mut plain = d.clone();
+            if let DeviceKind::Builtin { samples, .. } = &mut plain.kind {
+                samples.clear();
+            }
+            dropped = Some(plain);
+        }
+    });
+    dropped
 }
 
 /// A preset that does not choose a key itself leaves "Follow song key" as it is on `d`.

@@ -115,6 +115,62 @@ impl App {
         }
     }
 
+    /// Asks for a recording of a room and gives it to the convolution reverb `device`.
+    pub(crate) fn load_room(
+        &mut self,
+        track: musiton_core::ids::TrackId,
+        device: musiton_core::ids::DeviceId,
+    ) {
+        if self.doc.dir().is_none() {
+            self.set_status("Save the project first: recordings are copied into its folder.");
+            if !self.save_as() {
+                return;
+            }
+        }
+        let Some(dir) = self.doc.dir().map(Path::to_path_buf) else {
+            return;
+        };
+        let Some(src) = rfd::FileDialog::new()
+            .set_title("Load a recording of a room")
+            .add_filter("Audio", &musiton_io::file::AUDIO_EXTENSIONS)
+            .pick_file()
+        else {
+            return;
+        };
+        let rate = self.doc.project.sample_rate;
+        let imported = match musiton_io::file::import_audio(&src, &dir, rate) {
+            Ok(i) => i,
+            Err(e) => {
+                self.set_status(format!("Loading the recording failed: {e}"));
+                return;
+            }
+        };
+        let p = &mut self.doc.project;
+        let asset = musiton_core::ids::AssetId(p.alloc_id());
+        let Some(mut devices) = p.track(track).map(|t| t.devices.clone()) else {
+            return;
+        };
+        let slot = devices.iter_mut().find(|d| d.id == device);
+        if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
+            slot.map(|d| &mut d.kind)
+        {
+            *samples = vec![musiton_project::SampleZone::new(60, asset)];
+        }
+        let edits = vec![
+            musiton_project::Edit::AddAsset(Some(musiton_project::Asset {
+                id: asset,
+                file: imported.rel_path.clone(),
+            })),
+            musiton_project::Edit::SetDevices { track, devices },
+        ];
+        self.assets.insert(asset, imported.audio);
+        let done = self.doc.perform(musiton_project::Edit::Batch(edits), false);
+        self.set_status(match done {
+            Ok(()) => format!("Loaded {}", src.display()),
+            Err(e) => format!("Loading the recording failed: {e}"),
+        });
+    }
+
     /// Starts MusiRaw (installed next to Musiton).
     pub(crate) fn open_musiraw(&mut self) {
         let exe = std::env::current_exe()

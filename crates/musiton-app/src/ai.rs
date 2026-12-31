@@ -1089,10 +1089,14 @@ pub fn set_samples(
 ) -> Result<SamplesEdit, String> {
     let id = find_track(p, track)?;
     let t = p.track(id).ok_or("no track")?;
-    if t.kind != TrackKind::Instrument {
+    let index = device.unwrap_or(0);
+    let room = t
+        .devices
+        .get(index)
+        .is_some_and(|d| d.type_id() == musiton_devices::CONVOLUTION);
+    if t.kind != TrackKind::Instrument && !room {
         return Err(format!("{} is not an instrument track", t.name));
     }
-    let index = device.unwrap_or(0);
     let zones_in = checked_zones(zones)?;
     let mut devices = t.devices.clone();
     let rack = devices
@@ -1107,8 +1111,11 @@ pub fn set_samples(
     if grains && zones_in.len() != 1 {
         return Err("a Granular instrument plays one sample".into());
     }
+    if room && zones_in.len() != 1 {
+        return Err("a Convolution reverb takes one recording of a room".into());
+    }
     let replaced = match devices.get(index) {
-        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack || grains => None,
+        Some(d) if d.type_id() == musiton_devices::SAMPLER || rack || grains || room => None,
         Some(d) if index == 0 => Some(d.type_id().to_owned()),
         None if index == devices.len() && index == 0 => Some(String::new()),
         _ => {
@@ -1172,6 +1179,9 @@ pub fn set_samples(
             root = zone.root_key;
             zone = musiton_project::SampleZone::new(60, asset);
             out_zones.push(json!({"file": file, "root_key": root}));
+        } else if room {
+            zone = musiton_project::SampleZone::new(60, asset);
+            out_zones.push(json!({"file": file}));
         } else {
             out_zones.push(
                 json!({"file": file, "root_key": zone.root_key, "lo_key": zone.lo_key.unwrap_or(0),
@@ -1201,7 +1211,7 @@ pub fn set_samples(
         devices.get_mut(index).map(|d| &mut d.kind)
     {
         // A drum rack replaces per pad: its other pads keep their files.
-        if grains || (replace && !rack) {
+        if grains || room || (replace && !rack) {
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
@@ -2036,6 +2046,9 @@ fn set_automation_edit(
                         params.iter().map(|x| x.name).collect::<Vec<_>>().join(", ")
                     )
                 })?;
+            if musiton_devices::fixed_params(d.type_id()).contains(&info.id.0) {
+                return Err(format!("{} cannot be automated", info.name));
+            }
             (
                 ParamTarget::Device {
                     device: d.id,

@@ -19,6 +19,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 
 ## Space
 - `Reverb`: the room around a sound.
+- `Convolution reverb`: the echo of a certain room, from a small room to a cathedral. `Load recording…` takes the room from a recording of your own.
 - `Delay`: echoes, best on the beat.
 
 ## Movement
