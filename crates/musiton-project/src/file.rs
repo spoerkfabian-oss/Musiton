@@ -115,7 +115,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let (process, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     name.push(format!(".{process}-{n}.tmp"));
     let tmp = path.with_file_name(name);
-    let written = std::fs::File::create(&tmp)
+    // Left over from an earlier run with the same number; never written through a link.
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::File::create_new(&tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
             f.sync_all()

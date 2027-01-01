@@ -91,6 +91,7 @@ fn frame_of_song(
         playhead: None,
         plugins: &[],
         plugin_view: &|_| None,
+        plugin_problem: &|_| None,
     };
     let mut actions = Vec::new();
     let raw = RawInput {
@@ -250,6 +251,7 @@ fn knob_rows_wrap(grouped: bool) {
         playhead: None,
         plugins: &[],
         plugin_view: &|_| None,
+        plugin_problem: &|_| None,
     };
     let ctx = egui::Context::default();
     let mut panel = DevicePanel::default();

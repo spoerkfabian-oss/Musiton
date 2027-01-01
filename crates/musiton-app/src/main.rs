@@ -1898,6 +1898,7 @@ impl App {
                     plugin_choices(&self.plugins.installed.cache.plugins, self.shown_genre());
                 let plugin_set = &self.plugins.set;
                 let plugin_view = |id| plugin_set.view(id);
+                let plugin_problem = |id| plugin_set.problem(id);
                 let chains = self.chain_choices();
                 let input = musiton_ui::device_panel::PanelInput {
                     song: self.doc.serial,
@@ -1914,6 +1915,7 @@ impl App {
                     playhead: self.playhead().0,
                     plugins: &plugin_choices,
                     plugin_view: &plugin_view,
+                    plugin_problem: &plugin_problem,
                 };
                 let project = &self.doc.project;
                 let mut actions = Vec::new();
@@ -2311,6 +2313,11 @@ impl App {
     /// Serves the plugins' own windows and takes over what was turned in them.
     fn poll_plugin_editors(&mut self) {
         let moves = self.plugins.set.poll();
+        for (name, why) in self.plugins.set.take_stopped() {
+            self.set_status(format!(
+                "{name} stopped working ({why}); \"Restart plugin\" in its device brings it back"
+            ));
+        }
         if !moves.is_empty() {
             self.doc.settings_changed();
             self.plugins.dirty = true;

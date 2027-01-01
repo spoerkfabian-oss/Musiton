@@ -446,6 +446,11 @@ impl Engine {
     fn apply_commands(&mut self, max: usize) {
         let urgent = self.apply_urgent(max);
         for _ in 0..max {
+            // A new graph waits until the last change has faded in: starting the fade again
+            // in the middle would be heard as a click.
+            if self.old_graph.is_some() && self.next_is_graph() {
+                break;
+            }
             let Ok(f) = self.bulk.pop() else {
                 break;
             };
@@ -455,6 +460,12 @@ impl Engine {
             self.apply(f.cmd);
         }
         self.apply_urgent(max.saturating_sub(urgent));
+    }
+
+    /// Whether the next command of the bulk lane brings a new graph.
+    fn next_is_graph(&mut self) -> bool {
+        let next = self.bulk.peek();
+        next.is_ok_and(|f| matches!(f.cmd, EngineCommand::SwapGraph(_)))
     }
 
     /// Applies urgent commands until one waits for a graph the engine does not run yet.

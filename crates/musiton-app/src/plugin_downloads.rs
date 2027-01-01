@@ -929,7 +929,7 @@ mod tests {
         library::exchange(&new, &target, &old).unwrap();
         assert!(target.join("b").exists() && !target.join("a").exists() && !old.exists());
         // Nothing to put there: the old version stays.
-        assert!(exchange(&new, &target, &old).is_err());
+        assert!(library::exchange(&new, &target, &old).is_err());
         assert!(target.join("b").exists());
     }
 

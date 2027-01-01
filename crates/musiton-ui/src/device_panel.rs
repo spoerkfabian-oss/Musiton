@@ -137,6 +137,8 @@ pub struct PanelInput<'a> {
     pub plugins: &'a [PluginChoice],
     /// What to show for a plugin device (`None` while it is not loaded).
     pub plugin_view: &'a dyn Fn(DeviceId) -> Option<PluginView>,
+    /// What is wrong with a plugin device, if anything (for the warning sign).
+    pub plugin_problem: &'a dyn Fn(DeviceId) -> Option<String>,
 }
 
 /// An installed plugin offered in the instrument and effect menus.
@@ -168,6 +170,14 @@ pub struct PluginView {
 /// A device slot for plugin `choice` with id `id`.
 pub(crate) fn plugin_slot(id: DeviceId, choice: &PluginChoice) -> DeviceSlot {
     DeviceSlot::new(id, choice.kind.clone())
+}
+
+/// The warning sign of a plugin that crashed, did not load or did not save its settings.
+fn plugin_warning(ui: &mut Ui, d: &DeviceSlot, input: &PanelInput) {
+    if let Some(problem) = (input.plugin_problem)(d.id).filter(|_| d.is_plugin()) {
+        ui.colored_label(ui.visuals().warn_fg_color, "⚠")
+            .on_hover_text(problem);
+    }
 }
 
 /// Generic controls of a plugin device: an editor button and a slider per parameter.
@@ -485,6 +495,7 @@ impl DevicePanel {
             let mut folded = false;
             ui.horizontal(|ui| {
                 folded = fold_button(ui, &mut self.folded, d.id);
+                plugin_warning(ui, d, input);
                 ui.label(crate::look::title(&t.name));
                 ui.label("Instrument");
                 if let Some(new) = instrument_menu(ui, name, types, input.plugins, d.id) {
@@ -1125,6 +1136,7 @@ impl RackView<'_> {
             let mut folded = false;
             ui.horizontal(|ui| {
                 folded = fold_button(ui, memory.folds, d.id);
+                plugin_warning(ui, d, input);
                 let id = egui::Id::unique(("fx-drag", d.id));
                 ui.dnd_drag_source(
                     id,

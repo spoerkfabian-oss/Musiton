@@ -769,7 +769,7 @@ impl App {
                                 format!("{name} ({format})")
                             }
                         };
-                        let problem = self.plugins.set.view(d.id).and_then(|v| v.error);
+                        let problem = self.plugins.set.problem(d.id);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
                             "paths": crate::ai_paths::paths_json(d),
                             "in_path": crate::ai_paths::in_path_json(t, d),

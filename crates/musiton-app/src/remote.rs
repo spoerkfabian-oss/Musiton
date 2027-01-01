@@ -14,7 +14,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -407,7 +407,11 @@ fn listen(
             let open = Arc::new(());
             for mut stream in listener.incoming().flatten() {
                 if Arc::strong_count(&open) > MAX_CONNECTIONS {
-                    let _ = writeln!(stream, "{}", json!({"ok": false, "error": "too many connections"}));
+                    let _ = writeln!(
+                        stream,
+                        "{}",
+                        json!({"ok": false, "error": "too many connections"})
+                    );
                     continue;
                 }
                 let held = open.clone();

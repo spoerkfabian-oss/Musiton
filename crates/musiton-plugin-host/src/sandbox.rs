@@ -266,6 +266,9 @@ const MAX_MESSAGE: usize = 256 << 20;
 
 fn send<T: Serialize>(out: &mut impl Write, msg: &T) -> std::io::Result<()> {
     let body = serde_json::to_vec(msg).map_err(std::io::Error::other)?;
+    if body.len() > MAX_MESSAGE {
+        return Err(std::io::Error::other("the message is too large"));
+    }
     // One write, so text a plugin prints at the same time cannot land inside it.
     let mut frame = Vec::with_capacity(body.len() + 8);
     frame.extend_from_slice(&FRAME_MARK);
@@ -414,7 +417,7 @@ pub(crate) fn load(
         refreshed: RefCell::new(Instant::now() - VALUE_REFRESH),
         next_seq: std::cell::Cell::new(1),
         pending_values: std::cell::Cell::new(None),
-        latency: std::cell::Cell::new(latency + max_block as u32),
+        latency: std::cell::Cell::new(latency.saturating_add(max_block as u32)),
         block: max_block as u32,
         has_editor: std::cell::Cell::new(has_editor),
     };
@@ -802,7 +805,7 @@ impl Controller for SandboxController {
                     out.push(Edit::Perform(id, value));
                 }
                 Message::Restart { latency } => {
-                    self.latency.set(latency + self.block);
+                    self.latency.set(latency.saturating_add(self.block));
                     out.push(Edit::Restart);
                 }
                 _ => {}

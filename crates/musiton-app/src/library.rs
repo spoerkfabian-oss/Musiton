@@ -298,7 +298,10 @@ fn install(
     job.set(Status::Unpacking(0, 0));
     // The installed library stays usable until the new one is complete.
     let work = dir.join(".unpacking");
-    let (new, old) = (work.join(format!("{id}-new")), work.join(format!("{id}-old")));
+    let (new, old) = (
+        work.join(format!("{id}-new")),
+        work.join(format!("{id}-old")),
+    );
     for left in [&new, &old] {
         if left.exists() {
             std::fs::remove_dir_all(left)?;
@@ -342,7 +345,6 @@ pub fn exchange(new: &Path, target: &Path, old: &Path) -> std::io::Result<()> {
     let _ = std::fs::remove_dir_all(old);
     Ok(())
 }
-
 
 /// Downloads the single file `url` into `<dir>/<id>/<name>`.
 fn install_file(
@@ -753,7 +755,10 @@ mod tests {
         let url = serve(test_zip(), 1);
         install(&local_agent(), &url, &dir, "bad", &Job::new()).unwrap();
         assert!(old.join("Lib-main/Piano/a.wav").exists());
-        assert_eq!(std::fs::read_dir(dir.join(".unpacking")).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_dir(dir.join(".unpacking")).unwrap().count(),
+            0
+        );
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

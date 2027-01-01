@@ -245,6 +245,12 @@ impl Slot {
                 }
             }
         }
+        // A node that panics must not leave the last block's sound behind.
+        for buf in outputs.iter_mut() {
+            if let Some(b) = buf.get_mut(..frames) {
+                b.fill(0.0);
+            }
+        }
         let events: &[Event] = &[];
         let mut io = AudioIo::new(&self.inputs, outputs, frames);
         self.node.process(ctx, &mut io, events);
