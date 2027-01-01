@@ -268,6 +268,7 @@ impl Engine {
     /// playback, where waiting for an interrupted worker would be heard.
     pub fn help_on_demand(&mut self) {
         self.workers.on_demand();
+        self.shared.set_helpers(self.workers.spent());
     }
 
     /// Fills `out` (interleaved, `channels` per frame) with the next audio.

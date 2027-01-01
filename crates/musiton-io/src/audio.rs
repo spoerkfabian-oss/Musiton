@@ -560,7 +560,9 @@ where
                     let budget = frames as f32 / sample_rate;
                     counter!("Buffer frames", frames as f32);
                     if budget > 0.0 {
-                        let load = start.elapsed().as_secs_f32() / budget;
+                        let busy = start.elapsed().as_secs_f32();
+                        cb_shared.add_work(busy, budget);
+                        let load = busy / budget;
                         counter!("Audio load %", load * 100.0);
                         if load > 1.0 {
                             cb_shared.add_xrun();

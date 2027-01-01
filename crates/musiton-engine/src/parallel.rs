@@ -110,6 +110,8 @@ struct Pool {
     wanted: AtomicBool,
     /// Time spent in items of this block by all threads (nanoseconds).
     work: AtomicU64,
+    /// Time each worker has spent in items since it started (nanoseconds).
+    spent: Arc<[AtomicU64]>,
 }
 
 impl Pool {
@@ -134,9 +136,9 @@ impl Pool {
     }
 
     /// Claims and runs one item of the current job. `false` when there is none left.
-    /// Workers (`contain_panics`) catch a panicking item so the job still completes; on the
+    /// Workers (`worker` is set) catch a panicking item so the job still completes; on the
     /// audio thread the panic goes up through [`Workers::run`], whose guard ends the job.
-    fn work(&self, contain_panics: bool) -> bool {
+    fn work(&self, worker: Option<usize>) -> bool {
         let c = self.claim.load(Ordering::Acquire);
         let limit = self.limit.load(Ordering::Acquire);
         if c >> INDEX_BITS != limit >> INDEX_BITS || c & INDEX_MASK >= limit & INDEX_MASK {
@@ -159,11 +161,16 @@ impl Pool {
         // `Workers::run` until `done` reaches `count`, which needs this item, so the
         // `Job` and the closure it points to are alive until `done` is incremented below.
         let job = unsafe { &*job };
-        if contain_panics {
+        if let Some(worker) = worker {
+            let begun = Instant::now();
             // A panicking node outputs whatever it left in its buffers.
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::rt::no_alloc(|| (job.run)(index));
             }));
+            if let Some(spent) = self.spent.get(worker) {
+                let took = u64::try_from(begun.elapsed().as_nanos()).unwrap_or(0);
+                spent.fetch_add(took, Ordering::Relaxed);
+            }
         } else {
             (job.run)(index);
         }
@@ -264,13 +271,14 @@ impl Workers {
             busy: AtomicBool::new(false),
             wanted: AtomicBool::new(true),
             work: AtomicU64::new(0),
+            spent: (0..threads).map(|_| AtomicU64::new(0)).collect(),
         });
         let threads = (0..threads)
             .filter_map(|i| {
                 let pool = pool.clone();
                 std::thread::Builder::new()
                     .name(format!("{name}-{i}"))
-                    .spawn(move || worker(&pool))
+                    .spawn(move || worker(&pool, i))
                     .ok()
             })
             .collect();
@@ -353,6 +361,11 @@ impl Workers {
         }
     }
 
+    /// Time each worker has spent working since it started (nanoseconds).
+    pub fn spent(&self) -> Arc<[AtomicU64]> {
+        self.pool.spent.clone()
+    }
+
     /// Number of worker threads.
     pub fn threads(&self) -> usize {
         self.threads.len()
@@ -388,7 +401,7 @@ impl Workers {
             number,
             count,
         };
-        while p.work(false) {}
+        while p.work(None) {}
         while p.done.load(Ordering::Acquire) < count {
             std::hint::spin_loop();
         }
@@ -471,14 +484,14 @@ impl Drop for Workers {
     }
 }
 
-fn worker(pool: &Pool) {
+fn worker(pool: &Pool, number: usize) {
     let thread = std::thread::current();
     let name = thread.name().unwrap_or("musiton-dsp");
     let mut profiled = 0;
     profile::sync_thread(&mut profiled, name);
     let mut last = Instant::now().checked_sub(HOT).unwrap_or_else(Instant::now);
     while !pool.quit.load(Ordering::Acquire) {
-        if pool.work(true) {
+        if pool.work(Some(number)) {
             last = Instant::now();
             continue;
         }

@@ -8,6 +8,7 @@ pub mod automation;
 mod command;
 mod engine;
 pub mod graph;
+pub mod load;
 pub mod midi_fx;
 pub mod node;
 pub mod nodes;
