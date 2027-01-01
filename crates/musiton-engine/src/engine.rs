@@ -470,6 +470,7 @@ impl Engine {
     fn apply_urgent(&mut self, max: usize) -> usize {
         let mut n = 0;
         while n < max {
+            // The only parameter in this lane is the live-input switch (`queue::lane`).
             let (graph, live_switch) = match self.urgent.peek() {
                 Ok(f) => (f.graph, matches!(f.cmd, EngineCommand::SetParam { .. })),
                 Err(_) => break,

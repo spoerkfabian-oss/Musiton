@@ -324,6 +324,7 @@ pub(crate) fn load(
         core,
         params,
         view: std::cell::RefCell::new(None),
+        no_editor: std::cell::Cell::new(false),
         frame: ComWrapper::new(PlugFrame::default()),
     };
     // Musiton feeds and takes stereo on the main buses (plus a stereo sidechain input).
@@ -676,6 +677,9 @@ struct Vst3Controller {
     params: Vec<PluginParam>,
     /// The open editor view and the frame it reports size wishes to.
     view: std::cell::RefCell<Option<ComPtr<IPlugView>>>,
+    /// Opening the editor showed that there is none for this system. VST3 has no other way
+    /// to ask: making a view only to look would load the whole editor.
+    no_editor: std::cell::Cell<bool>,
     frame: ComWrapper<PlugFrame>,
     core: Arc<Core>,
 }
@@ -802,7 +806,7 @@ impl Controller for Vst3Controller {
     }
 
     fn has_editor(&self) -> bool {
-        self.core.controller.is_some()
+        self.core.controller.is_some() && !self.no_editor.get()
     }
 
     fn attach_editor(
@@ -816,12 +820,16 @@ impl Controller for Vst3Controller {
             .as_ref()
             .ok_or_else(|| failed("no editor"))?;
         // SAFETY: "editor" is a NUL-terminated view type; we own the returned reference.
-        let view = unsafe { ComPtr::from_raw(c.createView(c"editor".as_ptr())) }
-            .ok_or_else(|| failed("the plugin has no editor"))?;
+        let view = unsafe { ComPtr::from_raw(c.createView(c"editor".as_ptr())) };
+        let Some(view) = view else {
+            self.no_editor.set(true);
+            return Err(failed("the plugin has no editor"));
+        };
         // SAFETY: plain calls on the view, with our frame (kept alive by `self`) and the
         // native window handle of the editor window.
         unsafe {
             if view.isPlatformTypeSupported(PLATFORM) != kResultOk {
+                self.no_editor.set(true);
                 return Err(failed("the editor does not support this system's windows"));
             }
             if let Some(f) = self.frame.as_com_ref::<IPlugFrame>() {

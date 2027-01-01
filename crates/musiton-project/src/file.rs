@@ -153,7 +153,8 @@ fn first_version() -> u32 {
 
 /// Upgrades the text of a project written with format `from` to [`CURRENT_VERSION`].
 /// Each format change adds one step here that converts version N to N + 1
-/// (typically: parse into the old structs, convert, write again).
+/// (typically: parse into the old structs, convert, write again). There is no step yet:
+/// version 1 is the first format.
 pub fn migrate(text: String, from: u32) -> Result<String, ProjectError> {
     let mut version = from.max(1);
     while version < CURRENT_VERSION {

@@ -46,7 +46,7 @@ impl App {
         }
         // Commands take effect in `ui` (playback, sound graph, fed input), which eframe
         // skips while the window is minimized or hidden: ask for that pass anyway.
-        if handled || self.remote.injector.busy() || !self.win.load.asked.is_empty() {
+        if handled || self.remote.injector.busy() || self.win.load.is_asked() {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint();
         }
@@ -66,7 +66,7 @@ impl App {
                 if self.output.is_none() {
                     return fail("audio is off".into());
                 }
-                self.win.load.asked.push(reply.clone());
+                self.win.load.ask(reply.clone());
                 None
             }
             C::Open { path } => {

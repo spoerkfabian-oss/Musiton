@@ -2622,6 +2622,7 @@ impl eframe::App for App {
             app.serve_remote(ctx);
             app.take_received();
             app.update_power(ctx);
+            app.sample_load(ctx);
             musiton_plugin_host::pump();
             // Here and not in `ui`: plugin windows stay open while Musiton is minimized.
             app.poll_plugin_editors();

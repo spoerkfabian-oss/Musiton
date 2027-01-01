@@ -18,6 +18,8 @@ use crate::engine_graph::GraphInfo;
 use crate::settings::WindowPlace;
 use crate::system_load::Watch;
 
+/// How long the assistant's question waits for sound.
+const PATIENCE: Duration = Duration::from_secs(3);
 /// Share of the newest value in the shown one (the rest is what was shown before).
 const NEWEST: f32 = 0.5;
 
@@ -39,7 +41,7 @@ pub(crate) struct LoadWindow {
     /// Where the window is now.
     place: Option<WindowPlace>,
     /// The assistant wants to know what the tracks cost; answered when it is measured.
-    pub(crate) asked: Vec<std::sync::mpsc::Sender<serde_json::Value>>,
+    asked: Vec<(Instant, std::sync::mpsc::Sender<serde_json::Value>)>,
 }
 
 /// The engine's counters at one moment.
@@ -185,6 +187,16 @@ impl LoadWindow {
         self.open = true;
     }
 
+    /// Answers `reply` with what the tracks cost, as soon as that is measured.
+    pub(crate) fn ask(&mut self, reply: std::sync::mpsc::Sender<serde_json::Value>) {
+        self.asked.push((Instant::now(), reply));
+    }
+
+    /// Whether the assistant waits for an answer.
+    pub(crate) fn is_asked(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
     /// Notes how long the last picture took.
     pub(crate) fn frame(&mut self, secs: Option<f32>) {
         if let Some(secs) = secs {
@@ -200,7 +212,15 @@ impl LoadWindow {
         info: &GraphInfo,
         bar: Option<f64>,
     ) {
-        let measure = self.open || !self.asked.is_empty();
+        self.asked.retain(|(since, reply)| {
+            let wait = since.elapsed() < PATIENCE;
+            if !wait {
+                let _ = reply.send(serde_json::json!({"ok": false,
+                    "error": "the audio device takes no sound right now"}));
+            }
+            wait
+        });
+        let measure = self.open || self.is_asked();
         info.loads.measure(measure);
         let past = self.last.as_ref().map(|l| l.at.elapsed().as_secs_f32());
         if past.is_some_and(|p| p < STEP_SECS) {
@@ -221,15 +241,16 @@ impl LoadWindow {
         };
         let audio = now.work.audio - before.audio;
         if let (Some(_), Some(past)) = (&last, past) {
+            let missed = ((past / STEP_SECS) as usize).saturating_sub(1);
             let moment = Moment {
                 mean: share(now.work.busy, before.busy, audio),
                 peak,
                 // "reset" sets the counter back.
                 dropouts: now.xruns.saturating_sub(xruns),
-                bar: from.filter(|_| bar.is_some()),
+                // Nobody knows where in a longer time it was.
+                bar: from.filter(|_| bar.is_some() && missed == 0),
             };
-            // After a pause of the window the time in between counts as even.
-            let missed = ((past / STEP_SECS) as usize).saturating_sub(1);
+            // When the looks came late, the time in between counts as even.
             for _ in 0..missed.min(KEPT) {
                 self.history.push(Moment {
                     peak: moment.mean,
@@ -248,10 +269,11 @@ impl LoadWindow {
                 })
                 .collect();
             self.nodes.update(&info.loads, audio);
-            self.tracks = track_loads(project, info, &self.nodes.rates);
-            if !self.tracks.is_empty() {
+            // Until a new graph is measured, the values of the last one stay.
+            if !self.nodes.rates.is_empty() {
+                self.tracks = track_loads(project, info, &self.nodes.rates);
                 let answer = self.answer();
-                for reply in self.asked.drain(..) {
+                for (_, reply) in self.asked.drain(..) {
                     let _ = reply.send(answer.clone());
                 }
             }
@@ -287,8 +309,8 @@ impl LoadWindow {
 }
 
 impl crate::App {
-    /// Measures, and draws the window while it is open.
-    pub(crate) fn load_window(&mut self, ctx: &egui::Context) {
+    /// Measures: always, also while Musiton is minimized, so that the history has no gaps.
+    pub(crate) fn sample_load(&mut self, ctx: &egui::Context) {
         let (tick, playing) = self.playhead();
         let meter = self.doc.project.meter();
         let bar = tick
@@ -302,6 +324,14 @@ impl crate::App {
                 load.asked.clear();
             }
         }
+        if playing || load.is_asked() {
+            ctx.request_repaint_after(Duration::from_secs_f32(STEP_SECS));
+        }
+    }
+
+    /// Draws the window while it is open.
+    pub(crate) fn load_window(&mut self, ctx: &egui::Context) {
+        let load = &mut self.win.load;
         if !load.open {
             return;
         }
@@ -324,6 +354,7 @@ impl crate::App {
                 let at = main.min + egui::vec2(60.0, 60.0);
                 ctx.send_viewport_cmd_to(id, egui::ViewportCommand::OuterPosition(at));
             }
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
         let system_frame = self.settings.ui.system_frame;
@@ -398,6 +429,45 @@ mod tests {
         assert!(rates.rates.is_empty());
         assert_eq!(share(300, 100, 1_000), 0.2);
         assert_eq!(share(300, 100, 0), 0.0);
+    }
+
+    #[test]
+    fn the_list_stays_while_a_new_graph_is_measured_and_questions_are_answered() {
+        let project = Project {
+            tracks: vec![musiton_project::Track::default()],
+            ..Project::default()
+        };
+        let info = || {
+            let (assets, plugins) = Default::default();
+            let built =
+                crate::engine_graph::build(&project, &assets, &plugins, 48_000.0, 64, 0).unwrap();
+            built.info
+        };
+        let shared = EngineShared::new();
+        let mut load = LoadWindow::default();
+        let look = |load: &mut LoadWindow, info: &GraphInfo| {
+            shared.add_work(0.001, 0.01);
+            if let Some(last) = &mut load.last {
+                last.at -= Duration::from_secs_f32(STEP_SECS);
+            }
+            load.sample(&shared, &project, info, Some(3.5));
+        };
+        let (first, second) = (info(), info());
+        look(&mut load, &first);
+        assert!(load.tracks.is_empty(), "nobody asked");
+        let (tx, rx) = std::sync::mpsc::channel();
+        load.ask(tx);
+        look(&mut load, &first);
+        assert!(load.is_asked() && rx.try_recv().is_err());
+        look(&mut load, &first);
+        assert!(!load.is_asked());
+        assert_eq!(rx.try_recv().unwrap()["tracks"][0]["percent"], 0.0);
+        load.open = true;
+        look(&mut load, &first);
+        look(&mut load, &first);
+        assert_eq!(load.tracks.len(), 2);
+        look(&mut load, &second);
+        assert_eq!(load.tracks.len(), 2, "the last values stay");
     }
 
     #[test]

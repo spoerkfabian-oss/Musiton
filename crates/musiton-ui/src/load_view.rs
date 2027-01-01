@@ -400,7 +400,7 @@ fn processor(ui: &mut Ui, c: &Computer, helpers: &[f32]) {
         line(ui, "Musiton (of all cores)", own);
     }
     // All cores side by side, with what everything on the computer does.
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         row(ui, NAME, |ui| {
             ui.label("Cores (all programs)");
         });

@@ -11,6 +11,8 @@ use musiton_ui::load_view::Computer;
 
 /// Time between two looks.
 const EVERY: Duration = Duration::from_secs(1);
+/// A tool that answers later than this is not asked again.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 /// Reads the values until it is dropped.
 pub struct Watch {
@@ -59,6 +61,7 @@ fn run(latest: &Mutex<Computer>, quit: &AtomicBool, ctx: &egui::Context) {
     };
     let me = sysinfo::get_current_pid().ok();
     let mut gpu = Gpu::default();
+    let mut before = (None, None);
     while !quit.load(Ordering::Relaxed) {
         system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
@@ -68,18 +71,27 @@ fn run(latest: &Mutex<Computer>, quit: &AtomicBool, ctx: &egui::Context) {
         }
         let own = me.and_then(|me| system.process(me));
         let cores: Vec<f32> = system.cpus().iter().map(|c| c.usage() / 100.0).collect();
-        let (own_gpu, whole_gpu) = gpu.read();
+        let publish = |now: Computer| {
+            *latest.lock().unwrap_or_else(PoisonError::into_inner) = now;
+            ctx.request_repaint();
+        };
         let now = Computer {
             own_cpu: own.map(|p| p.cpu_usage() / 100.0 / cores.len().max(1) as f32),
             cores,
             own_memory: own.map(sysinfo::Process::memory),
             used_memory: system.used_memory(),
             total_memory: system.total_memory(),
-            own_gpu,
-            whole_gpu,
+            own_gpu: before.0,
+            whole_gpu: before.1,
         };
-        *latest.lock().unwrap_or_else(PoisonError::into_inner) = now;
-        ctx.request_repaint();
+        // The graphics card can keep us waiting; the rest is shown meanwhile.
+        publish(now.clone());
+        before = gpu.read();
+        publish(Computer {
+            own_gpu: before.0,
+            whole_gpu: before.1,
+            ..now
+        });
         std::thread::park_timeout(EVERY);
     }
 }
@@ -126,13 +138,34 @@ impl Gpu {
             // No console window.
             tool.creation_flags(0x0800_0000);
         }
-        let out = tool.stdin(std::process::Stdio::null()).output().ok();
-        let busy = out
-            .filter(|o| o.status.success())
-            .and_then(|o| percent(&String::from_utf8_lossy(&o.stdout)));
+        let busy = answer_of(tool, PATIENCE).and_then(|text| percent(&text));
         self.no_nvidia = busy.is_none();
         busy
     }
+}
+
+/// What `tool` prints, if it ends well within `patience`; otherwise it is stopped.
+fn answer_of(mut tool: std::process::Command, patience: Duration) -> Option<String> {
+    use std::process::Stdio;
+    let quiet = tool.stdin(Stdio::null()).stderr(Stdio::null());
+    let mut child = quiet.stdout(Stdio::piped()).spawn().ok()?;
+    let begun = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if begun.elapsed() < patience => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    };
+    let out = child.wait_with_output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    status.success().then_some(text)
 }
 
 /// The first line of `text` as a share (0..1).
@@ -210,6 +243,25 @@ mod tests {
         assert_eq!(render_time(["pos:\t0\n".to_owned()].into_iter()), None);
         assert_eq!(percent("37\n12\n"), Some(0.37));
         assert_eq!(percent("[N/A]\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_that_hangs_is_stopped() {
+        let sh = |line: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", line]);
+            c
+        };
+        let long = Duration::from_secs(10);
+        assert_eq!(answer_of(sh("echo 42"), long).as_deref(), Some("42\n"));
+        assert_eq!(answer_of(sh("echo 42; exit 1"), long), None);
+        let begun = Instant::now();
+        assert_eq!(
+            answer_of(sh("exec sleep 20"), Duration::from_millis(50)),
+            None
+        );
+        assert!(begun.elapsed() < long);
     }
 
     #[test]
