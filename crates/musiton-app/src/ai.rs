@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::ai_arrange;
 use crate::ai_notes::Part;
 use crate::ai_paths::PathSpec;
 use musiton_core::bend::{BendPoint, NoteBend, Vibrato, FULL, MAX_POINTS};
@@ -12,7 +13,7 @@ use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_core::scale::{KeyMark, SCALES};
 use musiton_core::shade::NoteShade;
-use musiton_core::{TempoMap, Tick, PPQ};
+use musiton_core::{Tick, PPQ};
 use musiton_project::links;
 use musiton_project::lyrics::{self, Syllable};
 use musiton_project::{
@@ -520,11 +521,54 @@ pub enum SongEdit {
         #[serde(default)]
         move_notes: bool,
     },
-    /// One tempo for the whole song.
+    /// The tempo of the song, or from a bar on.
     SetTempo {
         /// Beats per minute.
         bpm: f64,
+        /// From this bar on (default: the whole song gets one tempo).
+        #[serde(default)]
+        bar: Option<f64>,
+        /// Glide to the next tempo change.
+        #[serde(default)]
+        ramp: bool,
     },
+    /// Colour, place and folder of a track.
+    EditTrack(crate::ai_arrange::TrackChange),
+    /// A new folder for tracks.
+    AddFolder {
+        /// Its name.
+        name: String,
+    },
+    /// Switch a device on or off, or move it in its chain.
+    EditDevice(crate::ai_arrange::DeviceChange),
+    /// Length, level, fades and mute of a clip, or cut it in two.
+    EditClip(crate::ai_arrange::ClipChange),
+    /// The loop range; without values there is none.
+    SetLoop {
+        /// Where it starts.
+        #[serde(default)]
+        bar: Option<f64>,
+        /// Its length.
+        #[serde(default)]
+        bars: Option<f64>,
+    },
+    /// Replace all markers.
+    SetMarkers {
+        /// The new ones.
+        markers: Vec<crate::ai_arrange::MarkerSpec>,
+    },
+    /// The time signature of the song, or from a bar on.
+    SetTimeSignature {
+        /// Beats per bar.
+        beats: u8,
+        /// Note value of a beat (4 = quarter).
+        unit: u8,
+        /// From this bar on (default 1).
+        #[serde(default)]
+        bar: Option<i64>,
+    },
+    /// Make, change or remove a modulator.
+    SetModulator(crate::ai_arrange::ModulatorChange),
     /// A new bus track at the end (like the arrangement's "+ Bus").
     AddBus {
         /// Track name.
@@ -569,7 +613,7 @@ fn is_master(r: &TrackRef) -> bool {
 }
 
 /// Whether `r` means "no track" ("off" / "none").
-fn is_off(r: &TrackRef) -> bool {
+pub(crate) fn is_off(r: &TrackRef) -> bool {
     matches!(r, TrackRef::Name(n) if n.eq_ignore_ascii_case("off") || n.eq_ignore_ascii_case("none"))
 }
 
@@ -627,7 +671,11 @@ pub fn parse_pitch(p: &Pitch) -> Result<u8, String> {
 
 pub(crate) fn find_track(p: &Project, r: &TrackRef) -> Result<TrackId, String> {
     let t = match r {
-        TrackRef::Id(id) => p.track(TrackId(*id)),
+        // A track can also be called "808".
+        TrackRef::Id(id) => p.track(TrackId(*id)).or_else(|| {
+            let name = id.to_string();
+            p.tracks.iter().find(|t| t.name == name)
+        }),
         TrackRef::Name(n) => p.tracks.iter().find(|t| t.name.eq_ignore_ascii_case(n)),
     };
     t.map(|t| t.id).ok_or_else(|| format!("no track {r:?}"))
@@ -1264,17 +1312,18 @@ pub fn set_samples(
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
-            // not doubled.
+            // not doubled, also when one of them only leaves out what is the default.
+            let place = |z: &musiton_project::SampleZone| {
+                let keys = (z.lo_key.unwrap_or(0), z.hi_key.unwrap_or(127));
+                let velocities = (z.lo_vel.unwrap_or(1), z.hi_vel.unwrap_or(127));
+                (z.root_key, keys, velocities)
+            };
             samples.retain(|old| {
                 !new_zones.iter().any(|n| {
                     if rack {
                         n.key == old.key
                     } else {
-                        n.root_key == old.root_key
-                            && n.lo_key == old.lo_key
-                            && n.hi_key == old.hi_key
-                            && n.lo_vel == old.lo_vel
-                            && n.hi_vel == old.hi_vel
+                        place(n) == place(old)
                     }
                 })
             });
@@ -1653,12 +1702,17 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 json!({"keys": list}),
             )
         }
-        SongEdit::SetTempo { bpm } => {
-            if !(20.0..=400.0).contains(&bpm) {
-                return Err("tempo must be 20–400 BPM".into());
-            }
-            (Edit::SetTempo(TempoMap::constant(bpm)), json!({}))
+        SongEdit::SetTempo { bpm, bar, ramp } => ai_arrange::set_tempo(p, bpm, bar, ramp)?,
+        SongEdit::EditTrack(c) => ai_arrange::edit_track(p, &c)?,
+        SongEdit::AddFolder { name } => ai_arrange::add_folder(p, name)?,
+        SongEdit::EditDevice(c) => ai_arrange::edit_device(p, &c)?,
+        SongEdit::EditClip(c) => ai_arrange::edit_clip(p, &c)?,
+        SongEdit::SetLoop { bar, bars } => ai_arrange::set_loop(p, bar, bars)?,
+        SongEdit::SetMarkers { markers } => ai_arrange::set_markers(p, &markers)?,
+        SongEdit::SetTimeSignature { beats, unit, bar } => {
+            ai_arrange::set_time_signature(p, beats, unit, bar)?
         }
+        SongEdit::SetModulator(c) => ai_arrange::set_modulator(p, &c)?,
         SongEdit::RenameTrack { track, name } => {
             let name = name.trim().to_owned();
             if name.is_empty() {
@@ -2092,21 +2146,17 @@ fn add_midi_effect_edit(
     ))
 }
 
-/// [`edit_for`] for [`SongEdit::SetAutomation`].
-/// `device` is (index, is a MIDI effect), `None` for volume or pan.
-fn set_automation_edit(
-    p: &mut Project,
-    track: TrackRef,
+/// The parameter called `param` of a device (index, whether it is a MIDI effect), or without
+/// one the track's volume or pan.
+pub(crate) fn param_target(
+    t: &Track,
     device: Option<(usize, bool)>,
-    param: String,
-    points: Vec<AutoSpec>,
-) -> Result<(Edit, Value), String> {
-    let id = find_track(p, &track)?;
-    let t = p.track(id).ok_or("no track")?;
-    let (target, info): (ParamTarget, &ParamInfo) = match device {
+    param: &str,
+) -> Result<(ParamTarget, &'static ParamInfo), String> {
+    Ok(match device {
         Some((i, midi)) => {
             let (d, params) = device_params(t, i, midi)?;
-            let info = named_param(d, params, &param)?;
+            let info = named_param(d, params, param)?;
             if musiton_devices::fixed_params(d.type_id()).contains(&info.id.0) {
                 return Err(format!("{} cannot be automated", info.name));
             }
@@ -2125,7 +2175,21 @@ fn set_automation_edit(
             (ParamTarget::Pan, &musiton_project::PAN_PARAM)
         }
         None => return Err("without a device the parameter is \"volume\" or \"pan\"".into()),
-    };
+    })
+}
+
+/// [`edit_for`] for [`SongEdit::SetAutomation`].
+/// `device` is (index, is a MIDI effect), `None` for volume or pan.
+fn set_automation_edit(
+    p: &mut Project,
+    track: TrackRef,
+    device: Option<(usize, bool)>,
+    param: String,
+    points: Vec<AutoSpec>,
+) -> Result<(Edit, Value), String> {
+    let id = find_track(p, &track)?;
+    let t = p.track(id).ok_or("no track")?;
+    let (target, info) = param_target(t, device, &param)?;
     let value = |v: &Value| param_value(info, v).map(|v| info.to_normalized(v));
     lane_edit(p, id, target, &points, &value)
 }
@@ -3178,6 +3242,14 @@ mod tests {
         let one = zones(json!([{"path": a, "root_key": 36, "hi_key": 35}]));
         let done = set_samples(&mut p, Some(&song), &track, None, &one, false).unwrap();
         assert!(done.answer.get("replaced_instrument").is_none());
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 3);
+        // The same zone again with its defaults written out takes its place.
+        let same = zones(
+            json!([{"path": a, "root_key": 36, "lo_key": 0, "hi_key": 35,
+            "lo_vel": 1, "hi_vel": 127}]),
+        );
+        let done = set_samples(&mut p, Some(&song), &track, None, &same, false).unwrap();
         done.edit.clone().apply(&mut p).unwrap();
         assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 3);
         let done = set_samples(&mut p, Some(&song), &track, Some(0), &one, true).unwrap();

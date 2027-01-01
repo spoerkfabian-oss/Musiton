@@ -203,9 +203,37 @@ pub const INSTRUMENTS: [InstrumentType; 15] = [
     },
 ];
 
+/// What an effect is for; the menu that adds effects is sorted by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(missing_docs)]
+pub enum EffectGroup {
+    Tone,
+    Space,
+    Tools,
+    Volume,
+    Distortion,
+    Movement,
+}
+
+impl EffectGroup {
+    /// Display name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tone => "Tone",
+            Self::Space => "Space",
+            Self::Tools => "Tools",
+            Self::Volume => "Volume",
+            Self::Distortion => "Distortion",
+            Self::Movement => "Movement",
+        }
+    }
+}
+
 /// A built-in effect type.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectType {
+    /// What it is for.
+    pub group: EffectGroup,
     /// Stable id stored in projects.
     pub type_id: &'static str,
     /// Display name.
@@ -302,6 +330,7 @@ pub fn create_midi_effect(
 /// All built-in effects.
 pub const EFFECTS: [EffectType; 24] = [
     EffectType {
+        group: EffectGroup::Tone,
         type_id: "eq",
         create: || {
             let a = musiton_engine::nodes::Analyzer::new();
@@ -313,6 +342,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::EQ,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "compressor",
         create: || (Box::<effects::compressor::Compressor>::default(), None),
         name: "Compressor",
@@ -321,6 +351,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::COMPRESSOR,
     },
     EffectType {
+        group: EffectGroup::Space,
         type_id: "delay",
         create: || (Box::<effects::delay::Delay>::default(), None),
         name: "Delay",
@@ -329,6 +360,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::DELAY,
     },
     EffectType {
+        group: EffectGroup::Space,
         type_id: "reverb",
         create: || (Box::<effects::reverb::Reverb>::default(), None),
         name: "Reverb",
@@ -337,6 +369,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::REVERB,
     },
     EffectType {
+        group: EffectGroup::Distortion,
         type_id: "saturation",
         create: || (Box::<effects::saturation::Saturation>::default(), None),
         name: "Saturation",
@@ -345,6 +378,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::SATURATION,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "limiter",
         create: || (Box::<effects::limiter::Limiter>::default(), None),
         name: "Limiter",
@@ -353,6 +387,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::LIMITER,
     },
     EffectType {
+        group: EffectGroup::Tools,
         type_id: "utility",
         create: || (Box::<effects::utility::Utility>::default(), None),
         name: "Utility",
@@ -361,6 +396,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::UTILITY,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "chorus",
         create: || (Box::new(effects::modulation::Modulation::chorus()), None),
         name: "Chorus",
@@ -369,6 +405,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::CHORUS,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "flanger",
         create: || (Box::new(effects::modulation::Modulation::flanger()), None),
         name: "Flanger",
@@ -377,6 +414,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::FLANGER,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "phaser",
         create: || (Box::<effects::phaser::Phaser>::default(), None),
         name: "Phaser",
@@ -385,6 +423,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::PHASER,
     },
     EffectType {
+        group: EffectGroup::Tone,
         type_id: "autofilter",
         create: || (Box::<effects::autofilter::AutoFilter>::default(), None),
         name: "Auto filter / wah",
@@ -393,6 +432,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::AUTOFILTER,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "gate",
         create: || (Box::<effects::gate::Gate>::default(), None),
         name: "Gate",
@@ -401,6 +441,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::GATE,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "transient",
         create: || (Box::<effects::transient::Transient>::default(), None),
         name: "Transient shaper",
@@ -409,6 +450,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::TRANSIENT,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "ducker",
         create: || (Box::<effects::ducker::Ducker>::default(), None),
         name: "Ducker (pumping)",
@@ -417,6 +459,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::presets::DUCKER,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "tremolo",
         create: || (Box::<effects::tremolo::Tremolo>::default(), None),
         name: "Tremolo / auto pan",
@@ -425,6 +468,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::tremolo::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Distortion,
         type_id: "bitcrusher",
         create: || (Box::<effects::bitcrusher::BitCrusher>::default(), None),
         name: "Bit crusher",
@@ -433,6 +477,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::bitcrusher::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Volume,
         type_id: "multiband",
         create: || (Box::<effects::multiband::Multiband>::default(), None),
         name: "Multiband dynamics",
@@ -441,6 +486,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::multiband::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Distortion,
         type_id: "multidrive",
         create: || (Box::<effects::multidrive::MultiDrive>::default(), None),
         name: "Multiband distortion",
@@ -449,6 +495,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::multidrive::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Distortion,
         type_id: "vintage",
         create: || (Box::<effects::vintage::Vintage>::default(), None),
         name: "Vintage",
@@ -457,6 +504,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::vintage::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "beatrepeat",
         create: || (Box::<effects::beatrepeat::BeatRepeat>::default(), None),
         name: "Beat repeat",
@@ -465,6 +513,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::beatrepeat::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Movement,
         type_id: "timeshaper",
         create: || (Box::<effects::timeshaper::TimeShaper>::default(), None),
         name: "Time shaper",
@@ -473,6 +522,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::timeshaper::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Tools,
         type_id: "loudness",
         create: || (Box::<effects::loudness::Loudness>::default(), None),
         name: "Loudness (one knob)",
@@ -481,6 +531,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::loudness::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Space,
         type_id: CONVOLUTION,
         create: || (Box::new(effects::convolution::Convolution::new(None)), None),
         name: "Convolution reverb",
@@ -489,6 +540,7 @@ pub const EFFECTS: [EffectType; 24] = [
         presets: effects::convolution::PRESETS,
     },
     EffectType {
+        group: EffectGroup::Tools,
         type_id: "analyzer",
         create: || {
             let a = musiton_engine::nodes::Analyzer::stereo(effects::analyzer::HISTORY);
@@ -505,6 +557,7 @@ pub const EFFECTS: [EffectType; 24] = [
 /// Parallel effect paths (`musiton_core::parallel`). Not in [`EFFECTS`]: the audio graph
 /// is wired around it, and as a plain effect it lets the sound through.
 static PARALLEL: EffectType = EffectType {
+    group: EffectGroup::Tools,
     type_id: parallel::TYPE_ID,
     create: || (Box::new(musiton_engine::nodes::Mix::new(2)), None),
     name: parallel::NAME,

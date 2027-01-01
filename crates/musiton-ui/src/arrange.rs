@@ -247,9 +247,10 @@ impl Arrange {
 
         // Wheel: Ctrl = zoom, horizontal (Shift) = scroll in time. Vertical is the scroll area's.
         if ui.rect_contains_pointer(full) {
+            let pinch = crate::view::pinch(ui.ctx());
             let (zoom, dx, pointer) = ui.input(|i| {
                 (
-                    i.zoom_delta(),
+                    i.zoom_delta() * pinch,
                     i.smooth_scroll_delta.x,
                     i.pointer.hover_pos(),
                 )
@@ -2891,6 +2892,15 @@ const FOLDER_INDENT: f32 = 14.0;
 /// the folder's last track, so folder contents stay together. A folder takes its whole
 /// contents along. Moving a folder into itself or one of its subfolders does nothing.
 fn move_into_folder(project: &Project, id: TrackId, folder: Option<TrackId>) -> Option<UiAction> {
+    Some(UiAction::Edit {
+        edit: folder_edit(project, id, folder)?,
+        merge: false,
+    })
+}
+
+/// The edit that moves `id` with its contents into `folder` (`None` = top level), behind the
+/// folder's last track; `None` when it would end up inside itself.
+pub fn folder_edit(project: &Project, id: TrackId, folder: Option<TrackId>) -> Option<Edit> {
     let inside = |t: TrackId, f: TrackId| t == f || project.ancestors(t).any(|a| a == f);
     if folder.is_some_and(|f| inside(f, id)) {
         return None;
@@ -2909,10 +2919,28 @@ fn move_into_folder(project: &Project, id: TrackId, folder: Option<TrackId>) -> 
     }
     let mut edits = reorder(order, &rest);
     edits.push(Edit::SetParent { id, parent: folder });
-    Some(UiAction::Edit {
-        edit: Edit::Batch(edits),
-        merge: false,
-    })
+    Some(Edit::Batch(edits))
+}
+
+/// The edit that puts `id` with its contents at row `place` (0 = the top), or as near to it as
+/// it can be without landing inside another folder; `None` when it is there already.
+pub fn place_edit(project: &Project, id: TrackId, place: usize) -> Option<Edit> {
+    let order: Vec<TrackId> = project.tracks.iter().map(|t| t.id).collect();
+    let inside = |t: TrackId, f: TrackId| t == f || project.ancestors(t).any(|a| a == f);
+    let (block, mut rest): (Vec<TrackId>, Vec<TrackId>) =
+        order.iter().partition(|&&t| inside(t, id));
+    let parent = project.track(id)?.parent;
+    // It can stand before any track of the same folder, or behind the folder's last one.
+    let end = match parent {
+        Some(f) => rest.iter().rposition(|&t| inside(t, f))? + 1,
+        None => rest.len(),
+    };
+    let beside = |t: &TrackId| project.track(*t).is_some_and(|t| t.parent == parent);
+    let places = (0..rest.len()).filter(|i| rest.get(*i).is_some_and(beside));
+    let at = places.chain([end]).min_by_key(|i| i.abs_diff(place))?;
+    rest.splice(at..at, block);
+    let edits = reorder(order, &rest);
+    (!edits.is_empty()).then_some(Edit::Batch(edits))
 }
 
 /// `MoveTrack` edits that turn the track order `current` into `target` (same tracks).

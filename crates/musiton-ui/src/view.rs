@@ -79,6 +79,21 @@ impl TimelineView {
     }
 }
 
+/// Where the app leaves what two fingers on the touchpad did since the last frame.
+fn pinch_id() -> egui::Id {
+    egui::Id::unique("touchpad pinch")
+}
+
+/// Tells the views how far a pinch on the touchpad zooms in this frame (1 = not at all).
+pub fn set_pinch(ctx: &egui::Context, factor: f32) {
+    ctx.data_mut(|d| d.insert_temp(pinch_id(), factor));
+}
+
+/// Zoom of this frame by a pinch on the touchpad, where egui does not report it itself.
+pub(crate) fn pinch(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp(pinch_id())).unwrap_or(1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -119,7 +119,16 @@ fn tools() -> Vec<Tool> {
         ("set_song_notes", "Replace the user's text notes about the song (ideas, to-do list, credits; Edit → Song notes). get_song returns them as song_notes: read them first and keep what is there.", json!({"text": {"type": "string"}}), vec!["text"], Edit),
         ("remove_clip", "Delete a clip.", json!({"track": track(), "clip": {"type": "integer"}}), vec!["track", "clip"], Edit),
         ("set_key", "Set the song's key, or a key change from a bar on. The piano roll shows it, scale and chord effects with \"Follow song key\" on and generate_notes without a key use it. Without a bar (or bar 1) it is the key the song starts with; key \"none\" removes the change in that bar (for bar 1 the next key then starts the song), or without a bar every key. With move_notes the notes and chords move to the same steps of the new key (drums stay). Returns all keys with their bars.", json!({"key": {"type": "string", "description": "Root, e.g. \"A\" or \"F#\", or \"none\""}, "scale": {"type": "string", "description": "Major (default), Minor, Harmonic minor, Dorian, Phrygian, Lydian, Mixolydian, Major pentatonic, Minor pentatonic or Blues"}, "bar": {"type": "integer", "description": "First bar of the key (default 1)"}, "move_notes": {"type": "boolean", "description": "Default false"}}), vec!["key"], Edit),
-        ("set_tempo", "One tempo for the whole song (BPM).", json!({"bpm": {"type": "number"}}), vec!["bpm"], Edit),
+        ("set_tempo", "The tempo (BPM) of the whole song, or with bar a tempo change from there on; with ramp it glides to the next change, which must exist.", json!({"bpm": {"type": "number"}, "bar": {"type": "number"}, "ramp": {"type": "boolean"}}), vec!["bpm"], Edit),
+        ("set_time_signature", "Time signature beats/unit (e.g. 3/4) of the song, or from a bar on.", json!({"beats": {"type": "integer"}, "unit": {"type": "integer"}, "bar": {"type": "integer"}}), vec!["beats", "unit"], Edit),
+        ("set_loop", "The loop range: from bar, bars long. Without both there is none.", json!({"bar": {"type": "number"}, "bars": {"type": "number"}}), vec![], Edit),
+        ("set_markers", "Replace all markers (names of song parts in the ruler). get_song lists them under places.", json!({"markers": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "number"}, "name": {"type": "string"}}, "required": ["bar", "name"]}}}), vec!["markers"], Edit),
+        ("edit_track", "Colour (#rrggbb), position (1 = top) and folder (id or name of a folder, or \"none\") of a track; what is left out stays.", json!({"track": track(), "color": {"type": "string"}, "position": {"type": "integer"}, "folder": {"type": ["integer", "string"]}}), vec!["track"], Edit),
+        ("add_folder", "Add a folder for tracks at the end; edit_track puts tracks into it.", json!({"name": {"type": "string"}}), vec!["name"], Edit),
+        ("edit_device", "Switch a device on or off, or move it to another index of its chain (to).", json!({"track": track(), "device": {"type": "integer"}, "on": {"type": "boolean"}, "to": {"type": "integer"}, "midi": midi()}), vec!["track", "device"], Edit),
+        ("edit_clip", "Change a clip, given by id or by the bar it is at: length in bars, cut in two at a bar (split_at; returns right_clip); audio clips also gain_db, fade_in and fade_out in beats, muted.", json!({"track": track(), "clip": {"type": "integer"}, "bar": {"type": "number"}, "bars": {"type": "number"}, "split_at": {"type": "number"}, "gain_db": {"type": "number"}, "fade_in": {"type": "number"}, "fade_out": {"type": "number"}, "muted": {"type": "boolean"}}), vec!["track"], Edit),
+        ("import_audio", "Put an audio file at a bar of an audio track, or of a new one named after the file. The file is copied into the song folder, so the song must be saved first. Returns track, clip and seconds.", json!({"path": {"type": "string", "description": "Absolute path"}, "track": track(), "bar": {"type": "number"}}), vec!["path", "bar"], Command("import_audio")),
+        ("set_modulator", "Make, change (index) or remove a modulator of a track that moves parameters: lfo (shape sine, triangle, saw up, saw down, square, random; beats per cycle or hz), envelope (attack, decay, release in s, sustain 0..1; starts with each note) or macro (value 0..1, one knob for several). targets replace the old ones; amount is the share of the knob's way, -1..1; without device the param is volume or pan.", json!({"track": track(), "index": {"type": "integer"}, "remove": {"type": "boolean"}, "kind": {"type": "string", "enum": ["lfo", "envelope", "macro"]}, "shape": {"type": "string"}, "beats": {"type": "number"}, "hz": {"type": "number"}, "attack": {"type": "number"}, "decay": {"type": "number"}, "sustain": {"type": "number"}, "release": {"type": "number"}, "value": {"type": "number"}, "targets": {"type": "array", "items": {"type": "object", "properties": {"device": {"type": "integer"}, "midi": {"type": "boolean"}, "param": {"type": "string"}, "amount": {"type": "number"}}, "required": ["param", "amount"]}}}), vec!["track"], Edit),
         ("add_bus", "Add a bus track at the end (group or effect return, like \"+ Bus\"). Returns the track id.", json!({"name": {"type": "string"}}), vec!["name"], Edit),
         ("set_output", "Route a track's output to a bus track, or back to the master with \"master\".", json!({"track": track(), "output": {"description": "Bus track id or name, or \"master\"", "type": ["integer", "string"]}}), vec!["track", "output"], Edit),
         ("set_sidechain", "Choose the track that the sidechain of an effect (compressor, gate, multiband) listens to (taken before that track's fader), e.g. duck the bass with the kick. null or \"off\" turns it off.", json!({"track": track(), "device": {"type": "integer", "description": "Index of the effect in the chain"}, "source": {"description": "Source track id or name; null or \"off\" = off", "type": ["integer", "string", "null"]}}), vec!["track", "device", "source"], Edit),
@@ -179,6 +188,18 @@ pub fn command(name: &str, args: &Value) -> Option<Value> {
     })
 }
 
+/// What the assistant reads of Musiton's answer.
+fn answer_text(answer: &Value) -> String {
+    let Some(song) = answer.get("text").and_then(Value::as_str) else {
+        return answer.to_string();
+    };
+    // The song as text, and after it what else there is to know (ids, chords, markers …).
+    let mut rest = answer.as_object().cloned().unwrap_or_default();
+    rest.retain(|k, v| !["ok", "text", "tracks"].contains(&k.as_str()) && !v.is_null());
+    let ids = answer.get("tracks").cloned().unwrap_or_default();
+    format!("{song}\nIds: {ids}\nMore: {}", Value::Object(rest))
+}
+
 /// The answer to one JSON-RPC message (`None` for notifications).
 fn handle(
     msg: &Value,
@@ -204,14 +225,7 @@ fn handle(
                 Some(cmd) => match send(cmd) {
                     Ok(answer) => {
                         let ok = answer.get("ok").and_then(Value::as_bool) != Some(false);
-                        let text = match answer.get("text").and_then(Value::as_str) {
-                            Some(song) => format!(
-                                "{song}\nIds: {}",
-                                answer.get("tracks").cloned().unwrap_or_default()
-                            ),
-                            None => answer.to_string(),
-                        };
-                        (text, !ok)
+                        (answer_text(&answer), !ok)
                     }
                     // Musiton itself could not be reached: a protocol error, so the
                     // assistant does not mistake it for a failed edit.
@@ -231,6 +245,102 @@ fn handle(
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
+/// How to use the tools from a command line.
+const USAGE: &str = "\
+musiton-mcp                        MCP server on stdin/stdout (for AI apps)
+musiton-mcp tools                  all tools, one line each
+musiton-mcp tools NAME             one tool with its arguments
+musiton-mcp NAME [KEY=VALUE ...]   run a tool, e.g.: set_mix track=Bass volume_db=-6
+musiton-mcp NAME '{...}'           the same with the arguments as JSON
+Musiton must be open with \"Allow an AI assistant to edit the song\" turned on.";
+
+/// The arguments of a tool on the command line: one JSON object, or `key=value` pairs whose
+/// values are JSON where they can be and text otherwise.
+fn cli_args(name: &str, words: &[String]) -> Result<Value, String> {
+    if let [one] = words {
+        if one.trim_start().starts_with('{') {
+            return serde_json::from_str(one).map_err(|e| format!("not valid JSON: {e}"));
+        }
+    }
+    let all = tools();
+    let known = all.iter().find(|t| t.0 == name).map(|t| &t.2);
+    let mut args = serde_json::Map::new();
+    for word in words {
+        let (key, text) = word
+            .split_once('=')
+            .ok_or_else(|| format!("{word}: write key=value"))?;
+        // A track called "808" or a lyric "1" stays text where only text is meant.
+        let only_text = known.is_some_and(|k| k[key]["type"] == "string");
+        let value = if only_text {
+            json!(text)
+        } else {
+            serde_json::from_str(text).unwrap_or_else(|_| json!(text))
+        };
+        args.insert(key.into(), value);
+    }
+    Ok(Value::Object(args))
+}
+
+/// One call from the command line: what to print, or what went wrong.
+fn cli(
+    words: &[String],
+    send: &dyn Fn(Value) -> Result<Value, crate::control::ControlError>,
+) -> Result<String, String> {
+    let (first, rest) = words.split_first().ok_or(USAGE)?;
+    let all = tools();
+    if first == "tools" {
+        let Some(name) = rest.first() else {
+            // The first sentence says what it is for.
+            let line = |t: &Tool| format!("{}: {}", t.0, t.1.split(". ").next().unwrap_or(t.1));
+            return Ok(all.iter().map(line).collect::<Vec<_>>().join("\n"));
+        };
+        let t = all.iter().find(|t| t.0 == name);
+        let (name, about, properties, required, _) = t.ok_or(format!("unknown tool {name}"))?;
+        let mut text = format!("{name}: {about}");
+        for (key, schema) in properties.as_object().into_iter().flatten() {
+            let needed = if required.contains(&key.as_str()) {
+                " (needed)"
+            } else {
+                ""
+            };
+            text.push_str(&format!("\n  {key}{needed}: {schema}"));
+        }
+        return Ok(text);
+    }
+    if ["help", "--help", "-h"].contains(&first.as_str()) {
+        return Ok(USAGE.into());
+    }
+    let args = cli_args(first, rest)?;
+    let cmd = command(first, &args).ok_or(format!("unknown tool {first}\n\n{USAGE}"))?;
+    let answer = send(cmd).map_err(|e| e.to_string())?;
+    let text = answer_text(&answer);
+    if answer.get("ok").and_then(Value::as_bool) == Some(false) {
+        return Err(text);
+    }
+    Ok(text)
+}
+
+/// Sends a command to the running Musiton and waits for its answer.
+fn to_musiton(cmd: Value) -> Result<Value, crate::control::ControlError> {
+    let timeout = crate::control::timeout_for(&cmd);
+    crate::control::send_within(cmd, timeout)
+}
+
+/// Runs one tool given as command-line words, then ends the program.
+pub fn run_cli(words: &[String]) -> ! {
+    match cli(words, &to_musiton) {
+        Ok(text) => {
+            // A reader that stops early (`| head`) is no error.
+            let _ = writeln!(std::io::stdout(), "{text}");
+            std::process::exit(0)
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+    }
+}
+
 /// Runs the server until stdin closes.
 pub fn run() -> ! {
     // Shown in the assistant's server log (e.g. Claude Desktop's mcp-server-musiton.log).
@@ -248,9 +358,7 @@ pub fn run() -> ! {
             continue;
         }
         let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => handle(&msg, &|cmd| {
-                crate::control::send_within(cmd.clone(), crate::control::timeout_for(&cmd))
-            }),
+            Ok(msg) => handle(&msg, &to_musiton),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),
         };
@@ -338,6 +446,41 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Musiton not reachable"));
+    }
+
+    #[test]
+    fn tools_run_from_the_command_line() {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let send = |cmd: Value| {
+            sent.borrow_mut().push(cmd);
+            Ok(json!({"ok": sent.borrow().len() < 4, "error": "no"}))
+        };
+        let run = |words: &[&str]| {
+            let words: Vec<String> = words.iter().map(|w| (*w).into()).collect();
+            cli(&words, &send)
+        };
+        assert_eq!(run(&["tools"]).unwrap().lines().count(), tools().len());
+        assert!(run(&["tools", "set_mix"])
+            .unwrap()
+            .contains("track (needed)"));
+        run(&["set_mix", "track=Deep = bass", "volume_db=-6", "mute=true"]).unwrap();
+        run(&["rename_track", "track=3", "name=808"]).unwrap();
+        run(&[
+            "set_markers",
+            r#"{"markers": [{"bar": 9, "name": "Drop"}]}"#,
+        ])
+        .unwrap();
+        assert!(run(&["play"]).is_err(), "Musiton said no");
+        let sent = sent.borrow();
+        let edit =
+            json!({"action": "set_mix", "track": "Deep = bass", "volume_db": -6, "mute": true});
+        assert_eq!(sent[0]["edit"], edit);
+        assert_eq!(sent[1]["edit"]["name"], "808");
+        assert_eq!(sent[1]["edit"]["track"], 3);
+        assert_eq!(sent[2]["edit"]["markers"][0]["bar"], 9);
+        for bad in [&["nope"][..], &["play", "x"], &["play", "{"], &[]] {
+            assert!(run(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

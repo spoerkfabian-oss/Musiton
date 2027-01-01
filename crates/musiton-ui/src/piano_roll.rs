@@ -477,6 +477,7 @@ impl PianoRoll {
         if ui.rect_contains_pointer(area) {
             let (zoom, delta, pointer) =
                 ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta, i.pointer.hover_pos()));
+            let zoom = zoom * crate::view::pinch(ui.ctx());
             if zoom != 1.0 {
                 let anchor = pointer.map_or(0.0, |p| p.x - grid.left()).max(0.0);
                 self.view.zoom(zoom, anchor);

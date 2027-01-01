@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod ai_arrange;
 mod ai_chords;
 mod ai_generate;
 mod ai_notes;
@@ -183,6 +184,11 @@ fn main() -> anyhow::Result<()> {
             musiton_ui::look::apply(&cc.egui_ctx);
             let mut app = App::new(open_arg);
             app.inbox = app_received::inbox(&cc.egui_ctx);
+            #[cfg(target_os = "linux")]
+            {
+                app.pinch = musiton_plugin_host::pinch::Pinch::new(cc);
+                tracing::info!("touchpad pinch available: {}", app.pinch.is_some());
+            }
             app_profile::start_from_args(&all, app.settings.ui.timesaver);
             keymap::install(&cc.egui_ctx, &app.settings.ui.keys);
             if remote_on {
@@ -329,6 +335,9 @@ struct App {
     samples: SampleIndex,
     /// Watches for sounds other apps send.
     inbox: Option<received::Inbox>,
+    /// Two-finger zoom on the touchpad, where the window library does not report it.
+    #[cfg(target_os = "linux")]
+    pinch: Option<musiton_plugin_host::pinch::Pinch>,
     /// Tempo of the song's audio files, where it is clear.
     file_tempos: app_media::FileTempos,
     /// MIDI input and controller learning.
@@ -401,6 +410,7 @@ fn effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel::Devi
         .map(|t| musiton_ui::device_panel::DeviceType {
             type_id: t.type_id,
             name: t.name,
+            group: t.group.name(),
             params: t.params,
             uses_samples: t.type_id == musiton_devices::CONVOLUTION,
             own_sound: t.type_id == musiton_devices::CONVOLUTION,
@@ -452,6 +462,7 @@ fn midi_effect_types(user: &presets::PresetMap) -> Vec<musiton_ui::device_panel:
         .map(|t| musiton_ui::device_panel::DeviceType {
             type_id: t.type_id,
             name: t.name,
+            group: "",
             params: t.params,
             uses_samples: false,
             own_sound: false,
@@ -604,6 +615,8 @@ impl App {
             assets: AssetStore::default(),
             jobs: app_media::MediaJobs::default(),
             inbox: None,
+            #[cfg(target_os = "linux")]
+            pinch: None,
             samples: SampleIndex::new(
                 Settings::data_dir().map(|d| d.join("analysis").join("samples.json")),
             ),
@@ -996,6 +1009,7 @@ impl App {
                 musiton_ui::device_panel::DeviceType {
                     type_id: t.type_id,
                     name: t.name,
+                    group: "",
                     params: t.params,
                     uses_samples: t.uses_samples || granular,
                     own_sound: granular,
@@ -2033,6 +2047,13 @@ impl App {
     fn frame_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_millis(100));
+        #[cfg(target_os = "linux")]
+        if let Some(pinch) = &mut self.pinch {
+            musiton_ui::view::set_pinch(&ctx, pinch.take());
+            if pinch.active() {
+                ctx.request_repaint();
+            }
+        }
 
         self.close_and_shortcuts(&ctx);
 
@@ -2423,6 +2444,10 @@ impl App {
         self.export_ui(ctx);
         self.keep_view();
         self.freeze_ui(ctx);
+        if let Some(scale) = settings_dialog::scale_by_keys(ctx, self.settings.ui.scale) {
+            self.settings.ui.scale = scale;
+            self.save_settings();
+        }
         settings_dialog::apply(ctx, &self.settings);
         let full_power_works = self.audio_io.power.available();
         let dialog = &mut self.win.settings_dialog;
@@ -2640,6 +2665,9 @@ impl eframe::App for App {
                 lock.release();
             }
         }
+        // It uses the window's connection, which closes after this.
+        #[cfg(target_os = "linux")]
+        drop(self.pinch.take());
         app_profile::finish();
     }
 }

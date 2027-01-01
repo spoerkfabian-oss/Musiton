@@ -28,7 +28,8 @@ pub fn timeout_for(cmd: &Value) -> Duration {
             | "find_similar_samples"
             | "slice_clip"
             | "warp_clip"
-            | "melody_to_notes",
+            | "melody_to_notes"
+            | "import_audio",
         ) => Duration::from_secs(90),
         Some("freeze_track") => render_timeout(cmd),
         Some("set_samples") => {

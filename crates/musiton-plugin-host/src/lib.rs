@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 mod clap;
 #[cfg(target_os = "linux")]
 mod clap_callbacks;
+#[cfg(target_os = "linux")]
+pub mod pinch;
 mod plugin;
 #[cfg(target_os = "linux")]
 mod run_loop;
