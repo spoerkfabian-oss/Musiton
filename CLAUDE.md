@@ -38,7 +38,7 @@ Use instead: `rtrb` SPSC rings for messages, atomics for scalars, pre-allocated 
 - Test hardware is modest (4-core i7-3770 with GTX 1070 Ti; i5-1135G7 laptop with Iris Xe). Keep UI at 60 fps and audio at 256-sample blocks / 48 kHz without dropouts on both machines.
 
 ## Documentation
-- Keep `README.md` (features, install, build), `ARCHITECTURE.md` (how the code is built, as it is), `ROADMAP.md` (status) and `NOTES.md` (decisions, open issues, phase log) current whenever behaviour, structure or decisions change.
+- Keep `README.md` and `README.de.md` (short overview, the same in both, layout of the suite), `docs/GUIDE.md` (every function, install, build), `ARCHITECTURE.md` (how the code is built, as it is), `ROADMAP.md` (status) and `NOTES.md` (decisions, open issues, phase log) current whenever behaviour, structure or decisions change.
 - Every non-code folder has a short `README.md` saying what lives there and how it is produced or used. Update it when its content changes.
 - Documentation is written in English. Answers to the owner are in German.
 
