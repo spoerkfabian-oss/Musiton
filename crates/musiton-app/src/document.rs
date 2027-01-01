@@ -75,8 +75,8 @@ impl Document {
     }
 
     /// Writes the current state to its autosave file right away (emergency save).
-    pub fn save_emergency(&mut self, data_dir: Option<&Path>) -> Option<PathBuf> {
-        let path = self.autosave_path(data_dir)?;
+    pub fn save_emergency(&mut self, unsaved_dir: Option<&Path>) -> Option<PathBuf> {
+        let path = self.autosave_path(unsaved_dir)?;
         std::fs::create_dir_all(path.parent()?).ok()?;
         musiton_project::write_file(&self.project, &path).ok()?;
         Some(path)
@@ -156,13 +156,13 @@ impl Document {
         Ok(())
     }
 
-    /// Where the autosave copy goes: `<project folder>/autosave/<name>.musiton`, or the app
-    /// data folder for an untitled song.
-    pub fn autosave_path(&self, data_dir: Option<&Path>) -> Option<PathBuf> {
+    /// Where the autosave copy goes: `<project folder>/autosave/<name>.musiton`, or for an
+    /// untitled song this window's own folder `unsaved_dir`.
+    pub fn autosave_path(&self, unsaved_dir: Option<&Path>) -> Option<PathBuf> {
         let file = format!("{}.{EXTENSION}", self.name());
         match &self.path {
             Some(p) => Some(p.parent()?.join("autosave").join(file)),
-            None => Some(data_dir?.join("autosave").join(file)),
+            None => Some(unsaved_dir?.join(file)),
         }
     }
 
@@ -170,7 +170,7 @@ impl Document {
     /// Returns the path written to.
     pub fn autosave_if_due(
         &mut self,
-        data_dir: Option<&Path>,
+        unsaved_dir: Option<&Path>,
         interval: Duration,
     ) -> Option<Result<PathBuf, ProjectError>> {
         if interval.is_zero() || self.last_autosave.elapsed() < interval {
@@ -180,7 +180,7 @@ impl Document {
         if self.autosaved.as_ref() == Some(&self.project) {
             return None;
         }
-        let path = self.autosave_path(data_dir)?;
+        let path = self.autosave_path(unsaved_dir)?;
         let result = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -259,11 +259,11 @@ mod tests {
     }
 
     #[test]
-    fn untitled_autosaves_to_data_dir() {
+    fn untitled_autosaves_to_the_windows_own_folder() {
         let doc = Document::default();
         assert_eq!(
-            doc.autosave_path(Some(Path::new("/data"))),
-            Some(PathBuf::from("/data/autosave/Untitled.musiton"))
+            doc.autosave_path(Some(Path::new("/data/autosave/s1"))),
+            Some(PathBuf::from("/data/autosave/s1/Untitled.musiton"))
         );
         assert_eq!(doc.autosave_path(None), None);
     }

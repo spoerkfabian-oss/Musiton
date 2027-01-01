@@ -377,6 +377,8 @@ struct App {
     remote: app_remote::RemoteState,
     /// This session's crash-detection lock.
     session: Option<session::SessionLock>,
+    /// Where the autosave of an unsaved song of this window goes.
+    unsaved_dir: Option<PathBuf>,
     /// The profile recording the UI thread is registered for (see `profile::sync_thread`).
     profiled: u64,
     /// Transport state of the previous frame.
@@ -644,6 +646,7 @@ impl App {
             broken: false,
             remote: app_remote::RemoteState::default(),
             session: None,
+            unsaved_dir: None,
             profiled: 0,
             was_playing: false,
         };
@@ -661,12 +664,14 @@ impl App {
         }
         let mut crashed = false;
         if let Some(dir) = Settings::data_dir() {
-            let autosave_for = |p: Option<&Path>| {
+            let autosave_for = |p: Option<&Path>, unsaved: &Path| {
                 let doc = Document::with_path(p.map(Path::to_path_buf));
-                doc.autosave_path(Some(&dir))
+                doc.autosave_path(Some(unsaved))
             };
             (app.recovery, crashed) = session::find_recoveries(&dir, &autosave_for);
-            app.session = session::SessionLock::acquire(&dir);
+            let id = session::new_id();
+            app.session = session::SessionLock::acquire(&dir, &id);
+            app.unsaved_dir = Some(session::unsaved_dir(&dir, &id));
         }
         app.restart_audio();
         // New or updated plugins are found in the background at every start.
@@ -1050,7 +1055,7 @@ impl App {
             let take = match take {
                 Ok(t) => t,
                 Err(e) => {
-                    self.set_status(format!("Recording failed: {e}"));
+                    self.error = Some(format!("Recording failed: {e}"));
                     continue;
                 }
             };
@@ -1102,7 +1107,15 @@ impl App {
             });
             self.assets.insert(asset, take.audio);
             match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
-                Ok(()) => self.set_status(format!("Recorded {}", take.file_name)),
+                Ok(()) => match take.problem {
+                    None => self.set_status(format!("Recorded {}", take.file_name)),
+                    Some(e) => {
+                        self.error = Some(format!(
+                            "The end of the recording {} could not be written: {e}\n\nWhat was saved is in the song, but the last part may be missing. Is the disk full?",
+                            take.file_name
+                        ));
+                    }
+                },
                 Err(e) => self.set_status(format!("Adding the recording failed: {e}")),
             }
         }
@@ -2469,7 +2482,7 @@ impl App {
         let interval = Duration::from_secs(u64::from(self.settings.ui.autosave_minutes) * 60);
         match self
             .doc
-            .autosave_if_due(Settings::data_dir().as_deref(), interval)
+            .autosave_if_due(self.unsaved_dir.as_deref(), interval)
         {
             Some(Ok(path)) => {
                 tracing::info!("autosaved to {}", path.display());
@@ -2480,7 +2493,7 @@ impl App {
             None => {
                 let due = !interval.is_zero() && self.plugins.autosaved.elapsed() >= interval;
                 if self.plugins.dirty && due {
-                    if let Some(path) = self.doc.autosave_path(Settings::data_dir().as_deref()) {
+                    if let Some(path) = self.doc.autosave_path(self.unsaved_dir.as_deref()) {
                         if path.is_file() {
                             self.autosave_plugin_states(&path);
                         }
@@ -2535,19 +2548,34 @@ impl App {
         });
         let Some(restore) = choice else { return };
         let r = self.recovery.remove(0);
-        if restore {
-            // Restoring replaces the open song, so further backups are not offered.
-            self.recovery.clear();
-            match Document::recover(&r.autosave, r.project) {
-                Ok(doc) => {
-                    self.stop_and_rewind();
-                    self.doc = doc;
-                    self.load_assets();
-                    self.plugins.set.reset(plugin_set::states_dir(&r.autosave));
-                    self.set_status("Backup restored – save to keep it.");
+        if !restore {
+            r.settle();
+            return;
+        }
+        match Document::recover(&r.autosave, r.project.clone()) {
+            Ok(doc) => {
+                self.stop_and_rewind();
+                self.doc = doc;
+                self.load_assets();
+                // It becomes this window's backup, so another crash right away does not lose
+                // it. Where that fails, the old one is offered again at the next start.
+                let own = self.doc.save_emergency(self.unsaved_dir.as_deref());
+                let own = own.filter(|o| plugin_set::copy_states(&r.autosave, o).is_ok());
+                let states = plugin_set::states_dir(own.as_ref().unwrap_or(&r.autosave));
+                self.plugins.set.reset(states);
+                if own.is_some() {
+                    r.settle();
                 }
-                Err(e) => self.error = Some(format!("The backup could not be restored: {e}")),
+                // Restoring replaced the open song, so further backups come at the next start.
+                let more = std::mem::take(&mut self.recovery).len();
+                self.set_status(match more {
+                    0 => "Backup restored – save to keep it.".to_owned(),
+                    n => format!(
+                        "Backup restored – save to keep it. {n} more will be offered at the next start."
+                    ),
+                });
             }
+            Err(e) => self.error = Some(format!("The backup could not be restored: {e}")),
         }
     }
 
@@ -2596,7 +2624,7 @@ impl App {
             tracing::error!("UI panic: {what}");
             self.broken = true;
             self.allow_close = true;
-            let saved = self.doc.save_emergency(Settings::data_dir().as_deref());
+            let saved = self.doc.save_emergency(self.unsaved_dir.as_deref());
             self.error = Some(match saved {
                 Some(p) => format!(
                     "Musiton hit an internal error ({what}).\n\nYour song was saved to\n{}\nPlease restart Musiton.",

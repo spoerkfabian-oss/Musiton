@@ -230,8 +230,11 @@ pub fn store_audio(
     let audio = resample(audio, project_rate)?;
     let dir = project_dir.join("audio");
     std::fs::create_dir_all(&dir)?;
-    let target = free_name(&dir, stem);
-    write_wav(&audio, &target)?;
+    let target = reserve_name(&dir, stem)?;
+    if let Err(e) = write_wav(&audio, &target) {
+        let _ = std::fs::remove_file(&target);
+        return Err(e);
+    }
     let file = target
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
@@ -241,15 +244,21 @@ pub fn store_audio(
     })
 }
 
-pub(crate) fn free_name(dir: &Path, stem: &str) -> PathBuf {
-    let first = dir.join(format!("{stem}.wav"));
-    if !first.exists() {
-        return first;
+/// Creates an empty file `<stem>.wav` (or `<stem>-2.wav`, … if the name is taken), so that
+/// two imports or recordings at the same time never get the same one.
+pub(crate) fn reserve_name(dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
+    let mut path = dir.join(format!("{stem}.wav"));
+    let mut next = 2u32;
+    loop {
+        match std::fs::File::create_new(&path) {
+            Ok(_) => return Ok(path),
+            // Windows says "access denied" for a folder or a file about to be deleted.
+            Err(_) if path.exists() => {}
+            Err(e) => return Err(e),
+        }
+        path = dir.join(format!("{stem}-{next}.wav"));
+        next += 1;
     }
-    (2..)
-        .map(|i| dir.join(format!("{stem}-{i}.wav")))
-        .find(|p| !p.exists())
-        .unwrap_or(first)
 }
 
 #[cfg(test)]
@@ -261,6 +270,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn imports_at_the_same_time_get_their_own_files() {
+        let dir = tmp("same-name");
+        let stored: Vec<String> = std::thread::scope(|s| {
+            let jobs: Vec<_> = (1..=8)
+                .map(|i| {
+                    let dir = &dir;
+                    s.spawn(move || {
+                        let audio = AudioData {
+                            sample_rate: 48_000,
+                            channels: vec![vec![i as f32 / 10.0; 1000]],
+                        };
+                        store_audio(audio, "kick", dir, 48_000).unwrap()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|j| {
+                    let done = j.join().unwrap();
+                    let back = decode_file(&dir.join(&done.rel_path)).unwrap();
+                    assert_eq!(back.channels, done.audio.channels);
+                    done.rel_path
+                })
+                .collect()
+        });
+        let mut names = stored;
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 8);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn sine(rate: u32, secs: f32, hz: f32) -> AudioData {

@@ -30,6 +30,24 @@ pub fn states_dir(song: &Path) -> Option<PathBuf> {
     Some(song.parent()?.join("plugins"))
 }
 
+/// Copies the plugin states next to the song file `from` to the song file `to`.
+pub fn copy_states(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (Some(from), Some(to)) = (states_dir(from), states_dir(to)) else {
+        return Ok(());
+    };
+    if from == to || !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&to)?;
+    for entry in std::fs::read_dir(&from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The plugin devices of `project`: (device, kind).
 fn plugin_devices(project: &Project) -> impl Iterator<Item = (DeviceId, &DeviceKind)> {
     project
