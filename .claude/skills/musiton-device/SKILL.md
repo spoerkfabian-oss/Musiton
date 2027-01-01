@@ -23,7 +23,7 @@ description: How to add or rework a Musiton built-in instrument or audio effect 
 - If presets or sounds used by sound packs changed, bump `PACK_VERSION` in `crates/musiton-app/src/sound_packs.rs`.
 
 ## 4. Docs
-- README "Instruments and effects" list, NOTES.md entry (what, decisions, sound changes), ARCHITECTURE.md crate description if the list there names devices.
+- `docs/GUIDE.md` "Instruments and effects" list, NOTES.md entry (what, decisions, sound changes), ARCHITECTURE.md crate description if the list there names devices.
 
 ## 5. Before committing
 Run the `musiton-check` skill.
