@@ -2892,6 +2892,15 @@ const FOLDER_INDENT: f32 = 14.0;
 /// the folder's last track, so folder contents stay together. A folder takes its whole
 /// contents along. Moving a folder into itself or one of its subfolders does nothing.
 fn move_into_folder(project: &Project, id: TrackId, folder: Option<TrackId>) -> Option<UiAction> {
+    Some(UiAction::Edit {
+        edit: folder_edit(project, id, folder)?,
+        merge: false,
+    })
+}
+
+/// The edit that moves `id` with its contents into `folder` (`None` = top level), behind the
+/// folder's last track; `None` when it would end up inside itself.
+pub fn folder_edit(project: &Project, id: TrackId, folder: Option<TrackId>) -> Option<Edit> {
     let inside = |t: TrackId, f: TrackId| t == f || project.ancestors(t).any(|a| a == f);
     if folder.is_some_and(|f| inside(f, id)) {
         return None;
@@ -2910,10 +2919,7 @@ fn move_into_folder(project: &Project, id: TrackId, folder: Option<TrackId>) -> 
     }
     let mut edits = reorder(order, &rest);
     edits.push(Edit::SetParent { id, parent: folder });
-    Some(UiAction::Edit {
-        edit: Edit::Batch(edits),
-        merge: false,
-    })
+    Some(Edit::Batch(edits))
 }
 
 /// `MoveTrack` edits that turn the track order `current` into `target` (same tracks).

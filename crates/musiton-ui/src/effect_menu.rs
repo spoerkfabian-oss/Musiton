@@ -13,7 +13,7 @@ const COLUMNS: [&[&str]; 3] = [
     &["Volume", "Distortion"],
     &["Movement"],
 ];
-const COLUMN_WIDTH: f32 = 150.0;
+const COLUMN_WIDTH: f32 = 178.0;
 
 /// What the menu offers.
 pub(crate) struct Offer<'a> {
@@ -31,6 +31,8 @@ pub(crate) struct Offer<'a> {
 struct Search {
     text: String,
     seen: u64,
+    /// Height of the full menu: results get the same, so that it stays where it is.
+    height: f32,
 }
 
 const PARALLEL: [(&str, &str, fn(DeviceId) -> DeviceSlot); 2] = [
@@ -66,13 +68,17 @@ pub(crate) fn show(ui: &mut Ui, offer: &Offer) -> Option<Vec<DeviceSlot>> {
     }
     let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     let words = search.text.to_lowercase();
-    ui.data_mut(|d| d.insert_temp(id, search));
     ui.add_space(2.0);
+    let top = ui.cursor().top();
     let chosen = if words.trim().is_empty() {
-        everything(ui, offer)
+        let chosen = everything(ui, offer);
+        search.height = ui.min_rect().bottom() - top;
+        chosen
     } else {
+        ui.set_min_height(search.height);
         found(ui, offer, words.trim(), enter)
     };
+    ui.data_mut(|d| d.insert_temp(id, search));
     if chosen.is_some() {
         ui.close();
     }

@@ -100,6 +100,16 @@ pub enum Command {
         #[serde(default)]
         replace: Option<bool>,
     },
+    /// Copy an audio file into the song folder and put it on an audio track.
+    ImportAudio {
+        /// Absolute path of the file.
+        path: String,
+        /// The audio track (default: a new one named after the file).
+        #[serde(default)]
+        track: Option<crate::ai::TrackRef>,
+        /// Where it starts (1 = song start).
+        bar: f64,
+    },
     /// Render the song (or a bar range, or only some tracks) to a WAV file, faster than
     /// real time, with its own engine: playback and the open song are not touched.
     Render {
@@ -718,14 +728,18 @@ mod tests {
             "sfz": "C:/x.sfz", "solo": true, "overwrite": true, "discard_unsaved": true,
             "tracks": ["Bass"], "generator": "euclid", "from_bar": 1, "chain": "Vocal", "midi": true,
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
-            "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
+            "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass", "beats": 4, "unit": 4});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 56);
+        assert_eq!(names.len(), 65);
         for name in names {
             let mut args = args.clone();
             if ["add_effect", "remove_path"].contains(&name) {
                 // Here it is a path of a parallel device, not a file.
                 args["path"] = json!({"device": 1, "path": "Dirty"});
+            }
+            if name == "set_markers" {
+                // Song markers; those of warp_clip are others.
+                args["markers"] = json!([{"bar": 1, "name": "Drop"}]);
             }
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);

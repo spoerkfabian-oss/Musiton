@@ -102,6 +102,13 @@ impl App {
                 zones,
                 replace,
             } => self.remote_set_samples(track, device, zones, replace),
+            C::ImportAudio { path, track, bar } => {
+                let mut project = self.doc.project.clone();
+                let dir = self.doc.dir();
+                let done =
+                    crate::ai_arrange::import_audio(&mut project, dir, &path, track.as_ref(), bar);
+                self.add_files(&project, done)
+            }
             C::Render {
                 path,
                 from_bar,
@@ -238,6 +245,7 @@ impl App {
                             .enumerate()
                             .map(|(i, d)| {
                                 json!({"index": i, "type": d.type_id(),
+                                    "on": !d.bypass,
                                     "paths": crate::ai_paths::paths_json(d),
                                     "in_path": crate::ai_paths::in_path_json(t, d),
                                     "sidechain": ai::sidechain_json(p, d),
@@ -248,6 +256,8 @@ impl App {
                         json!({"id": t.id.0, "name": t.name, "kind": format!("{:?}", t.kind),
                             "mute": t.strip.mute, "solo": t.strip.solo,
                             "frozen": t.frozen.is_some(),
+                            "folder": t.parent.map(|f| f.0),
+                            "modulators": crate::ai_arrange::modulators_json(t),
                             "output": ai::output_json(p, t), "sends": ai::sends_json(p, t),
                             "automation": ai::automation_json(p, t),
                             "midi_effects": ai::midi_effects_json(t),
@@ -257,6 +267,7 @@ impl App {
                 Some(
                     json!({"ok": true, "text": print_song::describe(p), "tracks": tracks,
                     "chords": crate::ai_chords::chords_json(p),
+                    "places": crate::ai_arrange::places_json(p),
                     "song_notes": p.notepad}),
                 )
             }
@@ -337,6 +348,15 @@ impl App {
             &zones,
             replace.unwrap_or(true),
         );
+        self.add_files(&project, done)
+    }
+
+    /// Takes over an edit that brings new audio files; `project` is the song it was made for.
+    fn add_files(
+        &mut self,
+        project: &musiton_project::Project,
+        done: Result<ai::SamplesEdit, String>,
+    ) -> Option<serde_json::Value> {
         match done {
             Ok(done) => {
                 self.doc.project.next_id = self.doc.project.next_id.max(project.next_id);
