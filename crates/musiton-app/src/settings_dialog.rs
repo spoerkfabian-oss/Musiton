@@ -509,7 +509,8 @@ mod tests {
                 ..Default::default()
             };
             let mut new = None;
-            let _ = ctx.run_ui(input, |ui| new = scale_by_keys(ui.ctx(), now));
+            let mut out = ctx.run_ui(input, |ui| new = scale_by_keys(ui.ctx(), now));
+            out.textures_delta.clear();
             new
         };
         assert_eq!(press(egui::Key::Minus, 1.0), Some(0.9));
