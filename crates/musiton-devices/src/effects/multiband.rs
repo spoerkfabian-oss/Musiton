@@ -3,7 +3,7 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
-use musiton_dsp::crossover::Lr4Split;
+use musiton_dsp::crossover::ThreeBands;
 use musiton_dsp::smooth::OnePole;
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
@@ -256,54 +256,6 @@ pub const PRESETS: super::presets::Presets = &[
     ),
 ];
 
-/// Splits one channel into three bands that add up flat.
-#[derive(Debug, Default)]
-pub(super) struct Split {
-    low: Lr4Split,
-    high: Lr4Split,
-    /// Gives the low band the phase shift of the high split.
-    align: Lr4Split,
-}
-
-impl Split {
-    /// Sets both split frequencies (Hz).
-    pub(super) fn set(&mut self, splits: [f32; 2], sample_rate: f32) {
-        self.low.set(splits[0], sample_rate);
-        self.high.set(splits[1], sample_rate);
-        self.align.set_like(&self.high);
-    }
-
-    /// Takes over the split frequencies of `other`.
-    pub(super) fn set_like(&mut self, other: &Self) {
-        self.low.set_like(&other.low);
-        self.high.set_like(&other.high);
-        self.align.set_like(&other.high);
-    }
-
-    /// Low, mid and high part of `x`.
-    #[inline]
-    pub(super) fn process(&mut self, x: f32) -> [f32; 3] {
-        let (low, rest) = self.low.process(x);
-        let (mid, high) = self.high.process(rest);
-        [self.align.all_pass(low), mid, high]
-    }
-
-    /// The bands without the phase alignment: enough to measure their levels.
-    #[inline]
-    fn detect(&mut self, x: f32) -> [f32; 3] {
-        let (low, rest) = self.low.process(x);
-        let (mid, high) = self.high.process(rest);
-        [low, mid, high]
-    }
-
-    /// Clears the state.
-    pub(super) fn reset(&mut self) {
-        self.low.reset();
-        self.high.reset();
-        self.align.reset();
-    }
-}
-
 /// Peak level of one band.
 #[derive(Debug, Default)]
 struct Detector {
@@ -366,8 +318,8 @@ pub struct Multiband {
     sample_rate: f32,
     /// Split frequencies the filters are set to.
     splits: [f32; 2],
-    signal: [Split; 2],
-    side: [Split; 2],
+    signal: [ThreeBands; 2],
+    side: [ThreeBands; 2],
     side_on: bool,
     bands: [Detector; 3],
     /// Smoothed [`pull`] of each band's compressor and lift. (The ratios themselves would
@@ -456,7 +408,7 @@ impl AudioNode for Multiband {
         }
         let side_on = self.p.target(id::SIDECHAIN) > 0.5;
         if side_on && !self.side_on {
-            self.side.iter_mut().for_each(Split::reset);
+            self.side.iter_mut().for_each(ThreeBands::reset);
         }
         self.side_on = side_on;
         for i in 0..io.frames() {

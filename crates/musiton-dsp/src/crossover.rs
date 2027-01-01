@@ -50,6 +50,54 @@ impl Lr4Split {
     }
 }
 
+/// Splits one channel into three bands that add up flat.
+#[derive(Debug, Clone, Default)]
+pub struct ThreeBands {
+    low: Lr4Split,
+    high: Lr4Split,
+    /// Gives the low band the phase shift of the high split.
+    align: Lr4Split,
+}
+
+impl ThreeBands {
+    /// Sets both split frequencies (Hz).
+    pub fn set(&mut self, splits: [f32; 2], sample_rate: f32) {
+        self.low.set(splits[0], sample_rate);
+        self.high.set(splits[1], sample_rate);
+        self.align.set_like(&self.high);
+    }
+
+    /// Takes over the split frequencies of `other`.
+    pub fn set_like(&mut self, other: &Self) {
+        self.low.set_like(&other.low);
+        self.high.set_like(&other.high);
+        self.align.set_like(&other.high);
+    }
+
+    /// Low, mid and high part of `x`.
+    #[inline]
+    pub fn process(&mut self, x: f32) -> [f32; 3] {
+        let (low, rest) = self.low.process(x);
+        let (mid, high) = self.high.process(rest);
+        [self.align.all_pass(low), mid, high]
+    }
+
+    /// The bands without the phase alignment: enough to measure their levels.
+    #[inline]
+    pub fn detect(&mut self, x: f32) -> [f32; 3] {
+        let (low, rest) = self.low.process(x);
+        let (mid, high) = self.high.process(rest);
+        [low, mid, high]
+    }
+
+    /// Clears the state.
+    pub fn reset(&mut self) {
+        self.low.reset();
+        self.high.reset();
+        self.align.reset();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

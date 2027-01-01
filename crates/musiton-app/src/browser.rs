@@ -782,12 +782,7 @@ fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Opt
             .show(ui, |ui| {
                 for p in shown.iter().filter(|p| p.vendor == vendor) {
                     let drop = |preset: Option<&'static str>| DeviceDrop {
-                        slot: DeviceSlot {
-                            id: musiton_core::ids::DeviceId(0),
-                            bypass: false,
-                            kind: p.kind.clone(),
-                            sidechain: None,
-                        },
+                        slot: DeviceSlot::new(musiton_core::ids::DeviceId(0), p.kind.clone()),
                         role: if p.instrument {
                             DeviceRole::Instrument
                         } else {

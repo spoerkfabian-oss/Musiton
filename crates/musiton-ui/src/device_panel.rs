@@ -163,12 +163,7 @@ pub struct PluginView {
 
 /// A device slot for plugin `choice` with id `id`.
 fn plugin_slot(id: DeviceId, choice: &PluginChoice) -> DeviceSlot {
-    DeviceSlot {
-        id,
-        bypass: false,
-        kind: choice.kind.clone(),
-        sidechain: None,
-    }
+    DeviceSlot::new(id, choice.kind.clone())
 }
 
 /// Generic controls of a plugin device: an editor button and a slider per parameter.

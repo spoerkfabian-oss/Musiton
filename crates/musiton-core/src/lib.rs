@@ -4,6 +4,7 @@ pub mod audio;
 pub mod bend;
 pub mod ids;
 pub mod modulation;
+pub mod parallel;
 pub mod params;
 pub mod profile;
 pub mod scale;

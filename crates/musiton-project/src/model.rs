@@ -168,6 +168,11 @@ impl Project {
             devices.push((d.id, new));
             d.id = new;
         }
+        for path in t.devices.iter_mut().filter_map(|d| d.path.as_mut()) {
+            if let Some((_, new)) = devices.iter().find(|(old, _)| *old == path.device) {
+                path.device = *new;
+            }
+        }
         let targets = t.automation.iter_mut().map(|l| &mut l.target).chain(
             t.modulators
                 .iter_mut()
@@ -667,6 +672,12 @@ pub struct DeviceSlot {
     /// Track whose signal (before its fader) feeds the device's sidechain input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidechain: Option<TrackId>,
+    /// The paths of a parallel device (see [`crate::parallel`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<crate::ParallelPath>,
+    /// The path of a parallel device it is in (`None` = the track's main chain).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<crate::PathRef>,
 }
 
 /// Device types.
@@ -708,19 +719,27 @@ pub enum DeviceKind {
 }
 
 impl DeviceSlot {
-    /// A built-in device with default settings.
-    pub fn builtin(id: DeviceId, type_id: &str) -> Self {
+    /// A device that is on, in the main chain.
+    pub fn new(id: DeviceId, kind: DeviceKind) -> Self {
         Self {
             id,
             bypass: false,
-            kind: DeviceKind::Builtin {
-                type_id: type_id.to_owned(),
-                params: Vec::new(),
-                samples: Vec::new(),
-                sfz: None,
-            },
+            kind,
             sidechain: None,
+            paths: Vec::new(),
+            path: None,
         }
+    }
+
+    /// A built-in device with default settings.
+    pub fn builtin(id: DeviceId, type_id: &str) -> Self {
+        let kind = DeviceKind::Builtin {
+            type_id: type_id.to_owned(),
+            params: Vec::new(),
+            samples: Vec::new(),
+            sfz: None,
+        };
+        Self::new(id, kind)
     }
 
     /// The device's type id.

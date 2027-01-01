@@ -17,6 +17,7 @@ mod model;
 pub mod note_edit;
 pub mod note_tools;
 mod pads;
+pub mod parallel;
 pub mod score;
 pub mod snap;
 pub mod time_edit;
@@ -36,4 +37,5 @@ pub use model::{
     Video, PAN_PARAM, VOLUME_PARAM,
 };
 pub use pads::{pads_shown, with_pad, Pad, PAD_COLUMNS};
+pub use parallel::{ParallelPath, PathRef};
 pub use warp::{Warp, WarpMarker};
