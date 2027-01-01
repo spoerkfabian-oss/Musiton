@@ -254,8 +254,77 @@ impl Importer {
     }
 }
 
-/// A finished background SFZ load: the path and the instrument or an error.
-pub type SfzDone = (String, Result<LoadedSfz, String>);
+/// Why a sample instrument was not loaded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SfzFail {
+    /// It takes this much memory and so much is free (bytes): the user decides.
+    Large {
+        /// Memory its samples take.
+        need: u64,
+        /// Memory that is free.
+        free: u64,
+    },
+    /// It cannot be read.
+    Broken(String),
+}
+
+impl std::fmt::Display for SfzFail {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+        match self {
+            Self::Large { need, free } => write!(
+                f,
+                "it needs about {:.1} GB of memory; {:.1} GB are free",
+                gb(*need),
+                gb(*free)
+            ),
+            Self::Broken(e) => f.write_str(e),
+        }
+    }
+}
+
+impl From<String> for SfzFail {
+    fn from(e: String) -> Self {
+        Self::Broken(e)
+    }
+}
+
+/// A finished background SFZ load: the path and the instrument or why there is none.
+pub type SfzDone = (String, Result<LoadedSfz, SfzFail>);
+
+/// Samples up to this size (bytes) load without a question if half of the free memory holds
+/// them.
+const LARGE_INSTRUMENT: u64 = 2 << 30;
+
+/// Asks the user before samples of `need` bytes fill the memory.
+fn check_memory(need: u64) -> Result<(), SfzFail> {
+    // Small ones never ask; finding out what is free takes a moment.
+    if need < LARGE_INSTRUMENT / 8 {
+        return Ok(());
+    }
+    let Ok(mut system) = sysinfo::System::new() else {
+        return Ok(());
+    };
+    system.refresh_memory();
+    let free = system.available_memory();
+    if need > LARGE_INSTRUMENT || need > free / 2 {
+        return Err(SfzFail::Large { need, free });
+    }
+    Ok(())
+}
+
+/// Memory the decoded sample files take.
+fn memory_of(files: &[PathBuf]) -> u64 {
+    // Compressed files grow to about ten times their size: where even that is little, the
+    // files need not be opened.
+    let size = |f: &PathBuf| std::fs::metadata(f).map_or(0, |m| m.len());
+    let most = files.iter().map(size).sum::<u64>().saturating_mul(16);
+    if most < LARGE_INSTRUMENT / 8 {
+        return most;
+    }
+    let decoded = |f: &PathBuf| musiton_io::file::decoded_size(f).unwrap_or(size(f) * 4);
+    files.iter().map(decoded).sum()
+}
 
 /// Reads SFZ instruments on worker threads (large libraries take seconds to decode).
 pub struct SfzLoader {
@@ -276,8 +345,9 @@ impl Default for SfzLoader {
 }
 
 impl SfzLoader {
-    /// Starts loading `path` unless it is already loading.
-    pub fn start(&mut self, path: String) {
+    /// Starts loading `path` unless it is already loading. Very large ones are not loaded
+    /// ([`SfzFail::Large`]) unless the user wants them `anyway`.
+    pub fn start(&mut self, path: String, anyway: bool) {
         if self.pending.contains(&path) {
             return;
         }
@@ -286,7 +356,7 @@ impl SfzLoader {
         let spawned = std::thread::Builder::new()
             .name("musiton-sfz".into())
             .spawn(move || {
-                let result = load_sfz_file(Path::new(&p));
+                let result = load_sfz_file(Path::new(&p), anyway);
                 let _ = tx.send((p, result));
             });
         match spawned {
@@ -390,7 +460,7 @@ pub struct LoadedSfz {
     pub regions: Vec<SfzRegion>,
     /// Key switches and controller start values.
     pub setup: SfzSetup,
-    /// Regions left out because their sample file could not be read.
+    /// Regions left out because their sample file could not be read or is none of the library.
     pub skipped: usize,
 }
 
@@ -416,7 +486,7 @@ pub fn parse_sf2_path(path: &str) -> Option<(PathBuf, u16, u16)> {
 
 /// Builds playable regions for a SoundFont preset. A missing preset falls back to the
 /// first program of its kind (drum kit 0 or the same program in bank 0).
-fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
+fn load_sf2(file: &Path, bank: u16, program: u16, anyway: bool) -> Result<LoadedSfz, SfzFail> {
     use musiton_io::sf2::SoundFont;
     let sf = SoundFont::open(file).map_err(|e| e.to_string())?;
     let zones = sf
@@ -429,6 +499,11 @@ fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
             }
         })
         .map_err(|e| e.to_string())?;
+    if !anyway {
+        let used: std::collections::HashSet<usize> = zones.iter().map(|z| z.sample).collect();
+        let frames: u64 = used.into_iter().map(|i| sf.sample_frames(i)).sum();
+        check_memory(frames.saturating_mul(4))?;
+    }
     let mut samples: HashMap<usize, Arc<AudioData>> = HashMap::new();
     let mut out = Vec::with_capacity(zones.len());
     for z in zones {
@@ -470,7 +545,7 @@ fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
         });
     }
     if out.is_empty() {
-        return Err("the preset has no playable sounds".into());
+        return Err("the preset has no playable sounds".to_owned().into());
     }
     Ok(LoadedSfz {
         regions: out,
@@ -481,12 +556,15 @@ fn load_sf2(file: &Path, bank: u16, program: u16) -> Result<LoadedSfz, String> {
 
 /// Reads `path` and builds playable regions; every sample file is decoded once. Regions
 /// whose sample cannot be read are left out (logged). A SoundFont preset path (see
-/// [`sf2_path`]) loads that preset.
-pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
+/// [`sf2_path`]) loads that preset. Very large instruments are refused unless `anyway`.
+pub fn load_sfz_file(path: &Path, anyway: bool) -> Result<LoadedSfz, SfzFail> {
     if let Some((file, bank, program)) = parse_sf2_path(&path.to_string_lossy()) {
-        return load_sf2(&file, bank, program);
+        return load_sf2(&file, bank, program, anyway);
     }
     let inst = musiton_io::sfz::read_sfz(path).map_err(|e| e.to_string())?;
+    if !anyway {
+        check_memory(memory_of(&inst.samples()))?;
+    }
     let setup = SfzSetup {
         keyswitch_range: inst.sw_range,
         keyswitch_default: inst.sw_default,
@@ -494,7 +572,7 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
     };
     let mut audio: HashMap<PathBuf, Option<Arc<AudioData>>> = HashMap::new();
     let mut out = Vec::with_capacity(inst.regions.len());
-    let total = inst.regions.len();
+    let total = inst.regions.len() + inst.outside;
     for r in inst.regions {
         let sample = audio
             .entry(r.sample.clone())
@@ -572,7 +650,8 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
         });
     }
     if out.is_empty() {
-        return Err("no playable regions (are the sample files next to it?)".into());
+        let text = "no playable regions (are the sample files next to it?)";
+        return Err(text.to_owned().into());
     }
     Ok(LoadedSfz {
         skipped: total - out.len(),
@@ -584,6 +663,23 @@ pub fn load_sfz_file(path: &Path) -> Result<LoadedSfz, String> {
 #[cfg(test)]
 mod sfz_tests {
     use super::*;
+
+    #[test]
+    fn very_large_instruments_ask_first() {
+        assert_eq!(check_memory(1 << 20), Ok(()));
+        let huge = check_memory(1 << 50).unwrap_err();
+        assert!(matches!(huge, SfzFail::Large { need, free } if need == 1 << 50 && free > 0));
+        assert!(huge.to_string().starts_with("it needs about 1048576.0 GB"));
+        // The header says how long a file is.
+        let path = std::env::temp_dir().join(format!("musiton-size-{}.wav", std::process::id()));
+        let audio = AudioData {
+            sample_rate: 48_000,
+            channels: vec![vec![0.1; 1000]; 2],
+        };
+        musiton_io::file::write_wav(&audio, &path).unwrap();
+        assert_eq!(musiton_io::file::decoded_size(&path), Some(8000));
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn soundfont_preset_paths_round_trip() {
@@ -620,7 +716,7 @@ mod sfz_tests {
         .unwrap();
         let path = sfz.to_string_lossy().into_owned();
         let mut assets = AssetStore::default();
-        let loaded = load_sfz_file(Path::new(&path)).unwrap();
+        let loaded = load_sfz_file(Path::new(&path), false).unwrap();
         assert_eq!(loaded.regions.len(), 1, "the missing sample is skipped");
         assets.insert_sfz(path.clone(), loaded);
 
@@ -662,8 +758,8 @@ mod sfz_tests {
 
         // In the background: the loader reports the same instrument, once per path.
         let mut loader = SfzLoader::default();
-        loader.start(path.clone());
-        loader.start(path.clone());
+        loader.start(path.clone(), false);
+        loader.start(path.clone(), false);
         assert!(loader.busy());
         let mut done = Vec::new();
         for _ in 0..500 {

@@ -23,7 +23,7 @@ pub enum SfzError {
         /// The cause.
         source: std::io::Error,
     },
-    /// `#include` nests too deep (probably a loop).
+    /// `#include` nests too deep or too often (probably a loop).
     #[error("#include nests too deep at {0}")]
     IncludeDepth(PathBuf),
     /// The file has no playable region.
@@ -32,6 +32,9 @@ pub enum SfzError {
     /// The text grows beyond any real instrument (defines or includes gone wild).
     #[error("{0} expands to more than 64 MB of text")]
     TooLarge(PathBuf),
+    /// An `#include` of a file that does not belong to the library.
+    #[error("it wants to read {0}, which lies outside its folder")]
+    Outside(String),
 }
 
 /// When a region plays.
@@ -63,6 +66,8 @@ pub enum LoopMode {
 pub struct Region {
     /// The sample file.
     pub sample: PathBuf,
+    /// Its sample is not one of the library's files.
+    outside: bool,
     /// Key range (inclusive).
     pub lokey: u8,
     /// Key range (inclusive).
@@ -244,6 +249,7 @@ impl Default for Region {
     fn default() -> Self {
         Self {
             sample: PathBuf::new(),
+            outside: false,
             lokey: 0,
             hikey: 127,
             lovel: 1,
@@ -292,6 +298,8 @@ pub struct SfzInstrument {
     pub sw_default: Option<u8>,
     /// Controller start values (cc, 0 … 127).
     pub cc_defaults: Vec<(u8, f32)>,
+    /// Regions left out because their sample lies outside the library's folders.
+    pub outside: usize,
 }
 
 impl SfzInstrument {
@@ -312,7 +320,7 @@ pub fn read_sfz(path: &Path) -> Result<SfzInstrument, SfzError> {
     let mut text = String::new();
     let mut defines = HashMap::new();
     let dir = path.parent().unwrap_or(Path::new("."));
-    load(path, dir, &mut text, &mut defines, 0)?;
+    load(path, dir, &mut text, &mut defines, 0, &mut 0)?;
     let inst = parse(&text, dir);
     if inst.regions.is_empty() {
         return Err(SfzError::Empty(path.to_owned()));
@@ -329,9 +337,14 @@ fn load(
     out: &mut String,
     defines: &mut HashMap<String, String>,
     depth: usize,
+    files: &mut usize,
 ) -> Result<(), SfzError> {
-    if depth > 16 {
+    *files += 1;
+    if depth > 16 || *files > MAX_FILES {
         return Err(SfzError::IncludeDepth(path.to_owned()));
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_EXPANDED as u64) {
+        return Err(SfzError::TooLarge(path.to_path_buf()));
     }
     let raw = std::fs::read(path).map_err(|source| SfzError::Io {
         path: path.to_owned(),
@@ -374,9 +387,11 @@ fn load(
             };
             // Paths are relative to the main file (as in sforzando); a file next to the
             // including one is found too.
-            let main = root.join(name);
-            let target = if main.exists() { main } else { dir.join(name) };
-            load(&target, root, out, defines, depth + 1)?;
+            let (Some(main), Some(near)) = (inside(root, name), inside(dir, name)) else {
+                return Err(SfzError::Outside(name.to_owned()));
+            };
+            let target = if main.exists() { main } else { near };
+            load(&target, root, out, defines, depth + 1, files)?;
             rest = tail;
         }
     }
@@ -403,6 +418,9 @@ fn substitute(text: &str, defines: &HashMap<String, String>) -> String {
     }
     out
 }
+
+/// Most files one instrument may include (files that include themselves several times).
+const MAX_FILES: usize = 4096;
 
 /// Largest text one `substitute` call may produce (64 MiB).
 const MAX_EXPANDED: usize = 64 << 20;
@@ -515,12 +533,41 @@ fn key(v: &str) -> Option<u8> {
     u8::try_from(((octave + 1) * 12 + base + acc).clamp(0, 127)).ok()
 }
 
+/// A number that can be computed with: "NaN", "inf" and absurd sizes count as none.
+fn number(v: &str) -> Option<f32> {
+    v.parse::<f32>().ok().filter(|x| x.abs() < 1e7)
+}
+
+/// The file `name` names, seen from `dir`: libraries keep their files in the folder of the
+/// SFZ file or up to two folders above it (`../Samples/…`). Anything else, such as an
+/// absolute path or a network share, is none of its business.
+fn inside(dir: &Path, name: &str) -> Option<PathBuf> {
+    let name = name.replace('\\', "/");
+    let drive = name.as_bytes().get(1) == Some(&b':');
+    if name.starts_with('/') || drive {
+        return None;
+    }
+    let mut depth = 0;
+    for part in name.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => depth -= 1,
+            _ => depth += 1,
+        }
+        if depth < -2 {
+            return None;
+        }
+    }
+    Some(dir.join(name))
+}
+
 fn apply(r: &mut Region, transpose: &mut f32, k: &str, v: &str, dir: &Path, default_path: &str) {
-    let f = || v.parse::<f32>().ok();
+    let f = || number(v);
+    let within = |low: f32, high: f32| number(v).map(|x| x.clamp(low, high));
     match k {
         "sample" => {
-            let rel = format!("{default_path}{v}").replace('\\', "/");
-            r.sample = dir.join(rel);
+            r.sample = inside(dir, &format!("{default_path}{v}")).unwrap_or_default();
+            r.outside = r.sample.as_os_str().is_empty() && !v.is_empty();
         }
         "key" => {
             if let Some(n) = key(v) {
@@ -539,17 +586,17 @@ fn apply(r: &mut Region, transpose: &mut f32, k: &str, v: &str, dir: &Path, defa
         "pitch_keycenter" => {
             r.pitch_keycenter = key(v).map_or(r.pitch_keycenter, f32::from);
         }
-        "pitch_keytrack" => r.pitch_keytrack = f().unwrap_or(r.pitch_keytrack),
-        "tune" | "pitch" => r.tune = f().unwrap_or(r.tune),
-        "transpose" => *transpose = f().unwrap_or(*transpose),
-        "volume" => r.volume = f().unwrap_or(r.volume),
-        "pan" => r.pan = f().unwrap_or(r.pan),
-        "amp_veltrack" => r.amp_veltrack = f().unwrap_or(r.amp_veltrack),
-        "ampeg_attack" => r.ampeg_attack = f().unwrap_or(r.ampeg_attack),
-        "ampeg_hold" => r.ampeg_hold = f().unwrap_or(r.ampeg_hold),
-        "ampeg_decay" => r.ampeg_decay = f().unwrap_or(r.ampeg_decay),
-        "ampeg_sustain" => r.ampeg_sustain = f().unwrap_or(r.ampeg_sustain),
-        "ampeg_release" => r.ampeg_release = f().unwrap_or(r.ampeg_release),
+        "pitch_keytrack" => r.pitch_keytrack = within(-1200.0, 1200.0).unwrap_or(r.pitch_keytrack),
+        "tune" | "pitch" => r.tune = within(-12_700.0, 12_700.0).unwrap_or(r.tune),
+        "transpose" => *transpose = within(-127.0, 127.0).unwrap_or(*transpose),
+        "volume" => r.volume = within(-144.0, 48.0).unwrap_or(r.volume),
+        "pan" => r.pan = within(-100.0, 100.0).unwrap_or(r.pan),
+        "amp_veltrack" => r.amp_veltrack = within(-100.0, 100.0).unwrap_or(r.amp_veltrack),
+        "ampeg_attack" => r.ampeg_attack = within(0.0, 1000.0).unwrap_or(r.ampeg_attack),
+        "ampeg_hold" => r.ampeg_hold = within(0.0, 1000.0).unwrap_or(r.ampeg_hold),
+        "ampeg_decay" => r.ampeg_decay = within(0.0, 1000.0).unwrap_or(r.ampeg_decay),
+        "ampeg_sustain" => r.ampeg_sustain = within(0.0, 100.0).unwrap_or(r.ampeg_sustain),
+        "ampeg_release" => r.ampeg_release = within(0.0, 1000.0).unwrap_or(r.ampeg_release),
         "offset" => r.offset = v.parse().unwrap_or(r.offset),
         "trigger" => {
             r.trigger = if v == "release" {
@@ -638,7 +685,7 @@ pub fn parse(text: &str, dir: &Path) -> SfzInstrument {
                         .strip_prefix("set_hdcc")
                         .map(|n| (n, 127.0))
                         .or_else(|| k.strip_prefix("set_cc").map(|n| (n, 1.0)));
-                    if let (Some((n, scale)), Ok(x)) = (cc, v.parse::<f32>()) {
+                    if let (Some((n, scale)), Some(x)) = (cc, number(v)) {
                         if let Ok(cc) = n.parse::<u8>() {
                             inst.cc_defaults.push((cc, x * scale));
                         }
@@ -662,7 +709,9 @@ pub fn parse(text: &str, dir: &Path) -> SfzInstrument {
                     apply(&mut r, &mut transpose, k, v, dir, &default_path);
                 }
                 r.tune += transpose * 100.0;
-                if !r.sample.as_os_str().is_empty() {
+                if r.outside {
+                    inst.outside += 1;
+                } else if !r.sample.as_os_str().is_empty() {
                     inst.regions.push(r);
                 }
             }
@@ -745,6 +794,36 @@ mod tests {
         );
         assert_eq!(r.amp_velcurve, vec![(64, 1.0)]);
         assert_eq!((r.end, r.rt_decay), (Some(999), 6.0));
+    }
+
+    #[test]
+    fn values_that_are_no_numbers_or_absurd_are_ignored() {
+        let text = "<region> sample=a.wav volume=NaN pan=inf tune=1e30 ampeg_attack=-5 \
+                    ampeg_release=1e5 pitch_keytrack=-inf amplitude_oncc7=nan locc1=NaN";
+        let r = &parse(text, Path::new("/lib")).regions[0];
+        let plain = Region::default();
+        assert_eq!((r.volume, r.pan, r.tune), (0.0, 0.0, 0.0));
+        assert_eq!((r.ampeg_attack, r.ampeg_release), (0.0, 1000.0));
+        assert_eq!(r.pitch_keytrack, plain.pitch_keytrack);
+        assert!(r.cc_mods.is_empty() && r.cc_ranges.is_empty());
+    }
+
+    #[test]
+    fn only_files_of_the_library_are_read() {
+        let text = "<region> sample=a.wav <region> sample=..\\..\\Samples\\b.wav \
+                    <region> sample=\\\\server\\share\\c.wav <region> sample=C:/d.wav \
+                    <region> sample=/etc/e.wav <region> sample=x/../../../../f.wav";
+        let inst = parse(text, Path::new("/lib/p/q"));
+        assert_eq!((inst.regions.len(), inst.outside), (2, 4));
+        let dir = std::env::temp_dir().join(format!("musiton-sfz-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.sfz");
+        std::fs::write(&file, "#include \"/etc/passwd\"\n<region> sample=a.wav").unwrap();
+        assert!(matches!(read_sfz(&file), Err(SfzError::Outside(_))));
+        // A file that includes itself over and over ends quickly.
+        std::fs::write(&file, "#include \"a.sfz\"\n".repeat(20)).unwrap();
+        assert!(matches!(read_sfz(&file), Err(SfzError::IncludeDepth(_))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -599,7 +599,7 @@ impl App {
                         // A new sample instrument loads in the background.
                         for path in self.assets.missing_sfz(&self.doc.project) {
                             self.jobs.sfz_problems.remove(&path);
-                            self.jobs.sfz_loader.start(path);
+                            self.jobs.sfz_loader.start(path, false);
                         }
                         let mut answer = json!({"ok": true});
                         if let (Some(a), Some(o)) = (answer.as_object_mut(), out.as_object()) {

@@ -2479,6 +2479,7 @@ impl App {
         }
         self.unsaved_dialog(ctx);
         self.relink_ui(ctx);
+        self.large_sfz_ui(ctx);
         self.versions_ui(ctx);
         self.controller_window(ctx);
     }

@@ -44,6 +44,20 @@ pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
     decode(path, None).map(|(audio, _)| audio)
 }
 
+/// Bytes of memory the decoded file takes, from its header alone (`None`: it does not say).
+pub fn decoded_size(path: &Path) -> Option<u64> {
+    let file = File::open(path).ok()?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension(path.extension()?.to_str()?);
+    let format = symphonia::default::get_probe()
+        .probe(&hint, mss, Default::default(), Default::default())
+        .ok()?;
+    let track = format.default_track(TrackType::Audio)?;
+    let channels = track.codec_params.as_ref()?.audio()?.channels.as_ref()?;
+    Some(track.num_frames? * channels.count() as u64 * size_of::<f32>() as u64)
+}
+
 /// Decodes only the first `seconds` of a file; also says whether that is all of it.
 pub fn decode_start(path: &Path, seconds: f64) -> Result<(AudioData, bool), AudioFileError> {
     decode(path, Some(seconds))

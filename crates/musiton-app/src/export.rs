@@ -998,7 +998,7 @@ mod tests {
         println!("failed assets: {}", failed.len());
         for p in assets.missing_sfz(&project) {
             let t = std::time::Instant::now();
-            match crate::assets::load_sfz_file(Path::new(&p)) {
+            match crate::assets::load_sfz_file(Path::new(&p), true) {
                 Ok(l) => assets.insert_sfz(p.clone(), l),
                 Err(e) => println!("sfz {p}: {e}"),
             }
