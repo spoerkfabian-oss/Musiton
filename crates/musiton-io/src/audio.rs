@@ -1,6 +1,6 @@
 //! Audio output via `cpal` (WASAPI on Windows, ALSA on Linux).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,6 +9,8 @@ use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig};
 use musiton_core::{counter, frame_mark, profile, zone};
 use musiton_engine::rt::no_alloc;
 use musiton_engine::{EngineHandle, InputSource};
+
+use crate::health::Health;
 
 /// Sample rates offered in the settings dialog (filtered by what the device supports).
 pub const STANDARD_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -82,9 +84,7 @@ pub struct ActiveOutput {
 pub struct AudioOutput {
     _stream: cpal::Stream,
     info: ActiveOutput,
-    failed: Arc<AtomicBool>,
-    /// Audio callbacks so far (a device that never asks for audio stays at 0).
-    callbacks: Arc<std::sync::atomic::AtomicU64>,
+    health: Arc<Health>,
 }
 
 impl AudioOutput {
@@ -93,14 +93,15 @@ impl AudioOutput {
         &self.info
     }
 
-    /// `true` once the driver reported a fatal error (e.g. device unplugged).
+    /// `true` once the driver reported an error and the stream did not play on (e.g. device
+    /// unplugged).
     pub fn has_failed(&self) -> bool {
-        self.failed.load(Ordering::Relaxed)
+        self.health.has_failed()
     }
 
-    /// How many times the device asked for audio so far.
+    /// How many times the device asked for audio so far (0 = it never started).
     pub fn callbacks(&self) -> u64 {
-        self.callbacks.load(Ordering::Relaxed)
+        self.health.callbacks()
     }
 }
 
@@ -369,8 +370,7 @@ pub fn start_output(request: &OutputRequest) -> Result<(AudioOutput, EngineHandl
         }
     };
 
-    let failed = Arc::new(AtomicBool::new(false));
-    let callbacks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let health = Arc::new(Health::new());
     let mut config = StreamConfig {
         channels,
         sample_rate,
@@ -378,12 +378,12 @@ pub fn start_output(request: &OutputRequest) -> Result<(AudioOutput, EngineHandl
             .buffer_size
             .map_or(BufferSize::Default, BufferSize::Fixed),
     };
-    let (stream, handle) = match build_stream(&device, config, format, &failed, &callbacks) {
+    let (stream, handle) = match build_stream(&device, config, format, &health) {
         Ok(s) => s,
         Err(e) if config.buffer_size != BufferSize::Default => {
             tracing::warn!("fixed buffer size rejected ({e}), using the device default");
             config.buffer_size = BufferSize::Default;
-            build_stream(&device, config, format, &failed, &callbacks)?
+            build_stream(&device, config, format, &health)?
         }
         Err(e) => return Err(e),
     };
@@ -392,27 +392,11 @@ pub fn start_output(request: &OutputRequest) -> Result<(AudioOutput, EngineHandl
         drop(stream);
         drop(handle);
         config.buffer_size = BufferSize::Default;
-        let (stream, handle) = build_stream(&device, config, format, &failed, &callbacks)?;
+        let (stream, handle) = build_stream(&device, config, format, &health)?;
         stream.play()?;
-        return Ok(finish(
-            stream,
-            handle,
-            device_name,
-            config,
-            failed,
-            callbacks,
-            format,
-        ));
+        return Ok(finish(stream, handle, device_name, config, health, format));
     }
-    Ok(finish(
-        stream,
-        handle,
-        device_name,
-        config,
-        failed,
-        callbacks,
-        format,
-    ))
+    Ok(finish(stream, handle, device_name, config, health, format))
 }
 
 /// Wraps a started stream.
@@ -421,8 +405,7 @@ fn finish(
     handle: EngineHandle,
     device_name: String,
     config: StreamConfig,
-    failed: Arc<AtomicBool>,
-    callbacks: Arc<std::sync::atomic::AtomicU64>,
+    health: Arc<Health>,
     format: SampleFormat,
 ) -> (AudioOutput, EngineHandle) {
     let sample_rate = config.sample_rate;
@@ -438,8 +421,7 @@ fn finish(
         AudioOutput {
             _stream: stream,
             info,
-            failed,
-            callbacks,
+            health,
         },
         handle,
     )
@@ -491,14 +473,13 @@ fn build_stream(
     device: &cpal::Device,
     config: StreamConfig,
     format: SampleFormat,
-    failed: &Arc<AtomicBool>,
-    callbacks: &Arc<std::sync::atomic::AtomicU64>,
+    health: &Arc<Health>,
 ) -> Result<(cpal::Stream, EngineHandle), AudioError> {
     match format {
-        SampleFormat::F32 => build_typed::<f32>(device, config, failed, callbacks),
-        SampleFormat::I32 => build_typed::<i32>(device, config, failed, callbacks),
-        SampleFormat::I16 => build_typed::<i16>(device, config, failed, callbacks),
-        SampleFormat::U16 => build_typed::<u16>(device, config, failed, callbacks),
+        SampleFormat::F32 => build_typed::<f32>(device, config, health),
+        SampleFormat::I32 => build_typed::<i32>(device, config, health),
+        SampleFormat::I16 => build_typed::<i16>(device, config, health),
+        SampleFormat::U16 => build_typed::<u16>(device, config, health),
         other => Err(AudioError::UnsupportedFormat(other.to_string())),
     }
 }
@@ -506,8 +487,7 @@ fn build_stream(
 fn build_typed<T>(
     device: &cpal::Device,
     config: StreamConfig,
-    failed: &Arc<AtomicBool>,
-    callbacks: &Arc<std::sync::atomic::AtomicU64>,
+    health: &Arc<Health>,
 ) -> Result<(cpal::Stream, EngineHandle), AudioError>
 where
     T: SizedSample + FromSample<f32>,
@@ -521,9 +501,8 @@ where
     let mut meter = LoadMeter::default();
     let cb_shared = shared.clone();
     let err_shared = shared.clone();
-    let err_failed = failed.clone();
-    let cb_failed = failed.clone();
-    let heartbeat = callbacks.clone();
+    let err_health = health.clone();
+    let cb_health = health.clone();
     // Set once the engine panicked: from then on only silence is output and the device is
     // reported as failed, so the app restarts audio with a fresh engine.
     let mut panicked = false;
@@ -533,7 +512,7 @@ where
     let stream = device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-            heartbeat.fetch_add(1, Ordering::Relaxed);
+            cb_health.callback();
             if panicked {
                 data.fill(T::EQUILIBRIUM);
                 return;
@@ -575,13 +554,13 @@ where
             if run.is_err() {
                 panicked = true;
                 data.fill(T::EQUILIBRIUM);
-                cb_failed.store(true, Ordering::Relaxed);
+                cb_health.set_broken();
             }
         },
         move |err: cpal::Error| match err.kind() {
             cpal::ErrorKind::Xrun => err_shared.add_xrun(),
             cpal::ErrorKind::RealtimeDenied => {}
-            _ => err_failed.store(true, Ordering::Relaxed),
+            _ => err_health.error(),
         },
         None,
     )?;

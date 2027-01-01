@@ -25,6 +25,7 @@ pub mod midi_picture;
 pub mod mixer;
 pub mod pads;
 mod parallel_view;
+pub mod part_lane;
 pub mod piano_roll;
 pub mod prefs;
 pub mod score_view;

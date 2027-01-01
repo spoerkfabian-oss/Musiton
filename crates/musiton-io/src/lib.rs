@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod export;
 pub mod file;
+mod health;
 pub mod midi;
 mod mp4;
 pub mod recording;

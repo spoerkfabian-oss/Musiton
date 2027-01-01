@@ -760,3 +760,92 @@ fn linked_copies_by_dragging_shortcuts_and_paste() {
     assert_eq!(linked(&p), 3);
     assert_eq!(p.tracks[0].clips[0].link(), None);
 }
+
+#[test]
+fn song_parts_show_under_the_ruler_jump_and_are_renamed() {
+    let ctx = egui::Context::default();
+    let mut p = project_with_tracks(1);
+    let mut arrange = Arrange::new();
+    arrange.follow = false;
+    // One frame: its texts with their places, and the actions.
+    let mut time = 0.0;
+    let mut run = |p: &mut Project, events| {
+        time += 0.05;
+        let mut actions = Vec::new();
+        let mut raw = input(events);
+        raw.time = Some(time);
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default_margins().show(ui, |ui| {
+                let input = ArrangeInput {
+                    playhead: None,
+                    playing: false,
+                    peaks: &Default::default(),
+                    auto_targets: &Default::default(),
+                    levels: &Default::default(),
+                    file_tempo: &Default::default(),
+                };
+                actions = arrange.ui(ui, p, &input);
+            });
+        });
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
+            _ => None,
+        });
+        (texts.collect::<Vec<_>>(), actions)
+    };
+    let place = |texts: &[(String, Rect)], what: &str| {
+        let hit = texts.iter().find(|(t, _)| t == what);
+        hit.map(|(_, r)| r.center())
+    };
+    let click = |at: Pos2| {
+        [true, false].map(|pressed| {
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        })
+    };
+    run(&mut p, vec![]);
+    let before = run(&mut p, vec![]).0;
+    assert_eq!(place(&before, "Song parts"), None, "no lane without parts");
+
+    let chorus = musiton_project::Marker {
+        id: musiton_core::ids::MarkerId(900),
+        tick: musiton_core::Tick(3_840),
+        name: "Chorus".into(),
+    };
+    p.markers.push(chorus);
+    run(&mut p, vec![]);
+    let texts = run(&mut p, vec![]).0;
+    let at = place(&texts, "Chorus").expect("the part is drawn");
+    let mut actions = Vec::new();
+    for events in click(at) {
+        actions.extend(run(&mut p, events).1);
+    }
+    let jumps = |a: &UiAction| matches!(a, UiAction::Locate(t) if t.0 == 3_840);
+    assert!(actions.iter().any(jumps), "a click jumps to the part");
+
+    // The second click of the double-click opens the popup; "Drop" is one of its names.
+    for events in click(at) {
+        run(&mut p, events);
+    }
+    run(&mut p, vec![]);
+    let texts = run(&mut p, vec![]).0;
+    let drop = place(&texts, "Drop").expect("the popup offers names");
+    let mut actions = Vec::new();
+    for events in click(drop) {
+        actions.extend(run(&mut p, events).1);
+    }
+    let [UiAction::Edit { edit, .. }] = actions.as_mut_slice() else {
+        panic!("{} actions", actions.len());
+    };
+    edit.apply(&mut p).unwrap();
+    let parts: Vec<_> = p.markers.iter().map(|m| (m.tick.0, &*m.name)).collect();
+    assert_eq!(parts, [(3_840, "Drop")]);
+}

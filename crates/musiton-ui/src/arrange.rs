@@ -186,6 +186,7 @@ pub struct Arrange {
     /// Whether the chord lane is shown.
     pub show_chords: bool,
     chord_lane: crate::chord_lane::ChordLane,
+    part_lane: crate::part_lane::PartLane,
     /// The popup of the key flags in the ruler.
     key_popup: crate::key_edit::KeyPopup,
     /// Where the ruler was last right-clicked (for "Key change here").
@@ -286,6 +287,15 @@ impl Arrange {
             &mut actions,
         );
 
+        self.part_lane.show(
+            ui,
+            project,
+            &self.view,
+            self.snap,
+            lane_left,
+            playhead,
+            &mut actions,
+        );
         if self.show_chords {
             self.chord_lane.show(
                 ui,
@@ -1103,6 +1113,13 @@ impl Arrange {
             if ui.button(label).clicked() {
                 if let Some((tick, at)) = self.ruler_click {
                     self.key_popup.open(&project.keys, tick, at);
+                }
+                ui.close();
+            }
+            let tip = "Name a part of the song: Intro, Chorus …";
+            if ui.button("Song part here…").on_hover_text(tip).clicked() {
+                if let Some((tick, at)) = self.ruler_click {
+                    self.part_lane.open(project, tick, at);
                 }
                 ui.close();
             }
