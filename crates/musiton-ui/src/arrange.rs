@@ -2922,6 +2922,27 @@ pub fn folder_edit(project: &Project, id: TrackId, folder: Option<TrackId>) -> O
     Some(Edit::Batch(edits))
 }
 
+/// The edit that puts `id` with its contents at row `place` (0 = the top), or as near to it as
+/// it can be without landing inside another folder; `None` when it is there already.
+pub fn place_edit(project: &Project, id: TrackId, place: usize) -> Option<Edit> {
+    let order: Vec<TrackId> = project.tracks.iter().map(|t| t.id).collect();
+    let inside = |t: TrackId, f: TrackId| t == f || project.ancestors(t).any(|a| a == f);
+    let (block, mut rest): (Vec<TrackId>, Vec<TrackId>) =
+        order.iter().partition(|&&t| inside(t, id));
+    let parent = project.track(id)?.parent;
+    // It can stand before any track of the same folder, or behind the folder's last one.
+    let end = match parent {
+        Some(f) => rest.iter().rposition(|&t| inside(t, f))? + 1,
+        None => rest.len(),
+    };
+    let beside = |t: &TrackId| project.track(*t).is_some_and(|t| t.parent == parent);
+    let places = (0..rest.len()).filter(|i| rest.get(*i).is_some_and(beside));
+    let at = places.chain([end]).min_by_key(|i| i.abs_diff(place))?;
+    rest.splice(at..at, block);
+    let edits = reorder(order, &rest);
+    (!edits.is_empty()).then_some(Edit::Batch(edits))
+}
+
 /// `MoveTrack` edits that turn the track order `current` into `target` (same tracks).
 fn reorder(mut current: Vec<TrackId>, target: &[TrackId]) -> Vec<Edit> {
     let mut edits = Vec::new();

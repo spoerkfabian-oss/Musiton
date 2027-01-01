@@ -121,13 +121,17 @@ struct Wayland {
     connection: Connection,
     queue: EventQueue<WaylandState>,
     state: WaylandState,
-    pointer: wl_pointer::WlPointer,
-    pinch: wl_pinch::ZwpPointerGesturePinchV1,
+    seat: wl_seat::WlSeat,
+    gestures: wl_gestures::ZwpPointerGesturesV1,
+    /// Only while the seat has a pointer: asking another one is an error that ends the window.
+    listening: Option<(wl_pointer::WlPointer, wl_pinch::ZwpPointerGesturePinchV1)>,
 }
 
 #[derive(Default)]
 struct WaylandState {
     zoom: Zoom,
+    /// The seat has a mouse or touchpad.
+    has_pointer: bool,
 }
 
 impl Wayland {
@@ -136,16 +140,13 @@ impl Wayland {
         let handle = queue.handle();
         let gestures: wl_gestures::ZwpPointerGesturesV1 = globals.bind(&handle, 1..=3, ()).ok()?;
         let seat: wl_seat::WlSeat = globals.bind(&handle, 1..=5, ()).ok()?;
-        let mut new = {
-            let pointer = seat.get_pointer(&handle, ());
-            let pinch = gestures.get_pinch_gesture(&pointer, &handle, ());
-            Self {
-                connection,
-                queue,
-                state: WaylandState::default(),
-                pointer,
-                pinch,
-            }
+        let mut new = Self {
+            connection,
+            queue,
+            state: WaylandState::default(),
+            seat,
+            gestures,
+            listening: None,
         };
         new.look();
         Some(new)
@@ -154,17 +155,50 @@ impl Wayland {
     fn look(&mut self) {
         // A broken connection ends the whole window; nothing to do about it here.
         let _ = self.queue.dispatch_pending(&mut self.state);
+        if !self.state.has_pointer {
+            self.stop();
+        } else if self.listening.is_none() {
+            let handle = self.queue.handle();
+            let pointer = self.seat.get_pointer(&handle, ());
+            let pinch = self.gestures.get_pinch_gesture(&pointer, &handle, ());
+            self.listening = Some((pointer, pinch));
+        }
         let _ = self.connection.flush();
+    }
+}
+
+impl Wayland {
+    fn stop(&mut self) {
+        if let Some((pointer, pinch)) = self.listening.take() {
+            pinch.destroy();
+            if pointer.version() >= 3 {
+                pointer.release();
+            }
+            self.state.zoom.end();
+        }
     }
 }
 
 impl Drop for Wayland {
     fn drop(&mut self) {
-        self.pinch.destroy();
-        if self.pointer.version() >= 3 {
-            self.pointer.release();
-        }
+        self.stop();
         let _ = self.connection.flush();
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for WaylandState {
+    fn event(
+        state: &mut Self,
+        _: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        (): &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities } = event {
+            let all = capabilities.into_result();
+            state.has_pointer = all.is_ok_and(|c| c.contains(wl_seat::Capability::Pointer));
+        }
     }
 }
 
@@ -204,7 +238,6 @@ macro_rules! ignore {
 }
 ignore!(
     wl_registry::WlRegistry => GlobalListContents,
-    wl_seat::WlSeat => (),
     wl_pointer::WlPointer => (),
     wl_gestures::ZwpPointerGesturesV1 => ()
 );
@@ -300,6 +333,10 @@ mod tests {
     struct Desktop {
         pinch: Option<pinch::ZwpPointerGesturePinchV1>,
         window: Option<wl_surface::WlSurface>,
+        /// It has a mouse or touchpad.
+        mouse: bool,
+        /// Somebody asked for a pointer.
+        asked: Arc<AtomicBool>,
     }
 
     macro_rules! global {
@@ -318,13 +355,29 @@ mod tests {
             }
         };
     }
-    global!(wl_seat::WlSeat);
+    impl GlobalDispatch<wl_seat::WlSeat, ()> for Desktop {
+        fn bind(
+            desktop: &mut Self,
+            _: &DisplayHandle,
+            _: &Client,
+            new: New<wl_seat::WlSeat>,
+            (): &(),
+            init: &mut DataInit<'_, Self>,
+        ) {
+            let seat = init.init(new, ());
+            seat.capabilities(if desktop.mouse {
+                wl_seat::Capability::Pointer
+            } else {
+                wl_seat::Capability::Touch
+            });
+        }
+    }
     global!(wl_compositor::WlCompositor);
     global!(gestures::ZwpPointerGesturesV1);
 
     impl Dispatch<wl_seat::WlSeat, ()> for Desktop {
         fn request(
-            _: &mut Self,
+            desktop: &mut Self,
             _: &Client,
             _: &wl_seat::WlSeat,
             request: wl_seat::Request,
@@ -333,6 +386,7 @@ mod tests {
             init: &mut DataInit<'_, Self>,
         ) {
             if let wl_seat::Request::GetPointer { id } = request {
+                desktop.asked.store(true, Ordering::Relaxed);
                 init.init(id, ());
             }
         }
@@ -394,7 +448,11 @@ mod tests {
 
     /// Runs a desktop on a thread of its own until it is told to stop. As soon as somebody
     /// listens, two fingers move to twice their distance.
-    fn run_desktop(socket: UnixStream, with_gestures: bool) -> (Arc<AtomicBool>, JoinHandle<()>) {
+    fn run_desktop(
+        socket: UnixStream,
+        with_gestures: bool,
+        mut desktop: Desktop,
+    ) -> (Arc<AtomicBool>, JoinHandle<()>) {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
         let thread = std::thread::spawn(move || {
@@ -406,7 +464,6 @@ mod tests {
                 handle.create_global::<Desktop, gestures::ZwpPointerGesturesV1, ()>(3, ());
             }
             handle.insert_client(socket, Arc::new(())).unwrap();
-            let mut desktop = Desktop::default();
             let begun = std::time::Instant::now();
             let mut sent = false;
             while !stopped.load(Ordering::Relaxed) && begun.elapsed() < Duration::from_secs(10) {
@@ -455,7 +512,14 @@ mod tests {
     #[test]
     fn a_wayland_desktop_reports_the_pinch() {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let (stop, desktop) = run_desktop(theirs, true);
+        let (stop, desktop) = run_desktop(
+            theirs,
+            true,
+            Desktop {
+                mouse: true,
+                ..Desktop::default()
+            },
+        );
         let connection = Connection::from_socket(ours).unwrap();
         let (globals, queue) = registry_queue_init::<Window>(&connection).unwrap();
         let compositor: client::wl_compositor::WlCompositor =
@@ -488,9 +552,31 @@ mod tests {
     #[test]
     fn a_desktop_without_gestures_is_left_alone() {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let (stop, desktop) = run_desktop(theirs, false);
+        let (stop, desktop) = run_desktop(theirs, false, Desktop::default());
         assert!(Wayland::new(Connection::from_socket(ours).unwrap()).is_none());
         stop.store(true, Ordering::Relaxed);
         desktop.join().unwrap();
+    }
+
+    #[test]
+    fn a_seat_without_a_pointer_is_not_asked_for_one() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let asked = Arc::new(AtomicBool::new(false));
+        let touch_only = Desktop {
+            asked: asked.clone(),
+            ..Desktop::default()
+        };
+        let (stop, desktop) = run_desktop(theirs, true, touch_only);
+        let mut w = Wayland::new(Connection::from_socket(ours).unwrap()).unwrap();
+        for _ in 0..50 {
+            if let Some(read) = w.connection.prepare_read() {
+                let _ = read.read();
+            }
+            w.look();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop.store(true, Ordering::Relaxed);
+        desktop.join().unwrap();
+        assert!(!asked.load(Ordering::Relaxed) && w.listening.is_none());
     }
 }

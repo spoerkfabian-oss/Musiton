@@ -72,17 +72,17 @@ pub(crate) fn edit_track(p: &Project, c: &TrackChange) -> Done {
         edits.push(edit);
     }
     if let Some(place) = c.position {
-        let from = moved.track_index(id).ok_or("no track")?;
         let to = place.checked_sub(1).ok_or("position starts at 1")?;
-        let to = to.min(moved.tracks.len() - 1);
-        if from != to {
-            edits.push(Edit::MoveTrack { from, to });
+        if let Some(edit) = musiton_ui::arrange::place_edit(&moved, id, to) {
+            edit.clone().apply(&mut moved).map_err(|e| e.to_string())?;
+            edits.push(edit);
         }
     }
-    if edits.is_empty() {
+    let position = moved.track_index(id).map(|i| i + 1);
+    if edits.is_empty() && c.position.is_none() {
         return Err("nothing to change: give a color, position or folder".into());
     }
-    Ok((Edit::Batch(edits), json!({})))
+    Ok((Edit::Batch(edits), json!({"position": position})))
 }
 
 pub(crate) fn add_folder(p: &mut Project, name: String) -> Done {
@@ -179,6 +179,10 @@ pub struct ClipChange {
     /// Cut it in two at this bar.
     #[serde(default)]
     pub split_at: Option<f64>,
+    /// Frames of the clip's audio file, when the app knows them: a clip does not get longer
+    /// than its file.
+    #[serde(skip)]
+    pub file_frames: Option<usize>,
 }
 
 pub(crate) fn edit_clip(p: &mut Project, c: &ClipChange) -> Done {
@@ -193,7 +197,15 @@ pub(crate) fn edit_clip(p: &mut Project, c: &ClipChange) -> Done {
         }
         let end = meter.at_bars(meter.bars_at(clip.start()) + bars);
         let delta = (end.0 - clip.end().0) as f64;
-        clip = clip_edit::trimmed_end(&clip, delta, Snap::Off, &meter, &p.tempo, rate, None);
+        clip = clip_edit::trimmed_end(
+            &clip,
+            delta,
+            Snap::Off,
+            &meter,
+            &p.tempo,
+            rate,
+            c.file_frames,
+        );
     }
     let audio = c.gain_db.is_some() || c.muted.is_some();
     let fades = c.fade_in.is_some() || c.fade_out.is_some();
@@ -275,8 +287,8 @@ pub(crate) fn set_time_signature(p: &Project, beats: u8, unit: u8, bar: Option<i
     }
     let sig = TimeSig::new(beats, unit);
     let bar = bar.unwrap_or(1);
-    if bar < 1 {
-        return Err("bar starts at 1".into());
+    if !(1..=1_000_000).contains(&bar) {
+        return Err("bar goes from 1 to 1000000".into());
     }
     if bar == 1 {
         return Ok((Edit::SetTimeSig(sig), json!({})));
@@ -602,6 +614,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.tracks[3].parent, None);
+        // A folder takes its tracks along, and nothing lands between them.
+        run(
+            &mut p,
+            json!({"action": "edit_track", "track": "Keys", "folder": "Synths"}),
+        )
+        .unwrap();
+        run(
+            &mut p,
+            json!({"action": "edit_track", "track": "Synths", "position": 1}),
+        )
+        .unwrap();
+        assert_eq!(order(&p), ["Synths", "Keys", "Lead", "Bass"]);
+        let out = run(
+            &mut p,
+            json!({"action": "edit_track", "track": "Bass", "position": 2}),
+        )
+        .unwrap();
+        assert_eq!(out["position"], 1);
+        assert_eq!(order(&p), ["Bass", "Synths", "Keys", "Lead"]);
+        run(
+            &mut p,
+            json!({"action": "edit_track", "track": "Keys", "position": 1}),
+        )
+        .unwrap();
+        assert_eq!(
+            order(&p),
+            ["Bass", "Synths", "Keys", "Lead"],
+            "it stays in its folder"
+        );
         for bad in [
             json!({"action": "edit_track", "track": "Keys", "folder": "Bass"}),
             json!({"action": "edit_track", "track": "Synths", "folder": "Synths"}),
@@ -705,6 +746,15 @@ mod tests {
             "fade_in": 1.5, "fade_out": 1, "muted": true}),
         )
         .unwrap();
+        // Not longer than its file, when its length is known.
+        let change = ClipChange {
+            bars: Some(16.0),
+            file_frames: Some(48_000),
+            ..serde_json::from_value(json!({"track": "hit", "bar": 2})).unwrap()
+        };
+        let mut longer = p.clone();
+        let edit = edit_clip(&mut longer, &change);
+        assert!(edit.is_err(), "already as long as the file");
         let Clip::Audio(a) = &p.tracks[3].clips[0] else {
             panic!("audio clip");
         };
@@ -746,6 +796,7 @@ mod tests {
             json!({"action": "set_tempo", "bpm": 5}),
             json!({"action": "set_tempo", "bpm": 100, "ramp": true}),
             json!({"action": "set_time_signature", "beats": 4, "unit": 5}),
+            json!({"action": "set_time_signature", "beats": 3, "unit": 4, "bar": i64::MAX}),
             json!({"action": "set_loop", "bar": 2}),
         ] {
             assert!(run(&mut p, bad.clone()).is_err(), "{bad}");

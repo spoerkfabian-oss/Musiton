@@ -570,9 +570,16 @@ impl App {
     }
 
     /// [`remote::Command::Edit`].
-    fn remote_edit(&mut self, edit: crate::ai::SongEdit) -> Option<serde_json::Value> {
+    fn remote_edit(&mut self, mut edit: crate::ai::SongEdit) -> Option<serde_json::Value> {
         if let Some(answer) = self.remote_plugin_edit(&edit) {
             return answer.map_or_else(fail, Some);
+        }
+        if let ai::SongEdit::EditClip(c) = &mut edit {
+            let p = &self.doc.project;
+            let clip = ai::find_track(p, &c.track).and_then(|t| ai::find_clip(p, t, c.clip, c.bar));
+            if let Ok(musiton_project::Clip::Audio(a)) = clip {
+                c.file_frames = self.assets.original(a.asset).map(|audio| audio.frames());
+            }
         }
         let mut project = self.doc.project.clone();
         match ai::edit_for(&mut project, edit) {

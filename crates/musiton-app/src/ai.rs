@@ -671,7 +671,11 @@ pub fn parse_pitch(p: &Pitch) -> Result<u8, String> {
 
 pub(crate) fn find_track(p: &Project, r: &TrackRef) -> Result<TrackId, String> {
     let t = match r {
-        TrackRef::Id(id) => p.track(TrackId(*id)),
+        // A track can also be called "808".
+        TrackRef::Id(id) => p.track(TrackId(*id)).or_else(|| {
+            let name = id.to_string();
+            p.tracks.iter().find(|t| t.name == name)
+        }),
         TrackRef::Name(n) => p.tracks.iter().find(|t| t.name.eq_ignore_ascii_case(n)),
     };
     t.map(|t| t.id).ok_or_else(|| format!("no track {r:?}"))

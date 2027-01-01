@@ -161,7 +161,8 @@ pub(crate) fn delay(look: &Look) -> Vec<Picture> {
     } else {
         look.or("Time", 0.375)
     }
-    .max(1e-3);
+    // The effect's longest delay is four seconds, also when a note value is longer.
+    .clamp(1e-3, 4.0);
     let fb = look.or("Feedback", 0.35).clamp(0.0, 0.99);
     let mix = look.or("Mix", 0.3).clamp(0.0, 1.0);
     let ping = look.or("Ping-pong", 0.0) > 0.5;
@@ -264,9 +265,10 @@ impl Turn {
 }
 
 /// Loudness of the dry sound plus a copy that went through an all-pass or delay once and, by
-/// feedback, again and again: |dry + wet · z / (1 − feedback · z)|.
-fn comb(dry: f32, wet: f32, feedback: f32, z: Turn) -> f32 {
-    let (a, b) = (1.0 - feedback * z.0, -feedback * z.1);
+/// feedback, again and again: |dry + wet · z / (1 − feedback · back)|. `back` is `z` with
+/// whatever else the way back adds.
+fn comb(dry: f32, wet: f32, feedback: f32, z: Turn, back: Turn) -> f32 {
+    let (a, b) = (1.0 - feedback * back.0, -feedback * back.1);
     let d = (a * a + b * b).max(1e-6);
     let (re, im) = ((z.0 * a + z.1 * b) / d, (z.1 * a - z.0 * b) / d);
     (dry + wet * re).hypot(wet * im)
@@ -333,7 +335,7 @@ pub(crate) fn flanger(look: &Look) -> Vec<Picture> {
         .map_or(0.0, |t| (t * f64::from(rate)).fract() as f32);
     let gain = move |x: f32| {
         let z = Turn::new(1.0, -TAU * tone_hz(x) * secs(turns));
-        comb(1.0 - 0.5 * mix, mix, feedback, z)
+        comb(1.0 - 0.5 * mix, mix, feedback, z, z)
     };
     let sound = tone_picture("What it does to the sound");
     vec![
@@ -368,8 +370,16 @@ pub(crate) fn phaser(look: &Look) -> Vec<Picture> {
         .map_or(0.0, |t| (t * f64::from(rate)).fract() as f32);
     let now = hz(turns);
     let gain = move |x: f32| {
-        let z = Turn::new(1.0, -2.0 * stages * (tone_hz(x) / now).atan());
-        comb(1.0 - 0.5 * mix, 0.5 * mix, feedback, z)
+        let angle = -2.0 * stages * (tone_hz(x) / now).atan();
+        // The way back takes one sample more (here at 48 kHz).
+        let back = Turn::new(1.0, angle - TAU * tone_hz(x) / 48_000.0);
+        comb(
+            1.0 - 0.5 * mix,
+            0.5 * mix,
+            feedback,
+            Turn::new(1.0, angle),
+            back,
+        )
     };
     let sound = tone_picture("What it does to the sound");
     vec![
