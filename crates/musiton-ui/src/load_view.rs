@@ -10,6 +10,8 @@ use musiton_core::ids::TrackId;
 pub const STEP_SECS: f32 = 0.5;
 /// Entries kept: five minutes.
 pub const KEPT: usize = 600;
+/// Tracks listed before "Show all".
+const SHOWN: usize = 8;
 /// From here on a dropout is near.
 const HIGH: f32 = 0.8;
 
@@ -151,6 +153,12 @@ pub enum LoadAction {
 pub struct LoadView {
     /// Tracks whose parts are shown.
     open: HashSet<Option<TrackId>>,
+    /// All tracks are listed, not only the first [`SHOWN`].
+    all: bool,
+    /// The tracks, the most expensive first.
+    order: Vec<Option<TrackId>>,
+    /// Where the list was drawn last.
+    list: Option<Rect>,
 }
 
 fn color(load: f32, ui: &Ui) -> Color32 {
@@ -218,7 +226,8 @@ impl LoadView {
                 history(ui, input.history, &mut actions);
                 ui.add_space(8.0);
                 ui.strong("Tracks and effects");
-                self.tracks(ui, input.tracks, &mut actions);
+                let list = ui.scope(|ui| self.tracks(ui, input.tracks, &mut actions));
+                self.list = Some(list.response.rect);
                 ui.add_space(8.0);
                 ui.strong("Processor and memory");
                 processor(ui, input.computer, input.helpers);
@@ -235,10 +244,19 @@ impl LoadView {
             return;
         }
         ui.weak("Share of the time there is for the sound; the most expensive is on top.");
+        let most = tracks.iter().map(|t| t.load).fold(0.0, f32::max);
+        // Rows do not change places under the pointer.
+        if !self.list.is_some_and(|r| ui.rect_contains_pointer(r)) {
+            let mut sorted: Vec<&TrackLoad> = tracks.iter().collect();
+            sorted.sort_by(|a, b| b.load.total_cmp(&a.load));
+            self.order = sorted.iter().map(|t| t.track).collect();
+        }
+        let place = |t: &TrackLoad| self.order.iter().position(|o| *o == t.track);
         let mut sorted: Vec<&TrackLoad> = tracks.iter().collect();
-        sorted.sort_by(|a, b| b.load.total_cmp(&a.load));
-        let most = sorted.first().map_or(0.0, |t| t.load);
-        for t in sorted {
+        sorted.sort_by_key(|t| place(t).unwrap_or(usize::MAX));
+        let count = sorted.len();
+        let shown = if self.all { count } else { SHOWN };
+        for t in sorted.into_iter().take(shown) {
             ui.horizontal(|ui| {
                 let open = self.open.contains(&t.track);
                 row(ui, NAME, |ui| {
@@ -281,6 +299,16 @@ impl LoadView {
                         bar(ui, part.load, most, ui.visuals().weak_text_color());
                     });
                 }
+            }
+        }
+        if count > SHOWN {
+            let text = if self.all {
+                "Show fewer".to_owned()
+            } else {
+                format!("Show all {count}")
+            };
+            if ui.button(text).clicked() {
+                self.all = !self.all;
             }
         }
     }

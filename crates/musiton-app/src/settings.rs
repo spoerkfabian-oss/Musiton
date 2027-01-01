@@ -491,6 +491,10 @@ mod tests {
                     timesaver: false,
                     hide_browser: true,
                     system_frame: true,
+                    load_window: Some(WindowPlace {
+                        at: Some([40.0, -5.5]),
+                        size: [500.0, 400.0],
+                    }),
                     keys: {
                         use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};
                         let mut keys = KeySettings {
