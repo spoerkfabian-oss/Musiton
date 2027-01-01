@@ -86,7 +86,7 @@ pub enum BrowserAction {
     /// Stop the preview.
     StopPreview,
     /// Double-clicked an instrument, MIDI effect or effect: put it on the selected track.
-    AddDevice(DeviceDrop),
+    AddDevice(Box<DeviceDrop>),
 }
 
 /// Browser state.
@@ -822,7 +822,8 @@ fn device_row(
         })
         .inner
         .on_hover_text("Drag onto a track, or double-click to put it on the selected track");
-    r.double_clicked().then_some(BrowserAction::AddDevice(drop))
+    r.double_clicked()
+        .then_some(BrowserAction::AddDevice(Box::new(drop)))
 }
 
 /// A row that can be clicked, double-clicked and dragged with `payload`. (egui's own drag

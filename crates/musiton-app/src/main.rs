@@ -2253,7 +2253,7 @@ impl App {
             Some(BrowserAction::Preview(file)) => self.preview(&file),
             Some(BrowserAction::StopPreview) => self.stop_preview(),
             Some(BrowserAction::AddDevice(drop)) => {
-                self.drop_device(self.arrange.selected, drop);
+                self.drop_device(self.arrange.selected, *drop);
             }
             None => {}
         }
