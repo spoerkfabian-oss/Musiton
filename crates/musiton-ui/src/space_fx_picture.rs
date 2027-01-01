@@ -47,14 +47,16 @@ struct Tail<'a> {
 
 /// The sound itself (guide) and the room's answer: the left side up, the right side down.
 fn tail(title: &'static str, t: &Tail) -> Picture {
+    let loud = t.mix.sqrt();
     let level = |at: f32| {
         let since = at - t.pre;
-        let fallen = |secs: f32| (-6.9 * secs / t.decay.max(1e-3)).exp();
+        // The height is in decibels: the tail reaches the middle when it has fallen by 60 dB.
+        let fallen = |secs: f32| (1.0 - secs / t.decay.max(1e-3)).max(0.0);
         match t.backwards {
             _ if since < 0.0 => 0.0,
             Some(length) if since > length => 0.0,
-            Some(length) => t.mix * fallen(length - since),
-            None => t.mix * fallen(since),
+            Some(length) => loud * fallen(length - since),
+            None => loud * fallen(since),
         }
     };
     let mut p = seconds(Picture::new(title), tail_x);

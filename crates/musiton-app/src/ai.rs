@@ -1264,17 +1264,18 @@ pub fn set_samples(
             samples.clear();
         } else {
             // A zone with the same root key and range (or the same pad) is replaced,
-            // not doubled.
+            // not doubled, also when one of them only leaves out what is the default.
+            let place = |z: &musiton_project::SampleZone| {
+                let keys = (z.lo_key.unwrap_or(0), z.hi_key.unwrap_or(127));
+                let velocities = (z.lo_vel.unwrap_or(1), z.hi_vel.unwrap_or(127));
+                (z.root_key, keys, velocities)
+            };
             samples.retain(|old| {
                 !new_zones.iter().any(|n| {
                     if rack {
                         n.key == old.key
                     } else {
-                        n.root_key == old.root_key
-                            && n.lo_key == old.lo_key
-                            && n.hi_key == old.hi_key
-                            && n.lo_vel == old.lo_vel
-                            && n.hi_vel == old.hi_vel
+                        place(n) == place(old)
                     }
                 })
             });
@@ -3178,6 +3179,14 @@ mod tests {
         let one = zones(json!([{"path": a, "root_key": 36, "hi_key": 35}]));
         let done = set_samples(&mut p, Some(&song), &track, None, &one, false).unwrap();
         assert!(done.answer.get("replaced_instrument").is_none());
+        done.edit.clone().apply(&mut p).unwrap();
+        assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 3);
+        // The same zone again with its defaults written out takes its place.
+        let same = zones(
+            json!([{"path": a, "root_key": 36, "lo_key": 0, "hi_key": 35,
+            "lo_vel": 1, "hi_vel": 127}]),
+        );
+        let done = set_samples(&mut p, Some(&song), &track, None, &same, false).unwrap();
         done.edit.clone().apply(&mut p).unwrap();
         assert_eq!(p.track(TrackId(t)).unwrap().devices[0].samples().len(), 3);
         let done = set_samples(&mut p, Some(&song), &track, Some(0), &one, true).unwrap();
