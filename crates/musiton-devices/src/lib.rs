@@ -299,7 +299,7 @@ pub fn create_midi_effect(
 }
 
 /// All built-in effects.
-pub const EFFECTS: [EffectType; 23] = [
+pub const EFFECTS: [EffectType; 24] = [
     EffectType {
         type_id: "eq",
         create: || {
@@ -438,6 +438,14 @@ pub const EFFECTS: [EffectType; 23] = [
         params: &effects::multiband::PARAMS,
         sidechain_param: Some(effects::multiband::id::SIDECHAIN),
         presets: effects::multiband::PRESETS,
+    },
+    EffectType {
+        type_id: "multidrive",
+        create: || (Box::<effects::multidrive::MultiDrive>::default(), None),
+        name: "Multiband distortion",
+        params: &effects::multidrive::PARAMS,
+        sidechain_param: None,
+        presets: effects::multidrive::PRESETS,
     },
     EffectType {
         type_id: "vintage",

@@ -1,5 +1,5 @@
 //! Live pictures of the colour and dynamics effects: bit crusher, multiband dynamics,
-//! loudness, vintage and the convolution reverb.
+//! multiband distortion, loudness, vintage and the convolution reverb.
 
 use crate::device_picture::{db_to_gain, Ink, Look, Picture, N};
 
@@ -94,6 +94,47 @@ pub(crate) fn multiband(look: &Look) -> Vec<Picture> {
             .line(Ink::Main, points);
     }
     vec![bands, levels]
+}
+
+/// The curves of the three bands next to each other: what goes in (−1 … 1) against what
+/// comes out.
+pub(crate) fn multidrive(look: &Look) -> Picture {
+    const BANDS: [[&str; 3]; 3] = [
+        ["Low character", "Low drive", "Low level"],
+        ["Mid character", "Mid drive", "Mid level"],
+        ["High character", "High drive", "High level"],
+    ];
+    let mut picture = Picture::new("Low, mid and high distortion");
+    for (b, names) in BANDS.iter().enumerate() {
+        let left = b as f32 / 3.0 + 0.01;
+        let width = 1.0 / 3.0 - 0.02;
+        let kind = look.option(names[0]).unwrap_or("Soft");
+        let drive = look.or(names[1], 6.0);
+        let level = look.or(names[2], 0.0);
+        let shape = |x: f32| {
+            let v = x * db_to_gain(drive);
+            let y = match kind {
+                "Clean" => return x * db_to_gain(level),
+                "Hard" => v.clamp(-1.0, 1.0),
+                "Tube" if v >= 0.0 => (v * 1.2).tanh() / 1.2_f32.tanh(),
+                "Fold" => v.sin(),
+                "Octave up" => v.abs().tanh(),
+                _ => v.tanh(),
+            };
+            y * db_to_gain(level - drive / 2.0)
+        };
+        let points = (0..=N)
+            .map(|i| {
+                let x = i as f32 / N as f32;
+                let y = (shape(x * 2.0 - 1.0) + 1.0) / 2.0;
+                [left + x * width, y.clamp(0.0, 1.0)]
+            })
+            .collect();
+        picture = picture
+            .line(Ink::Guide, vec![[left, 0.0], [left + width, 1.0]])
+            .line(Ink::Main, points);
+    }
+    picture
 }
 
 /// What the loudness effect does to quiet and loud sound in the mids (−60 … 0 dB in and

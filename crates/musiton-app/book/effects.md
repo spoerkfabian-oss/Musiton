@@ -6,6 +6,7 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 ## Tone
 - `EQ`: louder or quieter at chosen heights. The most important effect of all.
 - `Saturation`: warmth up to distortion.
+- `Multiband distortion`: dirties lows, mids and highs each in its own way. Leave the `Low character` on `Clean` and a bass stays firm while it growls above.
 - `Auto filter / wah`, `Bit crusher`, `Vintage`: colour and character.
 
 ## Volume
