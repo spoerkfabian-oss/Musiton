@@ -353,10 +353,10 @@ mod tests {
             .collect();
         let out = run(&mut split, &[mixed.clone(), mixed]);
         assert_eq!(out.len(), 8);
-        for i in 0..FRAMES {
-            for ch in 0..2 {
+        for ch in 0..2 {
+            for (i, whole) in out[ch].iter().enumerate() {
                 let sum = out[2 + ch][i] + out[4 + ch][i] + out[6 + ch][i];
-                assert!((sum - out[ch][i]).abs() < 1e-5);
+                assert!((sum - whole).abs() < 1e-5);
             }
         }
         let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();

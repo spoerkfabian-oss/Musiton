@@ -720,8 +720,13 @@ mod tests {
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
             "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass"});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 53);
+        assert_eq!(names.len(), 56);
         for name in names {
+            let mut args = args.clone();
+            if ["add_effect", "remove_path"].contains(&name) {
+                // Here it is a path of a parallel device, not a file.
+                args["path"] = json!({"device": 1, "path": "Dirty"});
+            }
             let cmd = musiton_app::mcp::command(name, &args).unwrap();
             let parsed: Result<Command, _> = serde_json::from_value(cmd);
             assert!(parsed.is_ok(), "{name}: {parsed:?}");
