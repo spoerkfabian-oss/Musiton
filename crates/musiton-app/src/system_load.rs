@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use eframe::egui;
 use musiton_ui::load_view::Computer;
 
 /// Time between two looks.
@@ -53,18 +54,20 @@ impl Drop for Watch {
 
 fn run(latest: &Mutex<Computer>, quit: &AtomicBool, ctx: &egui::Context) {
     use sysinfo::{CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate};
-    let mut system = sysinfo::System::new();
+    let Ok(mut system) = sysinfo::System::new() else {
+        return;
+    };
     let me = sysinfo::get_current_pid().ok();
     let mut gpu = Gpu::default();
     while !quit.load(Ordering::Relaxed) {
-        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage());
+        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
         system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
         if let Some(me) = me {
             let what = ProcessRefreshKind::nothing().with_memory().with_cpu();
             system.refresh_processes_specifics(ProcessesToUpdate::Some(&[me]), false, what);
         }
         let own = me.and_then(|me| system.process(me));
-        let cores: Vec<f32> = system.cpus().iter().map(|c| c.cpu_usage() / 100.0).collect();
+        let cores: Vec<f32> = system.cpus().iter().map(|c| c.usage() / 100.0).collect();
         let (own_gpu, whole_gpu) = gpu.read();
         let now = Computer {
             own_cpu: own.map(|p| p.cpu_usage() / 100.0 / cores.len().max(1) as f32),
@@ -113,7 +116,10 @@ impl Gpu {
             return None;
         }
         let mut tool = std::process::Command::new("nvidia-smi");
-        tool.args(["--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]);
+        tool.args([
+            "--query-gpu=utilization.gpu",
+            "--format=csv,noheader,nounits",
+        ]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;

@@ -4,13 +4,11 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::graph::NodeIdx;
-
 /// Time spent in every node of one graph since it was built.
 #[derive(Debug, Default)]
 pub struct NodeLoads {
     on: AtomicBool,
-    /// Nanoseconds per node, by [`NodeIdx`].
+    /// Nanoseconds per node, by its [`NodeIdx`](crate::graph::NodeIdx).
     nanos: Vec<AtomicU64>,
 }
 
@@ -27,15 +25,11 @@ impl NodeLoads {
         self.on.store(on, Ordering::Relaxed);
     }
 
-    /// Time spent in `node` so far (nanoseconds).
-    pub fn nanos(&self, node: NodeIdx) -> u64 {
-        let n = self.nanos.get(node.0 as usize);
-        n.map_or(0, |n| n.load(Ordering::Relaxed))
-    }
-
-    /// Number of nodes.
-    pub fn nodes(&self) -> u32 {
-        self.nanos.len() as u32
+    /// Time spent in every node so far (nanoseconds), by its
+    /// [`NodeIdx`](crate::graph::NodeIdx).
+    pub fn all(&self) -> Vec<u64> {
+        let load = |n: &AtomicU64| n.load(Ordering::Relaxed);
+        self.nanos.iter().map(load).collect()
     }
 
     /// The start of a measurement, when measuring is on. Real-time safe.

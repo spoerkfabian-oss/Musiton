@@ -23,4 +23,4 @@ pub use engine::{
     create, deliver, render_offline, Engine, EngineHandle, TEST_TONE_HZ, TEST_TONE_LEVEL,
 };
 pub use prefs::{Click, ClickSound, EnginePrefs, Touch, AUDITION_GAIN};
-pub use shared::{EngineShared, PROBE_NONE, PROBE_TIMEOUT};
+pub use shared::{EngineShared, WorkDone, PROBE_NONE, PROBE_TIMEOUT};

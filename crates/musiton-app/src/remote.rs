@@ -53,6 +53,8 @@ pub enum FreezeMode {
 pub enum Command {
     /// Song, tracks, transport, levels, dropouts, status and plugin problems.
     State,
+    /// What each track and device costs (measured for about a second).
+    Load,
     /// Open a song file.
     Open {
         /// The file.

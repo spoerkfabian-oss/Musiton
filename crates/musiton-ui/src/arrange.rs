@@ -192,6 +192,8 @@ pub struct Arrange {
     ruler_click: Option<(Tick, Pos2)>,
     /// Show the takes of audio tracks as rows under them (comping).
     pub show_takes: bool,
+    /// "Load" in the "View" menu was clicked (the app opens the window and resets this).
+    pub open_load: bool,
     /// Take swipe in progress: track, take, start tick.
     take_drag: Option<(TrackId, AssetId, f64)>,
     /// A comp to apply once the project is mutable again: track, take, range.
@@ -707,6 +709,15 @@ impl Arrange {
             ui.radio_value(&mut self.smooth_follow, true, "Smooth (playhead stays put)");
             ui.radio_value(&mut self.smooth_follow, false, "Page by page");
         });
+        ui.separator();
+        if ui
+            .button("Load (CPU and graphics)")
+            .on_hover_text("What each track and effect costs, in a window of its own")
+            .clicked()
+        {
+            self.open_load = true;
+            ui.close();
+        }
     }
 
     /// Builds the edit that adds a track of `kind` after the selected one (or at the end).

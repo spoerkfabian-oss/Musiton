@@ -206,3 +206,22 @@ impl EngineShared {
         self.playhead.load(Ordering::Relaxed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_adds_up_and_the_peak_is_taken_once() {
+        let s = EngineShared::default();
+        s.add_work(0.001, 0.005);
+        s.add_work(0.004, 0.005);
+        s.add_work(0.002, 0.005);
+        let done = s.work_done();
+        assert!(done.busy.abs_diff(7_000_000) < 10 && done.audio.abs_diff(15_000_000) < 10);
+        assert!((s.take_peak() - 0.8).abs() < 1e-4);
+        assert_eq!(s.take_peak(), 0.0);
+        s.set_helpers([5, 7].map(AtomicU64::new).into());
+        assert_eq!(s.work_done().helpers, [5, 7]);
+    }
+}

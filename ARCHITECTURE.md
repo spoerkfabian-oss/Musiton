@@ -60,7 +60,7 @@ musiton/
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, audio clip editor (`audio_view.rs`), mixer, device panel (+ device_picture:
 │  │                        # live pictures), step sequencer, sheet music (`score_view.rs`), chord lane, key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
-│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
+│  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), windows beside the main one (`own_window`), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
 │  ├─ musiraw/              # the `musiraw` binary: a simple Raw-style screen (song.rs model, chords.rs
 │  │                        # Raw voicings, build.rs → Project via the Raw template parts, app.rs UI)
@@ -70,7 +70,7 @@ musiton/
 │                           # and the `musiton-mcp` binary)
 │                           # (`book/`: the pages of the learning book, shown by `learning_book.rs`)
 │                           # (`main.rs` holds `App` and the frame; its methods are split by theme into
-│                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_media.rs`, `app_freeze.rs`,
+│                           # `app_audio.rs`, `app_engine.rs`, `app_export.rs`, `app_load.rs`, `app_media.rs`, `app_freeze.rs`,
 │                           # `app_menu.rs`, `app_midi.rs`, `app_pads.rs`, `app_plugin_remote.rs`, `app_plugins.rs`, `app_profile.rs`,
 │                           # `app_remote.rs`, each also holding its part of `App`'s state as a
 │                           # sub-struct (`AudioIo`, `Recording`, `Exports`, `MediaJobs`, `Windows`,
@@ -158,6 +158,8 @@ musiraw → app (library part), core, engine, io, project, devices
 **Watching with Timesaver** (`musiton_core::profile`, cargo feature `profiling`, on by default; without it every macro and function is empty): `zone!`, `frame_mark!` and `counter!` are real-time safe and only record on threads registered for the running recording. The audio callback uses a `profile::Guest`: other threads make its buffer when the stream opens or a recording starts, the callback only swaps it in. Musiton's own threads register with `profile::sync_thread` at a safe point (a DSP worker without an item, `App::logic`); that allocates their buffer once per recording. Every node of a graph gets a zone named after its type (`AudioNode::profile_name`). `App` starts and ends recordings (`app_profile.rs`): live from the start of the program or into a file. A live session starts the measuring of an installed Timesaver, and `profile::remember_crashes` keeps its latest part on disk until a normal end, so the threads record all the time; MusiRaw starts the live one in `main`.
 
 **Frozen tracks** (`musiton-project/src/freeze.rs`, `app_freeze.rs`): `Track::frozen` holds the rendering (an asset, taken before the fader, without the strip's pan law and the plugins' latency) with the tempo and keys it was made for. `engine_graph` plays it in place of the instrument and effects while `Track::plays_frozen` says that it still fits. `UndoStack::perform` refuses edits that `freeze::locked_track` finds on a frozen track. `freeze::solo_song` is the song that is rendered: the track and all that steers its sidechains.
+
+**Load window** (`app_load.rs`, `system_load.rs`, `musiton-ui/src/load_view.rs`): the callback adds its work and the length of its sound to `EngineShared` (`add_work`), each helper thread adds its own (`Workers::spent`). Twice a second the app takes the difference, always, so the history is there when the window opens. `CompiledGraph::loads` (`musiton-engine/src/load.rs`) holds one counter per node; they run only while the window is open or the assistant asks (`get_load`), because every node then reads the clock twice. `GraphInfo::owners` says for which track and device each node works. Cores, memory and graphics card are read once a second on a thread of its own that lives as long as the window (`sysinfo`, `/proc/self/fdinfo`, `gpu_busy_percent`, `nvidia-smi`).
 
 There is no `EngineEvent` ring. The UI needs only the latest playhead, CPU load, dropout count, meters and recording status, so these are atomics in `EngineShared` and in the meters.
 

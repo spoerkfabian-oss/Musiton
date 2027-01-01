@@ -9,7 +9,7 @@ use musiton_core::ids::TrackId;
 /// Time between two entries of the history (seconds).
 pub const STEP_SECS: f32 = 0.5;
 /// Entries kept: five minutes.
-const KEPT: usize = 600;
+pub const KEPT: usize = 600;
 /// From here on a dropout is near.
 const HIGH: f32 = 0.8;
 
@@ -50,7 +50,9 @@ impl History {
         let mut all: Vec<(usize, Moment)> = self.0.iter().copied().enumerate().collect();
         all.sort_by(|a, b| {
             let key = |m: &Moment| (m.dropouts, m.peak);
-            key(&b.1).partial_cmp(&key(&a.1)).unwrap_or(std::cmp::Ordering::Equal)
+            key(&b.1)
+                .partial_cmp(&key(&a.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
         let apart = (5.0 / STEP_SECS) as usize;
         let mut out: Vec<(usize, Moment)> = Vec::new();
@@ -243,7 +245,10 @@ impl LoadView {
                     let arrow = if open { "▼" } else { "▶" };
                     let arrow = egui::Button::new(RichText::new(arrow).small()).frame(false);
                     let arrow = ui.add_enabled(!t.parts.is_empty(), arrow);
-                    if arrow.on_hover_text("Show its instrument and effects").clicked() {
+                    if arrow
+                        .on_hover_text("Show its instrument and effects")
+                        .clicked()
+                    {
                         if open {
                             self.open.remove(&t.track);
                         } else {
@@ -297,7 +302,13 @@ fn history(ui: &mut Ui, history: &History, actions: &mut Vec<LoadAction>) {
         let line = Stroke::new(1.0, weak.gamma_multiply(0.35));
         p.hline(rect.x_range(), y(load), line);
         let at = pos2(rect.left() + 3.0, y(load) - 1.0);
-        p.text(at, Align2::LEFT_BOTTOM, label, FontId::proportional(9.0), weak);
+        p.text(
+            at,
+            Align2::LEFT_BOTTOM,
+            label,
+            FontId::proportional(9.0),
+            weak,
+        );
     }
     for (i, m) in history.0.iter().enumerate() {
         let column = |from: f32, to: f32| {
@@ -312,7 +323,9 @@ fn history(ui: &mut Ui, history: &History, actions: &mut Vec<LoadAction>) {
         }
     }
     let about = |m: &Moment| {
-        let bar = m.bar.map_or(String::new(), |b| format!(" at bar {}", b.floor()));
+        let bar = m
+            .bar
+            .map_or(String::new(), |b| format!(" at bar {}", b.floor()));
         let lost = match m.dropouts {
             0 => String::new(),
             1 => ", 1 dropout".into(),
@@ -381,7 +394,9 @@ fn processor(ui: &mut Ui, c: &Computer, helpers: &[f32]) {
     }
     let own = c.own_memory.map_or("?".into(), size);
     let (used, total) = (size(c.used_memory), size(c.total_memory));
-    ui.label(format!("Memory: Musiton {own}, all programs {used} of {total}"));
+    ui.label(format!(
+        "Memory: Musiton {own}, all programs {used} of {total}"
+    ));
 }
 
 fn graphics(ui: &mut Ui, c: &Computer, f: &Frames) {
