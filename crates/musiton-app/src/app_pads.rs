@@ -114,6 +114,8 @@ impl App {
                     if let Err(e) = self.doc.perform(*edit, false) {
                         self.set_status(format!("Pads: {e}"));
                     }
+                    // The clips the pads played took the next free numbers.
+                    self.doc.project.count_ids();
                 }
             }
         }

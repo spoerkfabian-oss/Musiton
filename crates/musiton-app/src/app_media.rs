@@ -244,6 +244,7 @@ impl App {
         // The track gets the instrument now; it plays once the samples are read.
         if self.assets.sfz(&path_str).is_none() {
             self.jobs.sfz_problems.remove(&path_str);
+            self.jobs.declined_sfz.remove(&path_str);
             self.jobs.sfz_loader.start(path_str.clone(), false);
         }
         let p = &mut self.doc.project;
@@ -289,10 +290,9 @@ impl App {
         self.arrange.selected_clips.clear();
         self.arrange.selected = None;
         self.jobs.large_sfz.clear();
+        self.jobs.declined_sfz.clear();
         self.win.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
-        for path in self.assets.missing_sfz(&self.doc.project) {
-            self.jobs.sfz_loader.start(path, false);
-        }
+        self.load_missing_sfz();
     }
 
     /// Loads audio files the song uses that are not loaded yet (after restoring a version
@@ -304,9 +304,7 @@ impl App {
                 self.win.relink.missing.push(f);
             }
         }
-        for path in self.assets.missing_sfz(&self.doc.project) {
-            self.jobs.sfz_loader.start(path, false);
-        }
+        self.load_missing_sfz();
     }
 
     /// File → Versions…: save the song as a named version, or restore one (undoable).
@@ -340,6 +338,18 @@ impl App {
         }
     }
 
+    /// Starts loading the sample instruments the song uses that are not there yet, except
+    /// those the user is being asked about or did not want.
+    pub(crate) fn load_missing_sfz(&mut self) {
+        for path in self.assets.missing_sfz(&self.doc.project) {
+            let asked = self.jobs.large_sfz.iter().any(|(p, _)| *p == path);
+            if !asked && !self.jobs.declined_sfz.contains(&path) {
+                self.jobs.sfz_problems.remove(&path);
+                self.jobs.sfz_loader.start(path, false);
+            }
+        }
+    }
+
     /// Adds SFZ instruments that finished loading (their tracks start to play).
     pub(crate) fn finish_sfz_loads(&mut self) {
         for (path, result) in self.jobs.sfz_loader.finished() {
@@ -362,7 +372,8 @@ impl App {
                     tracing::error!("cannot load {path}: {e}");
                     self.set_status(format!("Loading {name} failed: {e}"));
                     self.jobs.sfz_problems.insert(path.clone(), e.to_string());
-                    if matches!(e, assets::SfzFail::Large { .. }) {
+                    let asked = self.jobs.large_sfz.iter().any(|(p, _)| *p == path);
+                    if !asked && matches!(e, assets::SfzFail::Large { .. }) {
                         self.jobs.large_sfz.push((path, format!("{name}: {e}.")));
                     }
                 }
@@ -394,6 +405,8 @@ impl App {
             if load {
                 self.jobs.sfz_problems.remove(&path);
                 self.jobs.sfz_loader.start(path, true);
+            } else {
+                self.jobs.declined_sfz.insert(path);
             }
         }
     }
@@ -831,6 +844,8 @@ pub(crate) struct MediaJobs {
     pub(crate) sfz_problems: std::collections::HashMap<String, String>,
     /// Sample instruments that fill much of the memory and wait for an answer: path, text.
     pub(crate) large_sfz: Vec<(String, String)>,
+    /// Those the user did not want; picking one again asks again.
+    pub(crate) declined_sfz: std::collections::HashSet<String>,
     /// Background conversion of the project's audio to the device rate.
     pub(crate) converting: Option<std::sync::mpsc::Receiver<crate::assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).

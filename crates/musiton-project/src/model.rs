@@ -130,6 +130,23 @@ impl Project {
         Meter::new(self.time_sig, &self.meter_changes)
     }
 
+    /// Moves the counter for new ids above every id in use.
+    pub fn count_ids(&mut self) {
+        let tracks = || self.tracks.iter();
+        let devices = || tracks().flat_map(|t| t.devices.iter().chain(&t.midi_effects));
+        let clips = || tracks().flat_map(|t| &t.clips);
+        let highest = tracks()
+            .map(|t| t.id.0)
+            .chain(devices().map(|d| d.id.0))
+            .chain(clips().map(|c| c.id().0))
+            .chain(clips().filter_map(Clip::link).map(|l| l.0))
+            .chain(self.assets.iter().map(|a| a.id.0))
+            .chain(self.markers.iter().map(|m| m.id.0))
+            .max()
+            .unwrap_or(0);
+        self.next_id = self.next_id.max(highest.saturating_add(1));
+    }
+
     /// Returns a fresh id number (never reused within this project).
     pub fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;

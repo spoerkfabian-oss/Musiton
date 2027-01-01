@@ -65,10 +65,12 @@ impl Document {
     /// Opens a project file. A repaired one counts as changed, and the file as it was is
     /// kept beside it.
     pub fn open(path: &Path) -> Result<Self, ProjectError> {
-        let (project, repaired) = musiton_project::load_repaired(path)?;
+        let (project, mut repaired) = musiton_project::load_repaired(path)?;
         let mut doc = Self::new(project, Some(path.to_path_buf()));
         if !repaired.is_empty() {
-            keep_copy(path)?;
+            if let Err(e) = keep_copy(path) {
+                repaired.push(format!("No copy of the old file could be made ({e})"));
+            }
             doc.settings_dirty = true;
         }
         doc.repaired = repaired;

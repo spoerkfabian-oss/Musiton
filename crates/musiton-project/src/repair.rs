@@ -75,22 +75,8 @@ pub(crate) fn repair(p: &mut Project) -> Vec<String> {
 
 /// Every id once, and `next_id` above all of them.
 fn ids(p: &mut Project, report: &mut Report) {
-    let tracks = || p.tracks.iter();
-    let devices = || tracks().flat_map(|t| t.devices.iter().chain(&t.midi_effects));
-    let clips = || tracks().flat_map(|t| &t.clips);
-    let highest = tracks()
-        .map(|t| t.id.0)
-        .chain(devices().map(|d| d.id.0))
-        .chain(clips().map(|c| c.id().0))
-        .chain(clips().filter_map(Clip::link).map(|l| l.0))
-        .chain(p.assets.iter().map(|a| a.id.0))
-        .chain(p.markers.iter().map(|m| m.id.0))
-        .max()
-        .unwrap_or(0);
-    if p.next_id <= highest {
-        p.next_id = highest.saturating_add(1);
-        report.add("counter of the internal numbers");
-    }
+    // Older versions forgot to count some clips on: no damage worth a message.
+    p.count_ids();
     let mut next = p.next_id;
     let mut fresh = || {
         report.add(SAME_ID);
@@ -356,6 +342,10 @@ mod tests {
         let before = p.clone();
         assert_eq!(repair(&mut p), Vec::<String>::new());
         assert_eq!(p, before);
+        // A counter that is behind is moved on without a word.
+        p.next_id = 2;
+        assert_eq!(repair(&mut p), Vec::<String>::new());
+        assert_eq!(p.next_id, 4);
         assert!(repair(&mut Project::default()).is_empty());
     }
 

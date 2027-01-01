@@ -597,10 +597,7 @@ impl App {
                 match self.doc.perform(edit, false) {
                     Ok(()) => {
                         // A new sample instrument loads in the background.
-                        for path in self.assets.missing_sfz(&self.doc.project) {
-                            self.jobs.sfz_problems.remove(&path);
-                            self.jobs.sfz_loader.start(path, false);
-                        }
+                        self.load_missing_sfz();
                         let mut answer = json!({"ok": true});
                         if let (Some(a), Some(o)) = (answer.as_object_mut(), out.as_object()) {
                             a.extend(o.clone());

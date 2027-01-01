@@ -1237,6 +1237,7 @@ fn songs_without_midi_effects_save_back_unchanged() {
 fn midi_effects_round_trip_undo_and_follow_a_duplicated_track() {
     use musiton_project::ParamTarget;
     let mut p = full_song();
+    p.next_id = p.next_id.max(32);
     let mut u = UndoStack::new();
     let mut arp = DeviceSlot::builtin(DeviceId(30), "arp");
     arp.set_param(1, Some(4.0));
