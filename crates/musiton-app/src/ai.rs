@@ -764,6 +764,25 @@ fn device_params(
     Ok((d, params.ok_or("this device is a plugin")?))
 }
 
+/// The parameter of `d` called `name`. In a parallel device "Path 2 level" and "Dirty level"
+/// are the same, and a path that does not exist has no parameters.
+fn named_param(
+    d: &DeviceSlot,
+    params: &'static [ParamInfo],
+    name: &str,
+) -> Result<&'static ParamInfo, String> {
+    let there = || params.iter().filter_map(|p| Some((p, d.param_label(p)?)));
+    let mut all = there();
+    if let Some((p, _)) = all.find(|(p, _)| p.name.eq_ignore_ascii_case(name)) {
+        return Ok(p);
+    }
+    let found = there().find(|(_, label)| label.eq_ignore_ascii_case(name));
+    found.map(|(p, _)| p).ok_or_else(|| {
+        let names: Vec<&str> = there().map(|(p, _)| p.name).collect();
+        format!("no parameter {name}; it has {}", names.join(", "))
+    })
+}
+
 /// The start of bar `bar` (1 = song start).
 fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     if !bar.is_finite() || bar < 1.0 {
@@ -971,6 +990,7 @@ pub fn params_json(
     let (d, infos) = device_params(t, index, midi)?;
     let params: Vec<Value> = infos
         .iter()
+        .filter(|i| d.param_label(i).is_some())
         .map(|i| {
             let changed = d.param(i.id.0);
             let v = changed.unwrap_or(i.default);
@@ -1759,15 +1779,7 @@ fn set_param_edit(
     let id = find_track(p, &track)?;
     let t = p.track(id).ok_or("no track")?;
     let (d, params) = device_params(t, device.0, device.1)?;
-    let info = params
-        .iter()
-        .find(|i| i.name.eq_ignore_ascii_case(&param))
-        .ok_or_else(|| {
-            format!(
-                "no parameter {param}; it has {}",
-                params.iter().map(|i| i.name).collect::<Vec<_>>().join(", ")
-            )
-        })?;
+    let info = named_param(d, params, &param)?;
     let v = param_value(info, &value)?;
     let room = d.type_id() == musiton_devices::CONVOLUTION
         && info.id.0 == musiton_devices::effects::convolution::id::ROOM;
@@ -2094,15 +2106,7 @@ fn set_automation_edit(
     let (target, info): (ParamTarget, &ParamInfo) = match device {
         Some((i, midi)) => {
             let (d, params) = device_params(t, i, midi)?;
-            let info = params
-                .iter()
-                .find(|x| x.name.eq_ignore_ascii_case(&param))
-                .ok_or_else(|| {
-                    format!(
-                        "no parameter {param}; it has {}",
-                        params.iter().map(|x| x.name).collect::<Vec<_>>().join(", ")
-                    )
-                })?;
+            let info = named_param(d, params, &param)?;
             if musiton_devices::fixed_params(d.type_id()).contains(&info.id.0) {
                 return Err(format!("{} cannot be automated", info.name));
             }

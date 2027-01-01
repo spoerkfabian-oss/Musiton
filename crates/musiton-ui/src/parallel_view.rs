@@ -33,12 +33,6 @@ fn info(param: u64) -> Option<&'static ParamInfo> {
     PARAMS.iter().find(|p| p.id.0 == param)
 }
 
-/// Whether some path of `d` hears only the lows, mids or highs.
-pub(crate) fn uses_bands(d: &DeviceSlot) -> bool {
-    let hears = |slot| d.param(id::hears(slot)).unwrap_or(0.0);
-    d.paths.iter().any(|p| hears(p.slot) > 0.5)
-}
-
 /// The path shown: the one clicked last, or the last one.
 pub(crate) fn shown_path(d: &DeviceSlot, selected: Option<u8>) -> Option<u8> {
     let there = |slot: &u8| d.paths.iter().any(|p| p.slot == *slot);
@@ -123,7 +117,7 @@ pub(crate) fn path_list(
         .clicked()
     {
         let mut more = d.clone();
-        let name = format!("Path {}", d.paths.len() + 1);
+        let name = d.free_path_name();
         if more.add_path(&name).is_some() {
             click = Some(PathClick::Change(more));
         }
@@ -295,7 +289,5 @@ mod tests {
         assert_eq!(shown_path(&d, None), Some(1));
         assert_eq!(shown_path(&d, Some(0)), Some(0));
         assert_eq!(shown_path(&d, Some(7)), Some(1));
-        assert!(!uses_bands(&d));
-        assert!(uses_bands(&DeviceSlot::parallel_bands(DeviceId(1))));
     }
 }

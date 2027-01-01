@@ -4,7 +4,7 @@
 
 use musiton_core::ids::{DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
-use musiton_project::{Edit, MidiMap, Project};
+use musiton_project::{DeviceSlot, Edit, MidiMap, Project};
 
 /// A controller whose knobs Musiton knows: (part of the MIDI port name, display name, the
 /// control change numbers of knobs 1 … 8 in the factory setting).
@@ -45,10 +45,18 @@ fn params_of(type_id: &str) -> Option<&'static [ParamInfo]> {
 }
 
 /// Knob parameters (continuous ones) of a device, in panel order.
-fn knob_params(params: &[ParamInfo]) -> impl Iterator<Item = &ParamInfo> {
+fn knob_params<'a>(
+    d: &'a DeviceSlot,
+    params: &'a [ParamInfo],
+) -> impl Iterator<Item = &'a ParamInfo> {
+    // A parallel device has only the knobs of its own paths, and its split frequencies only
+    // when they do something.
+    let splits = d.uses_bands() || !d.is_parallel();
     params
         .iter()
         .filter(|p| !matches!(p.kind, ParamKind::Toggle | ParamKind::Choice(_)))
+        .filter(move |p| splits || musiton_core::parallel::id::slot_of(p.id.0).is_some())
+        .filter(|p| d.param_label(p).is_some())
 }
 
 /// The value a controller position (0 … 127) gives `info`.
@@ -97,7 +105,7 @@ pub fn edits(
             .iter()
             .find_map(|d| Some((d, params_of(d.type_id())?)));
         if let Some((d, params)) = target {
-            if let Some(info) = knob_params(params).nth(i) {
+            if let Some(info) = knob_params(d, params).nth(i) {
                 if !linked(d.id, info.id.0) {
                     set(track.id, d.id, info);
                 }
@@ -123,7 +131,7 @@ pub fn link(maps: &[MidiMap], new: MidiMap) -> Vec<MidiMap> {
 mod tests {
     use super::*;
     use musiton_devices::polysynth::id as ps;
-    use musiton_project::{DeviceSlot, Track, TrackKind};
+    use musiton_project::{Track, TrackKind};
 
     fn project() -> Project {
         let mut p = Project::default();
@@ -199,9 +207,8 @@ mod tests {
         let p = project();
         let knobs = [70, 71, 72, 73, 74, 75, 76, 77];
         let e = edits(&p, 72, 0, Some(&knobs), Some(TrackId(1)));
-        let third = knob_params(params_of(musiton_devices::POLYSYNTH).unwrap())
-            .nth(2)
-            .unwrap();
+        let all = params_of(musiton_devices::POLYSYNTH).unwrap();
+        let third = knob_params(&p.tracks[0].devices[0], all).nth(2).unwrap();
         assert_eq!(
             e,
             [Edit::SetDeviceParam {
@@ -215,13 +222,27 @@ mod tests {
     }
 
     #[test]
+    fn profile_knobs_of_a_parallel_device_are_those_of_its_paths() {
+        let names = |d: &DeviceSlot| -> Vec<&str> {
+            let all = params_of(d.type_id()).unwrap();
+            knob_params(d, all).map(|p| p.name).collect()
+        };
+        let d = DeviceSlot::parallel(DeviceId(1));
+        assert_eq!(names(&d), ["Path 1 level", "Path 1 pan"]);
+        let bands = names(&DeviceSlot::parallel_bands(DeviceId(1)));
+        assert_eq!(bands.len(), 8);
+        assert_eq!(bands[0], "Low split");
+    }
+
+    #[test]
     fn a_linked_midi_effect_knob_follows_its_controller() {
         let mut p = project();
         for (i, t) in musiton_devices::MIDI_EFFECTS.iter().enumerate() {
-            let Some(info) = knob_params(t.params).next() else {
+            let device = DeviceId(100 + i as u64);
+            let slot = DeviceSlot::builtin(device, t.type_id);
+            let Some(info) = knob_params(&slot, t.params).next() else {
                 continue;
             };
-            let device = DeviceId(100 + i as u64);
             p.tracks[0]
                 .midi_effects
                 .push(DeviceSlot::builtin(device, t.type_id));

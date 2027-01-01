@@ -73,6 +73,19 @@ impl DeviceSlot {
         Some(format!("{} {what}", path.name))
     }
 
+    /// Whether some path hears only the lows, mids or highs.
+    pub fn uses_bands(&self) -> bool {
+        let hears = |p: &ParallelPath| self.param(id::hears(p.slot)).unwrap_or(0.0);
+        self.paths.iter().any(|p| hears(p) > 0.5)
+    }
+
+    /// The first name like "Path 2" or "Path 3" that no path has yet.
+    pub fn free_path_name(&self) -> String {
+        let taken = |name: &String| self.paths.iter().any(|p| p.name == *name);
+        let mut names = (self.paths.len() + 1..).map(|n| format!("Path {n}"));
+        names.find(|name| !taken(name)).unwrap_or_default()
+    }
+
     /// Adds a quiet path called `name`; returns its slot, or `None` if all are taken.
     pub fn add_path(&mut self, name: &str) -> Option<u8> {
         let taken = |slot: &u8| self.paths.iter().any(|p| p.slot == *slot);
@@ -304,5 +317,18 @@ mod tests {
         assert!(!plain.contains("path"), "{plain}");
         let text = ron::to_string(&copy).unwrap();
         assert_eq!(ron::from_str::<Track>(&text).unwrap(), copy);
+    }
+
+    #[test]
+    fn a_new_path_gets_a_name_of_its_own() {
+        let mut d = DeviceSlot::parallel(DeviceId(1));
+        for name in ["Path 2", "Path 3"] {
+            assert_eq!(d.free_path_name(), name);
+            d.add_path(name);
+        }
+        d.paths.remove(1);
+        assert_eq!(d.free_path_name(), "Path 4");
+        assert!(!d.uses_bands());
+        assert!(DeviceSlot::parallel_bands(DeviceId(1)).uses_bands());
     }
 }

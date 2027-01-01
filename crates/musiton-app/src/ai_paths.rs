@@ -122,8 +122,8 @@ mod tests {
 
     fn apply(p: &mut Project, edit: Value) -> Result<Value, String> {
         let edit: SongEdit = serde_json::from_value(edit).map_err(|e| e.to_string())?;
-        let (edit, out) = edit_for(p, edit)?;
-        edit.apply(p);
+        let (mut edit, out) = edit_for(p, edit)?;
+        edit.apply(p).map_err(|e| e.to_string())?;
         Ok(out)
     }
 
@@ -143,6 +143,20 @@ mod tests {
                 "path": {"device": 1, "path": at}}),
             )
             .unwrap();
+        }
+        for (name, ok) in [
+            ("Path 2 level", true),
+            ("hall pan", true),
+            ("Path 3 level", false),
+        ] {
+            let set = run(json!({"action": "set_param", "track": "Lead", "device": 1,
+                "param": name, "value": 0.5}));
+            assert_eq!(set.is_ok(), ok, "{name}");
+            let lane = run(
+                json!({"action": "set_automation", "track": "Lead", "device": 1,
+                "param": name, "points": [{"bar": 1.0, "value": 0.5}]}),
+            );
+            assert_eq!(lane.is_ok(), ok, "{name}");
         }
         let wrong = run(
             json!({"action": "add_effect", "track": "Lead", "effect": "reverb",

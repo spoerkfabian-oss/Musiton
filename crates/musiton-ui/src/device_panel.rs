@@ -1351,7 +1351,7 @@ impl RackView<'_> {
         memory: &mut RackMemory,
         actions: &mut Vec<UiAction>,
     ) {
-        use crate::parallel_view::{name_field, path_list, shown_path, uses_bands, PathClick};
+        use crate::parallel_view::{name_field, path_list, shown_path, PathClick};
         let replace = |new: DeviceSlot| {
             let mut c = self.chain.clone();
             for x in c.iter_mut().filter(|x| x.id == d.id) {
@@ -1375,7 +1375,7 @@ impl RackView<'_> {
         let Some(slot) = shown else {
             return;
         };
-        let bands = uses_bands(d);
+        let bands = d.uses_bands();
         let knob = |p: u64| {
             use parallel::id;
             p == id::level(slot)
