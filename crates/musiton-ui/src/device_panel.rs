@@ -34,6 +34,8 @@ pub struct DeviceType {
     pub type_id: &'static str,
     /// Display name.
     pub name: &'static str,
+    /// What it is for (heading in the effect menu; may be empty).
+    pub group: &'static str,
     /// Parameters.
     pub params: &'static [ParamInfo],
     /// Plays samples (shows the sample section).
@@ -164,7 +166,7 @@ pub struct PluginView {
 }
 
 /// A device slot for plugin `choice` with id `id`.
-fn plugin_slot(id: DeviceId, choice: &PluginChoice) -> DeviceSlot {
+pub(crate) fn plugin_slot(id: DeviceId, choice: &PluginChoice) -> DeviceSlot {
     DeviceSlot::new(id, choice.kind.clone())
 }
 
@@ -944,6 +946,7 @@ fn parallel_type() -> DeviceType {
     DeviceType {
         type_id: parallel::TYPE_ID,
         name: parallel::NAME,
+        group: "",
         params: &crate::parallel_view::KNOBS,
         uses_samples: false,
         own_sound: false,
@@ -1041,103 +1044,40 @@ impl RackView<'_> {
 
     /// The menu that adds effects at the end of `place` (`None` = the main chain).
     fn add_menu(&self, ui: &mut Ui, place: Option<PathRef>, actions: &mut Vec<UiAction>) {
-        let (project, input, midi) = (self.project, self.input, self.midi);
-        let (chain, types) = (&self.chain, self.types);
-        let set_chain = |mut chain: Vec<DeviceSlot>| {
-            for d in chain.iter_mut().skip(self.chain.len()) {
-                d.path = place;
-            }
-            self.set_chain(chain)
-        };
-        let add = if midi {
-            "+ Add MIDI effect"
-        } else {
-            "+ Add effect"
-        };
-        ui.menu_button(add, |ui| {
-            if !midi && place.is_none() {
-                let id = DeviceId(project.next_id);
-                for (name, hint, device) in [
-                    (
-                        "Parallel paths",
-                        "Send the sound through several effect chains at once",
-                        DeviceSlot::parallel as fn(DeviceId) -> DeviceSlot,
-                    ),
-                    (
-                        "Parallel: lows, mids, highs",
-                        "Three paths, each with its own part of the sound",
-                        DeviceSlot::parallel_bands,
-                    ),
-                ] {
-                    if ui.button(name).on_hover_text(hint).clicked() {
-                        let mut c = chain.clone();
-                        c.push(device(id));
-                        actions.push(set_chain(c));
+        let id = DeviceId(self.project.next_id);
+        let mut added = None;
+        if self.midi {
+            ui.menu_button("+ Add MIDI effect", |ui| {
+                for ty in self.types {
+                    if ui.button(ty.name).clicked() {
+                        added = Some(vec![DeviceSlot::builtin(id, ty.type_id)]);
                         ui.close();
                     }
                 }
-                ui.separator();
-            }
-            for ty in types {
-                if ui.button(ty.name).clicked() {
-                    let mut c = chain.clone();
-                    c.push(DeviceSlot::builtin(DeviceId(project.next_id), ty.type_id));
-                    actions.push(set_chain(c));
-                    ui.close();
-                }
-            }
-            if midi {
-                return;
-            }
-            if !input.chains.is_empty() {
-                ui.separator();
-                ui.menu_button("Effect chains", |ui| {
-                    for preset in input.chains {
-                        if ui
-                            .button(&preset.name)
-                            .on_hover_text(&preset.about)
-                            .clicked()
-                        {
-                            let mut c = chain.clone();
-                            c.extend(preset.devices.iter().map(|(type_id, values)| {
-                                let mut d = DeviceSlot::builtin(DeviceId(project.next_id), type_id);
-                                for &(p, v) in values {
-                                    d.set_param(p, Some(v));
-                                }
-                                d
-                            }));
-                            actions.push(set_chain(c));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            let fx: Vec<&PluginChoice> = input.plugins.iter().filter(|p| !p.instrument).collect();
-            if !fx.is_empty() {
-                ui.separator();
-                ui.menu_button("Plugins", |ui| {
-                    let mut vendors: Vec<&str> = fx.iter().map(|p| p.vendor.as_str()).collect();
-                    vendors.dedup();
-                    for vendor in vendors {
-                        let label = if vendor.is_empty() {
-                            "(unknown maker)"
-                        } else {
-                            vendor
-                        };
-                        ui.menu_button(label, |ui| {
-                            for p in fx.iter().filter(|p| p.vendor == vendor) {
-                                if ui.button(&p.label).clicked() {
-                                    let mut c = chain.clone();
-                                    c.push(plugin_slot(DeviceId(project.next_id), p));
-                                    actions.push(set_chain(c));
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                });
-            }
-        });
+            });
+        } else {
+            let offer = crate::effect_menu::Offer {
+                id,
+                types: self.types,
+                chains: self.input.chains,
+                plugins: self.input.plugins,
+                parallel: place.is_none(),
+            };
+            // A click into the search field must not close it.
+            let config = egui::containers::menu::MenuConfig::new()
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+            egui::containers::menu::MenuButton::new("+ Add effect")
+                .config(config)
+                .ui(ui, |ui| added = crate::effect_menu::show(ui, &offer));
+        }
+        if let Some(new) = added {
+            let mut chain = self.chain.clone();
+            chain.extend(new.into_iter().map(|mut d| {
+                d.path = place;
+                d
+            }));
+            actions.push(self.set_chain(chain));
+        }
     }
 
     /// Draws the effects in `place` (`None` = the main chain), in order.
@@ -2386,6 +2326,7 @@ mod tests {
         let ty = DeviceType {
             type_id: "scale",
             name: "Scale",
+            group: "",
             params: &PARAMS,
             uses_samples: false,
             own_sound: false,

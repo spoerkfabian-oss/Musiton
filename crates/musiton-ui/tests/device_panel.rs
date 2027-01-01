@@ -17,6 +17,7 @@ fn ty(type_id: &'static str, name: &'static str, params: &'static [ParamInfo]) -
     DeviceType {
         type_id,
         name,
+        group: "",
         params,
         uses_samples: false,
         own_sound: false,
@@ -483,6 +484,43 @@ fn a_parallel_device_comes_from_the_effect_menu() {
     let bands = "Parallel: lows, mids, highs";
     let c = new_chain(press(&p, &["+ Add effect"], bands, 0));
     assert_eq!(c[0].paths.len(), 3);
+}
+
+#[test]
+fn the_effect_menu_finds_what_is_typed() {
+    let mut p = song();
+    p.tracks[0].midi_effects.clear();
+    let ctx = egui::Context::default();
+    let mut panel = DevicePanel::default();
+    let focus = |panel: &mut DevicePanel| {
+        for _ in 0..400 {
+            let (_, focused) = frame(&ctx, panel, &p, key(egui::Key::Tab));
+            if focused.iter().any(|l| l == "+ Add effect") {
+                return;
+            }
+        }
+        panic!("no effect menu");
+    };
+    // The search field has the keyboard as soon as the menu is open.
+    for (typed, types) in [("three path", 1), ("fx", 1), ("nothing like it", 0)] {
+        focus(&mut panel);
+        frame(&ctx, &mut panel, &p, key(egui::Key::Space));
+        frame(&ctx, &mut panel, &p, vec![]);
+        let text = egui::Event::Text(typed.into());
+        frame(&ctx, &mut panel, &p, vec![text]);
+        let mut actions = frame(&ctx, &mut panel, &p, key(egui::Key::Enter)).0;
+        actions.extend(frame(&ctx, &mut panel, &p, vec![]).0);
+        let added = actions.iter().find_map(|a| match a {
+            UiAction::NewDevice { devices, .. } => Some(&devices[1..]),
+            _ => None,
+        });
+        assert_eq!(added.map_or(0, <[_]>::len), types, "{typed}");
+        if typed == "three path" {
+            assert_eq!(added.unwrap()[0].paths.len(), 3);
+        }
+        frame(&ctx, &mut panel, &p, key(egui::Key::Escape));
+        frame(&ctx, &mut panel, &p, vec![]);
+    }
 }
 
 #[test]

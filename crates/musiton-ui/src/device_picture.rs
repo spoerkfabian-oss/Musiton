@@ -7,6 +7,8 @@
 use egui::{Color32, Pos2, Sense, Shape, Stroke, Ui};
 use musiton_core::params::{ParamInfo, ParamKind};
 
+use crate::space_fx_picture::{self as space, lfo_dot, LFO_SECS};
+
 /// What a picture is drawn from.
 pub struct Look<'a> {
     /// Device type id.
@@ -90,6 +92,8 @@ pub struct Picture {
     pub dot: Option<[f32; 2]>,
     /// x is frequency, 20 Hz … 20 kHz on a log scale (shows the live spectrum and a grid).
     pub freq_axis: bool,
+    /// Places on the x axis with their labels (e.g. times).
+    pub marks: Vec<(f32, &'static str)>,
 }
 
 /// Width from the cursor to the edge of what is visible. A header row wider than the window
@@ -118,6 +122,7 @@ impl Picture {
             lines: Vec::new(),
             dot: None,
             freq_axis: false,
+            marks: Vec::new(),
         }
     }
 
@@ -170,29 +175,41 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "eq" => {}         // The EQ has its own curve over the spectrum.
         "analyzer" => {}   // It has a view of its own (`analyzer_view`).
         "timeshaper" => {} // Its steps are the picture (`time_steps`).
-        "compressor" => out.push(compressor(look)),
-        "gate" => out.push(gate(look)),
-        "limiter" => out.push(limiter(look)),
-        "saturation" => out.push(saturation(look)),
-        "delay" => out.push(delay(look)),
-        "reverb" => out.push(reverb(look)),
+        "compressor" => out.extend(compressor(look)),
+        "gate" => out.extend(gate(look)),
+        "limiter" => out.extend(limiter(look)),
+        "saturation" => {
+            out.push(saturation(look));
+            out.push(space::high_cut("Tone", look.or("Tone", 20_000.0), 1, 0.0));
+        }
+        "delay" => out.extend(space::delay(look)),
+        "reverb" => out.extend(space::reverb(look)),
         "utility" => out.push(utility(look)),
         "transient" => out.push(transient(look)),
         "ducker" => out.push(ducker(look)),
-        "chorus" | "flanger" | "phaser" => out.push(lfo(look, "Rate", None)),
+        "chorus" => out.extend(space::chorus(look)),
+        "flanger" => out.extend(space::flanger(look)),
+        "phaser" => out.extend(space::phaser(look)),
         "tremolo" => out.push(tremolo(look)),
-        "bitcrusher" => out.push(crate::color_fx_picture::bitcrusher(look)),
-        "multidrive" => out.push(crate::color_fx_picture::multidrive(look)),
+        "bitcrusher" => {
+            out.push(crate::color_fx_picture::bitcrusher(look));
+            out.push(space::high_cut("Tone", look.or("Tone", 20_000.0), 2, 0.0));
+        }
+        "multidrive" => out.extend(crate::color_fx_picture::multidrive(look)),
         "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
         "loudness" => out.push(crate::color_fx_picture::loudness(look)),
         "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
-        "convolution" => out.push(crate::color_fx_picture::echo_tone(look)),
+        "convolution" => out.extend(space::convolution(look)),
         "granular" => {
             out.push(grains(look));
             out.push(envelope(look));
             out.push(filter(look));
         }
-        "beatrepeat" => out.push(crate::tempo_fx_picture::beat_repeat(look)),
+        "beatrepeat" => {
+            out.push(crate::tempo_fx_picture::beat_repeat(look));
+            let tone = look.or("Tone", 20_000.0);
+            out.push(space::high_cut("Tone of the repeats", tone, 2, 0.0));
+        }
         "autofilter" => {
             out.push(filter(look));
             out.push(lfo(look, "LFO rate", look.option("LFO shape")));
@@ -277,7 +294,8 @@ fn grains(look: &Look) -> Picture {
     p
 }
 
-/// Filter response over 20 Hz … 20 kHz (−36 … +18 dB).
+/// Filter response over 20 Hz … 20 kHz (−36 … +18 dB); with an envelope also where it goes
+/// when the sound is loud.
 fn filter(look: &Look) -> Picture {
     let mut fc = look.or("Cutoff", 1_000.0).max(20.0);
     if let (Some(t), Some(amount)) = (look.time, look.get("LFO amount")) {
@@ -292,23 +310,34 @@ fn filter(look: &Look) -> Picture {
     let steep = look
         .option("Filter slope")
         .is_some_and(|s| s.starts_with("24"));
-    let response = move |x: f32| {
-        let f = 20.0 * 1000.0_f32.powf(x);
-        let w = f / fc;
-        let den = ((1.0 - w * w).powi(2) + (w / q).powi(2)).sqrt().max(1e-6);
-        let mag = match mode {
-            "High-pass" => w * w / den,
-            "Band-pass" => (w / q) / den,
-            _ => 1.0 / den,
+    let mix = look.or("Mix", 1.0).clamp(0.0, 1.0);
+    let response = move |x: f32, fc: f32| {
+        let w = 20.0 * 1000.0_f32.powf(x) / fc;
+        // The filter as a complex number: its top over `a + jb`.
+        let (a, b) = (1.0 - w * w, w / q);
+        let size = (a * a + b * b).max(1e-12);
+        let (re, im) = match mode {
+            "High-pass" => (-w * w * a / size, w * w * b / size),
+            "Band-pass" => (b * b / size, b * a / size),
+            _ => (a / size, -b / size),
         };
-        let mag = if steep { mag * mag } else { mag };
+        let mag = if steep {
+            re * re + im * im
+        } else {
+            (1.0 - mix + mix * re).hypot(mix * im)
+        };
         (20.0 * mag.max(1e-6).log10() + 36.0) / 54.0
     };
     let zero = 36.0 / 54.0;
     let mut p = Picture::new("Filter");
     p.freq_axis = true;
-    p.line(Ink::Guide, vec![[0.0, zero], [1.0, zero]])
-        .curve(Ink::Main, N, response)
+    p = p.line(Ink::Guide, vec![[0.0, zero], [1.0, zero]]);
+    let envelope = look.get("Envelope").filter(|e| *e != 0.0);
+    if let Some(octaves) = envelope {
+        let loud = (fc * octaves.exp2()).clamp(20.0, 20_000.0);
+        p = p.curve(Ink::Alt, N, |x| response(x, loud));
+    }
+    p.curve(Ink::Main, N, |x| response(x, fc))
 }
 
 /// Input → output level (−60 … 0 dB on both axes).
@@ -318,12 +347,13 @@ fn transfer(title: &'static str, out_db: impl Fn(f32) -> f32) -> Picture {
         .curve(Ink::Main, N, |x| (out_db(x * 60.0 - 60.0) + 60.0) / 60.0)
 }
 
-fn compressor(look: &Look) -> Picture {
+fn compressor(look: &Look) -> Vec<Picture> {
     let thr = look.or("Threshold", -18.0);
     let ratio = look.or("Ratio", 4.0).max(1.0);
     let knee = look.or("Knee", 0.0);
     let makeup = look.or("Makeup", 0.0);
-    transfer("Compression", move |level| {
+    let mix = look.or("Mix", 1.0).clamp(0.0, 1.0);
+    let change = move |level: f32| {
         let over = level - thr;
         let slope = 1.0 / ratio - 1.0;
         let gr = if knee > 0.0 && over.abs() <= knee / 2.0 {
@@ -333,32 +363,52 @@ fn compressor(look: &Look) -> Picture {
         } else {
             0.0
         };
-        level + gr + makeup
-    })
+        // Mix adds the untouched sound.
+        20.0 * (1.0 - mix + mix * db_to_gain(gr + makeup))
+            .max(1e-6)
+            .log10()
+    };
+    let curve = transfer("Compression", move |level| level + change(level));
+    let follow = space::over_time(&space::Follow {
+        loud: change(0.0),
+        quiet: change(-60.0),
+        attack: look.or("Attack", 0.005),
+        hold: 0.0,
+        release: look.or("Release", 0.15),
+    });
+    vec![curve, follow]
 }
 
-fn gate(look: &Look) -> Picture {
+fn gate(look: &Look) -> Vec<Picture> {
     let thr = look.or("Threshold", -40.0);
     let range = look.or("Range", -80.0);
-    transfer(
-        "Gate",
-        move |level| {
-            if level >= thr {
-                level
-            } else {
-                level + range
-            }
-        },
-    )
+    let change = move |level: f32| if level >= thr { 0.0 } else { range };
+    let follow = space::over_time(&space::Follow {
+        loud: 0.0,
+        quiet: range,
+        attack: look.or("Attack", 0.001),
+        hold: look.or("Hold", 0.05),
+        release: look.or("Release", 0.1),
+    });
+    vec![transfer("Gate", move |level| level + change(level)), follow]
 }
 
-fn limiter(look: &Look) -> Picture {
+fn limiter(look: &Look) -> Vec<Picture> {
     let ceiling = look.or("Ceiling", -0.3);
     let input = look.or("Input gain", 0.0);
-    transfer("Limiting", move |level| (level + input).min(ceiling))
+    let curve = transfer("Limiting", move |level| (level + input).min(ceiling));
+    // A hit at 0 dB and then sound that fits: the limiter looks ahead, so it is never late.
+    let follow = space::over_time(&space::Follow {
+        loud: ceiling - input - 6.0,
+        quiet: 0.0,
+        attack: 0.0,
+        hold: 0.0,
+        release: look.or("Release", 0.05),
+    });
+    vec![curve, follow]
 }
 
-/// Volume of both channels over two cycles of the tremolo's LFO.
+/// Volume of both channels over a few seconds.
 fn tremolo(look: &Look) -> Picture {
     use musiton_core::modulation::LfoShape;
     let depth = look.or("Depth", 0.5).clamp(0.0, 1.0);
@@ -373,8 +423,16 @@ fn tremolo(look: &Look) -> Picture {
         LfoShape::Sine | LfoShape::Triangle => 0.25,
         _ => 0.0,
     };
-    let gain = move |x: f32, right: bool| {
-        let at = f64::from(x * 2.0 + phase) + top;
+    let synced = look.or("Tempo sync", 1.0) > 0.5;
+    let period = look.option("Division").and_then(|d| look.beats(d));
+    let period = period.unwrap_or(1.0).max(1e-3);
+    let rate = if synced {
+        look.bpm.max(1.0) / 60.0 / period
+    } else {
+        look.or("Rate", 4.0)
+    };
+    let raw = move |x: f32, right: bool| {
+        let at = f64::from(x * LFO_SECS * rate + phase) + top;
         let v = match shape {
             LfoShape::Random if right => shape.value(at) * (1.0 - 2.0 * spread),
             _ if right => shape.value(at + 0.5 * f64::from(spread)),
@@ -382,25 +440,40 @@ fn tremolo(look: &Look) -> Picture {
         };
         1.0 - depth * 0.5 * (1.0 - v)
     };
-    // Cycles played so far.
-    let cycles = if look.or("Tempo sync", 1.0) > 0.5 {
-        let period = look.option("Division").and_then(|d| look.beats(d));
-        look.beat
-            .zip(period)
-            .map(|(b, p)| b / f64::from(p.max(1e-3)))
+    // Jumps take 2 to 42 ms (three time constants), as in the effect.
+    let edge = (0.002 + 0.04 * look.or("Smooth", 0.1)) / 3.0;
+    let steps = N * 16;
+    let glide = 1.0 - (-LFO_SECS / steps as f32 / edge).exp();
+    let wave = |right: bool| -> Vec<[f32; 2]> {
+        // A run-up, so that the picture starts as it goes on.
+        let mut g = raw(-0.1, right);
+        let mut points = Vec::with_capacity(steps + 1);
+        for i in -(steps as i32) / 10..=steps as i32 {
+            let x = i as f32 / steps as f32;
+            g += (raw(x, right) - g) * glide;
+            if i >= 0 {
+                points.push([x, 0.05 + 0.9 * g.clamp(0.0, 1.0)]);
+            }
+        }
+        points
+    };
+    let beats = look.beat.map(|b| b / f64::from(period));
+    let now = if synced {
+        beats.map(|b| b / f64::from(rate))
     } else {
-        look.time.map(|t| t * f64::from(look.or("Rate", 4.0)))
+        look.time
     };
     let mut p = Picture::new("Volume");
     if spread > 0.0 {
-        p = p.curve(Ink::Alt, N * 2, |x| 0.05 + 0.9 * gain(x, true));
+        p = p.line(Ink::Alt, wave(true));
     }
-    let mut p = p.curve(Ink::Main, N * 2, |x| 0.05 + 0.9 * gain(x, false));
-    p.dot = cycles.map(|c| {
-        let x = (c / 2.0).rem_euclid(1.0) as f32;
-        [x, 0.05 + 0.9 * gain(x, false)]
+    let left = wave(false);
+    let there = Look { time: now, ..*look };
+    p.dot = lfo_dot(&there, rate).and_then(|x| {
+        let point = left.get((x * steps as f32).round() as usize)?;
+        Some([x, point[1]])
     });
-    p
+    p.line(Ink::Main, left)
 }
 
 /// Waveshaper: input −1 … 1 → output −1 … 1.
@@ -423,72 +496,19 @@ fn saturation(look: &Look) -> Picture {
         })
 }
 
-/// The dry hit and its echoes (alternating sides for ping-pong).
-fn delay(look: &Look) -> Picture {
-    let time = if look.or("Tempo sync", 0.0) > 0.5 {
-        let b = look.option("Division").and_then(beats).unwrap_or(1.0);
-        b * 60.0 / look.bpm.max(1.0)
-    } else {
-        look.or("Time", 0.375)
-    }
-    .max(1e-3);
-    let fb = look.or("Feedback", 0.35).clamp(0.0, 0.99);
-    let mix = look.or("Mix", 0.3).clamp(0.0, 1.0);
-    let ping = look.or("Ping-pong", 0.0) > 0.5;
-    // Show echoes down to −40 dB, at most 16.
-    let mut taps = Vec::new();
-    let mut h = mix;
-    while taps.len() < 16 && h > 0.01 {
-        taps.push(h);
-        h *= fb;
-    }
-    let span = time * (taps.len() as f32 + 0.5);
-    let x = |t: f32| 0.04 + 0.92 * t / span;
-    let mut p = Picture::new("Echoes").line(Ink::Guide, vec![[x(0.0), 0.0], [x(0.0), 1.0 - mix]]);
-    for (n, h) in taps.iter().enumerate() {
-        let at = x(time * (n + 1) as f32);
-        let ink = if ping && n % 2 == 1 {
-            Ink::Alt
-        } else {
-            Ink::Main
-        };
-        p = p.line(ink, vec![[at, 0.0], [at, *h]]);
-    }
-    p
-}
-
-/// The reverb tail after the pre-delay (−60 dB at "Decay").
-fn reverb(look: &Look) -> Picture {
-    let decay = look.or("Decay", 2.0).max(0.05);
-    let pre = look.or("Pre-delay", 0.0).max(0.0);
-    let mix = look.or("Mix", 0.25).clamp(0.0, 1.0);
-    let span = pre + decay * 1.1;
-    let env = move |t: f32| {
-        if t < pre {
-            0.0
-        } else {
-            mix * (-(t - pre) * 6.9 / decay).exp()
-        }
-    };
-    let mut p = Picture::new("Reverb tail").line(Ink::Guide, vec![[0.0, 0.0], [0.0, 1.0 - mix]]);
-    // Grain: a fixed pseudo-random spray under the envelope.
-    for i in 0..120_u32 {
-        let x = (i as f32 + 0.5) / 120.0;
-        let r = (i.wrapping_mul(2_654_435_761) >> 16) as f32 / 65_536.0;
-        p = p.line(
-            Ink::Alt,
-            vec![[x, 0.0], [x, env(x * span) * (0.35 + 0.65 * r)]],
-        );
-    }
-    p.curve(Ink::Main, N, move |x| env(x * span))
-}
-
 /// Stereo picture: left and right as two rays, spread by the width, scaled by balance.
 fn utility(look: &Look) -> Picture {
     let width = look.or("Width", 1.0).clamp(0.0, 2.0);
     let bal = look.or("Balance", 0.0).clamp(-1.0, 1.0);
     let gain = db_to_gain(look.or("Gain", 0.0)).min(2.0) / 2.0;
     let quarter = std::f32::consts::FRAC_PI_4;
+    // A side turned over points down from the middle of the picture.
+    let flipped = |name: &str| look.or(name, 0.0) > 0.5;
+    let (flip_l, flip_r) = (flipped("Invert L"), flipped("Invert R"));
+    let side = |points: Vec<[f32; 2]>, flip: bool| -> Vec<[f32; 2]> {
+        let turn = |[x, y]: [f32; 2]| [x, if flip { 0.5 - 0.5 * y } else { y }];
+        points.into_iter().map(turn).collect()
+    };
     // A ray from the bottom centre at angle `a` (0 = straight up) and length `len`.
     let ray = |a: f32, len: f32| {
         vec![
@@ -501,8 +521,14 @@ fn utility(look: &Look) -> Picture {
         // Normal width at full level, for comparison.
         .line(Ink::Guide, ray(-quarter, 1.0))
         .line(Ink::Guide, ray(quarter, 1.0))
-        .line(Ink::Main, ray(-spread, gain * (1.0 - bal).min(1.0)))
-        .line(Ink::Alt, ray(spread, gain * (1.0 + bal).min(1.0)))
+        .line(
+            Ink::Main,
+            side(ray(-spread, gain * (1.0 - bal).min(1.0)), flip_l),
+        )
+        .line(
+            Ink::Alt,
+            side(ray(spread, gain * (1.0 + bal).min(1.0)), flip_r),
+        )
 }
 
 /// A drum hit before (guide) and after shaping.
@@ -510,6 +536,7 @@ fn transient(look: &Look) -> Picture {
     let attack = look.or("Attack", 0.0);
     let sustain = look.or("Sustain", 0.0);
     let out = db_to_gain(look.or("Output", 0.0));
+    let mix = look.or("Mix", 1.0).clamp(0.0, 1.0);
     let hit = |x: f32| {
         if x < 0.03 {
             x / 0.03
@@ -522,7 +549,7 @@ fn transient(look: &Look) -> Picture {
         .curve(Ink::Main, N, move |x| {
             let early = (-x * 25.0).exp();
             let g = db_to_gain(12.0 * (attack * early + sustain * (1.0 - early)));
-            hit(x) * g * out * 0.5
+            hit(x) * (1.0 - mix + mix * g * out) * 0.5
         })
 }
 
@@ -555,7 +582,7 @@ fn ducker(look: &Look) -> Picture {
     p
 }
 
-/// Two cycles of an LFO (sine unless `shape` says otherwise), scaled by "Depth".
+/// An LFO over a few seconds (sine unless `shape` says otherwise), scaled by its amount.
 fn lfo(look: &Look, rate_name: &str, shape: Option<&'static str>) -> Picture {
     let rate = look.or(rate_name, 1.0).max(1e-3);
     let depth = look
@@ -582,14 +609,13 @@ fn lfo(look: &Look, rate_name: &str, shape: Option<&'static str>) -> Picture {
         }
     };
     let y = move |phase: f32| 0.5 + 0.45 * depth * wave(phase);
-    let mut p = Picture::new("LFO")
-        .line(Ink::Guide, vec![[0.0, 0.5], [1.0, 0.5]])
-        .curve(Ink::Main, N * 2, move |x| y(x * 2.0));
-    if let Some(t) = look.time {
-        let cycles = t as f32 * rate;
-        let x = cycles.rem_euclid(2.0) / 2.0;
-        p.dot = Some([x, y(cycles)]);
+    let mut p = Picture::new("LFO").line(Ink::Guide, vec![[0.0, 0.5], [1.0, 0.5]]);
+    let spread = look.or("Spread", 0.0) * 0.5;
+    if spread > 0.0 {
+        p = p.curve(Ink::Alt, N * 8, |x| y(x * LFO_SECS * rate + spread));
     }
+    p = p.curve(Ink::Main, N * 8, |x| y(x * LFO_SECS * rate));
+    p.dot = lfo_dot(look, rate).map(|x| [x, y(x * LFO_SECS * rate)]);
     p
 }
 
@@ -682,23 +708,25 @@ pub fn show(ui: &mut Ui, pictures: &[Picture], extras: &Extras) {
                         Stroke::new(1.0, main.gamma_multiply(0.45)),
                     ));
                 }
-                if big {
-                    for (f, label) in [(100.0_f32, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
-                        let x = (f / 20.0).log10() / 3.0;
-                        let top = to([x, 1.0]);
-                        painter.vline(
-                            top.x,
-                            inner.y_range(),
-                            Stroke::new(1.0, guide.gamma_multiply(0.5)),
-                        );
-                        painter.text(
-                            to([x, 0.0]) + egui::vec2(3.0, -2.0),
-                            egui::Align2::LEFT_BOTTOM,
-                            label,
-                            egui::FontId::proportional(9.0),
-                            text,
-                        );
-                    }
+            }
+            let hertz = [(100.0_f32, "100"), (1_000.0, "1k"), (10_000.0, "10k")];
+            let hertz = hertz.map(|(f, label)| ((f / 20.0).log10() / 3.0, label));
+            let shown = if pic.freq_axis { &hertz[..] } else { &[] };
+            if big {
+                for &(x, label) in shown.iter().chain(&pic.marks) {
+                    let top = to([x, 1.0]);
+                    painter.vline(
+                        top.x,
+                        inner.y_range(),
+                        Stroke::new(1.0, guide.gamma_multiply(0.5)),
+                    );
+                    painter.text(
+                        to([x, 0.0]) + egui::vec2(3.0, -2.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        label,
+                        egui::FontId::proportional(9.0),
+                        text,
+                    );
                 }
             }
             // The unmodulated picture, dashed, where modulation moves it.
@@ -810,12 +838,12 @@ mod tests {
         ];
         let value = |p: &ParamInfo| p.default;
         let pics = pictures(&look("delay", &params, &value));
-        let taps: Vec<&Line> = pics[0].lines.iter().skip(1).collect();
+        let taps: Vec<&Line> = pics[0].lines.iter().skip(2).collect();
         // 0.5 · 0.5ⁿ stays above 0.01 for six echoes.
         assert_eq!(taps.len(), 6);
-        let gap = taps[1].points[0][0] - taps[0].points[0][0];
-        let first = taps[0].points[0][0] - pics[0].lines[0].points[0][0];
-        assert!((gap - first).abs() < 1e-4);
+        // The place on the axis is the square root of the time: here 0.25 and 0.5 s.
+        let time = |tap: &Line| tap.points[0][0].powi(2);
+        assert!((time(taps[1]) - 2.0 * time(taps[0])).abs() < 1e-4);
         assert!(taps[1].points[1][1] < taps[0].points[1][1]);
         assert_eq!(beats("1/4 dotted"), Some(1.5));
         assert_eq!(beats("1 bar"), Some(4.0));
@@ -824,17 +852,17 @@ mod tests {
     #[test]
     fn lfo_dot_moves_with_the_song() {
         let params = [
-            ParamInfo::new(0, "Rate", 0.05, 5.0, 1.0),
-            ParamInfo::new(1, "Depth", 0.0, 1.0, 1.0),
+            ParamInfo::new(0, "LFO rate", 0.02, 16.0, 1.0),
+            ParamInfo::new(1, "LFO amount", 0.0, 4.0, 4.0),
         ];
         let value = |p: &ParamInfo| p.default;
-        let mut l = look("chorus", &params, &value);
+        let mut l = look("autofilter", &params, &value);
         l.time = Some(0.25);
-        let dot = pictures(&l)[0].dot.unwrap();
-        // A quarter of a 1 Hz sine is its top.
-        assert!((dot[0] - 0.125).abs() < 1e-4 && (dot[1] - 0.95).abs() < 1e-3);
+        let dot = pictures(&l)[1].dot.unwrap();
+        // A quarter of a 1 Hz sine is its top; the picture shows four seconds.
+        assert!((dot[0] - 0.0625).abs() < 1e-4 && (dot[1] - 0.95).abs() < 1e-3);
         l.time = None;
-        assert!(pictures(&l)[0].dot.is_none());
+        assert!(pictures(&l)[1].dot.is_none());
     }
 
     #[test]

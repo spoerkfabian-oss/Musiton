@@ -88,8 +88,34 @@ pub fn apply(ctx: &egui::Context, settings: &Settings) {
         Theme::Light => egui::ThemePreference::Light,
         Theme::System => egui::ThemePreference::System,
     });
+    // Ctrl with plus and minus is handled below: egui's own zoom would be lost again here.
+    ctx.options_mut(|o| o.zoom_with_keyboard = false);
     ctx.set_zoom_factor(settings.ui.scale.clamp(0.5, 3.0));
     musiton_ui::prefs::install(ctx, &settings.prefs);
+}
+
+/// Sizes of the interface that the settings offer.
+const SCALES: std::ops::RangeInclusive<f32> = 0.75..=2.0;
+
+/// The size of the interface after Ctrl with plus, minus or 0, if one was pressed.
+pub fn scale_by_keys(ctx: &egui::Context, now: f32) -> Option<f32> {
+    use egui::gui_zoom::kb_shortcuts as keys;
+    let (bigger, smaller, normal) = ctx.input_mut(|i| {
+        (
+            i.consume_shortcut(&keys::ZOOM_IN) || i.consume_shortcut(&keys::ZOOM_IN_SECONDARY),
+            i.consume_shortcut(&keys::ZOOM_OUT),
+            i.consume_shortcut(&keys::ZOOM_RESET),
+        )
+    });
+    let step = match (bigger, smaller, normal) {
+        (_, _, true) => return Some(1.0),
+        (true, false, _) => 0.1,
+        (false, true, _) => -0.1,
+        _ => return None,
+    };
+    // Whole tenths, whatever the slider was at.
+    let new = ((now + step) * 10.0).round() / 10.0;
+    Some(new.clamp(*SCALES.start(), *SCALES.end()))
 }
 
 impl SettingsDialog {
@@ -225,7 +251,7 @@ fn look_page(ui: &mut Ui, s: &mut Settings) {
         }
     });
     row(ui, "Interface size", |ui| {
-        ui.add(percent(&mut s.ui.scale, 0.75..=2.0))
+        ui.add(percent(&mut s.ui.scale, SCALES))
             .on_hover_text("Ctrl+Plus / Ctrl+Minus also zoom");
     });
     row(ui, "Track height", |ui| {
@@ -466,5 +492,30 @@ mod tests {
             assert_eq!(s, before, "{page:?}");
         }
         assert_eq!(s, kept);
+    }
+
+    #[test]
+    fn ctrl_plus_minus_and_zero_change_the_size() {
+        let press = |key: egui::Key, now: f32| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            };
+            let mut new = None;
+            let _ = ctx.run_ui(input, |ui| new = scale_by_keys(ui.ctx(), now));
+            new
+        };
+        assert_eq!(press(egui::Key::Minus, 1.0), Some(0.9));
+        assert_eq!(press(egui::Key::Plus, 1.04), Some(1.1));
+        assert_eq!(press(egui::Key::Minus, 0.75), Some(0.75));
+        assert_eq!(press(egui::Key::Num0, 1.7), Some(1.0));
+        assert_eq!(press(egui::Key::A, 1.0), None);
     }
 }

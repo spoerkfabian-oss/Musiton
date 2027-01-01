@@ -27,6 +27,7 @@ pub(crate) fn beat_repeat(look: &Look) -> Picture {
     let gate = look.or("Gate", 1.0).clamp(0.0, 1.0);
     let quieter = 1.0 - look.or("Fade", 0.0).clamp(0.0, 1.0);
     let mix = look.or("Mix", 1.0).clamp(0.0, 1.0);
+    let pitch = look.or("Pitch", 0.0);
     let end = every - shift;
     let start = end - length;
     // How loud the sound is in cell `n` of the window (0 = the live one).
@@ -49,6 +50,11 @@ pub(crate) fn beat_repeat(look: &Look) -> Picture {
         let from = start + n as f32 * grid;
         let to = (from + grid * gate).min(end);
         p = p.line(Ink::Main, block(from, to, FULL * level(n)));
+        if pitch != 0.0 {
+            // Each repeat is a step higher or lower (at most two octaves).
+            let at = 0.4 + 0.4 * (pitch * n as f32 / 24.0).clamp(-1.0, 1.0);
+            p = p.line(Ink::Alt, vec![[x(from), at], [x(to), at]]);
+        }
     }
     p.dot = look.beat.map(|beat| {
         let at = beat.rem_euclid(f64::from(every)) as f32;

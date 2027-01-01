@@ -247,9 +247,10 @@ impl Arrange {
 
         // Wheel: Ctrl = zoom, horizontal (Shift) = scroll in time. Vertical is the scroll area's.
         if ui.rect_contains_pointer(full) {
+            let pinch = crate::view::pinch(ui.ctx());
             let (zoom, dx, pointer) = ui.input(|i| {
                 (
-                    i.zoom_delta(),
+                    i.zoom_delta() * pinch,
                     i.smooth_scroll_delta.x,
                     i.pointer.hover_pos(),
                 )

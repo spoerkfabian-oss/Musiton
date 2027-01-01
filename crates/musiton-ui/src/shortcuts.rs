@@ -28,7 +28,14 @@ const MOUSE: &[(&str, &str)] = &[
     ("Drag clip edge", "Trim"),
     ("Drag white handle", "Fade in / fade out"),
     ("Right-click clip", "Clip gain"),
-    ("Ctrl+mouse wheel", "Zoom timeline"),
+    (
+        "Ctrl+mouse wheel / two fingers apart or together",
+        "Zoom timeline",
+    ),
+    (
+        "Ctrl++ / Ctrl+- / Ctrl+0",
+        "Everything bigger / smaller / normal size",
+    ),
     ("Shift+mouse wheel", "Scroll timeline sideways"),
     ("Mouse wheel", "Scroll tracks"),
     ("Click on ruler", "Move playhead"),
