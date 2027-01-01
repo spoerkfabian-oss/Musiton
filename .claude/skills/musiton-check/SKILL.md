@@ -10,7 +10,7 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
-All three must pass. The full test run takes several minutes: run it in the background. Commit straight to `main` with Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`), push, and keep `docs/GUIDE.md` / ARCHITECTURE / NOTES current in the same change.
+All three must pass. The full test run takes several minutes: run it in the background. Commit straight to `main` with Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`), push, and keep README / ARCHITECTURE / NOTES current in the same change.
 
 # Seeing the app (Linux container)
 

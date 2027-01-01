@@ -1,13 +1,8 @@
 # Musiton: guide
 
-Everything Musiton can do, and how to install, build, control and profile it. The short version is in the [README](../README.md); beginners start with the learning book in Musiton (Help → Learning book…).
+Everything Musiton can do, how to install and build it, and its tools for assistants and tests. The short overview is in the [README](../README.md); inside the program, Help → Learning book explains it step by step.
 
-- [What it can do](#what-it-can-do)
-- [MusiRaw](#musiraw)
-- [Install (Windows)](#install-windows) and [Linux](#linux-zorin-ubuntu-fedora-)
-- [Build from source](#build-from-source)
-- [AI control (MCP)](#ai-control-mcp)
-- [Timesaver](#timesaver)
+**Status:** all phases of the [roadmap](../ROADMAP.md) and the "Later" list are built. Plugin hosting (phase 12) still needs its acceptance test on Windows. Decisions and known issues are in [NOTES.md](../NOTES.md).
 
 ## What it can do
 
@@ -96,10 +91,13 @@ Every push to `main` builds Windows and Linux downloads and publishes them as a 
 
 **Updates:** once installed, Musiton looks for a newer build at every start (and on Help → Check for updates…). "Download update" fetches it; "Restart and update" closes Musiton (asking to save first), then replaces the portable folder's files and starts again, or runs the new setup for an installed copy. On Linux, copies installed from the `.deb` or `.rpm` update the same way: Musiton closes, the system asks for your password, the package manager installs the new package and Musiton starts again. Copies built by hand or unpacked from the `.tar.gz` do not update themselves.
 
-First download, from the newest release under [Releases](https://github.com/spoerkfabian-oss/Musiton/releases/latest):
+First download:
 
-- **`Musiton-setup.exe`**: an installer. It adds a Start-menu entry and lets double-clicking a `.musiton` project open Musiton.
-- **`Musiton-portable.zip`**: `Musiton.exe` with `ffmpeg.exe` (for video). Unzip it anywhere, keep the files together and double-click `Musiton.exe`; nothing is installed.
+1. On GitHub, open **Actions → Installers**.
+2. Open the latest green run.
+3. Download one of its two artifacts (or take `Musiton-setup.exe` / `Musiton-portable.zip` from the newest release under **Releases**):
+   - **Musiton-setup**: an installer. It adds a Start-menu entry and lets double-clicking a `.musiton` project open Musiton.
+   - **Musiton-portable**: `Musiton.exe` with `ffmpeg.exe` (for video). Unzip it anywhere, keep both files together and double-click `Musiton.exe`; nothing is installed.
 
 If Musiton does not start, look at `%APPDATA%\Musiton\data\musiton.log`. If the graphics driver cannot run the default renderer, Musiton restarts itself with OpenGL. If that also fails, it shows a message instead of closing silently.
 
@@ -220,3 +218,23 @@ For finding stutters, slow devices and bugs. [Timesaver](https://github.com/spoe
   ```bash
   cd crates/musiton-app && cargo packager --release
   ```
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `crates/` | The Cargo workspace crates (see [crates/README.md](../crates/README.md)). |
+| `.github/workflows/` | CI and the installer build (see [.github/workflows/README.md](../.github/workflows/README.md)). |
+| `docs/` | This guide and the pictures of the README (see [docs/README.md](README.md)). |
+| `.cargo/` | Workspace-wide Cargo settings (see [.cargo/README.md](../.cargo/README.md)). |
+| `rust-toolchain.toml` | Pinned Rust version. |
+
+## Documentation
+
+| File | For |
+|---|---|
+| [CLAUDE.md](../CLAUDE.md) | Development rules, above all the real-time audio rules. |
+| [ARCHITECTURE.md](../ARCHITECTURE.md) | Crates, threads, data model, signal flow, file format, testing. |
+| [ROADMAP.md](../ROADMAP.md) | Phases with acceptance criteria and their status. |
+| [NOTES.md](../NOTES.md) | Owner decisions, open issues, key technical decisions and a short history. |
+| [AGENTS.md](../AGENTS.md), [.claude/](../.claude/README.md) | Instructions, skills and music-theory review agents for coding agents. |

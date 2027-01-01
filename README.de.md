@@ -1,63 +1,60 @@
 # Musiton
-
 [English](README.md) · Deutsch
 
-Musiton ist ein Musikprogramm (DAW): Musik schreiben, aufnehmen, anordnen und mischen in einem Programm, mit eingebauten Instrumenten und Effekten. Es ist für Anfänger gemacht, die ein Lernbuch und fertige Vorlagen bekommen, und für alle, die eine schnelle DAW unter Windows 10/11 oder Linux möchten. Die Oberfläche ist englisch.
+Ein Musikprogramm (DAW): Schreibe, nimm auf, mische und exportiere ganze Songs, Instrumente und Effekte sind eingebaut. Es ist für alle, die Musik machen, vom ersten Beat an, und läuft unter Windows 10/11 und Linux.
 
-![Musiton mit einem Lied: oben die Songteile, Spuren und Clips, unten die Piano Roll der Melodie](docs/images/main.png)
+![Ein Song mit seinen Spuren und darunter der Mixer, während er spielt](docs/images/main.png)
 
 ## Download
+Am einfachsten geht es mit dem [Creative Hub](https://github.com/spoerkfabian-oss/Creative-Hub): Er installiert und aktualisiert alle Apps der Suite. Oder nimm die neueste Datei von der [Release-Seite](https://github.com/spoerkfabian-oss/Musiton/releases/latest):
 
-- **Alle Apps der Suite:** Der [Creative Hub](https://github.com/spoerkfabian-oss/Creative-Hub/releases/latest) installiert Musiton und hält es aktuell.
-- **Windows:** [Musiton-setup.exe](https://github.com/spoerkfabian-oss/Musiton/releases/latest/download/Musiton-setup.exe), oder ohne Installation [Musiton-portable.zip](https://github.com/spoerkfabian-oss/Musiton/releases/latest/download/Musiton-portable.zip)
-- **Zorin, Ubuntu, Mint, Debian:** [Musiton-linux-amd64.deb](https://github.com/spoerkfabian-oss/Musiton/releases/latest/download/Musiton-linux-amd64.deb)
-- **Fedora:** [Musiton-linux-x86_64.rpm](https://github.com/spoerkfabian-oss/Musiton/releases/latest/download/Musiton-linux-x86_64.rpm)
-- **Andere Linux-Systeme:** [Musiton-linux-x86_64.tar.gz](https://github.com/spoerkfabian-oss/Musiton/releases/latest/download/Musiton-linux-x86_64.tar.gz)
+| System | Datei |
+|---|---|
+| Windows 10/11 | `Musiton-setup.exe`, oder `Musiton-portable.zip` zum Entpacken an einem beliebigen Ort |
+| Ubuntu 22.04 oder neuer, Zorin 17, Mint, Debian | `Musiton-linux-amd64.deb` |
+| Fedora 36 oder neuer | `Musiton-linux-x86_64.rpm` |
+| Andere Linux-Systeme | `Musiton-linux-x86_64.tar.gz` (aktualisiert sich nicht selbst) |
 
-Die Windows-Dateien sind nicht signiert, deshalb warnt Windows vielleicht: „Weitere Informationen“, dann „Trotzdem ausführen“. Mach das nur mit Dateien von der Releases-Seite dieses Repositorys. GitHub Actions baut sie aus dem Quellcode hier; wenn du sicher sein willst, vergleiche die SHA-256-Summe auf der Release-Seite.
+Unter Linux brauchen MP3, OGG, FLAC und Video zusätzlich FFmpeg (`sudo apt install ffmpeg`).
 
-Installierte Versionen suchen beim Start nach einer neuen Version und aktualisieren sich, wenn du zustimmst.
+> Die Windows-Dateien sind nicht signiert, deshalb warnt Windows vielleicht: „Weitere Informationen“, dann „Trotzdem ausführen“. Mach das nur mit Dateien von der Release-Seite dieses Repositorys. GitHub Actions baut sie aus dem Quellcode hier; wenn du sichergehen willst, vergleiche die SHA-256 auf der Release-Seite.
 
 ## Highlights
+- **Eine Piano-Roll, die mitdenkt.** Sie färbt die Tonart des Songs ein, zeigt die Noten der anderen Spuren, zeichnet ganze Akkorde und gibt jeder Note auf Wunsch ihr eigenes Slide, Vibrato, Pan, Filter oder eine Zufalls-Chance.
 
-- **Schnell Noten schreiben.** Die Piano Roll kennt Tonart und Akkorde des Lieds, biegt einzelne Noten und erzeugt Rhythmen, Melodien, Akkorde und ganze Begleitungen, die der Akkordspur folgen.
+  ![Die Piano-Roll mit Akkorden in E-Dur](docs/images/piano-roll.png)
+- **Du siehst, was ein Effekt macht.** Jeder Effekt hat Live-Bilder, die seinen Reglern folgen, von der Kurve des Kompressors bis zum Ausklingen des Halls.
 
-  ![Die Piano Roll: Noten mit Slides und Vibrato, die Töne des Akkords sind hinterlegt](docs/images/piano-roll.png)
+  ![Kompressor, Auto-Filter und Hall mit ihren Bildern](docs/images/effects.png)
+- **Instrumente und Effekte sind eingebaut.** Synthesizer, Sampler, Drums, Streicher und mehr, mit Presets für jedes Genre. VST3- und CLAP-Plugins gehen auch, und viele kostenlose holst du mit einem Klick.
 
-- **Klänge sind dabei.** Synthesizer, Schlagzeug, Streicher, E-Piano, Orgel, ein Granular-Instrument und ein Abspieler für SFZ- und SoundFont-Bibliotheken; über 20 Effekte, jeder mit Presets und einem Live-Bild davon, was er tut. VST3- und CLAP-Plugins gehen auch, auf Wunsch jedes in einem eigenen Prozess.
+  ![Das Menü mit allen Effekten, sortiert nach ihrem Zweck](docs/images/effect-menu.png)
+- **Noten aus jeder Spur.** Zum Drucken oder Speichern als PDF oder MusicXML.
 
-  ![Verzerrer und Delay mit ihren Bildern über den Reglern](docs/images/effects.png)
+  ![Eine Melodie als Notenblatt](docs/images/score.png)
+- **Es steht dir nicht im Weg.** Songs in jeder Größe, Rückgängig für jede Änderung, automatisches Zwischenspeichern und ein Fenster, das zeigt, welche Spur oder welcher Effekt einen Song schwer macht.
 
-  ![Das Effektmenü, sortiert nach Zweck](docs/images/effect-menu.png)
+Ein helles Aussehen gibt es auch:
 
-- **Mischen und fertigstellen.** Fader, Sends, Busse, Sidechain, Automation für jeden Regler, Modulatoren; Export als WAV, FLAC, MP3 oder OGG, auch mit Einzelspuren.
+![Eine Orchester-Vorlage im hellen Aussehen](docs/images/light.png)
 
-  ![Der Mixer](docs/images/mixer.png)
+## Benutzen
+Musiton selbst ist auf Englisch.
 
-- **Audio aufnehmen und umformen.** Takes und Comping, Anpassen ans Tempo, einzelne Schläge verschieben, Loops zerschneiden, eine gesungene Melodie in Noten verwandeln. Jede Instrumentenspur lässt sich auch als Notenblatt lesen und drucken.
+1. Starte Musiton und wähle File → New from template, zum Beispiel „House“. Mit der Leertaste spielst du es ab.
+2. Doppelklicke auf einen farbigen Clip, um seine Noten zu sehen und zu ändern. Strg+Z nimmt jeden Schritt zurück.
+3. Klicke auf eine Spur und dann unten auf „Device“: Dort sind ihr Instrument, seine Presets und ihre Effekte.
+4. Stelle unter „Mixer“ die Lautstärke jeder Spur ein.
+5. File → „Export audio…“ macht daraus eine WAV- oder MP3-Datei.
 
-  ![Eine Melodie als Notenblatt mit Akkordnamen](docs/images/score.png)
+Help → „Learning book“ erklärt alles vom ersten Beat bis zum fertigen Song. Alle Funktionen stehen in der [Anleitung](docs/GUIDE.md) (Englisch).
 
-- **Auch für ältere Rechner.** Ein Lastfenster zeigt, was jede Spur kostet, und „Freeze“ macht aus einer schweren Spur eine Audiospur.
+![Das Lernbuch im Fenster](docs/images/learning-book.png)
 
-  ![Das Lastfenster: Verlauf, Spuren nach Kosten, Prozessorkerne](docs/images/load-window.png)
+**MusiRaw**, ein kleines Programm für Songs im Raw-Stil, wird mit Musiton installiert.
 
-## Bedienung
-
-1. Starte Musiton und wähle „New from template“ (oder Help → „Open demo song“), dann drücke die **Leertaste** zum Abspielen.
-2. Doppelklicke einen Clip, um seine Noten zu ändern; ziehe Instrumente und Klänge aus dem Browser links ins Lied.
-3. Der Reiter „Device“ zeigt den Klang einer Spur, „Mixer“ die Lautstärken.
-4. File → „Export audio…“ schreibt das fertige Lied.
-
-Help → „Learning book…“ erklärt das alles vom ersten Beat an, ganz ohne Vorwissen (auf Englisch).
-
-![Das Lernbuch](docs/images/learning-book.png)
-
-Das [Handbuch](docs/GUIDE.md) (englisch) nennt jede Funktion und was man dafür anklickt, auch wie ein KI-Assistent am offenen Lied arbeiten kann (MCP).
-
-## Selbst bauen
-
-Installiere Rust mit [rustup](https://rustup.rs) (unter Windows auch die Visual Studio 2022 Build Tools). Unter Linux zuerst die Systembibliotheken:
+## Aus dem Quellcode bauen
+Installiere Rust von <https://rustup.rs>; die richtige Version wird automatisch gewählt. Unter Windows brauchst du zusätzlich die Visual Studio 2022 Build Tools, unter Debian und Ubuntu diese Pakete:
 
 ```bash
 sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libudev-dev
@@ -66,35 +63,28 @@ sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libgtk-3-
 cargo run --release
 ```
 
-Mehr im [Handbuch](docs/GUIDE.md#build-from-source). Für Entwickler (auf Englisch):
+Die Dokumente für Entwickler sind auf Englisch:
 
-| Datei | Wofür |
-|---|---|
-| [CLAUDE.md](CLAUDE.md) | Entwicklungsregeln, vor allem für den Echtzeit-Ton |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | Crates, Threads, Datenmodell, Signalweg, Dateiformat, Tests |
-| [ROADMAP.md](ROADMAP.md) | Phasen mit ihren Zielen und dem Stand |
-| [NOTES.md](NOTES.md) | Entscheidungen, offene Punkte, Verlauf |
-| [crates/README.md](crates/README.md) | Was jedes Crate tut |
-| [AGENTS.md](AGENTS.md), [.claude/](.claude/README.md) | Anweisungen und Skills für KI-Agenten |
+- [docs/GUIDE.md](docs/GUIDE.md#build-from-source): Bauen im Detail, Tests, Fernsteuerung, KI-Steuerung (MCP)
+- [ARCHITECTURE.md](ARCHITECTURE.md): wie der Code aufgebaut ist
+- [ROADMAP.md](ROADMAP.md) und [NOTES.md](NOTES.md): Plan, Entscheidungen und offene Fragen
+- [CLAUDE.md](CLAUDE.md): Regeln für die Arbeit an diesem Repository
 
 ## Timesaver
-
-[Timesaver](https://github.com/spoerkfabian-oss/Timesaver), der Profiler der Suite, kann jedem Musiton zusehen: Öffne ihn, während Musiton läuft, und klicke auf „Live“. Du siehst dann jeden Audioblock mit jedem Gerät darin. Die Daten bleiben auf deinem Rechner. Options → „Timesaver may watch“ schaltet das ab. Mehr im [Handbuch](docs/GUIDE.md#timesaver).
+Musiton ist für [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) vorbereitet: Klicke dort auf „Live“, während Musiton läuft, und sieh, womit jeder Thread und jeder Effekt seine Zeit verbringt. Nach einem Absturz bleiben die letzten Sekunden erhalten. Die Daten bleiben auf deinem Computer. Ausschalten: Options → „Timesaver may watch“. Mehr in der [Anleitung](docs/GUIDE.md#timesaver).
 
 ## Die Suite
-
-| App | Was sie ist | Systeme |
+| App | Was es ist | Systeme |
 |---|---|---|
 | [Creative Hub](https://github.com/spoerkfabian-oss/Creative-Hub) | Installiert, aktualisiert und startet die Suite | Windows, Linux |
-| [Ungine](https://github.com/spoerkfabian-oss/Ungine) | Game-Engine mit Editor | Windows, Linux |
-| [Musiton](https://github.com/spoerkfabian-oss/Musiton) | Musikstudio (DAW) | Windows, Linux |
+| [Ungine](https://github.com/spoerkfabian-oss/Ungine) | Spiele-Engine mit Editor | Windows, Linux |
+| [Musiton](https://github.com/spoerkfabian-oss/Musiton) | Musikprogramm (DAW) | Windows, Linux |
 | [Soundify](https://github.com/spoerkfabian-oss/Soundify) | Wavetable-Synthesizer, App und Plugin | Windows, Linux |
 | [Ambiton](https://github.com/spoerkfabian-oss/Ambiton) | Synthesizer für Geräusche und Soundeffekte | Windows, Linux |
-| [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) | Profiler für Code und Bilder | Windows, Linux |
-| [Knowlify](https://github.com/spoerkfabian-oss/Knowlify) | Notizen und Zeichenfläche | Windows, Linux |
+| [Timesaver](https://github.com/spoerkfabian-oss/Timesaver) | Profiler für Code und Frames | Windows, Linux |
+| [Knowlify](https://github.com/spoerkfabian-oss/Knowlify) | Notizen und Canvas | Windows, Linux |
 | [SysMon](https://github.com/spoerkfabian-oss/SysMon) | Systemmonitor | Linux |
-| [Vaultiton](https://github.com/spoerkfabian-oss/Vaultiton) | Archiv für Presets und Dateien | Windows, Linux |
+| [Vaultiton](https://github.com/spoerkfabian-oss/Vaultiton) | Archiv für Presets und Assets | Windows, Linux |
 
 ## Lizenz
-
-Wahlweise unter [MIT](LICENSE-MIT) oder [Apache-2.0](LICENSE-APACHE). Die eingebaute Schrift Inter und die Notenzeichen (aus Bravura) stehen unter der SIL Open Font License ([Inter](crates/musiton-ui/assets/fonts/OFL.txt), [Bravura](crates/musiton-ui/assets/score/OFL.txt)). Der Windows-Download enthält außerdem die Plugins Surge XT, Surge XT Effects und Dexed (GPL-3.0).
+[MIT](LICENSE-MIT) oder [Apache-2.0](LICENSE-APACHE), wie du möchtest. Die Schrift Inter und die Notenzeichen (aus Bravura) stehen unter der SIL Open Font License ([Inter](crates/musiton-ui/assets/fonts/OFL.txt), [Bravura](crates/musiton-ui/assets/score/OFL.txt)). Die Plugins, die der Windows-Version beiliegen, haben eigene Lizenzen; sie liegen daneben.
