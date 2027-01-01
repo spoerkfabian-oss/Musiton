@@ -20,6 +20,8 @@ pub struct Document {
     pub revision: u64,
     /// Counts undo, redo and jumps in the history.
     pub history_moves: u64,
+    /// What had to be repaired in the file when it was opened.
+    pub repaired: Vec<String>,
     /// Tells this document from every other one opened since the program started.
     pub serial: u64,
 }
@@ -44,6 +46,7 @@ impl Document {
             last_autosave: Instant::now(),
             revision: 0,
             history_moves: 0,
+            repaired: Vec::new(),
             serial: DOCUMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -59,12 +62,17 @@ impl Document {
         Self::new(Project::default(), path)
     }
 
-    /// Opens a project file.
+    /// Opens a project file. A repaired one counts as changed, and the file as it was is
+    /// kept beside it.
     pub fn open(path: &Path) -> Result<Self, ProjectError> {
-        Ok(Self::new(
-            musiton_project::load(path)?,
-            Some(path.to_path_buf()),
-        ))
+        let (project, repaired) = musiton_project::load_repaired(path)?;
+        let mut doc = Self::new(project, Some(path.to_path_buf()));
+        if !repaired.is_empty() {
+            keep_copy(path)?;
+            doc.settings_dirty = true;
+        }
+        doc.repaired = repaired;
+        Ok(doc)
     }
 
     /// Loads an autosave as the (unsaved) state of `project`.
@@ -193,6 +201,27 @@ impl Document {
     }
 }
 
+/// Copies the damaged song file `path` to `<name> (before repair).musiton`, unless a copy of
+/// the same content is there already.
+fn keep_copy(path: &Path) -> std::io::Result<()> {
+    let old = std::fs::read(path)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    for n in 1.. {
+        let number = if n == 1 {
+            String::new()
+        } else {
+            format!(" {n}")
+        };
+        let copy = path.with_file_name(format!("{stem} (before repair{number}).{EXTENSION}"));
+        match std::fs::read(&copy) {
+            Ok(there) if there == old => break,
+            Ok(_) => {}
+            Err(_) => return musiton_project::write_atomic(&copy, &old),
+        }
+    }
+    Ok(())
+}
+
 /// Copies the audio files the song uses from `old` to `new` after "Save as" into another
 /// folder (SFZ instruments are referenced by absolute paths and stay where they are).
 /// Files already there stay; paths outside the song folder are left alone.
@@ -255,6 +284,30 @@ mod tests {
         );
         let reopened = Document::open(&path).unwrap();
         assert_eq!(reopened.project, doc.project);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_song_is_repaired_and_the_old_file_kept() {
+        let dir = std::env::temp_dir().join(format!("musiton-repair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Song.musiton");
+        let damaged = "(version: 1, next_id: 1, tracks: [(id: 5, name: \"A\"), (id: 5)])";
+        std::fs::write(&path, damaged).unwrap();
+        // Opened twice without saving: one copy.
+        for _ in 0..2 {
+            let doc = Document::open(&path).unwrap();
+            assert!(doc.is_dirty() && !doc.repaired.is_empty());
+            assert_ne!(doc.project.tracks[0].id, doc.project.tracks[1].id);
+        }
+        let copy = dir.join("Song (before repair).musiton");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), damaged);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let mut doc = Document::open(&path).unwrap();
+        doc.save_to(&path).unwrap();
+        let doc = Document::open(&path).unwrap();
+        assert!(!doc.is_dirty() && doc.repaired.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

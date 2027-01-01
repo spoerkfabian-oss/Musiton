@@ -168,23 +168,7 @@ impl Project {
             devices.push((d.id, new));
             d.id = new;
         }
-        for path in t.devices.iter_mut().filter_map(|d| d.path.as_mut()) {
-            if let Some((_, new)) = devices.iter().find(|(old, _)| *old == path.device) {
-                path.device = *new;
-            }
-        }
-        let targets = t.automation.iter_mut().map(|l| &mut l.target).chain(
-            t.modulators
-                .iter_mut()
-                .flat_map(|m| m.targets.iter_mut().map(|x| &mut x.target)),
-        );
-        for target in targets {
-            if let ParamTarget::Device { device, .. } = target {
-                if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
-                    *device = *new;
-                }
-            }
-        }
+        t.retarget(&devices);
         Some((t, devices))
     }
 
@@ -534,6 +518,28 @@ impl Modulator {
 }
 
 impl Track {
+    /// Points its automation, modulators and effect paths from old device ids to new ones:
+    /// `devices` holds (old, new).
+    pub(crate) fn retarget(&mut self, devices: &[(DeviceId, DeviceId)]) {
+        for path in self.devices.iter_mut().filter_map(|d| d.path.as_mut()) {
+            if let Some((_, new)) = devices.iter().find(|(old, _)| *old == path.device) {
+                path.device = *new;
+            }
+        }
+        let targets = self.automation.iter_mut().map(|l| &mut l.target).chain(
+            self.modulators
+                .iter_mut()
+                .flat_map(|m| m.targets.iter_mut().map(|x| &mut x.target)),
+        );
+        for target in targets {
+            if let ParamTarget::Device { device, .. } = target {
+                if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
+                    *device = *new;
+                }
+            }
+        }
+    }
+
     /// The device with `id`: in the device chain or among the MIDI effects.
     pub fn device(&self, id: DeviceId) -> Option<&DeviceSlot> {
         self.devices

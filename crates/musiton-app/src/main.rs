@@ -1274,6 +1274,12 @@ impl App {
                 self.save_settings();
                 self.set_status(format!("Opened {}", path.display()));
                 self.load_assets();
+                if !self.doc.repaired.is_empty() {
+                    self.error = Some(format!(
+                        "The song file was damaged and has been repaired:\n{}\n\nListen whether everything is right, then save. The old file is kept beside it with \"(before repair)\" in its name.",
+                        self.doc.repaired.join("\n")
+                    ));
+                }
             }
             Err(e) => {
                 tracing::error!("opening {} failed: {e}", path.display());

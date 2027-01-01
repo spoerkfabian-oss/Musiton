@@ -18,6 +18,7 @@ pub mod note_edit;
 pub mod note_tools;
 mod pads;
 pub mod parallel;
+mod repair;
 pub mod score;
 pub mod snap;
 pub mod time_edit;
@@ -26,8 +27,8 @@ mod warp;
 pub use chords::{chord_at, key_name, stacked, ChordMark, NOTE_NAMES, SHAPES};
 pub use edit::{Edit, EditError, UndoStack};
 pub use file::{
-    load, migrate, project_dir_for, save, write_atomic, write_file, ProjectError, CURRENT_VERSION,
-    EXTENSION,
+    load, load_repaired, migrate, project_dir_for, save, write_atomic, write_file, ProjectError,
+    CURRENT_VERSION, EXTENSION,
 };
 pub use freeze::Frozen;
 pub use model::{
