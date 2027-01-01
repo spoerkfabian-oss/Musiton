@@ -179,17 +179,17 @@ pub struct ClipChange {
     /// Cut it in two at this bar.
     #[serde(default)]
     pub split_at: Option<f64>,
-    /// Frames of the clip's audio file, when the app knows them: a clip does not get longer
-    /// than its file.
+    /// Frames and sample rate of the clip's audio file, when the app knows them: a clip does
+    /// not get longer than its file, and is cut at the right place in it.
     #[serde(skip)]
-    pub file_frames: Option<usize>,
+    pub file: Option<(usize, u32)>,
 }
 
 pub(crate) fn edit_clip(p: &mut Project, c: &ClipChange) -> Done {
     let track = find_track(p, &c.track)?;
     let old = find_clip(p, track, c.clip, c.bar)?;
     let meter = p.meter();
-    let rate = f64::from(p.sample_rate);
+    let rate = f64::from(c.file.map_or(p.sample_rate, |(_, rate)| rate).max(1));
     let mut clip = old.clone();
     if let Some(bars) = c.bars {
         if !(bars > 0.0 && bars <= 10_000.0) {
@@ -204,7 +204,7 @@ pub(crate) fn edit_clip(p: &mut Project, c: &ClipChange) -> Done {
             &meter,
             &p.tempo,
             rate,
-            c.file_frames,
+            c.file.map(|(frames, _)| frames),
         );
     }
     let audio = c.gain_db.is_some() || c.muted.is_some();
@@ -749,12 +749,28 @@ mod tests {
         // Not longer than its file, when its length is known.
         let change = ClipChange {
             bars: Some(16.0),
-            file_frames: Some(48_000),
+            file: Some((48_000, 48_000)),
             ..serde_json::from_value(json!({"track": "hit", "bar": 2})).unwrap()
         };
-        let mut longer = p.clone();
-        let edit = edit_clip(&mut longer, &change);
+        let edit = edit_clip(&mut p.clone(), &change);
         assert!(edit.is_err(), "already as long as the file");
+        // A file at half the rate: one beat (half a second) into it are 12 000 frames.
+        let change = ClipChange {
+            bars: None,
+            split_at: Some(2.25),
+            file: Some((24_000, 24_000)),
+            ..change
+        };
+        let mut cut = p.clone();
+        edit_clip(&mut cut, &change)
+            .unwrap()
+            .0
+            .apply(&mut cut)
+            .unwrap();
+        let Clip::Audio(right) = &cut.tracks[3].clips[1] else {
+            panic!("audio clip");
+        };
+        assert_eq!(right.source_offset.0, 12_000);
         let Clip::Audio(a) = &p.tracks[3].clips[0] else {
             panic!("audio clip");
         };

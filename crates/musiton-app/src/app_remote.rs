@@ -578,7 +578,8 @@ impl App {
             let p = &self.doc.project;
             let clip = ai::find_track(p, &c.track).and_then(|t| ai::find_clip(p, t, c.clip, c.bar));
             if let Ok(musiton_project::Clip::Audio(a)) = clip {
-                c.file_frames = self.assets.original(a.asset).map(|audio| audio.frames());
+                let file = self.assets.original(a.asset);
+                c.file = file.map(|f| (f.frames(), f.sample_rate));
             }
         }
         let mut project = self.doc.project.clone();
