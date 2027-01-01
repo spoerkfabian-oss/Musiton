@@ -12,7 +12,8 @@ use crate::automation::AUTOMATION_BLOCK;
 
 use crate::command::{EngineCommand, Garbage, InputSource};
 use crate::graph::CompiledGraph;
-use crate::node::{Event, EventKind, ProcessContext};
+use crate::live_midi::LiveMidi;
+use crate::node::{EventKind, ProcessContext};
 use crate::queue::{CommandQueue, Fenced};
 use crate::EngineShared;
 
@@ -32,8 +33,6 @@ const GRAPH_FADE_MS: f32 = 10.0;
 const GARBAGE_CAPACITY: usize = 4096;
 /// Most commands handled per block and lane (keeps the callback time bounded).
 const MAX_COMMANDS_PER_BLOCK: usize = 256;
-/// Most live MIDI events handled per callback.
-const MAX_LIVE_EVENTS: usize = 256;
 /// Most input channels the engine reads.
 pub const MAX_INPUT_CHANNELS: usize = 16;
 /// Input frames allowed to queue up before old ones are skipped (keeps latency bounded).
@@ -103,7 +102,7 @@ pub fn create(sample_rate: f32, max_block: usize) -> (EngineHandle, Engine) {
         auto_sent: None,
         segment_free: 0,
         free_frames: 0,
-        live: Vec::with_capacity(MAX_LIVE_EVENTS),
+        live: LiveMidi::new(),
         count_in: None,
         count_click: {
             let mut m = crate::nodes::Metronome::new();
@@ -247,7 +246,7 @@ pub struct Engine {
     /// Frames rendered since start, for free-running LFOs while the transport stands.
     free_frames: u64,
     /// Live MIDI for the next segment (cleared after it was handed to the graph).
-    live: Vec<Event>,
+    live: LiveMidi,
     /// Running count-in.
     count_in: Option<CountIn>,
     /// The count-in's clicks.
@@ -282,6 +281,7 @@ impl Engine {
         self.workers.block_starts();
         self.drain_commands();
         self.read_midi();
+        self.live.fill_block();
         let frames = out.len() / channels;
         self.skip_input_backlog(frames);
         let (body, tail) = out.split_at_mut(frames * channels);
@@ -349,18 +349,12 @@ impl Engine {
         }
     }
 
-    fn push_live(&mut self, kind: EventKind) {
-        if self.live.len() < self.live.capacity() {
-            self.live.push(Event { offset: 0, kind });
-        }
-    }
-
     /// Moves raw MIDI from the input ring into `live`.
     fn read_midi(&mut self) {
         let mut pending = [None; 32];
         let mut n = 0;
         if let Some(rx) = self.midi_in.as_mut() {
-            while n < pending.len() {
+            while n < pending.len() && self.live.has_room() {
                 let Ok(bytes) = rx.pop() else {
                     break;
                 };
@@ -378,7 +372,7 @@ impl Engine {
                 if let EventKind::Cc { ch, cc, val } = kind {
                     self.shared.set_last_cc(ch, cc, (val * 127.0).round() as u8);
                 }
-                self.push_live(kind);
+                self.live.push(kind);
             }
         }
     }
@@ -569,7 +563,7 @@ impl Engine {
             }
             EngineCommand::PreviewNote { on, key, vel } => {
                 let key = key.min(127);
-                self.push_live(if on {
+                self.live.push(if on {
                     EventKind::NoteOn { ch: 0, key, vel }
                 } else {
                     EventKind::NoteOff { ch: 0, key }
@@ -745,7 +739,7 @@ impl Engine {
             inputs: self.input_buf.get(..in_ch).unwrap_or(&[]),
             recording: self.recording && self.playing,
             punch,
-            live_midi: &self.live,
+            live_midi: self.live.block(),
         };
         out.fill(0.0);
         let fade_start = self.fade_pos;
@@ -767,7 +761,7 @@ impl Engine {
                 }
             }
         }
-        self.live.clear();
+        self.live.clear_block();
         self.mix_test_tone(out, channels);
         self.mix_audition(out, channels);
         self.run_probe(out, channels, frames, in_ch > 0);

@@ -223,6 +223,14 @@ pub struct AudioInputStream {
     pub channels: u16,
     /// Samples that didn't fit into the ring (the engine fell behind).
     pub overflows: Arc<std::sync::atomic::AtomicU64>,
+    health: Arc<Health>,
+}
+
+impl AudioInputStream {
+    /// `true` if the device stopped delivering audio (unplugged, for example).
+    pub fn has_failed(&self) -> bool {
+        self.health.has_failed()
+    }
 }
 
 /// Opens an input device at `sample_rate` (must equal the output rate). The returned
@@ -257,6 +265,7 @@ pub fn start_input(
         .max_by_key(|f| format_rank(*f))
         .ok_or(AudioError::UnsupportedSampleRate(sample_rate))?;
     let overflows = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let health = Arc::new(Health::new());
     let try_build =
         |buffer_size: BufferSize| -> Result<(cpal::Stream, rtrb::Consumer<f32>), AudioError> {
             let (tx, rx) =
@@ -266,12 +275,12 @@ pub fn start_input(
                 sample_rate,
                 buffer_size,
             };
-            let o = overflows.clone();
+            let (o, h) = (overflows.clone(), health.clone());
             let stream = match format {
-                SampleFormat::F32 => build_input::<f32>(&device, config, tx, o),
-                SampleFormat::I32 => build_input::<i32>(&device, config, tx, o),
-                SampleFormat::I16 => build_input::<i16>(&device, config, tx, o),
-                SampleFormat::U16 => build_input::<u16>(&device, config, tx, o),
+                SampleFormat::F32 => build_input::<f32>(&device, config, tx, o, h),
+                SampleFormat::I32 => build_input::<i32>(&device, config, tx, o, h),
+                SampleFormat::I16 => build_input::<i16>(&device, config, tx, o, h),
+                SampleFormat::U16 => build_input::<u16>(&device, config, tx, o, h),
                 other => Err(AudioError::UnsupportedFormat(other.to_string())),
             }?;
             Ok((stream, rx))
@@ -293,6 +302,7 @@ pub fn start_input(
             device_name,
             channels,
             overflows,
+            health,
         },
         InputSource {
             samples: rx,
@@ -432,15 +442,18 @@ fn build_input<T>(
     config: StreamConfig,
     mut tx: rtrb::Producer<f32>,
     overflows: Arc<std::sync::atomic::AtomicU64>,
+    health: Arc<Health>,
 ) -> Result<cpal::Stream, AudioError>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
+    let errors = health.clone();
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
             no_alloc(|| {
+                health.callback();
                 let mut lost = 0;
                 for &s in data {
                     if tx.push(<f32 as FromSample<T>>::from_sample_(s)).is_err() {
@@ -452,7 +465,7 @@ where
                 }
             });
         },
-        |_err: cpal::Error| {},
+        move |_err: cpal::Error| errors.error(),
         None,
     )?;
     Ok(stream)

@@ -792,6 +792,7 @@ pub fn build(
                 let node = b.add(Box::new(
                     MidiTrack::new(notes, instrument, rec)
                         .armed(t.record.armed)
+                        .count_lost(record_dropped.clone())
                         .with_ccs(ccs)
                         .with_midi_fx(chain_fx),
                 ));

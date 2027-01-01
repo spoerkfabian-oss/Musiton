@@ -42,13 +42,13 @@ pub struct Clock {
     pub synced: bool,
 }
 
-/// Slots that must stay free after `kind`: note-ons leave room for their
-/// note-offs, pitch changes for both, everything else may use the last slot.
-fn room_for(kind: &EventKind, reserve: usize) -> usize {
+/// Slots that must stay free after `kind`: only what ends notes may use the last ones.
+/// Note-ons and controllers leave room for it, pitch changes for all of them.
+pub(crate) fn room_for(kind: &EventKind, reserve: usize) -> usize {
     match kind {
-        EventKind::NoteOn { .. } => reserve,
+        EventKind::NoteOff { .. } | EventKind::AllNotesOff => 0,
         EventKind::Tune { .. } | EventKind::Shade { .. } => 2 * reserve,
-        _ => 0,
+        _ => reserve,
     }
 }
 
@@ -67,8 +67,8 @@ impl Default for EventBuf {
 }
 
 impl EventBuf {
-    /// Adds `e`; returns `false` (and drops it) when the buffer is full. Note-ons are
-    /// refused once only [`NOTE_OFF_RESERVE`] slots are left, pitch changes earlier.
+    /// Adds `e`; returns `false` (and drops it) when the buffer is full. Only what
+    /// ends notes may use the last [`NOTE_OFF_RESERVE`] slots.
     pub fn push(&mut self, e: Event) -> bool {
         if self.free() > room_for(&e.kind, NOTE_OFF_RESERVE) {
             self.events.push(e);
@@ -145,8 +145,7 @@ impl<const N: usize> PendingQueue<N> {
     }
 
     /// Queues `kind` for clock position `pos`. Returns `false` when it does not fit:
-    /// note-ons are refused once a quarter of the queue is left (room for their
-    /// note-offs), everything else only when the queue is full. A caller whose note-off
+    /// the last quarter of the queue is for what ends notes. A caller whose note-off
     /// did not fit sends it at once.
     pub fn push(&mut self, pos: u64, kind: EventKind) -> bool {
         if N - self.len <= room_for(&kind, N / 4) {
@@ -222,7 +221,7 @@ impl<const N: usize> PendingQueue<N> {
 /// effect can end it ([`NoteLedger::release_all`]).
 #[derive(Debug, Clone)]
 pub struct NoteLedger {
-    counts: [[u8; 128]; 16],
+    counts: [[u16; 128]; 16],
     total: u32,
 }
 
@@ -243,7 +242,7 @@ impl NoteLedger {
         match *kind {
             EventKind::NoteOn { ch, key, .. } => {
                 if let Some(c) = self.count_mut(ch, key) {
-                    if *c < u8::MAX {
+                    if *c < u16::MAX {
                         *c += 1;
                         self.total += 1;
                     }
@@ -310,7 +309,7 @@ impl NoteLedger {
     }
 
     /// How often `key` on `ch` is sounding.
-    pub fn count(&self, ch: u8, key: u8) -> u8 {
+    pub fn count(&self, ch: u8, key: u8) -> u16 {
         self.counts
             .get(usize::from(ch))
             .and_then(|k| k.get(usize::from(key)))
@@ -323,7 +322,7 @@ impl NoteLedger {
         self.total == 0
     }
 
-    fn count_mut(&mut self, ch: u8, key: u8) -> Option<&mut u8> {
+    fn count_mut(&mut self, ch: u8, key: u8) -> Option<&mut u16> {
         self.counts
             .get_mut(usize::from(ch))
             .and_then(|k| k.get_mut(usize::from(key)))

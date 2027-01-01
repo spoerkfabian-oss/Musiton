@@ -12,7 +12,7 @@ impl App {
         else {
             return;
         };
-        let (tracks, bpm) = match musiton_io::midi::read_smf(&path) {
+        let (tracks, tempo) = match musiton_io::midi::read_smf(&path) {
             Ok(r) => r,
             Err(e) => {
                 self.set_status(format!("MIDI import failed: {e}"));
@@ -22,9 +22,12 @@ impl App {
         let p = &mut self.doc.project;
         let mut edits = Vec::new();
         // An empty song takes over the file's tempo.
-        if let (Some(bpm), true) = (bpm, p.tracks.is_empty()) {
+        if !tempo.is_empty() && p.tracks.is_empty() {
+            let points = tempo
+                .iter()
+                .map(|&(tick, bpm)| musiton_core::TempoPoint::step(musiton_core::Tick(tick), bpm));
             edits.push(musiton_project::Edit::SetTempo(
-                musiton_core::TempoMap::constant(bpm),
+                musiton_core::TempoMap::from_points(points.collect()),
             ));
         }
         let bar = p.time_sig.ticks_per_bar();
@@ -254,7 +257,7 @@ impl App {
                         .collect(),
                 }
             })
-            .filter(|t| !t.notes.is_empty())
+            .filter(|t| !t.notes.is_empty() || !t.cc.is_empty())
             .collect();
         if tracks.is_empty() {
             self.set_status("There are no MIDI notes to export.");
@@ -268,7 +271,7 @@ impl App {
         else {
             return;
         };
-        match musiton_io::midi::write_smf(&path, p.tempo.bpm_at(0.0), &tracks) {
+        match musiton_io::midi::write_smf(&path, &p.tempo, &tracks) {
             Ok(()) => self.set_status(format!("Exported {}", path.display())),
             Err(e) => self.set_status(format!("MIDI export failed: {e}")),
         }

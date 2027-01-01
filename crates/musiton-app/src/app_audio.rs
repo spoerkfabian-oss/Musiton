@@ -131,9 +131,32 @@ impl App {
             .record_latency(estimate, info.sample_rate)
     }
 
+    /// Says so when the microphone or interface stopped delivering audio.
+    fn check_input(&mut self) {
+        let Some(name) = self.audio_io.input.as_ref().and_then(|i| {
+            let failed = i.has_failed();
+            failed.then(|| i.device_name.clone())
+        }) else {
+            return;
+        };
+        self.audio_io.input = None;
+        let text = format!("{name} stopped. Is it still connected? Options > Audio settings");
+        let recording = self.output.as_ref().is_some_and(|(_, e)| {
+            let shared = e.shared();
+            shared.recording() && shared.playing()
+        });
+        if recording {
+            self.error = Some(format!(
+                "{text}\n\nFrom here on the recording contains only silence."
+            ));
+        }
+        self.audio_io.input_error = Some(text);
+    }
+
     /// Notices an output that stopped (or never started) playing and switches to the
     /// system default output once, so there is sound again without a restart.
     pub(crate) fn check_audio(&mut self) {
+        self.check_input();
         let Some((out, _)) = &self.output else {
             return;
         };
