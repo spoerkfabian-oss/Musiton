@@ -281,7 +281,14 @@ pub struct GraphInfo {
     pub analyzers: HashMap<musiton_core::ids::DeviceId, Arc<Analyzer>>,
     /// Parameters of the plugin devices.
     plugin_params: PluginParams,
+    /// Whose work each node does, by [`NodeIdx`].
+    pub owners: Vec<Owner>,
+    /// What each node costs.
+    pub loads: Arc<musiton_engine::load::NodeLoads>,
 }
+
+/// The track (`None` = master) and the device (`None` = the track itself) a node works for.
+pub type Owner = (Option<TrackId>, Option<musiton_core::ids::DeviceId>);
 
 /// Where each MIDI effect runs: its track's `MidiTrack` node and its slot in the chain.
 type MidiFxMap = HashMap<musiton_core::ids::DeviceId, (NodeIdx, usize)>;
@@ -663,6 +670,7 @@ pub fn build(
     stereo(&mut b, master_in, 0, master)?;
     stereo(&mut b, master, 0, out)?;
     strips.insert(None, master);
+    let mut owners: Vec<Owner> = vec![(None, None); b.len() as usize];
     meters.insert(None, master_meter);
 
     // Pass 1: an input node and a strip per track.
@@ -793,6 +801,10 @@ pub fn build(
             }
             _ => b.add(Box::new(Mix::new(2))),
         };
+        // MIDI effects run inside the instrument's node.
+        let played = t.devices.first().filter(|_| frozen.is_none());
+        let played = played.filter(|_| t.kind == TrackKind::Instrument);
+        owners.push((Some(t.id), played.map(|d| d.id)));
         let meter = Arc::new(Meter::default());
         let s = &t.strip;
         let strip = b.add(Box::new(Strip::new(
@@ -843,6 +855,13 @@ pub fn build(
                         channels,
                     });
                 }
+            }
+        }
+        owners.resize(b.len() as usize, (Some(t.id), None));
+        // The devices inside a parallel one come before it: theirs are set last.
+        for (device, nodes) in effects.nodes.drain(..).rev() {
+            for owner in owners.get_mut(nodes).into_iter().flatten() {
+                owner.1 = Some(device);
             }
         }
         inputs.insert(t.id, input);
@@ -917,6 +936,7 @@ pub fn build(
             link(&mut b, send, 0, dest, wait(Some(s.target)))?;
             sends.insert((t.id, i), send);
         }
+        owners.resize(b.len() as usize, (Some(t.id), None));
     }
     // The click is delayed like everything that reaches the master.
     let total_latency = dest_latency.get(&None).copied().unwrap_or(0);
@@ -933,8 +953,9 @@ pub fn build(
     connect_sidechains(&mut b, project, effects.sidechains, &track_strips, &arrive)?;
 
     b.set_output(out);
+    owners.resize(b.len() as usize, (None, None));
+    let graph = b.build(sample_rate, max_block)?;
     Ok(BuiltGraph {
-        graph: b.build(sample_rate, max_block)?,
         info: GraphInfo {
             strips,
             sends,
@@ -945,7 +966,10 @@ pub fn build(
             midi_fx,
             analyzers: effects.analyzers,
             plugin_params: plugins.params.clone(),
+            owners,
+            loads: graph.loads(),
         },
+        graph,
         record_taps,
         midi_taps,
         record_dropped,
@@ -965,6 +989,8 @@ struct EffectNodes {
     /// Effects listening to another track: (effect node, its track, source track, how late
     /// its main input is).
     sidechains: Vec<(NodeIdx, TrackId, TrackId, u32)>,
+    /// The nodes of each device of the track being built.
+    nodes: Vec<(musiton_core::ids::DeviceId, std::ops::Range<usize>)>,
 }
 
 /// Turns the effects of one track into nodes.
@@ -991,6 +1017,7 @@ impl ChainBuilder<'_> {
             let Some(d) = self.devices.get(i) else {
                 continue;
             };
+            let first = b.len() as usize;
             (last, late) = if !d.is_parallel() {
                 self.effect(b, out, d, (last, late))?
             } else if place.is_none() {
@@ -998,6 +1025,7 @@ impl ChainBuilder<'_> {
             } else {
                 (last, late)
             };
+            out.nodes.push((d.id, first..b.len() as usize));
         }
         Ok((last, late))
     }
@@ -1293,6 +1321,56 @@ mod tests {
             warp: None,
             link: None,
         })
+    }
+
+    /// The load window adds up nodes by their owners: every device counts for itself, also
+    /// inside a parallel device, and everything else for its track.
+    #[test]
+    fn every_node_has_an_owner_and_is_measured() {
+        use musiton_core::ids::DeviceId;
+        use musiton_project::{DeviceSlot, PathRef};
+        let parallel = DeviceSlot::parallel(DeviceId(2));
+        let slot = parallel.paths[0].slot;
+        let track = TrackId(10);
+        let project = Project {
+            tracks: vec![Track {
+                id: track,
+                kind: TrackKind::Instrument,
+                devices: vec![
+                    DeviceSlot::builtin(DeviceId(1), musiton_devices::POLYSYNTH),
+                    parallel,
+                    DeviceSlot {
+                        path: Some(PathRef {
+                            device: DeviceId(2),
+                            slot,
+                        }),
+                        ..DeviceSlot::builtin(DeviceId(3), "reverb")
+                    },
+                    DeviceSlot::builtin(DeviceId(4), "eq"),
+                ],
+                ..Track::default()
+            }],
+            ..Project::default()
+        };
+        let assets = AssetStore::default();
+        let built = build(&project, &assets, &PluginNodes::default(), 48_000.0, 256, 0).unwrap();
+        let (owners, loads) = (built.info.owners, built.info.loads);
+        assert_eq!(owners.len(), loads.all().len());
+        let nodes = |id: u64| {
+            let of = (Some(track), Some(DeviceId(id)));
+            owners.iter().filter(|o| **o == of).count()
+        };
+        // The parallel device: the start of its path and its mixer.
+        assert_eq!([nodes(1), nodes(2), nodes(3), nodes(4)], [1, 2, 1, 1]);
+        assert!(owners.contains(&(Some(track), None)) && owners.contains(&(None, None)));
+
+        let (mut h, mut e) = create(48_000.0, 256);
+        h.send(EngineCommand::SwapGraph(Box::new(built.graph)));
+        render_offline(&mut e, 2_048, 2, 256);
+        assert!(loads.all().iter().all(|n| *n == 0), "nobody looks");
+        loads.measure(true);
+        render_offline(&mut e, 2_048, 2, 256);
+        assert!(loads.all().iter().all(|n| *n > 0), "{:?}", loads.all());
     }
 
     /// A loop-based arrangement: a "kick" on every beat of track 1, a "hat" on the

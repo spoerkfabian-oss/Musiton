@@ -14,6 +14,7 @@ mod app_engine;
 mod app_export;
 mod app_freeze;
 mod app_key;
+mod app_load;
 mod app_media;
 mod app_menu;
 mod app_midi;
@@ -55,6 +56,7 @@ mod slicing;
 mod song_notes;
 mod sound_packs;
 mod start;
+mod system_load;
 mod transport;
 mod update;
 mod versions;
@@ -1479,6 +1481,7 @@ impl App {
             C::Template(i) => self.request(Pending::Template(i)),
             C::Shortcuts => self.win.shortcuts = true,
             C::SongNotes => self.win.song_notes.open = true,
+            C::Load => self.win.load.show(),
             C::LearningBook => self.win.learning_book.open = true,
             C::Freeze | C::Bounce => match self.arrange.selected {
                 Some(track) => {
@@ -1994,41 +1997,26 @@ impl App {
         });
         let window = egui::ViewportBuilder::default()
             .with_title(format!("{title} — {APP_NAME}"))
-            .with_inner_size([1100.0, 640.0])
-            .with_decorations(self.settings.ui.system_frame);
+            .with_inner_size([1100.0, 640.0]);
         if std::mem::take(&mut self.focus_roll_window) {
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
         }
-        let actions = ctx.show_viewport_immediate(id, window, |ui, _| {
-            let ctx = ui.ctx().clone();
-            if ctx.input(|i| i.viewport().close_requested()) {
-                self.roll_window = false;
-            }
-            // Saving, undo and Space work here as in the main window.
-            if self.pending.is_none() && !musiton_ui::text_input_focused(&ctx) {
-                self.shortcuts(&ctx);
-                if keymap::pressed(&ctx, Command::Play) {
-                    self.transport.toggle_play = true;
+        let system_frame = self.settings.ui.system_frame;
+        let actions =
+            musiton_ui::window_bar::own_window(ctx, id, window, &title, system_frame, |ui| {
+                let ctx = ui.ctx().clone();
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    self.roll_window = false;
                 }
-            }
-            let own_frame = !self.settings.ui.system_frame;
-            if own_frame {
-                let bare = musiton_ui::look::bare(ui.style());
-                egui::Panel::top("roll_title")
-                    .frame(bare)
-                    .show_separator_line(false)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| musiton_ui::window_bar::rest_of_row(ui, &title));
-                    });
-            }
-            let actions = egui::CentralPanel::default_margins()
-                .show(ui, |ui| self.piano_roll_ui(ui))
-                .inner;
-            if own_frame {
-                musiton_ui::window_bar::frame(ui);
-            }
-            actions
-        });
+                // Saving, undo and Space work here as in the main window.
+                if self.pending.is_none() && !musiton_ui::text_input_focused(&ctx) {
+                    self.shortcuts(&ctx);
+                    if keymap::pressed(&ctx, Command::Play) {
+                        self.transport.toggle_play = true;
+                    }
+                }
+                self.piano_roll_ui(ui)
+            });
         self.apply_actions(actions);
     }
 
@@ -2418,6 +2406,10 @@ impl App {
 
         self.history_window(ctx);
         self.song_notes_window(ctx);
+        if std::mem::take(&mut self.arrange.open_load) {
+            self.win.load.show();
+        }
+        self.load_window(ctx);
         if let Some(action) = self.win.learning_book.show(ctx) {
             self.run_command(ctx, action);
         }
@@ -2630,6 +2622,7 @@ impl eframe::App for App {
             app.serve_remote(ctx);
             app.take_received();
             app.update_power(ctx);
+            app.sample_load(ctx);
             musiton_plugin_host::pump();
             // Here and not in `ui`: plugin windows stay open while Musiton is minimized.
             app.poll_plugin_editors();
@@ -2639,8 +2632,9 @@ impl eframe::App for App {
         });
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         zone!("UI frame");
+        self.win.load.frame(frame.info().cpu_usage);
         let ctx = ui.ctx().clone();
         self.guarded(|app| {
             app.frame_ui(ui);
@@ -2668,6 +2662,7 @@ impl eframe::App for App {
         // It uses the window's connection, which closes after this.
         #[cfg(target_os = "linux")]
         drop(self.pinch.take());
+        self.keep_load_place();
         app_profile::finish();
     }
 }

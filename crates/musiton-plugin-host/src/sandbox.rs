@@ -224,6 +224,10 @@ enum Message {
         ok: bool,
         error: Option<String>,
     },
+    /// The editor did not open because there is none.
+    NoEditor {
+        error: String,
+    },
     Edit {
         id: u32,
         value: f64,
@@ -412,7 +416,7 @@ pub(crate) fn load(
         pending_values: std::cell::Cell::new(None),
         latency: std::cell::Cell::new(latency + max_block as u32),
         block: max_block as u32,
-        has_editor,
+        has_editor: std::cell::Cell::new(has_editor),
     };
     Ok(Plugin::new(
         format,
@@ -684,7 +688,7 @@ struct SandboxController {
     pending_values: std::cell::Cell<Option<(u64, Instant)>>,
     latency: std::cell::Cell<u32>,
     block: u32,
-    has_editor: bool,
+    has_editor: std::cell::Cell<bool>,
 }
 
 impl SandboxController {
@@ -852,7 +856,7 @@ impl Controller for SandboxController {
     }
 
     fn has_editor(&self) -> bool {
-        self.has_editor
+        self.has_editor.get()
     }
 
     fn external_editor(&self, title: &str) -> Option<Result<(), PluginError>> {
@@ -861,6 +865,10 @@ impl Controller for SandboxController {
                 title: title.to_owned(),
             }) {
                 Ok(Message::Done { ok: true, .. }) => Ok(()),
+                Ok(Message::NoEditor { error }) => {
+                    self.has_editor.set(false);
+                    Err(PluginError::Failed(error))
+                }
                 Ok(Message::Done { error, .. }) => {
                     Err(PluginError::Failed(error.unwrap_or_default()))
                 }
@@ -1059,7 +1067,12 @@ fn answer(plugin: &mut Plugin, req: Request) -> Option<Message> {
             Some(bytes) => plugin.set_state(&bytes),
             None => Err(PluginError::Failed("bad state".into())),
         }),
-        Request::OpenEditor { title } => done(plugin.open_editor(&title)),
+        Request::OpenEditor { title } => match plugin.open_editor(&title) {
+            Err(e) if !plugin.has_editor() => Message::NoEditor {
+                error: e.to_string(),
+            },
+            result => done(result),
+        },
         Request::Quit => return None,
     })
 }

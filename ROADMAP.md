@@ -262,6 +262,7 @@ Mixing and effects:
 - [x] Multiband distortion (Roar)
 - [x] One-knob loudness effect (Soundgoodizer)
 - [x] Parallel effect chains
+- [x] Load window: what every track and effect costs, history, cores, graphics (owner, 2027-01-01)
 - [ ] The level of a track moves any knob (peak controller)
 - [ ] Formulas that move knobs
 - [ ] Macro snapshots: store the state of the macros and switch between them

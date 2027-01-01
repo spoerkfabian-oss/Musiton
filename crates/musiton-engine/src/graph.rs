@@ -1,8 +1,11 @@
 //! Building (UI thread) and running (audio thread) a graph of [`AudioNode`]s.
 
+use std::sync::Arc;
+
 use musiton_core::ids::ParamId;
 use musiton_core::profile;
 
+use crate::load::NodeLoads;
 use crate::node::{AudioIo, AudioNode, Event, ProcessContext};
 use crate::parallel::Workers;
 
@@ -53,6 +56,16 @@ impl GraphBuilder {
     pub fn add(&mut self, node: Box<dyn AudioNode>) -> NodeIdx {
         self.nodes.push(node);
         NodeIdx(self.nodes.len() as u32 - 1)
+    }
+
+    /// Number of nodes so far: the index the next one gets.
+    pub fn len(&self) -> u32 {
+        self.nodes.len() as u32
+    }
+
+    /// No node yet.
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
     }
 
     /// Feeds output channel `src_ch` of `src` into input `dst_ch` of `dst` (summed).
@@ -161,6 +174,7 @@ impl GraphBuilder {
                 .collect();
             outs.push(vec![vec![0.0; max_block]; node.num_outputs()]);
             slots.push(Slot {
+                index: node_i,
                 label: profile::node_label(node.profile_name()),
                 inputs: vec![vec![0.0; max_block]; node.num_inputs()],
                 node,
@@ -175,6 +189,7 @@ impl GraphBuilder {
             slot_of,
             output,
             max_block,
+            loads: Arc::new(NodeLoads::new(n)),
         })
     }
 }
@@ -189,6 +204,8 @@ struct Feed {
 /// the outputs of finished levels can be read while the next level runs).
 struct Slot {
     node: Box<dyn AudioNode>,
+    /// Its [`NodeIdx`].
+    index: usize,
     /// Name of the node's zone in profiles.
     label: profile::NodeLabel,
     inputs: Vec<Vec<f32>>,
@@ -204,7 +221,9 @@ impl Slot {
         done: &[Vec<Vec<f32>>],
         ctx: &ProcessContext,
         frames: usize,
+        loads: &NodeLoads,
     ) {
+        let begun = loads.begin();
         let _zone = profile::begin_zone(self.label);
         for buf in &mut self.inputs {
             if let Some(b) = buf.get_mut(..frames) {
@@ -229,6 +248,7 @@ impl Slot {
         let events: &[Event] = &[];
         let mut io = AudioIo::new(&self.inputs, outputs, frames);
         self.node.process(ctx, &mut io, events);
+        loads.end(self.index, begun);
     }
 }
 
@@ -243,9 +263,15 @@ pub struct CompiledGraph {
     slot_of: Vec<usize>,
     output: usize,
     max_block: usize,
+    loads: Arc<NodeLoads>,
 }
 
 impl CompiledGraph {
+    /// What each node costs, for the thread that shows it.
+    pub fn loads(&self) -> Arc<NodeLoads> {
+        self.loads.clone()
+    }
+
     /// Largest block this graph can process.
     pub fn max_block(&self) -> usize {
         self.max_block
@@ -257,6 +283,7 @@ impl CompiledGraph {
     pub fn process(&mut self, ctx: &ProcessContext, workers: Option<&mut Workers>) {
         let frames = ctx.frames.min(self.max_block);
         let mut workers = workers.filter(|w| w.threads() > 0);
+        let loads = &*self.loads;
         for &(start, end) in &self.levels {
             let (Some(slots), Some((done, rest))) = (
                 self.slots.get_mut(start..end),
@@ -270,11 +297,13 @@ impl CompiledGraph {
             let done: &[Vec<Vec<f32>>] = done;
             match workers.as_deref_mut() {
                 Some(w) if slots.len() > 1 => {
-                    w.for_each_pair(slots, outs, &|slot, out| slot.run(out, done, ctx, frames));
+                    w.for_each_pair(slots, outs, &|slot, out| {
+                        slot.run(out, done, ctx, frames, loads)
+                    });
                 }
                 _ => {
                     for (slot, out) in slots.iter_mut().zip(outs.iter_mut()) {
-                        slot.run(out, done, ctx, frames);
+                        slot.run(out, done, ctx, frames, loads);
                     }
                 }
             }

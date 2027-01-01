@@ -279,6 +279,15 @@ pub enum Theme {
     System,
 }
 
+/// Where a window was when it was closed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    /// Top left corner, where the system tells it (not on Wayland).
+    pub at: Option<[f32; 2]>,
+    /// Width and height of its contents.
+    pub size: [f32; 2],
+}
+
 /// User interface settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -315,6 +324,8 @@ pub struct UiSettings {
     pub hide_browser: bool,
     /// The system draws the window's title bar and buttons instead of Musiton.
     pub system_frame: bool,
+    /// Where the load window was.
+    pub load_window: Option<WindowPlace>,
     /// The set of keyboard shortcuts and the user's own keys.
     pub keys: musiton_ui::keymap::KeySettings,
 }
@@ -337,6 +348,7 @@ impl Default for UiSettings {
             timesaver: true,
             hide_browser: false,
             system_frame: false,
+            load_window: None,
             keys: Default::default(),
         }
     }
@@ -479,6 +491,10 @@ mod tests {
                     timesaver: false,
                     hide_browser: true,
                     system_frame: true,
+                    load_window: Some(WindowPlace {
+                        at: Some([40.0, -5.5]),
+                        size: [500.0, 400.0],
+                    }),
                     keys: {
                         use musiton_ui::keymap::{Chord, Command, KeySet, KeySettings};
                         let mut keys = KeySettings {

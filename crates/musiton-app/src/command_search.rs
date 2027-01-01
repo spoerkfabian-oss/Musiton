@@ -36,6 +36,7 @@ pub enum AppCommand {
     Template(usize),
     Shortcuts,
     SongNotes,
+    Load,
     LearningBook,
     Quit,
 }
@@ -232,6 +233,11 @@ const ENTRIES: &[Entry] = &[
         "Song notes",
         "text ideas to-do credits lyrics",
         AppCommand::SongNotes,
+    ),
+    app(
+        "Load (CPU and graphics)",
+        "performance monitor slow dropouts memory gpu cores expensive",
+        AppCommand::Load,
     ),
     app(
         "Learning book",

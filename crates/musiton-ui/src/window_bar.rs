@@ -266,6 +266,36 @@ fn edges(r: Rect) -> [(ResizeDirection, CursorIcon, Rect); 8] {
     ]
 }
 
+/// Shows a window of its own beside the main one, with Musiton's frame unless the system
+/// draws it. `title` stands in its top row; `contents` may ask for its close button through
+/// `ViewportInfo::close_requested`.
+pub fn own_window<R>(
+    ctx: &egui::Context,
+    id: egui::ViewportId,
+    window: egui::ViewportBuilder,
+    title: &str,
+    system_frame: bool,
+    mut contents: impl FnMut(&mut Ui) -> R,
+) -> R {
+    let window = window.with_decorations(system_frame);
+    ctx.show_viewport_immediate(id, window, |ui, _| {
+        if !system_frame {
+            let bare = crate::look::bare(ui.style());
+            egui::Panel::top("window_title")
+                .frame(bare)
+                .show_separator_line(false)
+                .show(ui, |ui| ui.horizontal(|ui| rest_of_row(ui, title)));
+        }
+        let out = egui::CentralPanel::default_margins()
+            .show(ui, &mut contents)
+            .inner;
+        if !system_frame {
+            frame(ui);
+        }
+        out
+    })
+}
+
 /// The parts of the window's frame that lie on top of everything else. Call it last.
 pub fn frame(ui: &mut Ui) {
     resize(ui);

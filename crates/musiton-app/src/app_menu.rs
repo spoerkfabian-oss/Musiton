@@ -17,6 +17,7 @@ impl App {
 
     pub(crate) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let mut restart = false;
+        let mut show_load = false;
         ui.horizontal(|ui| {
             if let Some(err) = &self.audio_io.error {
                 ui.colored_label(ui.visuals().error_fg_color, format!("Audio: {err}"));
@@ -40,12 +41,16 @@ impl App {
                     ui.separator();
                     let shared = engine.shared();
                     let load = shared.cpu_load();
-                    ui.add(
-                        egui::ProgressBar::new(load.clamp(0.0, 1.0))
-                            .corner_radius(0.0)
-                            .desired_width(80.0)
-                            .text(format!("CPU {:.0} %", load * 100.0)),
-                    );
+                    let bar = egui::ProgressBar::new(load.clamp(0.0, 1.0))
+                        .corner_radius(0.0)
+                        .desired_width(80.0)
+                        .text(format!("CPU {:.0} %", load * 100.0));
+                    show_load = ui
+                        .add(bar)
+                        .interact(egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Click: what each track and effect costs")
+                        .clicked();
                     ui.separator();
                     ui.label(format!("Dropouts: {}", shared.xruns()));
                     if ui.small_button("reset").clicked() {
@@ -108,6 +113,9 @@ impl App {
         });
         if restart {
             self.restart_audio();
+        }
+        if show_load {
+            self.win.load.show();
         }
     }
 
@@ -444,6 +452,8 @@ pub(crate) struct Windows {
     pub(crate) history: bool,
     /// Edit → Song notes.
     pub(crate) song_notes: crate::song_notes::SongNotes,
+    /// Click on "CPU" or View → Load.
+    pub(crate) load: crate::app_load::LoadWindow,
     pub(crate) learning_book: crate::learning_book::LearningBook,
     /// The MIDI controller window is open.
     pub(crate) controller: bool,

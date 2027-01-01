@@ -19,6 +19,7 @@ pub mod icons;
 pub mod key_edit;
 pub mod keymap;
 pub mod layers;
+pub mod load_view;
 pub mod look;
 pub mod midi_picture;
 pub mod mixer;
