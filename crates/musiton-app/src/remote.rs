@@ -732,7 +732,7 @@ mod tests {
             "zones": [{"path": "C:/x.wav", "root_key": "C4"}], "text": "la",
             "chords": [{"bar": 1, "chord": "Am7"}], "part": "Bass", "beats": 4, "unit": 4});
         let names = musiton_app::mcp::tool_names();
-        assert_eq!(names.len(), 65);
+        assert_eq!(names.len(), 66);
         for name in names {
             let mut args = args.clone();
             if ["add_effect", "remove_path"].contains(&name) {
