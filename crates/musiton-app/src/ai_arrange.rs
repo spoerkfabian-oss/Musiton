@@ -302,6 +302,9 @@ pub(crate) fn set_tempo(p: &Project, bpm: f64, bar: Option<f64>, ramp: bool) -> 
     let tick = beat_tick(&p.meter(), bar, 0.0)?;
     let mut points = p.tempo.points().to_vec();
     points.retain(|x| x.tick != tick);
+    if ramp && points.iter().all(|x| x.tick < tick) {
+        return Err("no later tempo change to glide to: add that one first".into());
+    }
     points.push(TempoPoint { tick, bpm, ramp });
     Ok((Edit::SetTempo(TempoMap::from_points(points)), json!({})))
 }
@@ -730,18 +733,13 @@ mod tests {
             run(&mut p, json!({"action": "set_markers", "markers": all})).unwrap();
             assert_eq!(p.markers.len(), n);
         }
-        run(
-            &mut p,
-            json!({"action": "set_tempo", "bpm": 120, "bar": 1, "ramp": true}),
-        )
-        .unwrap();
-        run(&mut p, json!({"action": "set_tempo", "bpm": 140, "bar": 3})).unwrap();
+        let ramp = json!({"action": "set_tempo", "bpm": 120, "bar": 1, "ramp": true});
+        assert!(run(&mut p, ramp.clone()).is_err(), "nothing to glide to");
+        let later = json!({"action": "set_tempo", "bpm": 140, "bar": 3});
+        run(&mut p, later).unwrap();
+        run(&mut p, ramp).unwrap();
         let middle = p.tempo.bpm_at(4.0 * PPQ as f64);
-        assert!(
-            (middle - 130.0).abs() < 1e-6,
-            "{middle} {:?}",
-            p.tempo.points()
-        );
+        assert!((middle - 130.0).abs() < 1e-6, "{middle}");
         run(&mut p, json!({"action": "set_tempo", "bpm": 90})).unwrap();
         assert_eq!(p.tempo.points().len(), 1);
         for bad in [

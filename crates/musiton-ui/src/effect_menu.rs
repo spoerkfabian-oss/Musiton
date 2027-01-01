@@ -35,7 +35,10 @@ struct Search {
     height: f32,
 }
 
-const PARALLEL: [(&str, &str, fn(DeviceId) -> DeviceSlot); 2] = [
+/// Name, hint and what it adds.
+type ParallelEntry = (&'static str, &'static str, fn(DeviceId) -> DeviceSlot);
+
+const PARALLEL: [ParallelEntry; 2] = [
     (
         "Parallel paths",
         "Send the sound through several effect chains at once",
