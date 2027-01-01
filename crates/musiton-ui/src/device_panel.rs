@@ -944,7 +944,7 @@ fn parallel_type() -> DeviceType {
     DeviceType {
         type_id: parallel::TYPE_ID,
         name: parallel::NAME,
-        params: &parallel::PARAMS,
+        params: &crate::parallel_view::KNOBS,
         uses_samples: false,
         own_sound: false,
         listed: false,

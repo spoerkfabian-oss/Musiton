@@ -1,6 +1,8 @@
 //! The list of paths in a parallel device: one line per path with what it hears, its level,
 //! pan, mute and solo. The selected path's effects are shown below it (`device_panel`).
 
+use std::sync::LazyLock;
+
 use egui::Ui;
 use musiton_core::ids::{DeviceId, TrackId};
 use musiton_core::parallel::{id, HEARS, PARAMS, SLOTS};
@@ -12,6 +14,20 @@ use crate::UiAction;
 
 /// Width of a path's name.
 const NAME_WIDTH: f32 = 130.0;
+
+/// The knobs of a parallel device. Level and pan are called just that: they are shown for one
+/// path at a time.
+pub(crate) static KNOBS: LazyLock<Vec<ParamInfo>> = LazyLock::new(|| {
+    let mut knobs = PARAMS.to_vec();
+    for p in &mut knobs {
+        match id::slot_of(p.id.0) {
+            Some(slot) if p.id.0 == id::level(slot) => p.name = "Level",
+            Some(slot) if p.id.0 == id::pan(slot) => p.name = "Pan",
+            _ => {}
+        }
+    }
+    knobs
+});
 
 fn info(param: u64) -> Option<&'static ParamInfo> {
     PARAMS.iter().find(|p| p.id.0 == param)
@@ -234,7 +250,7 @@ fn hears_menu(ui: &mut Ui, track: TrackId, d: &DeviceSlot, slot: u8, actions: &m
     let now = d.param(param).unwrap_or(0.0).round().max(0.0) as usize;
     let mut pick = now;
     egui::ComboBox::from_id_salt(("path-hears", d.id, slot))
-        .width(92.0)
+        .width(100.0)
         .selected_text(HEARS.get(now).copied().unwrap_or("?"))
         .show_ui(ui, |ui| {
             for (i, name) in HEARS.iter().enumerate() {

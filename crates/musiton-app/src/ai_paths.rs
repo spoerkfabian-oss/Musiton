@@ -114,3 +114,62 @@ pub fn in_path_json(t: &Track, d: &DeviceSlot) -> Value {
     at.map(|at| json!({"device": device(at), "path": at.slot + 1}))
         .into()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::{edit_for, SongEdit};
+
+    fn apply(p: &mut Project, edit: Value) -> Result<Value, String> {
+        let edit: SongEdit = serde_json::from_value(edit).map_err(|e| e.to_string())?;
+        let (edit, out) = edit_for(p, edit)?;
+        edit.apply(p);
+        Ok(out)
+    }
+
+    #[test]
+    fn an_assistant_builds_lists_and_removes_paths() {
+        let mut p = Project::default();
+        let track = json!({"action": "add_track", "name": "Lead", "instrument": "polysynth"});
+        apply(&mut p, track).unwrap();
+        let mut run = |edit: Value| apply(&mut p, edit);
+        let made = run(json!({"action": "add_parallel", "track": "Lead"})).unwrap();
+        assert_eq!(made["device"], 1);
+        let path = run(json!({"action": "add_path", "track": "Lead", "device": 1, "name": "Hall"}));
+        assert_eq!(path.unwrap()["path"], 2);
+        for at in ["hall", "2"] {
+            run(
+                json!({"action": "add_effect", "track": "Lead", "effect": "reverb",
+                "path": {"device": 1, "path": at}}),
+            )
+            .unwrap();
+        }
+        let wrong = run(
+            json!({"action": "add_effect", "track": "Lead", "effect": "reverb",
+            "path": {"device": 1, "path": "0"}}),
+        );
+        assert!(wrong.unwrap_err().contains("Original, Hall"));
+        let wrong = run(json!({"action": "add_path", "track": "Lead", "device": 0, "name": "x"}));
+        assert!(wrong.unwrap_err().contains("not a parallel device"));
+        // A parallel device needs its paths: it does not come from `add_effect`.
+        let wrong = run(json!({"action": "add_effect", "track": "Lead", "effect": "parallel"}));
+        assert!(wrong.is_err());
+        let t = &p.tracks[0];
+        assert_eq!(paths_json(&t.devices[1])[1]["name"], "Hall");
+        assert_eq!(paths_json(&t.devices[2]), Value::Null);
+        assert_eq!(
+            in_path_json(t, &t.devices[2]),
+            json!({"device": 1, "path": 2})
+        );
+        let gone = json!({"action": "remove_path", "track": "Lead",
+            "path": {"device": 1, "path": "Hall"}});
+        apply(&mut p, gone).unwrap();
+        assert_eq!(p.tracks[0].devices.len(), 2);
+        let last = json!({"action": "remove_path", "track": "Lead",
+            "path": {"device": 1, "path": "Original"}});
+        assert!(apply(&mut p, last).unwrap_err().contains("last path"));
+        let all = json!({"action": "remove_device", "track": "Lead", "device": 1});
+        apply(&mut p, all).unwrap();
+        assert_eq!(p.tracks[0].devices.len(), 1);
+    }
+}

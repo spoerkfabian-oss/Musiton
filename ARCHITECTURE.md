@@ -206,7 +206,13 @@ pub enum Clip { Audio(AudioClip), Midi(MidiClip) }
 pub struct AudioClip { id, asset, start: Tick, length: Tick, source_offset, gain_db, fade_in, fade_out, muted }
 pub struct MidiClip  { id, start: Tick, length: Tick, notes: Vec<Note> }
 pub struct Note { pitch: u8, velocity: u8, start: Tick /* relative to clip */, length: Tick, channel: u8 }
-pub struct DeviceSlot { id: DeviceId, bypass: bool, kind: DeviceKind }
+pub struct DeviceSlot { id: DeviceId, bypass: bool, kind: DeviceKind,
+                        paths: Vec<ParallelPath> /* of a `parallel` device: slot + name */,
+                        path: Option<PathRef> /* the path this effect is in: device + slot */ }
+// The device list stays flat: an effect in a parallel path sits in `Track::devices` like any
+// other, so automation, modulators, plugins and undo need no special case. `chain_at(devices,
+// place)` lists one chain; remove and move devices with `remove_device` / `take_device`, which
+// take a parallel device's effects along. A `path` that no longer exists means the main chain.
 pub enum DeviceKind { Builtin { type_id: String, params: Vec<(u64, f32)> /* only changed ones */, samples } }
                     // Vst3 { … } comes with phase 12
 pub struct AutomationLane { target: ParamTarget /* Volume | Pan | Device{device,param} */,
@@ -265,6 +271,7 @@ pub enum EngineCommand { Play, Stop, CountIn{..}, Locate(SamplePos), SetLoop(..)
 3. Run the graph in topological order:
    1. **Per track:** clip audio, or MIDI events into the instrument. On instrument tracks the events first pass the MIDI-effect chain inside `MidiTrack` (`musiton_engine::midi_fx::MidiEffect`, effects in `musiton-devices/src/midi_fx/`): no allocation (fixed `EventBuf`s, `PendingQueue`), steps from absolute song positions (block-size independent), a free-running clock while stopped, and a `NoteLedger` at the chain's end so no note hangs. The recording tap sits before the chain. Knobs use `midi_fx_param(slot, id)` = `(1 << 40) + slot·1024 + id`, bypass at id 1000.
    2. **Effects:** each in an `FxSlot`, which gives click-free bypass. Effects that allow it (`AudioNode::sleeps_in_silence`: EQ, compressor, saturation, limiter, utility, gate, transient shaper, delay, reverb, bit crusher, multiband, analyzer, chorus, flanger, phaser, auto filter, tremolo) sleep after 0.5 s of silence in and out (−120 dB) and wake with the next sound. Instruments sleep the same way inside `MidiTrack` (`AudioNode::is_idle`: no key held, no voice sounding, silent for 0.5 s) until the next event; plugins never sleep. A sleeping node gets `skip` instead of `process`: LFOs, envelopes, noise and free-running oscillators move on **sample by sample exactly as awake**, so waking up sounds the same whenever sleep began (R-5; `musiton-devices/tests/sleep.rs` compares with nodes that never sleep at three block sizes). Share the per-sample step between `process` and `skip`; one jump over the block rounds differently. Tempo-synced effects take the beat of every sample from `effects::song_clock` (tempo map read at absolute multiples of 32 samples, so ramps do not depend on the block size). An effect with latency that is switched on again first runs unheard for that long, so it never plays sound from before the bypass.
+      A parallel device (`musiton-engine/src/nodes/parallel.rs`) is several nodes: a `BandSplit` if a path hears only a band, then per path its effects and a `LatencyDelay` to the slowest path, then `PathMix` (level, pan, mute, solo, bypass against the equally late dry sound). Its settings are in `musiton_core::parallel`.
    3. **Strip:** fader, pan and mute/solo. A silent strip whose meter has run down only outputs silence.
    4. **Sends.**
    5. **Output:** to its bus or to master.
