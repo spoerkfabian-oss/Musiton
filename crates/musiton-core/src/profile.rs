@@ -22,8 +22,8 @@ pub const BUILT_IN: bool = cfg!(feature = "profiling");
 pub enum ProfileTarget {
     /// A `.trace` file (replaced if it exists; missing folders are created).
     File(PathBuf),
-    /// Timesaver's window on this computer (its "Live" button). It may be opened before or
-    /// after Musiton; nothing is recorded while it is not there.
+    /// Timesaver on this computer: its "Live" button, or its measuring in the background,
+    /// which is started if it is installed. Nothing is sent while neither is there.
     Live,
 }
 
@@ -116,6 +116,13 @@ mod on {
     /// Tells Timesaver which program this is. Call it before the first [`start`].
     pub fn set_program(name: &str, build: &str) {
         trace_client::set_program(name, build);
+    }
+
+    /// Keeps the last half minute or so of every live recording on disk, for finding out
+    /// what led to a crash. It is deleted at a normal end ([`finish`]). Call it once, before
+    /// the first [`start`]; from then on live recordings record all the time.
+    pub fn remember_crashes() {
+        trace_client::enable_crash_memory();
     }
 
     /// Starts recording. **Not real-time safe.**
@@ -307,6 +314,10 @@ mod off {
     /// Does nothing.
     #[inline(always)]
     pub fn set_program(_name: &str, _build: &str) {}
+
+    /// Does nothing.
+    #[inline(always)]
+    pub fn remember_crashes() {}
 
     /// Always fails: this build has no profiler.
     #[inline(always)]

@@ -259,7 +259,7 @@ Mixing and effects:
 - [x] Stutter / tape stop / scratch effect on drawn patterns (Gross Beat)
 - [x] Convolution reverb (rooms from impulse responses)
 - [ ] Vocoder (dropped earlier, wanted again)
-- [ ] Multiband distortion (Roar)
+- [x] Multiband distortion (Roar)
 - [x] One-knob loudness effect (Soundgoodizer)
 - [ ] Parallel effect chains
 - [ ] The level of a track moves any knob (peak controller)

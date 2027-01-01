@@ -1,5 +1,6 @@
 //! Timesaver, the monitoring tool (cargo feature `profiling`, on by default): Musiton offers
-//! its measurements as long as it runs, `--profile` and the entries in the Options menu.
+//! its measurements and keeps the latest ones for after a crash as long as it runs,
+//! `--profile` and the entries in the Options menu.
 
 use std::path::{Path, PathBuf};
 
@@ -14,10 +15,11 @@ pub const LIVE_ARG: &str = "--profile";
 /// Records them into a `.trace` file from the start until Musiton is closed.
 pub const FILE_ARG: &str = "--profile=file";
 
-/// Starts the recording asked for on the command line. Without one Musiton waits for
-/// Timesaver, unless `watch` is off: nothing is recorded until its window is open.
+/// Starts the recording asked for on the command line. Without one Timesaver may watch,
+/// unless `watch` is off.
 pub fn start_from_args(args: &[String], watch: bool) {
     profile::set_program("Musiton", crate::update::BUILD.unwrap_or("dev"));
+    profile::remember_crashes();
     let asked = args.iter().find_map(|a| match a.as_str() {
         LIVE_ARG => Some(Some(ProfileTarget::Live)),
         FILE_ARG => Some(new_file()),
@@ -82,8 +84,9 @@ impl App {
         if ui
             .checkbox(&mut live, text)
             .on_hover_text(
-                "For finding stutters and bugs: open Timesaver and click \"Live\". \
-                 The data stays on this computer; nothing is recorded while Timesaver is closed",
+                "For finding stutters and crashes: an installed Timesaver measures along, \
+                 and after a crash the last half minute is kept. \
+                 The data stays on this computer",
             )
             .changed()
         {

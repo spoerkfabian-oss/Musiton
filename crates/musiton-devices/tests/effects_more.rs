@@ -35,6 +35,7 @@ fn golden_renders() {
         "loudness",
         "vintage",
         "convolution",
+        "multidrive",
     ] {
         let out = render(name, &[], &input);
         assert!(out.iter().flatten().all(|s| s.is_finite()), "{name}");

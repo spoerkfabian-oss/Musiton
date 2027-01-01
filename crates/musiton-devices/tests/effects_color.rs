@@ -8,7 +8,7 @@ use common::*;
 use musiton_core::ids::ParamId;
 use musiton_core::{MeterSegment, TempoMap};
 use musiton_devices::create_effect;
-use musiton_devices::effects::{bitcrusher, convolution, loudness, multiband, vintage};
+use musiton_devices::effects::{bitcrusher, convolution, loudness, multiband, multidrive, vintage};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 use musiton_engine::nodes::FxSlot;
 
@@ -587,4 +587,72 @@ fn a_recording_replaces_the_room() {
         (second.1 / first.1 - 0.5).abs() < 0.01,
         "{first:?} {second:?}"
     );
+}
+
+/// Clean in all three bands.
+fn all_clean() -> Vec<(u64, f32)> {
+    let clean = multidrive::kind::CLEAN;
+    (0..3)
+        .map(|b| (multidrive::id::character(b), clean))
+        .collect()
+}
+
+#[test]
+fn a_clean_multiband_distortion_adds_up_flat_at_every_mix() {
+    use multidrive::id;
+    for hz in [60.0, 150.0, 600.0, 2_500.0, 6_000.0] {
+        for mix in [0.0, 0.5, 1.0] {
+            let mut p = all_clean();
+            p.extend([(id::MIX, mix), (id::TONE, 20_000.0)]);
+            let input = sine(hz, 0.5, 48_000);
+            let out = render("multidrive", &p, &input);
+            let change = 20.0 * (rms(&out[0][24_000..]) / rms(&input[0][24_000..])).log10();
+            // The tone knob at its end still takes a little off the top.
+            let room = if hz > 5_000.0 { 0.5 } else { 0.1 };
+            assert!(change.abs() < room, "{hz} Hz, mix {mix}: {change} dB");
+        }
+    }
+}
+
+#[test]
+fn a_band_of_the_multiband_distortion_only_distorts_its_own_part() {
+    use multidrive::{id, kind};
+    let clean = all_clean();
+    let mut dirty = clean.clone();
+    dirty[1].1 = kind::HARD;
+    dirty.push((id::drive(id::MID), 30.0));
+    let differs = |hz: f32| {
+        let input = sine(hz, 0.5, 24_000);
+        let a = render("multidrive", &clean, &input);
+        let b = render("multidrive", &dirty, &input);
+        worst(&a[0][12_000..], &b[0][12_000..])
+    };
+    // 40 Hz is almost two octaves below the split at 150 Hz.
+    assert!(differs(700.0) > 0.1, "{}", differs(700.0));
+    assert!(differs(40.0) < 0.1, "{}", differs(40.0));
+}
+
+#[test]
+fn octave_up_doubles_the_pitch() {
+    use multidrive::{id, kind};
+    let mut p = all_clean();
+    p[1].1 = kind::OCTAVE;
+    p.push((id::drive(id::MID), 0.0));
+    let out = render("multidrive", &p, &sine(500.0, 0.5, 48_000));
+    let tail = &out[0][24_000..];
+    // How much of a pure tone of `hz` is in there.
+    let level = |hz: f32| {
+        let turn = |i: usize| i as f32 * hz / SR * std::f32::consts::TAU;
+        let sum = |f: fn(f32) -> f32| -> f32 {
+            let parts = tail.iter().enumerate().map(|(i, x)| x * f(turn(i)));
+            parts.sum::<f32>()
+        };
+        sum(f32::sin).hypot(sum(f32::cos))
+    };
+    assert!(level(1_000.0) > 20.0 * level(500.0));
+}
+
+#[test]
+fn a_multiband_distortion_wakes_up_the_same_at_every_block_size() {
+    waking_ignores_the_block_size("multidrive", &[]);
 }

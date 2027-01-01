@@ -40,6 +40,7 @@ fn main() -> anyhow::Result<()> {
     let settings = Settings::default_path().map(|p| Settings::load_from(&p));
     let build = option_env!("MUSITON_BUILD").unwrap_or("dev");
     profile::set_program(APP_NAME, build);
+    profile::remember_crashes();
     if profile::BUILT_IN && settings.unwrap_or_default().ui.timesaver {
         if let Err(e) = profile::start(ProfileTarget::Live) {
             tracing::error!("profiling: {e}");

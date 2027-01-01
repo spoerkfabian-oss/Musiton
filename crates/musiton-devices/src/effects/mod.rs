@@ -17,6 +17,7 @@ pub mod limiter;
 pub mod loudness;
 pub mod modulation;
 pub mod multiband;
+pub mod multidrive;
 pub mod phaser;
 pub mod presets;
 pub mod reverb;

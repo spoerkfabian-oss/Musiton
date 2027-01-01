@@ -182,6 +182,7 @@ pub fn pictures(look: &Look) -> Vec<Picture> {
         "chorus" | "flanger" | "phaser" => out.push(lfo(look, "Rate", None)),
         "tremolo" => out.push(tremolo(look)),
         "bitcrusher" => out.push(crate::color_fx_picture::bitcrusher(look)),
+        "multidrive" => out.push(crate::color_fx_picture::multidrive(look)),
         "multiband" => out.extend(crate::color_fx_picture::multiband(look)),
         "loudness" => out.push(crate::color_fx_picture::loudness(look)),
         "vintage" => out.extend(crate::color_fx_picture::vintage(look)),
