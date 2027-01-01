@@ -5,9 +5,11 @@ use std::collections::{HashMap, HashSet};
 
 use egui::{Color32, Pos2, Sense, Stroke, Ui};
 use musiton_core::ids::{AssetId, DeviceId, TrackId};
+use musiton_core::parallel;
 use musiton_core::params::{ParamInfo, ParamKind};
 use musiton_project::{
-    AutoMode, DeviceKind, DeviceSlot, Edit, MidiMap, ParamTarget, Project, Track, TrackKind,
+    AutoMode, DeviceKind, DeviceSlot, Edit, MidiMap, ParamTarget, PathRef, Project, Track,
+    TrackKind,
 };
 
 use crate::analyzer_view::{AnalyzerFrame, AnalyzerState};
@@ -279,6 +281,8 @@ pub struct DevicePanel {
     selected_layer: HashMap<DeviceId, u8>,
     /// Devices folded to their title.
     folded: HashSet<DeviceId>,
+    /// The path shown per parallel device.
+    selected_path: HashMap<DeviceId, u8>,
 }
 
 /// The arrow that folds device `id` to its title or opens it again; whether it is folded.
@@ -299,6 +303,17 @@ fn fold_button(ui: &mut Ui, folded: &mut HashSet<DeviceId>, id: DeviceId) -> boo
 }
 
 impl DevicePanel {
+    fn memory(&mut self) -> RackMemory<'_> {
+        RackMemory {
+            sizes: &mut self.sizes,
+            preset_at: &mut self.fx_preset_at,
+            analyzers: &mut self.analyzers,
+            compare: &mut self.compare,
+            folds: &mut self.folded,
+            paths: &mut self.selected_path,
+        }
+    }
+
     /// The pad selected in pad instrument `device` (0-based), if one was clicked.
     pub fn selected_pad(&self, device: DeviceId) -> Option<u8> {
         self.selected_pad.get(&device).copied()
@@ -428,13 +443,7 @@ impl DevicePanel {
                 t,
                 input,
                 Rack::Midi,
-                (
-                    &mut self.sizes,
-                    &mut self.fx_preset_at,
-                    &mut self.analyzers,
-                    &mut self.compare,
-                    &mut self.folded,
-                ),
+                self.memory(),
                 &mut actions,
             );
             ui.separator();
@@ -449,13 +458,7 @@ impl DevicePanel {
             t,
             input,
             Rack::Audio,
-            (
-                &mut self.sizes,
-                &mut self.fx_preset_at,
-                &mut self.analyzers,
-                &mut self.compare,
-                &mut self.folded,
-            ),
+            self.memory(),
             &mut actions,
         );
         ui.separator();
@@ -909,15 +912,52 @@ enum Rack {
     Audio,
 }
 
-/// What the panel remembers for the devices of a rack: picture sizes, chosen presets,
-/// analyzers, A/B comparisons and which devices are folded.
-type RackMemory<'a> = (
-    &'a mut PerDevice<PicSize>,
-    &'a mut PerDevice<usize>,
-    &'a mut PerDevice<AnalyzerState>,
-    &'a mut PerDevice<crate::compare::Compare>,
-    &'a mut HashSet<DeviceId>,
-);
+/// What the panel remembers for the devices of a rack.
+struct RackMemory<'a> {
+    /// Picture sizes.
+    sizes: &'a mut PerDevice<PicSize>,
+    /// Chosen presets.
+    preset_at: &'a mut PerDevice<usize>,
+    analyzers: &'a mut PerDevice<AnalyzerState>,
+    /// A/B comparisons.
+    compare: &'a mut PerDevice<crate::compare::Compare>,
+    /// Devices folded to their title.
+    folds: &'a mut HashSet<DeviceId>,
+    /// The path shown per parallel device.
+    paths: &'a mut PerDevice<u8>,
+}
+
+/// What a rack is drawn from.
+struct RackView<'a> {
+    project: &'a Project,
+    t: &'a Track,
+    input: &'a PanelInput<'a>,
+    midi: bool,
+    /// All its devices, also those in parallel paths.
+    chain: Vec<DeviceSlot>,
+    types: &'a [DeviceType],
+    parallel: DeviceType,
+}
+
+/// The parallel device as a device type: its knobs, without presets.
+fn parallel_type() -> DeviceType {
+    DeviceType {
+        type_id: parallel::TYPE_ID,
+        name: parallel::NAME,
+        params: &parallel::PARAMS,
+        uses_samples: false,
+        own_sound: false,
+        listed: false,
+        sfz: false,
+        presets: Vec::new(),
+        quick: &[],
+        drum_param: None,
+        root_param: None,
+        sidechain_param: None,
+        pads: None,
+        layers: None,
+    }
+}
 
 /// A rack of track `t`: its MIDI effects or its audio effects.
 fn rack(
@@ -926,32 +966,70 @@ fn rack(
     t: &Track,
     input: &PanelInput,
     which: Rack,
-    (sizes, preset_at, analyzers, compare, folds): RackMemory,
+    mut memory: RackMemory,
     actions: &mut Vec<UiAction>,
 ) {
     let midi = which == Rack::Midi;
-    let instrument = t.kind == TrackKind::Instrument;
-    let first = usize::from(instrument && !t.devices.is_empty());
     let (chain, types): (Vec<DeviceSlot>, &[DeviceType]) = if midi {
         (t.midi_effects.clone(), input.midi_effects)
     } else {
+        let first = usize::from(t.kind == TrackKind::Instrument && !t.devices.is_empty());
         (
             t.devices.get(first..).unwrap_or(&[]).to_vec(),
             input.effects,
         )
     };
-    let set_chain = |chain: Vec<DeviceSlot>| {
-        if midi {
+    let view = RackView {
+        project,
+        t,
+        input,
+        midi,
+        chain,
+        types,
+        parallel: parallel_type(),
+    };
+    ui.horizontal(|ui| {
+        ui.label(crate::look::title(if midi {
+            "MIDI effects"
+        } else {
+            "Effects"
+        }));
+        view.add_menu(ui, None, actions);
+        match (view.chain.is_empty(), midi) {
+            (true, true) => {
+                ui.weak("None yet. They change the notes before the instrument plays them.");
+            }
+            (true, false) => {
+                ui.weak("No effects yet.");
+            }
+            (false, _) => {
+                ui.weak("Drag an effect's name onto another track's header to move it there.");
+            }
+        }
+    });
+    view.devices(ui, None, &mut memory, actions);
+}
+
+impl RackView<'_> {
+    /// The action that makes `chain` the rack's devices.
+    fn set_chain(&self, chain: Vec<DeviceSlot>) -> UiAction {
+        let t = self.t;
+        if self.midi {
             return UiAction::NewMidiEffects {
                 track: t.id,
                 devices: chain,
             };
         }
-        let mut devices: Vec<DeviceSlot> = t.devices.get(..first).unwrap_or(&[]).to_vec();
+        let instrument = t.kind == TrackKind::Instrument;
+        let mut devices: Vec<DeviceSlot> = Vec::new();
+        if instrument {
+            devices.extend(t.devices.first().cloned());
+        }
         // An instrument track's first device is its instrument: create the default one.
         if instrument && devices.is_empty() {
-            if let Some(ty) = input.instruments.first() {
-                devices.push(DeviceSlot::builtin(DeviceId(project.next_id), ty.type_id));
+            if let Some(ty) = self.input.instruments.first() {
+                let id = DeviceId(self.project.next_id);
+                devices.push(DeviceSlot::builtin(id, ty.type_id));
             }
         }
         devices.extend(chain);
@@ -959,15 +1037,47 @@ fn rack(
             track: t.id,
             devices,
         }
-    };
-    ui.horizontal(|ui| {
-        let (title, add) = if midi {
-            ("MIDI effects", "+ Add MIDI effect")
-        } else {
-            ("Effects", "+ Add effect")
+    }
+
+    /// The menu that adds effects at the end of `place` (`None` = the main chain).
+    fn add_menu(&self, ui: &mut Ui, place: Option<PathRef>, actions: &mut Vec<UiAction>) {
+        let (project, input, midi) = (self.project, self.input, self.midi);
+        let (chain, types) = (&self.chain, self.types);
+        let set_chain = |mut chain: Vec<DeviceSlot>| {
+            for d in chain.iter_mut().skip(self.chain.len()) {
+                d.path = place;
+            }
+            self.set_chain(chain)
         };
-        ui.label(crate::look::title(title));
+        let add = if midi {
+            "+ Add MIDI effect"
+        } else {
+            "+ Add effect"
+        };
         ui.menu_button(add, |ui| {
+            if !midi && place.is_none() {
+                let id = DeviceId(project.next_id);
+                for (name, hint, device) in [
+                    (
+                        "Parallel paths",
+                        "Send the sound through several effect chains at once",
+                        DeviceSlot::parallel as fn(DeviceId) -> DeviceSlot,
+                    ),
+                    (
+                        "Parallel: lows, mids, highs",
+                        "Three paths, each with its own part of the sound",
+                        DeviceSlot::parallel_bands,
+                    ),
+                ] {
+                    if ui.button(name).on_hover_text(hint).clicked() {
+                        let mut c = chain.clone();
+                        c.push(device(id));
+                        actions.push(set_chain(c));
+                        ui.close();
+                    }
+                }
+                ui.separator();
+            }
             for ty in types {
                 if ui.button(ty.name).clicked() {
                     let mut c = chain.clone();
@@ -1028,30 +1138,53 @@ fn rack(
                 });
             }
         });
-        match (chain.is_empty(), midi) {
-            (true, true) => {
-                ui.weak("None yet. They change the notes before the instrument plays them.");
-            }
-            (true, false) => {
-                ui.weak("No effects yet.");
-            }
-            (false, _) => {
-                ui.weak("Drag an effect's name onto another track's header to move it there.");
-            }
+    }
+
+    /// Draws the effects in `place` (`None` = the main chain), in order.
+    fn devices(
+        &self,
+        ui: &mut Ui,
+        place: Option<PathRef>,
+        memory: &mut RackMemory,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let places = musiton_project::parallel::chain_at(&self.chain, place);
+        for n in 0..places.len() {
+            self.device(ui, &places, n, memory, actions);
         }
-    });
-    for (i, d) in chain.iter().enumerate() {
-        let ty = types.iter().find(|x| x.type_id == d.type_id());
+    }
+
+    /// Draws device `n` of a chain; `places` are the places of the chain's devices in the
+    /// rack.
+    fn device(
+        &self,
+        ui: &mut Ui,
+        places: &[usize],
+        n: usize,
+        memory: &mut RackMemory,
+        actions: &mut Vec<UiAction>,
+    ) {
+        let (project, t, input, midi) = (self.project, self.t, self.input, self.midi);
+        let chain = &self.chain;
+        let Some((i, d)) = places.get(n).and_then(|&i| Some((i, chain.get(i)?))) else {
+            return;
+        };
+        let set_chain = |chain| self.set_chain(chain);
+        let ty = if d.is_parallel() {
+            Some(&self.parallel)
+        } else {
+            self.types.iter().find(|x| x.type_id == d.type_id())
+        };
         let name = match (&d.kind, ty) {
             (DeviceKind::Plugin { name, .. }, _) => name.as_str(),
             (_, Some(ty)) => ty.name,
-            _ => continue,
+            _ => return,
         };
         let [r, g, b] = t.color;
         crate::look::device_box(ui, Color32::from_rgb(r, g, b), |ui| {
             let mut folded = false;
             ui.horizontal(|ui| {
-                folded = fold_button(ui, folds, d.id);
+                folded = fold_button(ui, memory.folds, d.id);
                 let id = egui::Id::unique(("fx-drag", d.id));
                 ui.dnd_drag_source(
                     id,
@@ -1080,26 +1213,27 @@ fn rack(
                     return;
                 }
                 if ui
-                    .add_enabled(i > 0, egui::Button::new("<").small())
+                    .add_enabled(n > 0, egui::Button::new("<").small())
                     .on_hover_text("Move earlier")
                     .clicked()
                 {
                     let mut c = chain.clone();
-                    c.swap(i, i - 1);
+                    c.swap(i, places.get(n - 1).copied().unwrap_or(i));
                     actions.push(set_chain(c));
                 }
                 if ui
-                    .add_enabled(i + 1 < chain.len(), egui::Button::new(">").small())
+                    .add_enabled(n + 1 < places.len(), egui::Button::new(">").small())
                     .on_hover_text("Move later")
                     .clicked()
                 {
                     let mut c = chain.clone();
-                    c.swap(i, i + 1);
+                    c.swap(i, places.get(n + 1).copied().unwrap_or(i));
                     actions.push(set_chain(c));
                 }
+                self.move_menu(ui, i, actions);
                 ui.separator();
                 if let Some(ty) = ty.filter(|ty| !ty.presets.is_empty()) {
-                    if let Some(mut values) = effect_preset_picker(ui, ty, d.id, preset_at) {
+                    if let Some(mut values) = effect_preset_picker(ui, ty, d.id, memory.preset_at) {
                         keep_following(ty, d, &mut values);
                         let mut c = chain.clone();
                         if let Some(x) = c.get_mut(i) {
@@ -1119,17 +1253,17 @@ fn rack(
                     }
                     ui.separator();
                 }
-                if let DeviceKind::Builtin { params, .. } = &d.kind {
-                    let mut preset = preset_at.get(&d.id).copied();
-                    let new = compare.entry(d.id).or_default().ui(
+                if let (DeviceKind::Builtin { params, .. }, false) = (&d.kind, d.is_parallel()) {
+                    let mut preset = memory.preset_at.get(&d.id).copied();
+                    let new = memory.compare.entry(d.id).or_default().ui(
                         ui,
                         params,
                         &mut preset,
                         input.history_moves,
                     );
                     match preset {
-                        Some(at) => preset_at.insert(d.id, at),
-                        None => preset_at.remove(&d.id),
+                        Some(at) => memory.preset_at.insert(d.id, at),
+                        None => memory.preset_at.remove(&d.id),
                     };
                     if let Some(values) = new {
                         let mut c = chain.clone();
@@ -1142,11 +1276,13 @@ fn rack(
                     }
                     ui.separator();
                 }
-                size_picker(ui, sizes, d.id);
-                ui.separator();
+                if !d.is_parallel() {
+                    size_picker(ui, memory.sizes, d.id);
+                    ui.separator();
+                }
                 if ui.small_button("x").on_hover_text("Remove").clicked() {
                     let mut c = chain.clone();
-                    c.remove(i);
+                    musiton_project::parallel::remove_device(&mut c, d.id);
                     actions.push(set_chain(c));
                 }
                 if !midi && ty.is_some_and(|ty| ty.sidechain_param.is_some()) {
@@ -1163,6 +1299,10 @@ fn rack(
             if folded {
                 return;
             }
+            if d.is_parallel() {
+                self.paths(ui, d, memory, actions);
+                return;
+            }
             if ty.is_some_and(|ty| ty.uses_samples) {
                 if let Some(own) = room_row(ui, t.id, d, input, actions) {
                     let mut c = chain.clone();
@@ -1177,8 +1317,13 @@ fn rack(
             }
             let frame = input.analyzers.get(&d.id);
             if let Some(frame) = frame {
-                let size = sizes.get(&d.id).copied().unwrap_or_default();
-                crate::analyzer_view::show(ui, analyzers.entry(d.id).or_default(), frame, size);
+                let size = memory.sizes.get(&d.id).copied().unwrap_or_default();
+                crate::analyzer_view::show(
+                    ui,
+                    memory.analyzers.entry(d.id).or_default(),
+                    frame,
+                    size,
+                );
             }
             match ty {
                 Some(ty) => param_knobs(
@@ -1188,7 +1333,7 @@ fn rack(
                     d,
                     (ty, &|id| frame.is_none_or(|f| f.knobs.contains(&id))),
                     (
-                        sizes.get(&d.id).copied().unwrap_or_default(),
+                        memory.sizes.get(&d.id).copied().unwrap_or_default(),
                         input.spectra.get(&d.id).map(Vec::as_slice),
                     ),
                     actions,
@@ -1196,6 +1341,103 @@ fn rack(
                 None => plugin_body(ui, d, input, actions),
             }
         });
+    }
+
+    /// The paths of parallel device `d`, and the effects of the one shown.
+    fn paths(
+        &self,
+        ui: &mut Ui,
+        d: &DeviceSlot,
+        memory: &mut RackMemory,
+        actions: &mut Vec<UiAction>,
+    ) {
+        use crate::parallel_view::{name_field, path_list, shown_path, uses_bands, PathClick};
+        let replace = |new: DeviceSlot| {
+            let mut c = self.chain.clone();
+            for x in c.iter_mut().filter(|x| x.id == d.id) {
+                *x = new.clone();
+            }
+            self.set_chain(c)
+        };
+        let (project, t, playhead) = (self.project, self.t, self.input.playhead);
+        let shown = shown_path(d, memory.paths.get(&d.id).copied());
+        match path_list(ui, project, t, d, (playhead, shown), actions) {
+            Some(PathClick::Select(slot)) => {
+                memory.paths.insert(d.id, slot);
+            }
+            Some(PathClick::Change(new)) => {
+                // Show the new path.
+                memory.paths.remove(&d.id);
+                actions.push(replace(new));
+            }
+            None => {}
+        }
+        let Some(slot) = shown else {
+            return;
+        };
+        let bands = uses_bands(d);
+        let knob = |p: u64| {
+            use parallel::id;
+            p == id::level(slot)
+                || p == id::pan(slot)
+                || (bands && (p == id::LOW_SPLIT || p == id::HIGH_SPLIT))
+        };
+        param_knobs(
+            ui,
+            (project, playhead),
+            t,
+            d,
+            (&self.parallel, &knob),
+            (PicSize::default(), None),
+            actions,
+        );
+        ui.separator();
+        let place = PathRef { device: d.id, slot };
+        ui.horizontal(|ui| {
+            ui.label("Effects of");
+            if let Some(renamed) = name_field(ui, d, slot) {
+                actions.push(replace(renamed));
+            }
+            self.add_menu(ui, Some(place), actions);
+            if musiton_project::parallel::chain_at(&self.chain, Some(place)).is_empty() {
+                ui.weak("None yet: the sound goes through unchanged.");
+            }
+        });
+        self.devices(ui, Some(place), memory, actions);
+    }
+
+    /// The menu that moves effect `i` of the rack into another path or out of its path.
+    fn move_menu(&self, ui: &mut Ui, i: usize, actions: &mut Vec<UiAction>) {
+        let Some(d) = self.chain.get(i).filter(|d| !d.is_parallel()) else {
+            return;
+        };
+        let here = musiton_project::parallel::place_of(&self.chain, d);
+        let groups: Vec<&DeviceSlot> = self.chain.iter().filter(|x| x.is_parallel()).collect();
+        if self.midi || groups.is_empty() {
+            return;
+        }
+        let paths = groups.iter().flat_map(|g| {
+            let device = g.id;
+            g.paths.iter().map(move |p| {
+                let slot = p.slot;
+                (p.name.as_str(), Some(PathRef { device, slot }))
+            })
+        });
+        let places = std::iter::once(("Main chain", None)).chain(paths);
+        ui.menu_button("Move to", |ui| {
+            for (name, place) in places.filter(|(_, place)| *place != here) {
+                if ui.button(name).clicked() {
+                    let mut c = self.chain.clone();
+                    let mut moved = c.remove(i);
+                    moved.path = place;
+                    c.push(moved);
+                    actions.push(self.set_chain(c));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Put this effect into a parallel path, or back into the main chain");
     }
 }
 
@@ -1744,6 +1986,11 @@ fn target_name(t: &Track, input: &PanelInput, target: ParamTarget) -> String {
             let Some(d) = t.device(device) else {
                 return "?".to_owned();
             };
+            if d.is_parallel() {
+                let p = parallel::PARAMS.iter().find(|p| p.id.0 == param);
+                let label = p.and_then(|p| d.param_label(p));
+                return format!("{}: {}", parallel::NAME, label.unwrap_or_default());
+            }
             let list = if t.is_midi_effect(device) {
                 input.midi_effects
             } else if t.kind == TrackKind::Instrument

@@ -7,6 +7,7 @@
 
 use musiton_core::ids::{DeviceId, TrackId};
 use musiton_core::parallel::{id, NEW_PATH_DB, SLOTS, TYPE_ID};
+use musiton_core::params::ParamInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::{DeviceKind, DeviceSlot, Edit, ParamTarget, Project};
@@ -58,6 +59,18 @@ impl DeviceSlot {
     /// Whether it is a parallel device.
     pub fn is_parallel(&self) -> bool {
         matches!(&self.kind, DeviceKind::Builtin { type_id, .. } if type_id == TYPE_ID)
+    }
+
+    /// What the user calls its parameter `p`: in a parallel device the path's own name
+    /// instead of its number, and nothing for a path that does not exist.
+    pub fn param_label(&self, p: &ParamInfo) -> Option<String> {
+        let slot = id::slot_of(p.id.0).filter(|_| self.is_parallel());
+        let Some(slot) = slot else {
+            return Some(p.name.to_owned());
+        };
+        let path = self.paths.iter().find(|x| x.slot == slot)?;
+        let what = p.name.rsplit(' ').next().unwrap_or(p.name);
+        Some(format!("{} {what}", path.name))
     }
 
     /// Adds a quiet path called `name`; returns its slot, or `None` if all are taken.

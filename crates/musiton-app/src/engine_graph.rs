@@ -428,7 +428,7 @@ pub fn automation_targets(
         };
         let fixed = musiton_devices::fixed_params(d.type_id());
         for p in params.iter().filter(|p| !fixed.contains(&p.id.0)) {
-            let Some(label) = param_label(d, p) else {
+            let Some(label) = d.param_label(p) else {
                 continue;
             };
             out.push((
@@ -442,24 +442,6 @@ pub fn automation_targets(
         }
     }
     out
-}
-
-/// What the user calls parameter `p` of `d`: in a parallel device the path's own name
-/// instead of its number, and nothing for a path that does not exist.
-fn param_label(
-    d: &musiton_project::DeviceSlot,
-    p: &musiton_core::params::ParamInfo,
-) -> Option<String> {
-    let slot = d
-        .is_parallel()
-        .then(|| musiton_core::parallel::id::slot_of(p.id.0))
-        .flatten();
-    let Some(slot) = slot else {
-        return Some(p.name.to_owned());
-    };
-    let path = d.paths.iter().find(|x| x.slot == slot)?;
-    let what = p.name.rsplit(' ').next().unwrap_or(p.name);
-    Some(format!("{} {what}", path.name))
 }
 
 impl GraphInfo {

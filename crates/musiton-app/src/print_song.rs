@@ -62,8 +62,16 @@ fn devices(p: &Project, t: &Track) -> String {
                 format!("{} ({} settings changed{file})", d.type_id(), params.len())
             }
         };
-        match d.sidechain {
+        let text = match d.sidechain {
             Some(s) => format!("{text} [sidechain from \"{}\"]", track_name(p, s)),
+            None => text,
+        };
+        let parent = d.path.and_then(|at| {
+            let parent = t.devices.iter().find(|x| x.id == at.device)?;
+            parent.paths.iter().find(|x| x.slot == at.slot)
+        });
+        match parent {
+            Some(path) => format!("{text} [in path \"{}\"]", path.name),
             None => text,
         }
     });
