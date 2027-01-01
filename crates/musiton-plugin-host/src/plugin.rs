@@ -638,7 +638,10 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// Notes the changes it gets; panics on parameter 666.
+    /// The fake panics when this parameter changes.
+    const BREAKS: u32 = u32::MAX;
+
+    /// Notes the changes it gets.
     struct Fake(Arc<Mutex<Vec<(u32, f64)>>>);
 
     impl Processor for Fake {
@@ -649,7 +652,7 @@ mod tests {
             _events: &[Event],
             params: &[ParamChange],
         ) {
-            assert!(params.iter().all(|p| p.0 != 666), "a broken plugin");
+            assert!(params.iter().all(|p| p.0 != BREAKS), "a broken plugin");
             self.0
                 .lock()
                 .unwrap()
@@ -758,7 +761,7 @@ mod tests {
         assert_eq!(plugin.latency(), MAX_LATENCY);
         let mut node = plugin.node();
         assert!(plugin.failure().is_none());
-        plugin.queue_param(666, 0.0);
+        plugin.queue_param(BREAKS, 0.0);
         let run = std::panic::AssertUnwindSafe(|| silent_block(node.as_mut()));
         assert!(std::panic::catch_unwind(run).is_err());
         assert!(plugin.failure().is_some());
