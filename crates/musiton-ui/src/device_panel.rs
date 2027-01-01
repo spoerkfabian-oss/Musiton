@@ -1108,7 +1108,15 @@ fn rack(
                         keep_following(ty, d, &mut values);
                         let mut c = chain.clone();
                         if let Some(x) = c.get_mut(i) {
-                            if let DeviceKind::Builtin { params, .. } = &mut x.kind {
+                            if let DeviceKind::Builtin {
+                                params, samples, ..
+                            } = &mut x.kind
+                            {
+                                // A preset with a room of its own replaces the recording.
+                                let room = room_param(ty);
+                                if values.iter().any(|(id, _)| Some(*id) == room) {
+                                    samples.clear();
+                                }
                                 *params = values;
                             }
                         }
@@ -1160,6 +1168,15 @@ fn rack(
             if folded {
                 return;
             }
+            if ty.is_some_and(|ty| ty.uses_samples) {
+                if let Some(own) = room_row(ui, t.id, d, input, actions) {
+                    let mut c = chain.clone();
+                    if let Some(x) = c.get_mut(i) {
+                        *x = own;
+                    }
+                    actions.push(set_chain(c));
+                }
+            }
             if let Some(view) = input.eq_views.get(&d.id) {
                 eq_display(ui, view);
             }
@@ -1185,6 +1202,50 @@ fn rack(
             }
         });
     }
+}
+
+/// The parameter that chooses a built-in room, for an effect that can take a recording
+/// instead.
+fn room_param(ty: &DeviceType) -> Option<u64> {
+    let room = ty.params.iter().find(|p| p.name == "Room");
+    room.filter(|_| ty.uses_samples).map(|p| p.id.0)
+}
+
+/// The recording a reverb takes its room from: its name, and buttons to load or drop one.
+/// Returns the effect without its recording if the user drops it.
+fn room_row(
+    ui: &mut Ui,
+    track: TrackId,
+    d: &DeviceSlot,
+    input: &PanelInput,
+    actions: &mut Vec<UiAction>,
+) -> Option<DeviceSlot> {
+    let mut dropped = None;
+    ui.horizontal(|ui| {
+        let own = d.samples().first();
+        match own {
+            Some(z) => ui.label(format!("Room: {}", (input.asset_name)(z.asset))),
+            None => ui.label("Room: the one chosen below"),
+        };
+        let load = ui.button("Load recording…").on_hover_text(
+            "An impulse response: a short recording of a room's echo, as WAV, FLAC or another \
+             audio file",
+        );
+        if load.clicked() {
+            actions.push(UiAction::LoadRoom {
+                track,
+                device: d.id,
+            });
+        }
+        if own.is_some() && ui.button("Use a built-in room").clicked() {
+            let mut plain = d.clone();
+            if let DeviceKind::Builtin { samples, .. } = &mut plain.kind {
+                samples.clear();
+            }
+            dropped = Some(plain);
+        }
+    });
+    dropped
 }
 
 /// A preset that does not choose a key itself leaves "Follow song key" as it is on `d`.
@@ -1404,6 +1465,8 @@ fn param_knobs(
         .iter()
         .filter(|p| Some(p.id.0) != ty.sidechain_param && show(p.id.0))
         .filter(|p| !(steps && crate::time_steps::shows(p.name)))
+        // A recording takes the place of the built-in rooms.
+        .filter(|p| d.samples().is_empty() || Some(p.id.0) != room_param(ty))
         .collect();
     // An A/B instrument shows its own knobs (Morph, Volume) before the layer's.
     if let Some(n) = ty.layers {

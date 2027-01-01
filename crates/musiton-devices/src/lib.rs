@@ -32,6 +32,8 @@ pub const DRUM_RACK: &str = "drumrack";
 pub const MORPH: &str = "morph";
 /// Type id of the granular instrument.
 pub const GRANULAR: &str = "granular";
+/// Type id of the convolution reverb.
+pub const CONVOLUTION: &str = "convolution";
 /// Type id of the sample instrument (SFZ player).
 pub const SFZ: &str = "sfz";
 
@@ -297,7 +299,7 @@ pub fn create_midi_effect(
 }
 
 /// All built-in effects.
-pub const EFFECTS: [EffectType; 22] = [
+pub const EFFECTS: [EffectType; 23] = [
     EffectType {
         type_id: "eq",
         create: || {
@@ -470,6 +472,14 @@ pub const EFFECTS: [EffectType; 22] = [
         presets: effects::loudness::PRESETS,
     },
     EffectType {
+        type_id: CONVOLUTION,
+        create: || (Box::new(effects::convolution::Convolution::new(None)), None),
+        name: "Convolution reverb",
+        params: &effects::convolution::PARAMS,
+        sidechain_param: None,
+        presets: effects::convolution::PRESETS,
+    },
+    EffectType {
         type_id: "analyzer",
         create: || {
             let a = musiton_engine::nodes::Analyzer::stereo(effects::analyzer::HISTORY);
@@ -512,6 +522,36 @@ pub fn create_effect(
         node.set_param(ParamId(id), value);
     }
     (node, analyzer)
+}
+
+/// Like [`create_effect`], for an effect that can play a recording of the user: the
+/// convolution reverb takes the room from it.
+pub fn create_effect_with(
+    type_id: &str,
+    params: &[(u64, f32)],
+    recording: Option<Arc<AudioData>>,
+) -> (
+    Box<dyn AudioNode>,
+    Option<Arc<musiton_engine::nodes::Analyzer>>,
+) {
+    if type_id != CONVOLUTION || recording.is_none() {
+        return create_effect(type_id, params);
+    }
+    let mut node = Box::new(effects::convolution::Convolution::new(recording));
+    for &(id, value) in params {
+        node.set_param(ParamId(id), value);
+    }
+    (node, None)
+}
+
+/// Parameters of an effect that only count when it is made: a change needs a new instance,
+/// so they cannot be automated.
+pub fn fixed_params(type_id: &str) -> &'static [u64] {
+    if type_id == CONVOLUTION {
+        &effects::convolution::FIXED
+    } else {
+        &[]
+    }
 }
 
 /// Looks up an instrument type.

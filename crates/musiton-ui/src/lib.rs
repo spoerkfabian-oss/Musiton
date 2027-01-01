@@ -121,6 +121,13 @@ pub enum UiAction {
         /// Pad key in drum mode; `None` = the melodic sample.
         key: Option<u8>,
     },
+    /// Ask the user for a recording of a room and give it to the convolution reverb.
+    LoadRoom {
+        /// Which track.
+        track: musiton_core::ids::TrackId,
+        /// The effect.
+        device: musiton_core::ids::DeviceId,
+    },
     /// Link the next MIDI controller knob that moves to this parameter.
     MidiLearn {
         /// The track.

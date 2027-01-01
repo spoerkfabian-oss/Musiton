@@ -28,9 +28,9 @@ pub struct Structure {
 }
 
 /// Rebuild-relevant parts of one track: id, kind, output, sends (target, pre-fader),
-/// audio clips, record setup, instrument (type, samples), effects (id, type, sidechain),
-/// MIDI effects (id, type), the rendering a frozen track plays. MIDI notes, parameter values and bypass switches are sent to
-/// the running graph instead.
+/// audio clips, record setup, instrument (type, samples), effects, MIDI effects (id, type),
+/// the rendering a frozen track plays. MIDI notes, parameter values and bypass switches are
+/// sent to the running graph instead.
 type TrackStructure = (
     TrackId,
     TrackKind,
@@ -39,10 +39,31 @@ type TrackStructure = (
     Vec<Clip>,
     RecordSetup,
     Option<(String, Vec<SampleZone>)>,
-    Vec<(musiton_core::ids::DeviceId, String, Option<TrackId>)>,
+    Vec<EffectStructure>,
     Vec<(musiton_core::ids::DeviceId, String)>,
     Option<musiton_core::ids::AssetId>,
 );
+
+/// Rebuild-relevant parts of one effect: id, type, sidechain, the values of the parameters
+/// that only count when it is made, its recording.
+type EffectStructure = (
+    musiton_core::ids::DeviceId,
+    String,
+    Option<TrackId>,
+    Vec<Option<f32>>,
+    Vec<SampleZone>,
+);
+
+fn effect_structure(d: &musiton_project::DeviceSlot) -> EffectStructure {
+    let fixed = musiton_devices::fixed_params(d.type_id());
+    (
+        d.id,
+        d.type_id().to_owned(),
+        d.sidechain,
+        fixed.iter().map(|&id| d.param(id)).collect(),
+        d.samples().to_vec(),
+    )
+}
 
 /// The effect devices of a track (everything after the instrument).
 fn effects_of(t: &musiton_project::Track) -> &[musiton_project::DeviceSlot] {
@@ -167,10 +188,7 @@ pub fn structure(project: &Project, input_channels: usize) -> Structure {
                     audio_clips,
                     t.record,
                     instrument_of(t),
-                    effects_of(t)
-                        .iter()
-                        .map(|d| (d.id, d.type_id().to_owned(), d.sidechain))
-                        .collect(),
+                    effects_of(t).iter().map(effect_structure).collect(),
                     midi_effects_of(t)
                         .iter()
                         .map(|d| (d.id, d.type_id().to_owned()))
@@ -399,7 +417,8 @@ pub fn automation_targets(
         } else {
             musiton_devices::effect_type(d.type_id()).map_or(("?", &[]), |x| (x.name, x.params))
         };
-        for p in params {
+        let fixed = musiton_devices::fixed_params(d.type_id());
+        for p in params.iter().filter(|p| !fixed.contains(&p.id.0)) {
             out.push((
                 ParamTarget::Device {
                     device: d.id,
@@ -786,7 +805,17 @@ pub fn build(
                     None => continue,
                 }
             } else {
-                musiton_devices::create_effect(d.type_id(), &effect_params(d))
+                // Without its file a reverb adds nothing: another room would be a surprise.
+                let recording = d.samples().first().map(|z| {
+                    let audio = assets.audio_at(z.asset, sample_rate as u32);
+                    audio.cloned().unwrap_or_else(|| {
+                        Arc::new(musiton_core::audio::AudioData {
+                            sample_rate: sample_rate as u32,
+                            channels: Vec::new(),
+                        })
+                    })
+                });
+                musiton_devices::create_effect_with(d.type_id(), &effect_params(d), recording)
             };
             let takes_sidechain = effect.num_inputs() >= 4;
             // Latency can depend on the rate (look-ahead): ask after preparing.
@@ -1713,6 +1742,46 @@ mod tests {
         assert_eq!(value(&project), Some(500.0));
         project.tracks[0].devices[0].set_param(id::CUTOFF, Some(2_000.0));
         assert_eq!(value(&project), Some(2_000.0));
+    }
+
+    #[test]
+    fn another_room_needs_a_new_graph_but_a_knob_does_not() {
+        use musiton_devices::effects::convolution::id;
+        use musiton_project::{DeviceKind, DeviceSlot, ParamTarget};
+        let mut p = Project::default();
+        let mut track = Track {
+            id: TrackId(1),
+            ..Track::default()
+        };
+        let device = musiton_core::ids::DeviceId(7);
+        track.devices = vec![DeviceSlot::builtin(device, musiton_devices::CONVOLUTION)];
+        p.tracks.push(track);
+        let before = structure(&p, 0);
+        let changed = |change: &dyn Fn(&mut DeviceSlot)| {
+            let mut p = p.clone();
+            change(&mut p.tracks[0].devices[0]);
+            structure(&p, 0) != before
+        };
+        assert!(changed(&|d| {
+            d.set_param(id::ROOM, Some(5.0));
+        }));
+        assert!(changed(&|d| {
+            d.set_param(id::LENGTH, Some(2.0));
+        }));
+        assert!(!changed(&|d| {
+            d.set_param(id::MIX, Some(0.9));
+        }));
+        assert!(changed(&|d| {
+            if let DeviceKind::Builtin { samples, .. } = &mut d.kind {
+                samples.push(SampleZone::new(60, musiton_core::ids::AssetId(3)));
+            }
+        }));
+        let targets = automation_targets(&p.tracks[0], &PluginNodes::default().params);
+        let has = |param| {
+            let target = ParamTarget::Device { device, param };
+            targets.iter().any(|(t, _, _)| *t == target)
+        };
+        assert!(has(id::MIX) && !has(id::ROOM) && !has(id::LENGTH));
     }
 
     #[test]

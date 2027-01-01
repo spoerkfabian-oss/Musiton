@@ -100,7 +100,8 @@ fn gradient(painter: &Painter, whole: Rect, parts: &[Rect], (from, to): (Color32
     painter.add(mesh);
 }
 
-fn button(ui: &mut Ui, rect: Rect, kind: Button, name: &str) -> Response {
+/// A button that takes the mouse in `rect` and has its picture around `center`.
+fn button(ui: &mut Ui, rect: Rect, center: Pos2, kind: Button, name: &str) -> Response {
     let resp = ui.interact(rect, ui.scope_id().with(("window", name)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     let hovered = resp.hovered() || resp.has_focus();
@@ -108,7 +109,7 @@ fn button(ui: &mut Ui, rect: Rect, kind: Button, name: &str) -> Response {
         let shade = look::mark(ui.visuals().dark_mode, 18);
         ui.painter().rect_filled(rect, 0.0, shade);
     }
-    let corner = (rect.center() - vec2(ICON, ICON) / 2.0).round();
+    let corner = (center - vec2(ICON, ICON) / 2.0).round();
     let icon = Rect::from_min_size(corner, vec2(ICON, ICON));
     let colors = kind.colors(hovered, ui.visuals().dark_mode);
     let parts = kind.shape(icon);
@@ -129,8 +130,14 @@ fn hand_over(ctx: &egui::Context, command: ViewportCommand) {
     ctx.input_mut(|i| i.pointer = egui::PointerState::default());
 }
 
-/// The rest of a window's top row: `title` in the middle, the buttons at the right end.
-/// Dragging the row moves the window, a double-click makes it full size and back.
+/// Where a window keeps the place of its buttons between [`rest_of_row`] and [`frame`].
+fn place_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("window buttons", ctx.viewport_id()))
+}
+
+/// The rest of a window's top row: `title` in the middle, room for the buttons ([`frame`]
+/// draws them) at the right end. Dragging the row moves the window, a double-click makes it
+/// full size and back.
 pub fn rest_of_row(ui: &mut Ui, title: &str) {
     let maximized = is_maximized(ui);
     let size = vec2(
@@ -162,6 +169,21 @@ pub fn rest_of_row(ui: &mut Ui, title: &str) {
         .min;
     ui.painter().with_clip_rect(words).galley(at, text, color);
 
+    let place = Rect::from_min_max(pos2(split, row.top()), row.max);
+    let id = place_id(&ctx);
+    ctx.data_mut(|d| d.insert_temp(id, place));
+}
+
+/// The buttons, where the top row left room for them.
+fn buttons(ui: &mut Ui) {
+    let ctx = ui.ctx().clone();
+    let id = place_id(&ctx);
+    let Some(place) = ctx.data(|d| d.get_temp::<Rect>(id)) else {
+        return;
+    };
+    // They reach into the window's corner: a mouse thrown there still hits "Close".
+    let window = ctx.content_rect();
+    let maximized = is_maximized(ui);
     let full = if maximized { "Restore" } else { "Maximize" };
     let buttons = [
         (
@@ -177,9 +199,15 @@ pub fn rest_of_row(ui: &mut Ui, title: &str) {
         (Button::Close, "Close", ViewportCommand::Close),
     ];
     for (i, (kind, name, command)) in buttons.into_iter().enumerate() {
-        let left = split + i as f32 * BUTTON;
-        let rect = Rect::from_min_size(pos2(left, row.top()), vec2(BUTTON, row.height()));
-        if button(ui, rect, kind, name).clicked() {
+        let left = place.left() + i as f32 * BUTTON;
+        let right = if kind == Button::Close {
+            window.right()
+        } else {
+            left + BUTTON
+        };
+        let rect = Rect::from_x_y_ranges(left..=right, window.top()..=place.bottom());
+        let center = pos2(left + BUTTON / 2.0, place.center().y);
+        if button(ui, rect, center, kind, name).clicked() {
             ctx.send_viewport_cmd(command);
         }
     }
@@ -238,19 +266,34 @@ fn edges(r: Rect) -> [(ResizeDirection, CursorIcon, Rect); 8] {
     ]
 }
 
-/// Lets the mouse change the window's size at its edges and draws a thin line around it.
-/// Call it after everything else: the edges lie on top.
+/// The parts of the window's frame that lie on top of everything else. Call it last.
 pub fn frame(ui: &mut Ui) {
+    resize(ui);
+    // After the edges, which would keep the clicks in the corner for themselves.
+    buttons(ui);
+}
+
+/// Lets the mouse change the window's size at its edges and draws a thin line around it.
+fn resize(ui: &mut Ui) {
     if is_maximized(ui) || ui.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
         return;
     }
     let window = ui.ctx().content_rect();
     let near = |p: Pos2| !window.shrink(EDGE).contains(p);
     // Corners only reach as far inwards as the edges do: the rest belongs to the content.
-    if ui.input(|i| i.pointer.latest_pos().is_some_and(near)) {
+    // A fast mouse has left the edge before the drag begins.
+    let used = ui.input(|i| {
+        let pointer = &i.pointer;
+        pointer.latest_pos().is_some_and(near) || pointer.press_origin().is_some_and(near)
+    });
+    if used {
         for (i, (direction, cursor, zone)) in edges(window).into_iter().enumerate() {
             let id = ui.scope_id().with(("window edge", i));
-            let resp = ui.interact(zone, id, Sense::drag()).on_hover_cursor(cursor);
+            // Sensing only drags, it would take the press before that can become a click on a
+            // button.
+            let resp = ui
+                .interact(zone, id, Sense::click_and_drag())
+                .on_hover_cursor(cursor);
             if resp.drag_started_by(PointerButton::Primary) {
                 hand_over(ui.ctx(), ViewportCommand::BeginResize(direction));
             }
@@ -264,6 +307,54 @@ pub fn frame(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a click at `at` tells a window of 800 × 600 points with a menu row on top.
+    fn click(at: Pos2) -> Vec<ViewportCommand> {
+        let ctx = egui::Context::default();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        let moved = egui::Event::PointerMoved(at);
+        let mut sent = Vec::new();
+        for (i, event) in [moved.clone(), moved, press(true), press(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                time: Some(i as f64 * 0.05),
+                events: vec![event],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Panel::top("menu").show(ui, |ui| {
+                    ui.horizontal(|ui| rest_of_row(ui, "Song"));
+                });
+                frame(ui);
+            });
+            out.textures_delta.clear();
+            for v in std::mem::take(&mut out.viewport_output).into_values() {
+                // egui reports its theme by itself.
+                let theme = |c: &ViewportCommand| matches!(c, ViewportCommand::SetTheme(_));
+                sent.extend(v.commands.into_iter().filter(|c| !theme(c)));
+            }
+        }
+        sent
+    }
+
+    #[test]
+    fn buttons_work_up_to_the_corner() {
+        for at in [pos2(799.0, 0.5), pos2(799.5, 8.0), pos2(780.0, 1.0)] {
+            assert_eq!(click(at), [ViewportCommand::Close], "{at}");
+        }
+        assert_eq!(click(pos2(735.0, 8.0)), [ViewportCommand::Maximized(true)]);
+        assert_eq!(click(pos2(690.0, 8.0)), [ViewportCommand::Minimized(true)]);
+        // The edges below stay for changing the size.
+        assert_eq!(click(pos2(799.0, 300.0)), []);
+    }
 
     #[test]
     fn pictures_stay_inside_and_do_not_overlap() {
