@@ -86,7 +86,7 @@ pub enum BrowserAction {
     /// Stop the preview.
     StopPreview,
     /// Double-clicked an instrument, MIDI effect or effect: put it on the selected track.
-    AddDevice(DeviceDrop),
+    AddDevice(Box<DeviceDrop>),
 }
 
 /// Browser state.
@@ -782,12 +782,7 @@ fn plugin_list(ui: &mut egui::Ui, plugins: &[&PluginChoice], query: &str) -> Opt
             .show(ui, |ui| {
                 for p in shown.iter().filter(|p| p.vendor == vendor) {
                     let drop = |preset: Option<&'static str>| DeviceDrop {
-                        slot: DeviceSlot {
-                            id: musiton_core::ids::DeviceId(0),
-                            bypass: false,
-                            kind: p.kind.clone(),
-                            sidechain: None,
-                        },
+                        slot: DeviceSlot::new(musiton_core::ids::DeviceId(0), p.kind.clone()),
                         role: if p.instrument {
                             DeviceRole::Instrument
                         } else {
@@ -827,7 +822,8 @@ fn device_row(
         })
         .inner
         .on_hover_text("Drag onto a track, or double-click to put it on the selected track");
-    r.double_clicked().then_some(BrowserAction::AddDevice(drop))
+    r.double_clicked()
+        .then_some(BrowserAction::AddDevice(Box::new(drop)))
 }
 
 /// A row that can be clicked, double-clicked and dragged with `payload`. (egui's own drag

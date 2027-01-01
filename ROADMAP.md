@@ -261,7 +261,7 @@ Mixing and effects:
 - [ ] Vocoder (dropped earlier, wanted again)
 - [x] Multiband distortion (Roar)
 - [x] One-knob loudness effect (Soundgoodizer)
-- [ ] Parallel effect chains
+- [x] Parallel effect chains
 - [ ] The level of a track moves any knob (peak controller)
 - [ ] Formulas that move knobs
 - [ ] Macro snapshots: store the state of the macros and switch between them

@@ -238,6 +238,8 @@ impl App {
                             .enumerate()
                             .map(|(i, d)| {
                                 json!({"index": i, "type": d.type_id(),
+                                    "paths": crate::ai_paths::paths_json(d),
+                                    "in_path": crate::ai_paths::in_path_json(t, d),
                                     "sidechain": ai::sidechain_json(p, d),
                                     "sfz": self.sfz_status(d),
                                     "samples": ai::samples_json(p, d)})
@@ -734,6 +736,8 @@ impl App {
                         };
                         let problem = self.plugins.set.view(d.id).and_then(|v| v.error);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
+                            "paths": crate::ai_paths::paths_json(d),
+                            "in_path": crate::ai_paths::in_path_json(t, d),
                             "sidechain": ai::sidechain_json(&self.doc.project, d),
                             "sfz": self.sfz_status(d),
                             "samples": ai::samples_json(&self.doc.project, d)})

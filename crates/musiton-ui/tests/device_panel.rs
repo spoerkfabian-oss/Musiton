@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use egui::{Pos2, RawInput, Rect};
 use musiton_core::ids::{DeviceId, TrackId};
 use musiton_core::params::ParamInfo;
-use musiton_project::{DeviceSlot, Edit, Project, Track, TrackKind};
+use musiton_project::{DeviceSlot, Edit, PathRef, Project, Track, TrackKind};
 use musiton_ui::device_panel::{DevicePanel, DeviceType, PanelInput};
 use musiton_ui::UiAction;
 
@@ -71,6 +71,7 @@ fn frame_of_song(
         ty("arp", "Arpeggiator", &ARP_PARAMS),
         ty("chord", "Chord", &CHORD_PARAMS),
     ];
+    let effects = [ty("fx", "Fx", &[])];
     let none = HashMap::new();
     let spectra = HashMap::new();
     let analyzers = HashMap::new();
@@ -79,7 +80,7 @@ fn frame_of_song(
         history_moves: 0,
         track: Some(TrackId(1)),
         instruments: &instruments,
-        effects: &[],
+        effects: &effects,
         midi_effects: &midi_effects,
         chains: &[],
         asset_name: &|_| String::new(),
@@ -394,4 +395,112 @@ fn a_right_click_on_a_knob_lets_you_type_its_value() {
         _ => None,
     });
     assert_eq!(typed, Some((DeviceId(6), Some(12.0))));
+}
+
+/// An instrument and a parallel device with the paths "Original" and "Dirty"; an effect of the
+/// main chain behind it, and two effects in "Dirty".
+fn parallel_song() -> Project {
+    let mut p = song();
+    let mut group = DeviceSlot::parallel(DeviceId(10));
+    let slot = group.add_path("Dirty").unwrap();
+    let inside = |id| {
+        let mut d = DeviceSlot::builtin(DeviceId(id), "fx");
+        d.path = Some(PathRef {
+            device: DeviceId(10),
+            slot,
+        });
+        d
+    };
+    let after = DeviceSlot::builtin(DeviceId(13), "fx");
+    p.tracks[0].midi_effects.clear();
+    p.tracks[0].devices = vec![
+        DeviceSlot::builtin(DeviceId(2), "synth"),
+        group,
+        inside(11),
+        after,
+        inside(12),
+    ];
+    p
+}
+
+/// The device chain a [`UiAction::NewDevice`] among `actions` asks for, without the
+/// instrument.
+fn new_chain(actions: Vec<UiAction>) -> Vec<DeviceSlot> {
+    actions
+        .into_iter()
+        .find_map(|a| match a {
+            UiAction::NewDevice { devices, .. } => Some(devices[1..].to_vec()),
+            _ => None,
+        })
+        .expect("no change to the devices")
+}
+
+#[test]
+fn effects_in_a_path_are_moved_and_removed_within_their_path() {
+    let p = parallel_song();
+    let ids = |d: &[DeviceSlot]| d.iter().map(|d| d.id.0).collect::<Vec<_>>();
+    // ">" buttons that work: the parallel device's (next is 13), then 11's (next is 12).
+    let c = new_chain(press(&p, &[], ">", 0));
+    assert_eq!(ids(&c), [13, 11, 10, 12]);
+    let c = new_chain(press(&p, &[], ">", 1));
+    assert_eq!(ids(&c), [10, 12, 13, 11]);
+    assert!(c[1].path.is_some() && c[3].path.is_some());
+    // "x": two paths, then the parallel device's own, which takes its effects along.
+    let all: Vec<Vec<u64>> = (0..5)
+        .filter_map(|n| {
+            press(&p, &[], "x", n).into_iter().find_map(|a| match a {
+                UiAction::NewDevice { devices, .. } => Some(ids(&devices[1..])),
+                _ => None,
+            })
+        })
+        .collect();
+    assert!(all.contains(&vec![13]), "{all:?}");
+    assert!(all.contains(&vec![10, 13, 12]), "{all:?}");
+}
+
+#[test]
+fn paths_are_added_and_effects_change_places() {
+    let p = parallel_song();
+    let c = new_chain(press(&p, &[], "+ Path", 0));
+    let names: Vec<&str> = c[0].paths.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Original", "Dirty", "Path 3"]);
+    let level = musiton_core::parallel::id::level(c[0].paths[2].slot);
+    assert_eq!(c[0].param(level), Some(musiton_core::parallel::NEW_PATH_DB));
+    // The first "Move to" is effect 11's: into the main chain, at its end.
+    let c = new_chain(press(&p, &["Move to"], "Main chain", 0));
+    assert_eq!((c[3].id.0, c[3].path), (11, None));
+    let c = new_chain(press(&p, &["Move to"], "Original", 0));
+    let to = c.iter().find(|d| d.id.0 == 11).unwrap().path.unwrap();
+    assert_eq!((to.device.0, to.slot), (10, 0));
+}
+
+#[test]
+fn a_parallel_device_comes_from_the_effect_menu() {
+    let mut p = song();
+    p.tracks[0].midi_effects.clear();
+    let c = new_chain(press(&p, &["+ Add effect"], "Parallel paths", 0));
+    assert!(c[0].is_parallel() && c[0].paths.len() == 1);
+    let bands = "Parallel: lows, mids, highs";
+    let c = new_chain(press(&p, &["+ Add effect"], bands, 0));
+    assert_eq!(c[0].paths.len(), 3);
+}
+
+#[test]
+fn mute_and_level_of_a_path_are_settings_of_the_device() {
+    use musiton_core::parallel::id;
+    let p = parallel_song();
+    let set = press(&p, &[], "M", 1).into_iter().find_map(|a| match a {
+        UiAction::Edit {
+            edit:
+                Edit::SetDeviceParam {
+                    device,
+                    param,
+                    value,
+                    ..
+                },
+            ..
+        } => Some((device.0, param, value)),
+        _ => None,
+    });
+    assert_eq!(set, Some((10, id::mute(1), Some(1.0))));
 }

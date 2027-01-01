@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use musiton_core::audio::AudioData;
 use musiton_core::ids::ParamId;
+use musiton_core::parallel;
 use musiton_core::params::ParamInfo;
 use musiton_engine::node::AudioNode;
 
@@ -501,8 +502,22 @@ pub const EFFECTS: [EffectType; 24] = [
     },
 ];
 
+/// Parallel effect paths (`musiton_core::parallel`). Not in [`EFFECTS`]: the audio graph
+/// is wired around it, and as a plain effect it lets the sound through.
+static PARALLEL: EffectType = EffectType {
+    type_id: parallel::TYPE_ID,
+    create: || (Box::new(musiton_engine::nodes::Mix::new(2)), None),
+    name: parallel::NAME,
+    params: &parallel::PARAMS,
+    sidechain_param: None,
+    presets: &[],
+};
+
 /// Looks up an effect type.
 pub fn effect_type(type_id: &str) -> Option<&'static EffectType> {
+    if type_id == PARALLEL.type_id {
+        return Some(&PARALLEL);
+    }
     EFFECTS.iter().find(|t| t.type_id == type_id)
 }
 
@@ -555,10 +570,10 @@ pub fn create_effect_with(
 /// Parameters of an effect that only count when it is made: a change needs a new instance,
 /// so they cannot be automated.
 pub fn fixed_params(type_id: &str) -> &'static [u64] {
-    if type_id == CONVOLUTION {
-        &effects::convolution::FIXED
-    } else {
-        &[]
+    match type_id {
+        CONVOLUTION => &effects::convolution::FIXED,
+        parallel::TYPE_ID => &parallel::FIXED,
+        _ => &[],
     }
 }
 

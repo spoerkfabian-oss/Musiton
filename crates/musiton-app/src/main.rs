@@ -6,6 +6,7 @@ mod ai;
 mod ai_chords;
 mod ai_generate;
 mod ai_notes;
+mod ai_paths;
 mod app_analyzer;
 mod app_audio;
 mod app_engine;
@@ -918,7 +919,7 @@ impl App {
         if i == 0 && src.kind == musiton_project::TrackKind::Instrument {
             return;
         }
-        let slot = src_devices.remove(i);
+        let moved = musiton_project::parallel::take_device(&mut src_devices, device);
         let mut dst_devices = dst.devices.clone();
         if dst.kind == musiton_project::TrackKind::Instrument && dst_devices.is_empty() {
             let id = musiton_core::ids::DeviceId(p.alloc_id());
@@ -927,7 +928,7 @@ impl App {
                 musiton_devices::POLYSYNTH,
             ));
         }
-        dst_devices.push(slot);
+        dst_devices.extend(moved);
         let edit = musiton_project::Edit::Batch(vec![
             musiton_project::Edit::SetDevices {
                 track: from,
@@ -2252,7 +2253,7 @@ impl App {
             Some(BrowserAction::Preview(file)) => self.preview(&file),
             Some(BrowserAction::StopPreview) => self.stop_preview(),
             Some(BrowserAction::AddDevice(drop)) => {
-                self.drop_device(self.arrange.selected, drop);
+                self.drop_device(self.arrange.selected, *drop);
             }
             None => {}
         }

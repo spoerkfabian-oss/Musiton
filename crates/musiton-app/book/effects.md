@@ -32,6 +32,11 @@ Effects sit behind the instrument, and the sound runs through them from left to 
 ## Tools
 - `Utility`: volume, stereo width, mono. `Analyzer`: shows what you hear.
 
+## Several ways at once
+`Parallel paths` in the `+ Add effect` menu sends the sound through several rows of effects at the same time and mixes them again. Keep `Original` clean, add a path with `+ Path`, give it strong distortion or a big reverb, and turn it up until it fits. So the sound gets dirt or space without losing its punch.
+
+`Parallel: lows, mids, highs` gives each path its own part of the sound: for example reverb only on the highs, so the bass stays dry.
+
 ## Quick results
 `Effect chains` in the same menu adds a finished row of effects, for example for a voice, a bass or the drums. `A/B` compares two settings.
 

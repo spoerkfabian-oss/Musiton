@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::ai_notes::Part;
+use crate::ai_paths::PathSpec;
 use musiton_core::bend::{BendPoint, NoteBend, Vibrato, FULL, MAX_POINTS};
 use musiton_core::ids::{ClipId, DeviceId, TrackId};
 use musiton_core::params::{ParamInfo, ParamKind};
@@ -186,6 +187,34 @@ pub enum SongEdit {
         /// Parameter values by name.
         #[serde(default)]
         params: BTreeMap<String, Value>,
+        /// Put it into this path of a parallel device instead of the main chain.
+        #[serde(default)]
+        path: Option<PathSpec>,
+    },
+    /// Add a parallel device at the end of a track's chain: its paths each get the sound,
+    /// run it through effects of their own and are mixed again.
+    AddParallel {
+        /// The track.
+        track: TrackRef,
+        /// Three paths for the lows, mids and highs instead of one for everything.
+        #[serde(default)]
+        bands: bool,
+    },
+    /// Add a quiet path to a parallel device.
+    AddPath {
+        /// The track.
+        track: TrackRef,
+        /// Index of the parallel device in the chain.
+        device: usize,
+        /// Name of the path.
+        name: String,
+    },
+    /// Remove a path of a parallel device with its effects.
+    RemovePath {
+        /// The track.
+        track: TrackRef,
+        /// The path.
+        path: PathSpec,
     },
     /// Add a MIDI effect (arpeggiator, chord, …) at the end of an instrument track's MIDI
     /// effects, which change the notes before the instrument plays them.
@@ -735,6 +764,25 @@ fn device_params(
     Ok((d, params.ok_or("this device is a plugin")?))
 }
 
+/// The parameter of `d` called `name`. In a parallel device "Path 2 level" and "Dirty level"
+/// are the same, and a path that does not exist has no parameters.
+fn named_param(
+    d: &DeviceSlot,
+    params: &'static [ParamInfo],
+    name: &str,
+) -> Result<&'static ParamInfo, String> {
+    let there = || params.iter().filter_map(|p| Some((p, d.param_label(p)?)));
+    let mut all = there();
+    if let Some((p, _)) = all.find(|(p, _)| p.name.eq_ignore_ascii_case(name)) {
+        return Ok(p);
+    }
+    let found = there().find(|(_, label)| label.eq_ignore_ascii_case(name));
+    found.map(|(p, _)| p).ok_or_else(|| {
+        let names: Vec<&str> = there().map(|(p, _)| p.name).collect();
+        format!("no parameter {name}; it has {}", names.join(", "))
+    })
+}
+
 /// The start of bar `bar` (1 = song start).
 fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     if !bar.is_finite() || bar < 1.0 {
@@ -942,6 +990,7 @@ pub fn params_json(
     let (d, infos) = device_params(t, index, midi)?;
     let params: Vec<Value> = infos
         .iter()
+        .filter(|i| d.param_label(i).is_some())
         .map(|i| {
             let changed = d.param(i.id.0);
             let v = changed.unwrap_or(i.default);
@@ -1323,7 +1372,15 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             effect,
             preset,
             params,
-        } => add_effect_edit(p, track, effect, preset, params)?,
+            path,
+        } => add_effect_edit(p, track, effect, preset, (params, path))?,
+        SongEdit::AddParallel { track, bands } => crate::ai_paths::add_parallel(p, &track, bands)?,
+        SongEdit::AddPath {
+            track,
+            device,
+            name,
+        } => crate::ai_paths::add_path(p, &track, device, &name)?,
+        SongEdit::RemovePath { track, path } => crate::ai_paths::remove_path(p, &track, &path)?,
         SongEdit::AddMidiEffect {
             track,
             effect,
@@ -1343,7 +1400,8 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
                 return Err(format!("{} has no {what} {device}", t.name));
             }
             let mut devices = list.clone();
-            devices.remove(device);
+            let gone = devices[device].id;
+            musiton_project::parallel::remove_device(&mut devices, gone);
             let edit = if midi {
                 Edit::SetMidiEffects { track: id, devices }
             } else {
@@ -1721,15 +1779,7 @@ fn set_param_edit(
     let id = find_track(p, &track)?;
     let t = p.track(id).ok_or("no track")?;
     let (d, params) = device_params(t, device.0, device.1)?;
-    let info = params
-        .iter()
-        .find(|i| i.name.eq_ignore_ascii_case(&param))
-        .ok_or_else(|| {
-            format!(
-                "no parameter {param}; it has {}",
-                params.iter().map(|i| i.name).collect::<Vec<_>>().join(", ")
-            )
-        })?;
+    let info = named_param(d, params, &param)?;
     let v = param_value(info, &value)?;
     let room = d.type_id() == musiton_devices::CONVOLUTION
         && info.id.0 == musiton_devices::effects::convolution::id::ROOM;
@@ -1942,10 +1992,13 @@ fn add_effect_edit(
     track: TrackRef,
     effect: String,
     preset: Option<String>,
-    params: BTreeMap<String, Value>,
+    (params, path): (BTreeMap<String, Value>, Option<PathSpec>),
 ) -> Result<(Edit, Value), String> {
     let id = find_track(p, &track)?;
-    let ty = musiton_devices::effect_type(&effect).ok_or_else(|| {
+    let ty = musiton_devices::EFFECTS
+        .iter()
+        .find(|t| t.type_id == effect);
+    let ty = ty.ok_or_else(|| {
         format!(
             "unknown effect {effect}; choose from {}",
             musiton_devices::EFFECTS.map(|t| t.type_id).join(", ")
@@ -1971,6 +2024,9 @@ fn add_effect_edit(
         slot.set_param(info.id.0, Some(param_value(info, value)?));
     }
     let t = p.track(id).ok_or("no track")?;
+    if let Some(path) = &path {
+        slot.path = Some(crate::ai_paths::find_path(t, path)?);
+    }
     let mut devices = t.devices.clone();
     devices.push(slot);
     let index = devices.len() - 1;
@@ -2050,15 +2106,7 @@ fn set_automation_edit(
     let (target, info): (ParamTarget, &ParamInfo) = match device {
         Some((i, midi)) => {
             let (d, params) = device_params(t, i, midi)?;
-            let info = params
-                .iter()
-                .find(|x| x.name.eq_ignore_ascii_case(&param))
-                .ok_or_else(|| {
-                    format!(
-                        "no parameter {param}; it has {}",
-                        params.iter().map(|x| x.name).collect::<Vec<_>>().join(", ")
-                    )
-                })?;
+            let info = named_param(d, params, &param)?;
             if musiton_devices::fixed_params(d.type_id()).contains(&info.id.0) {
                 return Err(format!("{} cannot be automated", info.name));
             }

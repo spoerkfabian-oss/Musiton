@@ -4,10 +4,10 @@
 
 use musiton_core::ids::ParamId;
 use musiton_core::params::ParamInfo;
+use musiton_dsp::crossover::ThreeBands;
 use musiton_dsp::oversample::{Oversampler2x, LATENCY};
 use musiton_engine::node::{AudioIo, AudioNode, Event, ProcessContext};
 
-use super::multiband::Split;
 use super::saturation::shape;
 use super::tone::Level;
 use crate::voices::Params;
@@ -214,7 +214,7 @@ fn distort(x: f32, kind: usize) -> f32 {
 /// The filters of one channel behind the split.
 #[derive(Debug, Default)]
 struct Channel {
-    split: Split,
+    split: ThreeBands,
     shapers: [Oversampler2x; 3],
     /// The undistorted bands, as late as the shapers make the others.
     dry: [f32; LATENCY as usize],

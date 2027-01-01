@@ -6,6 +6,7 @@ mod latency;
 mod metronome;
 mod midi_track;
 mod mix;
+mod parallel;
 mod record;
 mod strip;
 
@@ -15,5 +16,6 @@ pub use latency::LatencyDelay;
 pub use metronome::Metronome;
 pub use midi_track::{MidiCc, MidiNote, MidiNotes, MidiTrack, RecMidi, MIDI_TRACK_LIVE};
 pub use mix::Mix;
+pub use parallel::{band_output, BandSplit, PathMix};
 pub use record::{AudioInput, RecChunk, Recorder, REC_CHUNK_FRAMES};
 pub use strip::{pan_gains, Meter, SendGain, Strip, STRIP_AUDIBLE, STRIP_GAIN, STRIP_PAN};

@@ -515,11 +515,9 @@ mod tests {
         let mut p = Project::default();
         p.tracks.push(Track {
             kind: TrackKind::Instrument,
-            devices: vec![DeviceSlot {
-                id: DeviceId(5),
-                bypass: false,
-                sidechain: None,
-                kind: DeviceKind::Plugin {
+            devices: vec![DeviceSlot::new(
+                DeviceId(5),
+                DeviceKind::Plugin {
                     format: "CLAP".into(),
                     path: path.display().to_string(),
                     plugin_id: info.id,
@@ -527,7 +525,7 @@ mod tests {
                     instrument: true,
                     sandbox: false,
                 },
-            }],
+            )],
             ..Track::default()
         });
         Some(p)

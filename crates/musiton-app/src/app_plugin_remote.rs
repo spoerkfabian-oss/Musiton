@@ -112,12 +112,7 @@ impl App {
         }
         let mut devices = t.devices.clone();
         let device = DeviceId(self.doc.project.alloc_id());
-        let slot = DeviceSlot {
-            id: device,
-            bypass: false,
-            kind: plugin_kind(&info),
-            sidechain: None,
-        };
+        let slot = DeviceSlot::new(device, plugin_kind(&info));
         match devices.first_mut() {
             Some(first) => *first = slot,
             None => devices.push(slot),

@@ -12,9 +12,9 @@ use musiton_core::Tick;
 use musiton_engine::graph::{CompiledGraph, GraphBuilder, GraphError, NodeIdx};
 use musiton_engine::midi_fx::{midi_fx_param, MIDI_FX_BYPASS};
 use musiton_engine::nodes::{
-    Analyzer, AudioInput, ClipPlayer, FxSlot, LatencyDelay, Meter, Metronome, MidiCc, MidiNote,
-    MidiNotes, MidiTrack, Mix, PlayerClip, RecChunk, RecMidi, Recorder, SendGain, Strip, FX_BYPASS,
-    MIDI_TRACK_LIVE, STRIP_AUDIBLE, STRIP_GAIN, STRIP_PAN,
+    band_output, Analyzer, AudioInput, BandSplit, ClipPlayer, FxSlot, LatencyDelay, Meter,
+    Metronome, MidiCc, MidiNote, MidiNotes, MidiTrack, Mix, PathMix, PlayerClip, RecChunk, RecMidi,
+    Recorder, SendGain, Strip, FX_BYPASS, MIDI_TRACK_LIVE, STRIP_AUDIBLE, STRIP_GAIN, STRIP_PAN,
 };
 use musiton_project::{Clip, InputRoute, OutputRoute, Project, RecordSetup, SampleZone, TrackKind};
 
@@ -45,13 +45,16 @@ type TrackStructure = (
 );
 
 /// Rebuild-relevant parts of one effect: id, type, sidechain, the values of the parameters
-/// that only count when it is made, its recording.
+/// that only count when it is made, its recording, the slots of its parallel paths, the
+/// path it is in.
 type EffectStructure = (
     musiton_core::ids::DeviceId,
     String,
     Option<TrackId>,
     Vec<Option<f32>>,
     Vec<SampleZone>,
+    Vec<u8>,
+    Option<musiton_project::PathRef>,
 );
 
 fn effect_structure(d: &musiton_project::DeviceSlot) -> EffectStructure {
@@ -62,6 +65,8 @@ fn effect_structure(d: &musiton_project::DeviceSlot) -> EffectStructure {
         d.sidechain,
         fixed.iter().map(|&id| d.param(id)).collect(),
         d.samples().to_vec(),
+        d.paths.iter().map(|p| p.slot).collect(),
+        d.path,
     )
 }
 
@@ -268,6 +273,8 @@ pub struct GraphInfo {
     midi: HashMap<TrackId, NodeIdx>,
     /// Effect slot node per effect device.
     fx: HashMap<musiton_core::ids::DeviceId, NodeIdx>,
+    /// Band split node per parallel device that has one (its mixer is in `fx`).
+    splits: HashMap<musiton_core::ids::DeviceId, NodeIdx>,
     /// `MidiTrack` node and chain slot per MIDI effect.
     midi_fx: MidiFxMap,
     /// Spectrum taps of EQ devices.
@@ -286,13 +293,15 @@ fn params(project: &Project, info: &GraphInfo, live: Option<TrackId>) -> HashMap
         sends,
         midi,
         fx,
+        splits,
         midi_fx,
         ..
     } = info;
     let mut out = HashMap::new();
     for t in &project.tracks {
         for d in effects_of(t) {
-            if let Some(&node) = fx.get(&d.id) {
+            // A parallel device is two nodes; each takes the parameters it knows.
+            for &node in fx.get(&d.id).into_iter().chain(splits.get(&d.id)) {
                 for (id, v) in effect_params(d) {
                     out.insert((node, ParamId(id)), v);
                 }
@@ -419,12 +428,15 @@ pub fn automation_targets(
         };
         let fixed = musiton_devices::fixed_params(d.type_id());
         for p in params.iter().filter(|p| !fixed.contains(&p.id.0)) {
+            let Some(label) = d.param_label(p) else {
+                continue;
+            };
             out.push((
                 ParamTarget::Device {
                     device: d.id,
                     param: p.id.0,
                 },
-                format!("{name}: {}", p.name),
+                format!("{name}: {label}"),
                 *p,
             ));
         }
@@ -463,10 +475,15 @@ impl GraphInfo {
                 }
                 let is_instrument = t.kind == TrackKind::Instrument
                     && t.devices.first().is_some_and(|d| d.id == device);
+                use musiton_core::parallel::id::slot_of;
+                let split = self
+                    .splits
+                    .get(&device)
+                    .filter(|_| slot_of(param).is_none());
                 let node = if is_instrument {
                     self.midi.get(&track)?
                 } else {
-                    self.fx.get(&device)?
+                    split.or_else(|| self.fx.get(&device))?
                 };
                 Some((*node, ParamId(param), info, false))
             }
@@ -623,9 +640,8 @@ pub fn build(
     let mut record_taps = Vec::new();
     let mut midi_taps = Vec::new();
     let mut midi = HashMap::new();
-    let mut fx = HashMap::new();
     let mut midi_fx = HashMap::new();
-    let mut analyzers = HashMap::new();
+    let mut effects = EffectNodes::default();
     let record_dropped = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let mut strips = HashMap::new();
     let mut sends = HashMap::new();
@@ -651,8 +667,6 @@ pub fn build(
 
     // Pass 1: an input node and a strip per track.
     let mut inputs = HashMap::new();
-    // Effects listening to another track: (effect node, its track, source track).
-    let mut sidechains = Vec::new();
     let mut track_strips = HashMap::new();
     // Processing latency of each track's instrument and effects, in frames.
     let mut chain_latency: HashMap<TrackId, u32> = HashMap::new();
@@ -795,57 +809,16 @@ pub fn build(
             stereo(&mut b, input, 0, head)?;
             head
         };
-        let mut last = head;
-        let effects = if frozen.is_some() { &[] } else { effects_of(t) };
-        for d in effects {
-            let (effect, analyzer) = if d.is_plugin() {
-                // A plugin that is not loaded is left out (the signal passes by).
-                match plugins.node(d.id) {
-                    Some(node) => (node, None),
-                    None => continue,
-                }
-            } else {
-                // Without its file a reverb adds nothing: another room would be a surprise.
-                let recording = d.samples().first().map(|z| {
-                    let audio = assets.audio_at(z.asset, sample_rate as u32);
-                    audio.cloned().unwrap_or_else(|| {
-                        Arc::new(musiton_core::audio::AudioData {
-                            sample_rate: sample_rate as u32,
-                            channels: Vec::new(),
-                        })
-                    })
-                });
-                musiton_devices::create_effect_with(d.type_id(), &effect_params(d), recording)
-            };
-            let takes_sidechain = effect.num_inputs() >= 4;
-            // Latency can depend on the rate (look-ahead): ask after preparing.
-            let mut effect = effect;
-            effect.prepare(sample_rate, max_block);
-            // How late the effect's main input is (for lining up its sidechain).
-            let before = chain;
-            chain += effect.latency();
-            // Built-in effects that do not feed an analyzer themselves show their output's
-            // spectrum.
-            let mut slot = FxSlot::new(effect, d.bypass);
-            let analyzer = match analyzer {
-                None if !d.is_plugin() => {
-                    let tap = Analyzer::new();
-                    slot = slot.with_tap(tap.clone());
-                    Some(tap)
-                }
-                a => a,
-            };
-            let node = b.add(Box::new(slot));
-            stereo(&mut b, last, 0, node)?;
-            if let (Some(src), true) = (d.sidechain, takes_sidechain) {
-                sidechains.push((node, t.id, src, before));
-            }
-            fx.insert(d.id, node);
-            if let Some(a) = analyzer {
-                analyzers.insert(d.id, a);
-            }
-            last = node;
-        }
+        let devices = if frozen.is_some() { &[] } else { effects_of(t) };
+        let builder = ChainBuilder {
+            devices,
+            track: t.id,
+            assets,
+            plugins,
+            sample_rate,
+            max_block,
+        };
+        let (last, chain) = builder.add(&mut b, &mut effects, None, (head, chain))?;
         stereo(&mut b, last, 0, strip)?;
         chain_latency.insert(t.id, chain);
         if t.kind == TrackKind::Audio && input_channels > 0 {
@@ -957,7 +930,7 @@ pub fn build(
         stereo(&mut b, d, 0, out)?;
     }
 
-    connect_sidechains(&mut b, project, sidechains, &track_strips, &arrive)?;
+    connect_sidechains(&mut b, project, effects.sidechains, &track_strips, &arrive)?;
 
     b.set_output(out);
     Ok(BuiltGraph {
@@ -967,9 +940,10 @@ pub fn build(
             sends,
             meters,
             midi,
-            fx,
+            fx: effects.fx,
+            splits: effects.splits,
             midi_fx,
-            analyzers,
+            analyzers: effects.analyzers,
             plugin_params: plugins.params.clone(),
         },
         record_taps,
@@ -977,6 +951,170 @@ pub fn build(
         record_dropped,
         latency: total_latency,
     })
+}
+
+/// The effect nodes made so far.
+#[derive(Default)]
+struct EffectNodes {
+    /// Slot node per effect; the mixer of a parallel device.
+    fx: HashMap<musiton_core::ids::DeviceId, NodeIdx>,
+    /// Band split per parallel device that needs one.
+    splits: HashMap<musiton_core::ids::DeviceId, NodeIdx>,
+    /// Spectrum taps.
+    analyzers: HashMap<musiton_core::ids::DeviceId, Arc<Analyzer>>,
+    /// Effects listening to another track: (effect node, its track, source track, how late
+    /// its main input is).
+    sidechains: Vec<(NodeIdx, TrackId, TrackId, u32)>,
+}
+
+/// Turns the effects of one track into nodes.
+struct ChainBuilder<'a> {
+    devices: &'a [musiton_project::DeviceSlot],
+    track: TrackId,
+    assets: &'a AssetStore,
+    plugins: &'a PluginNodes,
+    sample_rate: f32,
+    max_block: usize,
+}
+
+impl ChainBuilder<'_> {
+    /// Adds the effects of `place` (`None` = the main chain) behind node `last`, whose sound
+    /// is `late` frames late. Returns the end of the chain and how late it is there.
+    fn add(
+        &self,
+        b: &mut GraphBuilder,
+        out: &mut EffectNodes,
+        place: Option<musiton_project::PathRef>,
+        (mut last, mut late): (NodeIdx, u32),
+    ) -> Result<(NodeIdx, u32), GraphError> {
+        for i in musiton_project::parallel::chain_at(self.devices, place) {
+            let Some(d) = self.devices.get(i) else {
+                continue;
+            };
+            (last, late) = if !d.is_parallel() {
+                self.effect(b, out, d, (last, late))?
+            } else if place.is_none() {
+                self.paths(b, out, d, (last, late))?
+            } else {
+                (last, late)
+            };
+        }
+        Ok((last, late))
+    }
+
+    /// Adds one effect.
+    fn effect(
+        &self,
+        b: &mut GraphBuilder,
+        out: &mut EffectNodes,
+        d: &musiton_project::DeviceSlot,
+        (last, late): (NodeIdx, u32),
+    ) -> Result<(NodeIdx, u32), GraphError> {
+        let (mut effect, analyzer) = if d.is_plugin() {
+            // A plugin that is not loaded is left out (the signal passes by).
+            match self.plugins.node(d.id) {
+                Some(node) => (node, None),
+                None => return Ok((last, late)),
+            }
+        } else {
+            // Without its file a reverb adds nothing: another room would be a surprise.
+            let recording = d.samples().first().map(|z| {
+                let audio = self.assets.audio_at(z.asset, self.sample_rate as u32);
+                audio.cloned().unwrap_or_else(|| {
+                    Arc::new(musiton_core::audio::AudioData {
+                        sample_rate: self.sample_rate as u32,
+                        channels: Vec::new(),
+                    })
+                })
+            });
+            musiton_devices::create_effect_with(d.type_id(), &effect_params(d), recording)
+        };
+        let takes_sidechain = effect.num_inputs() >= 4;
+        // Latency can depend on the rate (look-ahead): ask after preparing.
+        effect.prepare(self.sample_rate, self.max_block);
+        let latency = effect.latency();
+        // Built-in effects that do not feed an analyzer themselves show their output's
+        // spectrum.
+        let mut slot = FxSlot::new(effect, d.bypass);
+        let analyzer = match analyzer {
+            None if !d.is_plugin() => {
+                let tap = Analyzer::new();
+                slot = slot.with_tap(tap.clone());
+                Some(tap)
+            }
+            a => a,
+        };
+        let node = b.add(Box::new(slot));
+        stereo(b, last, 0, node)?;
+        if let (Some(src), true) = (d.sidechain, takes_sidechain) {
+            // How late the main input is, for lining up the sidechain with it.
+            out.sidechains.push((node, self.track, src, late));
+        }
+        out.fx.insert(d.id, node);
+        if let Some(a) = analyzer {
+            out.analyzers.insert(d.id, a);
+        }
+        Ok((node, late + latency))
+    }
+
+    /// Adds a parallel device: every path with its effects, delayed to the slowest one, and
+    /// the mixer that adds them up.
+    fn paths(
+        &self,
+        b: &mut GraphBuilder,
+        out: &mut EffectNodes,
+        d: &musiton_project::DeviceSlot,
+        (last, late): (NodeIdx, u32),
+    ) -> Result<(NodeIdx, u32), GraphError> {
+        use musiton_core::parallel::id;
+        use musiton_engine::node::AudioNode as _;
+        let hears = |slot: u8| d.param(id::hears(slot)).unwrap_or(0.0).round().max(0.0) as usize;
+        let params = effect_params(d);
+        let mut source = |port: usize, b: &mut GraphBuilder| -> Result<_, GraphError> {
+            // Without bands the sound goes in untouched.
+            if d.paths.iter().all(|p| hears(p.slot) == 0) {
+                return Ok((last, 0));
+            }
+            if let Some(&split) = out.splits.get(&d.id) {
+                return Ok((split, port));
+            }
+            let mut split = BandSplit::default();
+            for &(id, value) in &params {
+                split.set_param(ParamId(id), value);
+            }
+            let split = b.add(Box::new(split));
+            stereo(b, last, 0, split)?;
+            out.splits.insert(d.id, split);
+            Ok((split, port))
+        };
+        let mut heads = Vec::with_capacity(d.paths.len());
+        for p in &d.paths {
+            let (from, port) = source(band_output(hears(p.slot)), b)?;
+            let head = b.add(Box::new(Mix::new(2)));
+            stereo(b, from, port, head)?;
+            heads.push((p.slot, head));
+        }
+        let mut ends = Vec::with_capacity(heads.len());
+        for (slot, head) in heads {
+            let place = Some(musiton_project::PathRef { device: d.id, slot });
+            ends.push(self.add(b, out, place, (head, late))?);
+        }
+        let latest = ends.iter().map(|e| e.1).max().unwrap_or(late);
+        let slots: Vec<u8> = d.paths.iter().map(|p| p.slot).collect();
+        let mix = b.add(Box::new(PathMix::new(&slots, &params)));
+        // The mixer's first pair is the sound from before, for the bypass.
+        for (n, (end, at)) in std::iter::once((last, late)).chain(ends).enumerate() {
+            let mut from = end;
+            if at < latest {
+                from = b.add(Box::new(LatencyDelay::new(latest - at)));
+                stereo(b, end, 0, from)?;
+            }
+            b.connect(from, 0, mix, 2 * n)?;
+            b.connect(from, 1, mix, 2 * n + 1)?;
+        }
+        out.fx.insert(d.id, mix);
+        Ok((mix, latest))
+    }
 }
 
 /// Sidechains: the source track's signal before its fader (strip outputs 2, 3) into the
