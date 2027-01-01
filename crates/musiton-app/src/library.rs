@@ -296,15 +296,53 @@ fn install(
     let part = dir.join(format!("{id}.zip.part"));
     download(agent, url, &part, job)?;
     job.set(Status::Unpacking(0, 0));
-    let target = dir.join(id);
-    if target.exists() {
-        std::fs::remove_dir_all(&target)?;
+    // The installed library stays usable until the new one is complete.
+    let work = dir.join(".unpacking");
+    let (new, old) = (work.join(format!("{id}-new")), work.join(format!("{id}-old")));
+    for left in [&new, &old] {
+        if left.exists() {
+            std::fs::remove_dir_all(left)?;
+        }
     }
-    unpack(&part, &target, job)?;
-    std::fs::write(target.join(".complete"), url)?;
+    std::fs::create_dir_all(&work)?;
+    if let Err(e) = unpack(&part, &new, job) {
+        let _ = std::fs::remove_dir_all(&new);
+        // A damaged file must not be continued by the next try.
+        if matches!(e, DownloadError::Zip(_)) || damaged(&e) {
+            let _ = std::fs::remove_file(&part);
+        }
+        return Err(e);
+    }
+    std::fs::write(new.join(".complete"), url)?;
+    exchange(&new, &dir.join(id), &old)?;
     std::fs::remove_file(&part)?;
     Ok(())
 }
+
+/// Whether unpacking failed because of the archive's contents (not the disk).
+fn damaged(e: &DownloadError) -> bool {
+    use std::io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
+    matches!(e, DownloadError::Io(e)
+        if matches!(e.kind(), InvalidData | InvalidInput | UnexpectedEof))
+}
+
+/// Puts the folder `new` in the place of `target`, whose contents go to `old` (and are then
+/// deleted). If that fails (Windows keeps the files of a loaded plugin), `target` stays.
+pub fn exchange(new: &Path, target: &Path, old: &Path) -> std::io::Result<()> {
+    let had_one = target.exists();
+    if had_one {
+        std::fs::rename(target, old)?;
+    }
+    if let Err(e) = std::fs::rename(new, target) {
+        if had_one {
+            let _ = std::fs::rename(old, target);
+        }
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
 
 /// Downloads the single file `url` into `<dir>/<id>/<name>`.
 fn install_file(
@@ -697,6 +735,25 @@ mod tests {
         let r = install(&local_agent(), &url, &root(&data_dir), "bad", &job);
         assert!(r.is_err());
         assert!(installed_dir(&data_dir, "bad").is_none());
+        let dir = root(&data_dir);
+        assert!(!dir.join("bad.zip.part").exists(), "would be continued");
+
+        // An installed library survives a damaged update and is replaced by a good one.
+        let old = dir.join("bad");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join(".complete"), "u").unwrap();
+        let mut broken = test_zip();
+        let mid = broken.len() / 2;
+        for b in broken.iter_mut().skip(mid).take(64) {
+            *b ^= 0x5A;
+        }
+        let url = serve(broken, 1);
+        assert!(install(&local_agent(), &url, &dir, "bad", &Job::new()).is_err());
+        assert_eq!(installed_dir(&data_dir, "bad"), Some(old.clone()));
+        let url = serve(test_zip(), 1);
+        install(&local_agent(), &url, &dir, "bad", &Job::new()).unwrap();
+        assert!(old.join("Lib-main/Piano/a.wav").exists());
+        assert_eq!(std::fs::read_dir(dir.join(".unpacking")).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&data_dir);
     }
 

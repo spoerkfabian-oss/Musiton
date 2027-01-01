@@ -342,7 +342,7 @@ impl Server {
             token: new_token(),
         };
         let file = endpoint_file().ok_or_else(|| anyhow::anyhow!("no data folder"))?;
-        std::fs::write(&file, serde_json::to_string(&endpoint)?)?;
+        write_private(&file, &serde_json::to_string(&endpoint)?)?;
         tracing::info!(
             "remote control on 127.0.0.1:{} ({})",
             endpoint.port,
@@ -358,6 +358,25 @@ impl Server {
         self.rx.try_iter().collect()
     }
 }
+
+/// Writes `text` to a new file only this user may read (on Windows the data folder is the
+/// user's own already).
+fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
+    // An old file would keep its permissions.
+    if let Err(e) = std::fs::remove_file(file) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e);
+        }
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(file)?.write_all(text.as_bytes())
+}
+
+/// Connections answered at the same time; more are turned away.
+const MAX_CONNECTIONS: usize = 32;
 
 /// A random token (from the standard library's randomly keyed hasher).
 fn new_token() -> String {
@@ -384,11 +403,19 @@ fn listen(
     std::thread::Builder::new()
         .name("remote-control".into())
         .spawn(move || {
-            for stream in listener.incoming().flatten() {
+            // Every connection holds a copy while it is open.
+            let open = Arc::new(());
+            for mut stream in listener.incoming().flatten() {
+                if Arc::strong_count(&open) > MAX_CONNECTIONS {
+                    let _ = writeln!(stream, "{}", json!({"ok": false, "error": "too many connections"}));
+                    continue;
+                }
+                let held = open.clone();
                 let (token, tx, ctx) = (token.clone(), tx.clone(), ctx.clone());
                 let spawned = std::thread::Builder::new()
                     .name("remote-connection".into())
                     .spawn(move || {
+                        let _held = held;
                         if let Err(e) = serve(stream, &token, &tx, &ctx) {
                             tracing::warn!("remote control: {e}");
                         }
@@ -685,6 +712,34 @@ mod tests {
             left <= Duration::from_millis(1500) && left > Duration::from_millis(1000),
             "{left:?}"
         );
+    }
+
+    #[test]
+    fn too_many_connections_are_turned_away() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        listen(listener, "secret".into(), tx, egui::Context::default()).unwrap();
+        let _held: Vec<TcpStream> = (0..MAX_CONNECTIONS)
+            .map(|_| TcpStream::connect(addr).unwrap())
+            .collect();
+        let mut line = String::new();
+        let more = TcpStream::connect(addr).unwrap();
+        BufReader::new(more).read_line(&mut line).unwrap();
+        assert!(line.contains("too many connections"), "{line}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_may_read_the_key() {
+        use std::os::unix::fs::PermissionsExt;
+        let file = std::env::temp_dir().join(format!("musiton-key-{}.json", std::process::id()));
+        std::fs::write(&file, "old, readable by all").unwrap();
+        write_private(&file, "key").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "key");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

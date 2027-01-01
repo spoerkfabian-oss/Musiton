@@ -655,27 +655,10 @@ fn install(agent: &ureq::Agent, d: &Download, data_dir: &Path, job: &Job) -> any
     std::fs::write(new.join(".complete"), format!("{tag}\n{url}\n"))?;
     let old = work.join(format!("{}-old", d.id));
     let _ = std::fs::remove_dir_all(&old);
-    exchange(&new, &base.join(d.id), &old).map_err(|e| {
+    library::exchange(&new, &base.join(d.id), &old).map_err(|e| {
         let _ = std::fs::remove_dir_all(&new);
         anyhow::anyhow!("the plugin is in use; restart Musiton and try again ({e})")
     })
-}
-
-/// Puts the folder `new` in the place of `target`, whose contents go to `old` (and are then
-/// deleted). If that fails (Windows keeps the files of a loaded plugin), `target` stays.
-fn exchange(new: &Path, target: &Path, old: &Path) -> std::io::Result<()> {
-    let had_one = target.exists();
-    if had_one {
-        std::fs::rename(target, old)?;
-    }
-    if let Err(e) = std::fs::rename(new, target) {
-        if had_one {
-            let _ = std::fs::rename(old, target);
-        }
-        return Err(e);
-    }
-    let _ = std::fs::remove_dir_all(old);
-    Ok(())
 }
 
 /// The "Plugin downloads" window.
@@ -940,10 +923,10 @@ mod tests {
         let [new, target, old] = ["new", "target", "old"].map(|n| dir.0.join(n));
         std::fs::create_dir_all(&new).unwrap();
         std::fs::write(new.join("a"), b"1").unwrap();
-        exchange(&new, &target, &old).unwrap();
+        library::exchange(&new, &target, &old).unwrap();
         std::fs::create_dir_all(&new).unwrap();
         std::fs::write(new.join("b"), b"2").unwrap();
-        exchange(&new, &target, &old).unwrap();
+        library::exchange(&new, &target, &old).unwrap();
         assert!(target.join("b").exists() && !target.join("a").exists() && !old.exists());
         // Nothing to put there: the old version stays.
         assert!(exchange(&new, &target, &old).is_err());
