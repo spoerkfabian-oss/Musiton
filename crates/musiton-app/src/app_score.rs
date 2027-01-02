@@ -50,7 +50,13 @@ impl App {
         let mut result = Err(String::new());
         for i in 1..=20 {
             let path = std::env::temp_dir().join(format!("Musiton-score-{i}.pdf"));
-            result = write_score(&self.doc.project, track, &self.doc.name(), &options, &path);
+            // The temp folder is shared: always a new file, never one someone placed there.
+            let _ = std::fs::remove_file(&path);
+            result = std::fs::File::create_new(&path)
+                .map_err(|e| format!("Could not write {}: {e}", path.display()))
+                .and_then(|_| {
+                    write_score(&self.doc.project, track, &self.doc.name(), &options, &path)
+                });
             if result.is_ok() {
                 return notices::open_file(&path)
                     .map_err(|e| format!("No program for PDF files could be started: {e}"));

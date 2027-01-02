@@ -658,7 +658,9 @@ fn read_clips(
                         .map_or("audio.wav".into(), |n| n.to_string_lossy().into_owned());
                     std::fs::create_dir_all(unpack).map_err(|e| e.to_string())?;
                     let tmp = unpack.join(&name);
-                    let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                    // A new file, never one (or a link) that lies there already.
+                    let _ = std::fs::remove_file(&tmp);
+                    let mut out = std::fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
                     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
                     drop(out);
                     let done = musiton_io::file::import_audio(&tmp, song_dir, rate)

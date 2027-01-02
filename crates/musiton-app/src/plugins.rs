@@ -415,6 +415,17 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_keeps_the_output_open_does_not_hold_up_the_scan() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 20 & echo done"]);
+        let started = Instant::now();
+        let (status, ..) = run_process(cmd, Duration::from_secs(10)).unwrap();
+        assert!(status.is_some_and(|s| s.success()));
+        assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
     #[test]
     fn cache_skips_scanned_and_failed_files_and_survives_a_round_trip() {
         let dir = std::env::temp_dir().join(format!("musiton-plugins-{}", std::process::id()));
