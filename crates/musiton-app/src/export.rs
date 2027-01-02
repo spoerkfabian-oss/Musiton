@@ -286,7 +286,8 @@ fn stem_path(dir: &Path, song: &str, track: &str, ext: &str) -> PathBuf {
             }
         })
         .collect();
-    dir.join(format!("{song} - {clean}.{ext}"))
+    let name = musiton_core::files::name_for(&format!("{song} - {clean}"));
+    dir.join(format!("{name}.{ext}"))
 }
 
 /// Starts an export on a worker thread.

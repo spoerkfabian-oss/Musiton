@@ -34,9 +34,67 @@ pub fn read_text(path: &Path, most: u64) -> Result<String> {
         .map_err(|_| Error::new(ErrorKind::InvalidData, "the file holds no text"))
 }
 
+/// Longest name [`name_for`] gives, in bytes (systems allow 255 with ending and number).
+const MAX_NAME: usize = 120;
+
+/// A file name (without ending) for `text`, which may be anything a song calls a track:
+/// one part of a path, never a way to another folder, allowed on Windows and Linux.
+pub fn name_for(text: &str) -> String {
+    let mut name: String = text
+        .chars()
+        .map(|c| {
+            if c.is_control() || "\\/:*?\"<>|".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    while name.len() > MAX_NAME {
+        name.pop();
+    }
+    let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if name.is_empty() {
+        return "audio".to_owned();
+    }
+    // Windows keeps these names for devices, with any ending.
+    let first = name.split('.').next().unwrap_or(name).trim_end();
+    let device = ["CON", "PRN", "AUX", "NUL"]
+        .iter()
+        .any(|d| first.eq_ignore_ascii_case(d))
+        || (first.len() == 4
+            && first.is_ascii()
+            && ["COM", "LPT"]
+                .iter()
+                .any(|d| first[..3].eq_ignore_ascii_case(d))
+            && first.ends_with(|c: char| c.is_ascii_digit()));
+    if device {
+        format!("_{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_text_gives_one_allowed_name() {
+        assert_eq!(name_for("Kick 2 (loud)"), "Kick 2 (loud)");
+        assert_eq!(name_for("Kick/Snare"), "Kick-Snare");
+        assert_eq!(name_for("../../home/x"), "-..-home-x");
+        assert_eq!(name_for("C:\\x"), "C--x");
+        assert_eq!(name_for(" .. "), "audio");
+        assert_eq!(name_for("a\0b\n"), "a-b-");
+        assert_eq!(
+            (name_for("nul"), name_for("COM1.x")),
+            ("_nul".into(), "_COM1.x".into())
+        );
+        assert_eq!(name_for("Comet"), "Comet");
+        let long = name_for(&"ä".repeat(500));
+        assert!(long.len() <= MAX_NAME && long.chars().all(|c| c == 'ä'));
+    }
 
     #[test]
     fn only_normal_files_up_to_the_limit_are_read() {

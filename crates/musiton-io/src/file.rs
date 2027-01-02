@@ -303,6 +303,8 @@ pub fn store_audio(
 /// Creates an empty file `<stem>.wav` (or `<stem>-2.wav`, … if the name is taken), so that
 /// two imports or recordings at the same time never get the same one.
 pub(crate) fn reserve_name(dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
+    // The name comes from a track or a file somebody else made.
+    let stem = musiton_core::files::name_for(stem);
     let mut path = dir.join(format!("{stem}.wav"));
     let mut next = 2u32;
     loop {
@@ -326,6 +328,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_track_name_never_leads_out_of_the_song() {
+        let base = std::env::temp_dir().join(format!("musiton-names-{}", std::process::id()));
+        let song = base.join("a/song");
+        let audio = || AudioData {
+            sample_rate: 48_000,
+            channels: vec![vec![0.1; 64]],
+        };
+        for name in ["../../out", "Kick/Snare", "/tmp/x", &"x".repeat(400)] {
+            let done = store_audio(audio(), name, &song, 48_000).unwrap();
+            assert!(song.join(&done.rel_path).is_file());
+        }
+        assert_eq!(std::fs::read_dir(song.join("audio")).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

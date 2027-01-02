@@ -61,15 +61,10 @@ pub fn save(project: &Project, song: &Path, name: &str) -> Result<PathBuf, Proje
         .ok_or_else(|| ProjectError::Io(std::io::Error::other("the song has no folder yet")))?;
     std::fs::create_dir_all(&dir)?;
     let number = list(song).first().map_or(1, |v| v.number + 1);
-    let clean: String = name
-        .trim()
-        .chars()
-        .map(|c| if "\\/:*?\"<>|".contains(c) { '-' } else { c })
-        .collect();
-    let clean = if clean.is_empty() {
+    let clean = if name.trim().is_empty() {
         "Version".to_owned()
     } else {
-        clean
+        musiton_core::files::name_for(name)
     };
     let path = dir.join(format!("{number:03} {clean}.{EXTENSION}"));
     musiton_project::write_file(project, &path)?;

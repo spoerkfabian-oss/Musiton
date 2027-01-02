@@ -18,7 +18,7 @@ fn dir() -> Option<PathBuf> {
 pub fn save(type_id: &str, name: &str, params: &[(u64, f32)]) -> anyhow::Result<()> {
     let dir = dir()
         .ok_or_else(|| anyhow::anyhow!("no data folder"))?
-        .join(type_id);
+        .join(musiton_core::files::name_for(type_id));
     std::fs::create_dir_all(&dir)?;
     let safe: String = name
         .chars()
@@ -30,7 +30,8 @@ pub fn save(type_id: &str, name: &str, params: &[(u64, f32)]) -> anyhow::Result<
             }
         })
         .collect();
-    std::fs::write(dir.join(format!("{safe}.ron")), ron::to_string(params)?)?;
+    let file = format!("{}.ron", musiton_core::files::name_for(&safe));
+    musiton_project::write_atomic(&dir.join(file), ron::to_string(params)?.as_bytes())?;
     Ok(())
 }
 
