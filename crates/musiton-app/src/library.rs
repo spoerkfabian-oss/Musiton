@@ -274,6 +274,31 @@ pub enum DownloadError {
     /// The connection closed before all bytes arrived (this many arrived).
     #[error("the download ended early ({0} bytes); try again to continue")]
     EndedEarly(u64),
+    /// More data than any download offered here has.
+    #[error("there is far more data in it than expected")]
+    TooLarge,
+}
+
+/// Most bytes of one download, and of one archive once unpacked (the largest library
+/// offered has a few GB). A broken server or archive must not fill the disk.
+pub const MAX_UNPACKED: u64 = 20 << 30;
+
+/// Writes the archive member `entry` to `out`: never more than `room` bytes, nor more than
+/// the archive says it has. Returns its size. (Reading to the end checks its CRC-32.)
+pub fn unpack_entry<R: Read>(
+    entry: &mut zip::read::ZipFile<'_, R>,
+    out: &mut impl Write,
+    room: u64,
+) -> Result<u64, DownloadError> {
+    let size = entry.size();
+    if size > room {
+        return Err(DownloadError::TooLarge);
+    }
+    let n = std::io::copy(&mut entry.take(size.saturating_add(1)), out)?;
+    if n > size {
+        return Err(DownloadError::TooLarge);
+    }
+    Ok(n)
 }
 
 /// An HTTP client for downloads (system proxy settings from the environment).
@@ -412,7 +437,10 @@ pub fn download(
             break;
         }
         file.write_all(buf.get(..n).unwrap_or_default())?;
-        job.done.fetch_add(n as u64, Ordering::Relaxed);
+        let before = job.done.fetch_add(n as u64, Ordering::Relaxed);
+        if before + n as u64 > MAX_UNPACKED {
+            return Err(DownloadError::TooLarge);
+        }
     }
     file.flush()?;
     let got = job.done.load(Ordering::Relaxed);
@@ -426,6 +454,7 @@ pub fn download(
 pub fn unpack(archive: &Path, target: &Path, job: &Job) -> Result<(), DownloadError> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(archive)?)?;
     let n = zip.len();
+    let mut room = MAX_UNPACKED;
     for i in 0..n {
         if job.cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Cancelled);
@@ -444,8 +473,7 @@ pub fn unpack(archive: &Path, target: &Path, job: &Job) -> Result<(), DownloadEr
             std::fs::create_dir_all(parent)?;
         }
         let mut out = std::fs::File::create(&path)?;
-        // Reading to the end checks the entry's CRC-32 (a mismatch is an error).
-        std::io::copy(&mut entry, &mut out)?;
+        room -= unpack_entry(&mut entry, &mut out, room)?;
     }
     Ok(())
 }
@@ -648,6 +676,23 @@ mod tests {
         w.write_all(&vec![7_u8; 200_000]).unwrap();
         w.finish().unwrap();
         buf.into_inner()
+    }
+
+    #[test]
+    fn an_archive_gives_no_more_than_there_is_room_for() {
+        // 50 MB of zeros, a few KB in the archive.
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        w.start_file("bomb", opts).unwrap();
+        w.write_all(&vec![0; 50_000_000]).unwrap();
+        let data = w.finish().unwrap().into_inner();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap();
+        let mut out = Vec::new();
+        let got = unpack_entry(&mut zip.by_index(0).unwrap(), &mut out, 1_000_000);
+        assert!(matches!(got, Err(DownloadError::TooLarge)) && out.is_empty());
+        let got = unpack_entry(&mut zip.by_index(0).unwrap(), &mut out, 50_000_000);
+        assert_eq!((got.unwrap(), out.len()), (50_000_000, 50_000_000));
     }
 
     /// Serves `data` on a local port, honouring `Range: bytes=N-`; returns the URL.

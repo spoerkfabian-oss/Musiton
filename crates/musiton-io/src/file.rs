@@ -1,6 +1,5 @@
 //! Audio files: decode (WAV, AIFF, FLAC, MP3, OGG, AAC via symphonia), resample (rubato), write WAV.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use musiton_core::audio::AudioData;
@@ -57,7 +56,7 @@ pub fn decoded_size(path: &Path) -> Option<u64> {
 }
 
 fn size_in_header(path: &Path) -> Option<u64> {
-    let file = File::open(path).ok()?;
+    let file = musiton_core::files::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     hint.with_extension(path.extension()?.to_str()?);
@@ -82,7 +81,7 @@ pub fn decode_start(path: &Path, seconds: f64) -> Result<(AudioData, bool), Audi
 }
 
 fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioFileError> {
-    let file = File::open(path)?;
+    let file = musiton_core::files::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {

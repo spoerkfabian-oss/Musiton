@@ -342,6 +342,31 @@ pub fn run_cli(words: &[String]) -> ! {
     }
 }
 
+/// Longest message read (64 MiB).
+const MAX_MESSAGE: usize = 64 << 20;
+
+/// The next line of `input`, whatever its bytes are; `None` at the end. Of a line longer
+/// than `most` only the start is kept (which is no valid message, so it gets an error).
+fn read_message(input: &mut impl BufRead, most: usize) -> std::io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    loop {
+        let part = input.fill_buf()?;
+        if part.is_empty() {
+            return Ok((!line.is_empty()).then_some(line));
+        }
+        let end = part.iter().position(|b| *b == b'\n');
+        let piece = part.get(..end.unwrap_or(part.len())).unwrap_or_default();
+        let room = most.saturating_sub(line.len()).min(piece.len());
+        line.extend_from_slice(piece.get(..room).unwrap_or_default());
+        let used = piece.len() + usize::from(end.is_some());
+        input.consume(used);
+        if end.is_some() {
+            // An empty line is one, too.
+            return Ok(Some(line));
+        }
+    }
+}
+
 /// Runs the server until stdin closes.
 pub fn run() -> ! {
     // Shown in the assistant's server log (e.g. Claude Desktop's mcp-server-musiton.log).
@@ -351,14 +376,13 @@ pub fn run() -> ! {
         crate::control::endpoint_file()
             .map_or_else(|| "no data folder".into(), |f| f.display().to_string())
     );
-    let stdin = std::io::stdin();
+    let mut stdin = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
+    while let Ok(Some(line)) = read_message(&mut stdin, MAX_MESSAGE) {
+        if line.trim_ascii().is_empty() {
             continue;
         }
-        let answer = match serde_json::from_str::<Value>(&line) {
+        let answer = match serde_json::from_slice::<Value>(&line) {
             Ok(msg) => handle(&msg, &to_musiton),
             Err(e) => Some(json!({"jsonrpc": "2.0", "id": null,
                 "error": {"code": -32700, "message": e.to_string()}})),
@@ -375,6 +399,17 @@ pub fn run() -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_and_damaged_lines_do_not_end_the_server() {
+        let mut input = std::io::Cursor::new(b"{}\n\n\xff\xfe\n0123456789\nlast".to_vec());
+        let mut got = Vec::new();
+        while let Some(line) = read_message(&mut input, 5).unwrap() {
+            got.push(line);
+        }
+        let want: [&[u8]; 5] = [b"{}", b"", b"\xff\xfe", b"01234", b"last"];
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn tool_calls_become_control_port_commands() {

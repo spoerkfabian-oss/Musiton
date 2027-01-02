@@ -2,6 +2,7 @@
 
 pub mod audio;
 pub mod bend;
+pub mod files;
 pub mod ids;
 pub mod modulation;
 pub mod parallel;

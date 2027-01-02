@@ -405,7 +405,12 @@ fn listen(
         .spawn(move || {
             // Every connection holds a copy while it is open.
             let open = Arc::new(());
-            for mut stream in listener.incoming().flatten() {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    // E.g. no file descriptors left: try again, but not all the time.
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                };
                 if Arc::strong_count(&open) > MAX_CONNECTIONS {
                     let _ = writeln!(
                         stream,

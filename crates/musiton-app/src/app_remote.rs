@@ -1,6 +1,7 @@
 //! The remote-control port: commands and the state report.
 
 use super::*;
+use crate::plugin_set::PluginSet;
 use serde_json::json;
 
 /// The answer for a command that failed with `e`.
@@ -729,6 +730,7 @@ impl App {
             self.plugins
                 .set
                 .for_export(&project, f64::from(project.sample_rate), export::BLOCK);
+        self.export.without = PluginSet::missing(&project, &plugins);
         let old = std::mem::replace(&mut self.export.plugins, keep);
         self.plugins.set.retire(old);
         self.export.task = Some(export::start(
@@ -881,8 +883,13 @@ pub(crate) struct RemoteRender {
 
 impl RemoteRender {
     /// The answer for the finished export: file, length and levels, with a warning when
-    /// the mix is silent or louder than 0 dBFS (a 16 / 24-bit copy would clip).
-    pub(crate) fn answer(&self, result: &Result<export::ExportDone, String>) -> serde_json::Value {
+    /// the mix is silent or louder than 0 dBFS (a 16 / 24-bit copy would clip), or is
+    /// `without` plugins that could not be loaded.
+    pub(crate) fn answer(
+        &self,
+        result: &Result<export::ExportDone, String>,
+        without: &[String],
+    ) -> serde_json::Value {
         let done = match result {
             Ok(d) => d,
             Err(e) => return json!({"ok": false, "error": e}),
@@ -893,6 +900,12 @@ impl RemoteRender {
         let mut warnings = Vec::new();
         if peak.is_none() {
             warnings.push("the render is silent".to_owned());
+        }
+        if !without.is_empty() {
+            warnings.push(format!(
+                "plugins that could not be loaded: {}",
+                without.join(", ")
+            ));
         }
         if clipped {
             warnings.push(format!(
@@ -1041,7 +1054,7 @@ mod tests {
             rms_db: Some(-18.26),
             seconds: 8.0,
         };
-        let a = render(vec!["Kick".into()]).answer(&Ok(done(-3.0)));
+        let a = render(vec!["Kick".into()]).answer(&Ok(done(-3.0)), &[]);
         assert_eq!(a["ok"], true);
         assert_eq!(a["peak_db"], -3.0);
         assert_eq!(a["rms_db"], -18.3);
@@ -1049,7 +1062,7 @@ mod tests {
         assert_eq!(a["clipped"], false);
         assert!(a["warning"].is_null());
         assert_eq!(a["tracks"][0], "Kick");
-        let a = render(Vec::new()).answer(&Ok(done(2.5)));
+        let a = render(Vec::new()).answer(&Ok(done(2.5)), &[]);
         assert_eq!(a["clipped"], true);
         assert!(a["warning"].as_str().unwrap().contains("+2.5 dBFS"));
         assert_eq!(a["tracks"], "all");
@@ -1057,10 +1070,12 @@ mod tests {
             peak_db: Some(f64::NEG_INFINITY),
             ..done(0.0)
         };
-        let a = render(Vec::new()).answer(&Ok(silent));
+        let a = render(Vec::new()).answer(&Ok(silent), &[]);
         assert!(a["peak_db"].is_null());
         assert!(a["warning"].as_str().unwrap().contains("silent"));
-        let a = render(Vec::new()).answer(&Err("Export cancelled.".into()));
+        let a = render(Vec::new()).answer(&Ok(done(-3.0)), &["Serum".to_owned()]);
+        assert!(a["warning"].as_str().unwrap().contains("Serum"));
+        let a = render(Vec::new()).answer(&Err("Export cancelled.".into()), &[]);
         assert_eq!(a["ok"], false);
     }
 

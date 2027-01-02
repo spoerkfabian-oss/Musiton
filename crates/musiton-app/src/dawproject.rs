@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 
+use crate::library::{self, MAX_UNPACKED};
 use crate::xml::{parse, Node};
 use musiton_core::ids::{AssetId, ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, SamplePos, TempoMap, TempoPoint, Tick, TimeSig, PPQ};
@@ -46,7 +47,9 @@ pub fn export(
     let mut audio_info: HashMap<AssetId, (u32, u32, f64)> = HashMap::new();
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     for a in &project.assets {
-        let Some(path) = project_dir.map(|d| d.join(&a.file)) else {
+        // Only files of the song: it gets passed on to somebody else.
+        let inside = crate::assets::inside_song(&a.file);
+        let Some(path) = project_dir.filter(|_| inside).map(|d| d.join(&a.file)) else {
             continue;
         };
         if let Ok(audio) = musiton_io::file::decode_file(&path) {
@@ -400,7 +403,7 @@ const MAX_XML: u64 = 256 << 20;
 /// Reads the DAWproject file at `path` into a new song in `song_dir` (its audio files are
 /// converted into `song_dir/audio/` at `rate`).
 pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let file = musiton_core::files::open(path).map_err(|e| e.to_string())?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
     let mut xml = String::new();
     zip.by_name("project.xml")
@@ -424,8 +427,10 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
 
     let by_xml_id = read_tracks(&root, &mut p);
 
-    read_clips(&root, &by_xml_id, &mut zip, &unpack, song_dir, rate, &mut p)?;
+    let done = read_clips(&root, &by_xml_id, &mut zip, &unpack, song_dir, rate, &mut p);
+    // Also after an error: what was unpacked can be large.
     let _ = std::fs::remove_dir_all(&unpack);
+    done?;
     musiton_project::repair(&mut p);
     Ok(p)
 }
@@ -589,6 +594,7 @@ fn read_clips(
     let arrangement = root.child("Arrangement");
     // Clips.
     let mut imported: HashMap<String, (AssetId, u32)> = HashMap::new();
+    let mut unpacked = 0;
     let lanes: Vec<&Node> = arrangement
         .and_then(|a| a.child("Lanes"))
         .map(|l| l.all("Lanes").collect())
@@ -662,7 +668,9 @@ fn read_clips(
                     // A new file, never one (or a link) that lies there already.
                     let _ = std::fs::remove_file(&tmp);
                     let mut out = std::fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
-                    std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+                    let room = MAX_UNPACKED.saturating_sub(unpacked);
+                    unpacked += library::unpack_entry(&mut entry, &mut out, room)
+                        .map_err(|e| format!("{file}: {e}"))?;
                     drop(out);
                     let done = musiton_io::file::import_audio(&tmp, song_dir, rate)
                         .map_err(|e| format!("{file}: {e}"))?;

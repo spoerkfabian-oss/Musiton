@@ -328,10 +328,14 @@ impl IParamValueQueueTrait for ParamQueue {
     unsafe fn addPoint(&self, offset: int32, value: ParamValue, index: *mut int32) -> tresult {
         // SAFETY: audio thread only.
         let v = unsafe { &mut *self.points.get() };
-        if v.len() == v.capacity() {
+        if v.len() < v.capacity() {
+            v.push((offset, value));
+        } else if let Some(last) = v.last_mut() {
+            // Full: the newest value counts, or the parameter would stay at an old one.
+            *last = (offset, value);
+        } else {
             return kResultFalse;
         }
-        v.push((offset, value));
         // SAFETY: optional out pointer.
         if let Some(i) = unsafe { index.as_mut() } {
             *i = v.len() as int32 - 1;
@@ -732,5 +736,26 @@ impl IPlugFrameTrait for PlugFrame {
             }
             None => kInvalidArgument,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_queue_still_ends_at_the_newest_value() {
+        let changes = ParameterChanges::new(1, 4);
+        for i in 0..10 {
+            changes.add(7, i, f64::from(i) / 10.0);
+        }
+        let queue = &changes.queues[0];
+        let (mut offset, mut value) = (0, 0.0);
+        // SAFETY: one thread, valid out values.
+        unsafe {
+            assert_eq!(queue.getPointCount(), 4);
+            assert_eq!(queue.getPoint(3, &mut offset, &mut value), kResultOk);
+        }
+        assert_eq!((offset, value), (9, 0.9));
     }
 }

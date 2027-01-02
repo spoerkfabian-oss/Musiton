@@ -431,6 +431,8 @@ impl Settings {
             Ok(text) => {
                 let mut s: Self = serde_json::from_str(&text).unwrap_or_else(|e| {
                     tracing::warn!("ignoring broken settings file {}: {e}", path.display());
+                    // The next save replaces the file; what was in it can still be looked up.
+                    let _ = std::fs::copy(path, path.with_extension("broken.json"));
                     Self::default()
                 });
                 if std::mem::take(&mut s.ui.hide_start) {
@@ -458,6 +460,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_settings_file_is_kept_beside_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("musiton-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, "{\"ui\": {\"scale\": 1.5,").unwrap();
+        assert_eq!(Settings::load_from(&file), Settings::default());
+        let kept = std::fs::read_to_string(dir.join("settings.broken.json")).unwrap();
+        assert!(kept.contains("1.5"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     impl Settings {
         /// Settings in which nothing is as it came.

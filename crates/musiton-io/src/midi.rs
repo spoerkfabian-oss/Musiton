@@ -182,7 +182,7 @@ pub fn read_smf(path: &Path) -> Result<SmfContent, MidiFileError> {
     if std::fs::metadata(path)?.len() > MAX_FILE {
         return Err(MidiFileError::Parse("the file is too large".into()));
     }
-    let bytes = std::fs::read(path)?;
+    let bytes = musiton_core::files::read(path, MAX_FILE)?;
     let smpte = || MidiFileError::Parse("SMPTE-timed files are not supported".into());
     // Checked before parsing: midly overflows on some damaged values of this kind.
     if bytes.starts_with(b"MThd") && bytes.get(12).is_some_and(|b| b & 0x80 != 0) {

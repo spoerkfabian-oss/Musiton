@@ -122,11 +122,26 @@ pub(crate) fn command(exe: &Path) -> Command {
     c
 }
 
+/// FFmpeg also opens web addresses, by name or from within a playlist. The path of a video
+/// comes from the song, and opening a song must not contact anybody.
+const ONLY_FILES: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
+
+/// An error unless `file` is the full path of a file that is there.
+fn local(file: &Path) -> Result<(), VideoError> {
+    if file.is_absolute() && file.is_file() {
+        Ok(())
+    } else {
+        Err(VideoError::Unreadable("there is no such file".into()))
+    }
+}
+
 /// Reads length, picture size and whether there is sound.
 pub fn probe(file: &Path) -> Result<VideoInfo, VideoError> {
+    local(file)?;
     let out = command(ffmpeg()?)
         .arg("-loglevel")
         .arg("info")
+        .args(ONLY_FILES)
         .arg("-i")
         .arg(file)
         .stdout(Stdio::null())
@@ -173,7 +188,9 @@ fn parse_probe(text: &str) -> Option<VideoInfo> {
 
 /// Writes the sound track of `file` to `out` as a stereo 32-bit float WAV at `rate`.
 pub fn extract_audio(file: &Path, out: &Path, rate: u32) -> Result<(), VideoError> {
+    local(file)?;
     let result = command(ffmpeg()?)
+        .args(ONLY_FILES)
         .arg("-i")
         .arg(file)
         .args([
@@ -206,8 +223,10 @@ fn spawn_decoder(
     secs: f64,
     frames: Option<usize>,
 ) -> Result<Child, VideoError> {
+    local(file)?;
     let mut c = command(ffmpeg()?);
     c.args(["-ss", &format!("{:.3}", secs.max(0.0))])
+        .args(ONLY_FILES)
         .arg("-i")
         .arg(file)
         .args([
@@ -426,6 +445,25 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'clip.mp4':
   Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 1070 kb/s, 25 fps, 25 tbr, 12800 tbn (default)
   Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s (default)
 At least one output file must be specified";
+
+    #[test]
+    fn a_video_in_a_song_is_a_file_and_never_an_address() {
+        use std::io::Write as _;
+        use std::net::TcpListener;
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/film.mp4", server.local_addr().unwrap());
+        assert!(probe(Path::new(&url)).is_err());
+        assert!(probe(Path::new("-version")).is_err());
+        // A playlist that leads to the address.
+        let list = std::env::temp_dir().join(format!("musiton-list-{}.m3u8", std::process::id()));
+        let mut f = std::fs::File::create(&list).unwrap();
+        write!(f, "#EXTM3U\n#EXTINF:1,\n{url}\n").unwrap();
+        drop(f);
+        assert!(probe(&list).is_err());
+        std::fs::remove_file(&list).unwrap();
+        assert!(server.accept().is_err(), "nobody was contacted");
+    }
 
     #[test]
     fn ffmpeg_info_is_parsed() {

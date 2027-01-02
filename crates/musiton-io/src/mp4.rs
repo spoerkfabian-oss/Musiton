@@ -32,7 +32,7 @@ impl Span {
 
 /// Reads the span from the file at `path`; `None` if it is no MP4 file or does not say.
 pub(crate) fn sound_span(path: &Path) -> Option<Span> {
-    let moov = read_moov(&mut File::open(path).ok()?)?;
+    let moov = read_moov(&mut musiton_core::files::open(path).ok()?)?;
     let sound = |t: &&[u8]| {
         let kind = find(t, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12));
         kind == Some(b"soun".as_slice())

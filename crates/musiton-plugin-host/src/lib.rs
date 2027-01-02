@@ -11,6 +11,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Most timers, and most file descriptors, one plugin can register; more only come from a
+/// plugin gone wild.
+#[cfg(target_os = "linux")]
+const MAX_REGISTERED: usize = 1024;
+
 mod clap;
 #[cfg(target_os = "linux")]
 mod clap_callbacks;

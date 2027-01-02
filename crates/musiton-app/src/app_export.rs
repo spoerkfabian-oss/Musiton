@@ -1,6 +1,7 @@
 //! Song export state of the app: the running export and MCP renders waiting for it.
 
 use super::*;
+use crate::plugin_set::PluginSet;
 
 impl App {
     /// Collects the result of a finished export (also while the window is minimized, so an
@@ -15,7 +16,8 @@ impl App {
             if let Some(result) = task.result() {
                 self.export.task = None;
                 if let Some(render) = self.export.remote_render.take() {
-                    let _ = render.reply.send(render.answer(&result));
+                    let without = &self.export.without;
+                    let _ = render.reply.send(render.answer(&result, without));
                 }
                 let done = std::mem::take(&mut self.export.plugins);
                 self.plugins.set.retire(done);
@@ -46,6 +48,14 @@ impl App {
                                 ("Show in folder", notices::NoticeAction::ShowInFolder(f))
                             }),
                         );
+                        let without = std::mem::take(&mut self.export.without);
+                        if !without.is_empty() {
+                            self.win.notices.error(format!(
+                                "These plugins are not in the export, because they could not \
+                                 be loaded: {}",
+                                without.join(", ")
+                            ));
+                        }
                         if self.settings.ui.export_sound {
                             self.play_chime();
                         }
@@ -114,6 +124,7 @@ impl App {
                     f64::from(self.doc.project.sample_rate),
                     export::BLOCK,
                 );
+                self.export.without = PluginSet::missing(&self.doc.project, &plugins);
                 let old = std::mem::replace(&mut self.export.plugins, keep);
                 self.plugins.set.retire(old);
                 self.export.task = Some(export::start(
@@ -154,6 +165,8 @@ pub(crate) struct Exports {
     pub(crate) task: Option<crate::export::ExportTask>,
     /// Plugin instances used by a running export.
     pub(crate) plugins: Vec<musiton_plugin_host::Plugin>,
+    /// Names of plugins that could not be loaded for the running export.
+    pub(crate) without: Vec<String>,
     /// The MCP `render` that `task` is running for: who gets the answer.
     pub(crate) remote_render: Option<crate::app_remote::RemoteRender>,
     /// MCP `render`s waiting for the running export to end.

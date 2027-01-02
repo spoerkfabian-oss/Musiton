@@ -28,6 +28,9 @@ impl MainThreadHandler<'_> for Callbacks {}
 
 impl HostTimerImpl for Callbacks {
     fn register_timer(&self, period_ms: u32) -> Result<TimerId, HostError> {
+        if self.timers.borrow().len() >= crate::MAX_REGISTERED {
+            return Err(HostError::Message("too many timers"));
+        }
         let id = TimerId(self.next_timer.get());
         self.next_timer.set(id.0.wrapping_add(1));
         let interval = Duration::from_millis(u64::from(period_ms.max(5)));
@@ -52,7 +55,15 @@ impl HostTimerImpl for Callbacks {
 
 impl HostPosixFdImpl for Callbacks {
     fn register_fd(&self, fd: i32, flags: FdFlags) -> Result<(), HostError> {
-        self.fds.borrow_mut().push((fd, flags));
+        let mut fds = self.fds.borrow_mut();
+        // Registered again, it is still one descriptor with one call.
+        if let Some(e) = fds.iter_mut().find(|e| e.0 == fd) {
+            e.1 = flags;
+        } else if fds.len() < crate::MAX_REGISTERED {
+            fds.push((fd, flags));
+        } else {
+            return Err(HostError::Message("too many file descriptors"));
+        }
         Ok(())
     }
 
@@ -124,6 +135,18 @@ pub(crate) fn serve(instance: &mut PluginInstance<ClapHost>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_descriptor_counts_once_and_registrations_end_somewhere() {
+        let c = Callbacks::default();
+        c.register_fd(0, FdFlags::WRITE).unwrap();
+        c.register_fd(0, FdFlags::READ).unwrap();
+        assert_eq!(c.fds.borrow().len(), 1);
+        assert!(c.fds.borrow()[0].1.contains(FdFlags::READ));
+        let timers = (0..5000).filter(|_| c.register_timer(1000).is_ok());
+        assert_eq!(timers.count(), crate::MAX_REGISTERED);
+        assert!((1..5000).any(|fd| c.register_fd(fd, FdFlags::READ).is_err()));
+    }
 
     #[test]
     fn timers_come_due_again_and_end() {

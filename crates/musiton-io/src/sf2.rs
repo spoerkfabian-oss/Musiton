@@ -7,7 +7,6 @@
 //! SoundFont 2.01 specification says; modulators are not read (the player applies its own
 //! velocity curve), nor are the filter and the modulation envelope and LFOs.
 
-use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -219,7 +218,7 @@ fn intersect(a: Option<(u8, u8)>, b: Option<(u8, u8)>) -> (u8, u8) {
 impl SoundFont {
     /// Reads the preset and instrument data of the SoundFont at `path`.
     pub fn open(path: &Path) -> Result<Self, Sf2Error> {
-        let mut f = File::open(path)?;
+        let mut f = musiton_core::files::open(path)?;
         let mut head = [0u8; 12];
         f.read_exact(&mut head)?;
         if &head[0..4] != b"RIFF" || &head[8..12] != b"sfbk" {
@@ -489,7 +488,7 @@ impl SoundFont {
         let (offset, count) = self.smpl;
         let end = u64::from(s.end).min(count);
         let start = u64::from(s.start).min(end);
-        let mut f = File::open(path)?;
+        let mut f = musiton_core::files::open(path)?;
         f.seek(SeekFrom::Start(offset + start * 2))?;
         let mut raw = vec![0u8; ((end - start) * 2) as usize];
         f.read_exact(&mut raw)?;

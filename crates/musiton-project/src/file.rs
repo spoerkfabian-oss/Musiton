@@ -147,7 +147,7 @@ pub fn load_repaired(path: &Path) -> Result<(Project, Vec<String>), ProjectError
     if std::fs::metadata(path)?.len() > MAX_FILE {
         return Err(ProjectError::TooLarge);
     }
-    let text = std::fs::read_to_string(path)?;
+    let text = musiton_core::files::read_text(path, MAX_FILE)?;
     let header: Header = ron::from_str(&text).map_err(|e| ProjectError::Parse(e.to_string()))?;
     if header.version > CURRENT_VERSION {
         return Err(ProjectError::TooNew(header.version));

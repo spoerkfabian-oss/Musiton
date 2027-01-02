@@ -67,6 +67,7 @@ fn instantiate(
     rate: f64,
     block: usize,
     installed: &[PluginInfo],
+    dirs: &[PathBuf],
 ) -> Result<(Plugin, Option<String>), String> {
     let DeviceKind::Plugin {
         format,
@@ -84,16 +85,18 @@ fn instantiate(
         "CLAP" => PluginFormat::Clap,
         other => return Err(format!("unknown plugin format {other}")),
     };
-    let moved = installed
+    let found = installed
         .iter()
-        .find(|p| p.format == format && p.id == *plugin_id)
+        .filter(|p| p.format == format)
+        .find(|p| p.id == *plugin_id)
         .map(|p| p.path.as_path());
     let file = match Path::new(path) {
-        f if f.exists() => f,
-        f => moved.filter(|m| m.exists()).ok_or_else(|| {
+        f if trusted(f, installed, dirs) && f.exists() => f,
+        f => found.filter(|m| m.exists()).ok_or_else(|| {
             format!(
-                "{name} is not installed on this computer (looked for {}). Its settings \
-                 are kept; it plays again once it is installed and found by a plugin scan.",
+                "{name} is not installed on this computer (looked for {} in the plugin \
+                 folders). Its settings are kept; it plays again once it is installed and \
+                 found by a plugin scan.",
                 f.display()
             )
         })?,
@@ -122,6 +125,35 @@ fn instantiate(
         format!("It did not accept its saved settings ({e}).")
     });
     Ok((plugin, problem))
+}
+
+/// Whether the plugin file `path`, which a song names, may be loaded: only if it lies in
+/// one of the plugin folders `dirs` or the scan found it there. A plugin is a program, and
+/// a song from somebody else must not start one that lies next to it or on a server.
+/// Compares the names only: asking a foreign server whether the file exists is too much.
+fn trusted(path: &Path, installed: &[PluginInfo], dirs: &[PathBuf]) -> bool {
+    use std::path::Component;
+    let parts = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| {
+                let c = c.as_os_str().to_string_lossy();
+                if cfg!(windows) {
+                    c.to_lowercase()
+                } else {
+                    c.into_owned()
+                }
+            })
+            .collect()
+    };
+    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
+        return false;
+    }
+    let file = parts(path);
+    installed.iter().any(|p| parts(&p.path) == file)
+        || dirs
+            .iter()
+            .filter(|d| d.is_absolute())
+            .any(|d| file.starts_with(&parts(d)))
 }
 
 /// Sets the parameters `preset` names in `plugin`, which nothing plays yet.
@@ -171,6 +203,8 @@ pub struct PluginSet {
     told: HashSet<DeviceId>,
     /// The installed plugins from the last scan (to find plugins that moved).
     installed: Vec<PluginInfo>,
+    /// The folders plugins are loaded from.
+    dirs: Vec<PathBuf>,
 }
 
 impl Default for PluginSet {
@@ -191,6 +225,7 @@ impl Default for PluginSet {
             problems: HashMap::new(),
             told: HashSet::new(),
             installed: Vec::new(),
+            dirs: musiton_plugin_host::default_dirs(),
         }
     }
 }
@@ -211,6 +246,11 @@ impl PluginSet {
         self.problems.clear();
         self.told.clear();
         self.state_dir = state_dir;
+    }
+
+    /// Plugins are also loaded from the folders `extra`, besides the standard ones.
+    pub fn add_dirs(&mut self, extra: &[PathBuf]) {
+        self.dirs.extend_from_slice(extra);
     }
 
     /// Takes the plugin list of a finished scan and tries every device that did not load
@@ -238,7 +278,14 @@ impl PluginSet {
                 self.known.insert(id, state.clone());
             }
             if let Some(kind) = kinds.get(&id) {
-                match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
+                match instantiate(
+                    kind,
+                    state.as_deref(),
+                    rate,
+                    block,
+                    &self.installed,
+                    &self.dirs,
+                ) {
                     Ok((p, problem)) => self.add(id, p, problem),
                     Err(e) => {
                         if let Some(state) = state {
@@ -295,6 +342,7 @@ impl PluginSet {
                 self.rate,
                 self.block,
                 &self.installed,
+                &self.dirs,
             );
             match loaded {
                 Ok((mut p, problem)) => {
@@ -514,6 +562,17 @@ impl PluginSet {
         plugin_devices(project).all(|(id, _)| nodes.sources.contains_key(&id))
     }
 
+    /// The plugins `project` uses that have no sound in `nodes` (an export is without them).
+    pub fn missing(project: &Project, nodes: &PluginNodes) -> Vec<String> {
+        plugin_devices(project)
+            .filter(|(id, _)| !nodes.sources.contains_key(id))
+            .map(|(_, kind)| match kind {
+                DeviceKind::Plugin { name, .. } => name.clone(),
+                DeviceKind::Builtin { type_id, .. } => type_id.clone(),
+            })
+            .collect()
+    }
+
     /// Opens the editor window of device `id` titled `title`.
     pub fn open_editor(&mut self, id: DeviceId, title: &str) -> Result<(), String> {
         let p = self
@@ -625,7 +684,14 @@ impl PluginSet {
                 continue;
             };
             let state = self.settings_of(id, live);
-            match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
+            match instantiate(
+                kind,
+                state.as_deref(),
+                rate,
+                block,
+                &self.installed,
+                &self.dirs,
+            ) {
                 Ok((p, _)) => {
                     nodes.sources.insert(id, p.source());
                     keep.push(p);
@@ -670,6 +736,47 @@ mod tests {
             ..Track::default()
         });
         Some(p)
+    }
+
+    #[test]
+    fn a_song_cannot_load_a_plugin_from_outside_the_plugin_folders() {
+        let base = std::env::temp_dir().join(format!("musiton-trust-{}", std::process::id()));
+        let (own, song) = (base.join("plugins"), base.join("song"));
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::create_dir_all(&song).unwrap();
+        let evil = song.join("evil.clap");
+        std::fs::write(&evil, b"a program").unwrap();
+        let dirs = [own.clone()];
+        assert!(trusted(&own.join("Maker/Synth.clap"), &[], &dirs));
+        assert!(!trusted(&evil, &[], &dirs));
+        assert!(!trusted(&own.join("../song/evil.clap"), &[], &dirs));
+        assert!(!trusted(Path::new("evil.clap"), &[], &dirs));
+        assert!(!trusted(&base.join("plugins-evil/x.clap"), &[], &dirs));
+        // Opening the song says what is wrong and keeps the plugin's settings.
+        let mut project = Project::default();
+        project.tracks.push(Track {
+            kind: TrackKind::Instrument,
+            devices: vec![DeviceSlot::new(
+                DeviceId(5),
+                DeviceKind::Plugin {
+                    format: "CLAP".into(),
+                    path: evil.display().to_string(),
+                    plugin_id: "evil".into(),
+                    name: "Evil".into(),
+                    instrument: true,
+                    sandbox: false,
+                },
+            )],
+            ..Track::default()
+        });
+        let mut set = PluginSet::default();
+        assert!(!set.sync(&project));
+        let problem = set.problem(DeviceId(5)).unwrap();
+        assert!(problem.contains("in the plugin folders"), "{problem}");
+        // An export says which plugin it is without.
+        let (_, nodes) = set.for_export(&project, 48_000.0, 512);
+        assert_eq!(PluginSet::missing(&project, &nodes), ["Evil"]);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

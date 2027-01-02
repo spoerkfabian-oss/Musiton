@@ -16,7 +16,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use musiton_core::shade::NoteShade;
@@ -353,18 +353,18 @@ pub(crate) fn load(
         .ok_or_else(|| failed("no pipe".into()))?;
     // A reader thread sorts the child's messages: replies and events.
     let (reply_tx, reply_rx) = mpsc::channel();
-    let (event_tx, event_rx) = mpsc::channel();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let arriving = events.clone();
     std::thread::Builder::new()
         .name("sandbox-reader".into())
         .spawn(move || {
             while let Some(msg) = receive::<Numbered<Message>>(&mut stdout) {
                 let to_events = matches!(msg.body, Message::Edit { .. } | Message::Restart { .. });
-                let sent = if to_events {
-                    event_tx.send(msg.body).is_ok()
-                } else {
-                    reply_tx.send(msg).is_ok()
-                };
-                if !sent {
+                if to_events {
+                    if let Ok(mut events) = arriving.lock() {
+                        push_event(&mut events, msg.body);
+                    }
+                } else if reply_tx.send(msg).is_err() {
                     break;
                 }
             }
@@ -412,7 +412,7 @@ pub(crate) fn load(
         child: RefCell::new(child),
         stdin: RefCell::new(stdin),
         replies: reply_rx,
-        events: event_rx,
+        events,
         params,
         values: RefCell::new(HashMap::new()),
         refreshed: RefCell::new(Instant::now() - VALUE_REFRESH),
@@ -428,6 +428,28 @@ pub(crate) fn load(
         Box::new(controller),
         (inputs, OUT_CHANNELS),
     ))
+}
+
+/// Most messages kept for the window while it does not ask (e.g. minimized).
+const MAX_WAITING: usize = 8192;
+
+/// Adds a message of the child for the window. A moving knob sends many; only its newest
+/// value counts, and only the newest latency.
+fn push_event(events: &mut Vec<Message>, msg: Message) {
+    let same = match &msg {
+        Message::Restart { .. } => events
+            .iter_mut()
+            .rfind(|m| matches!(m, Message::Restart { .. })),
+        Message::Edit { id, .. } => events
+            .last_mut()
+            .filter(|m| matches!(m, Message::Edit { id: last, .. } if last == id)),
+        _ => None,
+    };
+    if let Some(same) = same {
+        *same = msg;
+    } else if events.len() < MAX_WAITING || matches!(msg, Message::Restart { .. }) {
+        events.push(msg);
+    }
 }
 
 /// The audio-thread half: hands blocks to the child, one block behind.
@@ -681,7 +703,7 @@ struct SandboxController {
     child: RefCell<Child>,
     stdin: RefCell<ChildStdin>,
     replies: mpsc::Receiver<Numbered<Message>>,
-    events: mpsc::Receiver<Message>,
+    events: Arc<Mutex<Vec<Message>>>,
     params: Vec<PluginParam>,
     /// Latest values and texts from the child.
     values: RefCell<HashMap<u32, (f64, String)>>,
@@ -797,7 +819,8 @@ impl Controller for SandboxController {
 
     fn take_edits(&self) -> Vec<Edit> {
         let mut out = Vec::new();
-        while let Ok(msg) = self.events.try_recv() {
+        let events = self.events.lock().map(|mut e| std::mem::take(&mut *e));
+        for msg in events.unwrap_or_default() {
             match msg {
                 Message::Edit { id, value } => {
                     if let Some(entry) = self.values.borrow_mut().get_mut(&id) {
@@ -978,13 +1001,17 @@ pub fn run_host(args: &[String]) -> i32 {
         return 4;
     }
 
-    // The audio thread of the sandbox.
+    // The audio thread of the sandbox. Without it the plugin would stay silent for ever, so
+    // this process ends then, which Musiton notices and shows.
     let quit = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let audio = {
         let quit = quit.clone();
         std::thread::Builder::new()
             .name("sandbox-audio".into())
             .spawn(move || serve_audio(shm, node.as_mut(), rate, &quit))
+    };
+    let Ok(audio) = audio else {
+        return 5;
     };
 
     // Control: requests arrive on a reader thread; this (main) thread owns the plugin's
@@ -1001,6 +1028,9 @@ pub fn run_host(args: &[String]) -> i32 {
             }
         });
     loop {
+        if audio.is_finished() {
+            return 5;
+        }
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok(Numbered {
                 body: Request::Quit,
@@ -1033,9 +1063,7 @@ pub fn run_host(args: &[String]) -> i32 {
         crate::pump();
     }
     quit.store(true, Ordering::Relaxed);
-    if let Ok(handle) = audio {
-        let _ = handle.join();
-    }
+    let _ = audio.join();
     0
 }
 
@@ -1191,6 +1219,23 @@ fn serve_audio(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn messages_for_a_window_that_does_not_ask_stay_few() {
+        let mut events = Vec::new();
+        for i in 0..200_000_u32 {
+            let value = f64::from(i);
+            push_event(&mut events, Message::Edit { id: 1, value });
+        }
+        assert!(matches!(events[..], [Message::Edit { id: 1, value }] if value == 199_999.0));
+        for id in 0..20_000 {
+            push_event(&mut events, Message::Edit { id, value: 0.0 });
+            push_event(&mut events, Message::Restart { latency: id });
+        }
+        assert!(events.len() <= MAX_WAITING + 1);
+        let latest = |m: &&Message| matches!(m, Message::Restart { latency: 19_999 });
+        assert_eq!(events.iter().filter(latest).count(), 1);
+    }
 
     #[test]
     fn text_a_plugin_prints_does_not_break_the_messages() {

@@ -236,7 +236,7 @@ impl RawSong {
 
     /// Reads a song; refuses files written by a newer MusiRaw.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let song: Self = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let song: Self = serde_json::from_str(&musiton_core::files::read_text(path, 64 << 20)?)?;
         anyhow::ensure!(
             song.version <= Self::VERSION,
             "this song was saved by a newer MusiRaw (format {}); please update",

@@ -683,6 +683,7 @@ impl App {
         app.plugins.installed.extra_dirs = Settings::data_dir()
             .map(|d| vec![plugin_downloads::root(&d)])
             .unwrap_or_default();
+        app.plugins.set.add_dirs(&app.plugins.installed.extra_dirs);
         app.plugins.installed.scan(false);
         app.win.updater.check(false);
         let at_start = app.settings.ui.at_start;

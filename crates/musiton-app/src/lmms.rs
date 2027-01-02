@@ -87,7 +87,7 @@ fn read_xml(path: &Path) -> Result<String, String> {
     if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_XML {
         return Err("the file is too large".to_owned());
     }
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = musiton_core::files::read(path, MAX_XML).map_err(|e| e.to_string())?;
     let is_text = data
         .iter()
         .find(|b| !b.is_ascii_whitespace() && !matches!(b, 0xEF | 0xBB | 0xBF))

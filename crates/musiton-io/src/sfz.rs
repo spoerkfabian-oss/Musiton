@@ -346,10 +346,11 @@ fn load(
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_EXPANDED as u64) {
         return Err(SfzError::TooLarge(path.to_path_buf()));
     }
-    let raw = std::fs::read(path).map_err(|source| SfzError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
+    let raw =
+        musiton_core::files::read(path, MAX_EXPANDED as u64).map_err(|source| SfzError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
     let text = strip_comments(&String::from_utf8_lossy(&raw));
     let dir = path.parent().unwrap_or(Path::new("."));
     let mut rest = text.as_str();

@@ -172,6 +172,8 @@ pub(crate) fn load(
                 separate = true;
                 if let Some(base) = c.cast::<IPluginBase>() {
                     // SAFETY: initialize the separate controller with our host context.
+                    // The answer is ignored on purpose: a plugin that says no keeps its
+                    // knobs and editor if they work, and still sounds if they do not.
                     unsafe { base.initialize(host_ptr) };
                 }
             }
@@ -411,6 +413,12 @@ impl Vst3Processor {
         sample_rate: f64,
         cc_params: [Option<u32>; 130],
     ) -> Self {
+        // A new preset can move every parameter within one block.
+        let count = core.controller.as_ref().map_or(0, |c| {
+            // SAFETY: plain query.
+            unsafe { c.getParameterCount() }
+        });
+        let moved = usize::try_from(count).unwrap_or(0).clamp(256, 2048);
         let bufs = |chans: &[usize]| -> Vec<Vec<Vec<f32>>> {
             chans
                 .iter()
@@ -427,7 +435,7 @@ impl Vst3Processor {
             out_buses: Vec::new(),
             events: ComWrapper::new(EventList::with_capacity(MAX_EVENTS)),
             out_events: ComWrapper::new(EventList::with_capacity(MAX_EVENTS)),
-            changes: ComWrapper::new(ParameterChanges::new(256, 64)),
+            changes: ComWrapper::new(ParameterChanges::new(moved, 64)),
             out_changes: ComWrapper::new(ParameterChanges::new(256, 64)),
             context: zeroed(),
             sample_rate,

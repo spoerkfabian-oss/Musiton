@@ -71,8 +71,21 @@ impl RunLoop {
             fd,
             handler: handler.to_com_ptr(),
         };
-        DESCRIPTORS.with(|d| d.borrow_mut().push(entry));
-        true
+        // Released after the borrow ends, if it is not taken.
+        let (added, _unused) = DESCRIPTORS.with(|d| {
+            let mut list = d.borrow_mut();
+            let same = |e: &Descriptor| e.fd == fd && e.handler.as_ptr() == entry.handler.as_ptr();
+            if list.iter().any(same) {
+                (true, Some(entry))
+            } else if list.iter().filter(|e| e.owner == self.owner).count() < crate::MAX_REGISTERED
+            {
+                list.push(entry);
+                (true, None)
+            } else {
+                (false, Some(entry))
+            }
+        });
+        added
     }
 
     /// Ends every registration of `handler`; false when there was none.
@@ -100,8 +113,17 @@ impl RunLoop {
             next: Instant::now() + interval,
             handler: handler.to_com_ptr(),
         };
-        TIMERS.with(|t| t.borrow_mut().push(entry));
-        true
+        // Released after the borrow ends, if it is not taken.
+        let refused = TIMERS.with(|t| {
+            let mut list = t.borrow_mut();
+            if list.iter().filter(|e| e.owner == self.owner).count() < crate::MAX_REGISTERED {
+                list.push(entry);
+                None
+            } else {
+                Some(entry)
+            }
+        });
+        refused.is_none()
     }
 
     /// Ends every timer of `handler`; false when there was none.
@@ -212,6 +234,25 @@ mod tests {
         unsafe fn onTimer(&self) {
             self.ticks.set(self.ticks.get() + 1);
         }
+    }
+
+    #[test]
+    fn a_registration_counts_once_and_there_is_a_limit() {
+        let h = ComWrapper::new(Handler::default());
+        let event = h.to_com_ptr::<IEventHandler>().unwrap();
+        let timer = h.to_com_ptr::<ITimerHandler>().unwrap();
+        let run_loop = RunLoop::default();
+        let registered = || DESCRIPTORS.with(|d| d.borrow().len());
+        // SAFETY: valid handlers of this test.
+        unsafe {
+            assert!(run_loop.add_descriptor(event.as_ptr(), 0));
+            assert!(run_loop.add_descriptor(event.as_ptr(), 0));
+            assert_eq!(registered(), 1);
+            let timers = (0..5000).filter(|_| run_loop.add_timer(timer.as_ptr(), 60_000));
+            assert_eq!(timers.count(), crate::MAX_REGISTERED);
+        }
+        drop(run_loop);
+        assert!(!in_use());
     }
 
     #[test]
