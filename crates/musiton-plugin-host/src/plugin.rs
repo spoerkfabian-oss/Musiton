@@ -459,6 +459,11 @@ impl Plugin {
 
 /// Runs `node` over a short stretch of silence, with the transport stopped.
 fn silent_block(node: &mut dyn AudioNode) {
+    one_block(node, &[]);
+}
+
+/// Runs one short block with `events` and silent inputs; gives what came out.
+fn one_block(node: &mut dyn AudioNode, events: &[Event]) -> Vec<Vec<f32>> {
     const FRAMES: usize = 16;
     let tempo = musiton_core::TempoMap::constant(120.0);
     let ctx = ProcessContext {
@@ -477,7 +482,8 @@ fn silent_block(node: &mut dyn AudioNode) {
     };
     let ins = vec![vec![0.0; FRAMES]; node.num_inputs()];
     let mut outs = vec![vec![0.0; FRAMES]; node.num_outputs()];
-    node.process(&ctx, &mut AudioIo::new(&ins, &mut outs, FRAMES), &[]);
+    node.process(&ctx, &mut AudioIo::new(&ins, &mut outs, FRAMES), events);
+    outs
 }
 
 impl Drop for Plugin {
@@ -560,6 +566,9 @@ impl PluginNode {
     }
 }
 
+/// Largest sample taken from a plugin (+60 dB); more only comes from a broken one.
+const LOUDEST: f32 = 1_000.0;
+
 impl AudioNode for PluginNode {
     fn num_inputs(&self) -> usize {
         self.shared.inputs
@@ -608,6 +617,14 @@ impl AudioNode for PluginNode {
             Some(processor) => processor.process(ctx, io, events, &self.changes),
             None => Self::silence(io),
         }
+        // A value that is no number would stay in every reverb and filter after this.
+        for s in io.outputs().flatten() {
+            *s = if s.is_finite() {
+                s.clamp(-LOUDEST, LOUDEST)
+            } else {
+                0.0
+            };
+        }
     }
 
     fn reset(&mut self) {
@@ -640,6 +657,8 @@ mod tests {
 
     /// The fake panics when this parameter changes.
     const BREAKS: u32 = u32::MAX;
+    /// It sends this value as sound when this parameter changes.
+    const SOUND: u32 = u32::MAX - 1;
 
     /// Notes the changes it gets.
     struct Fake(Arc<Mutex<Vec<(u32, f64)>>>);
@@ -648,11 +667,15 @@ mod tests {
         fn process(
             &mut self,
             _ctx: &ProcessContext,
-            _io: &mut AudioIo,
+            io: &mut AudioIo,
             _events: &[Event],
             params: &[ParamChange],
         ) {
             assert!(params.iter().all(|p| p.0 != BREAKS), "a broken plugin");
+            if let Some(p) = params.iter().find(|p| p.0 == SOUND) {
+                io.outputs().for_each(|ch| ch.fill(p.2 as f32));
+                return;
+            }
             self.0
                 .lock()
                 .unwrap()
@@ -742,6 +765,26 @@ mod tests {
         assert_eq!(heard.len(), 3000);
         assert!(heard.iter().enumerate().all(|(i, h)| h.0 == i as u32));
         assert_eq!(heard.last(), Some(&(2999, 0.75)));
+    }
+
+    #[test]
+    fn sound_that_is_no_number_does_not_get_out_of_a_plugin() {
+        let (plugin, ..) = plugin();
+        let mut node = plugin.node();
+        let mut heard = |value: f64| {
+            let events = [Event {
+                offset: 0,
+                kind: EventKind::Param {
+                    id: ParamId(u64::from(SOUND)),
+                    val: value as f32,
+                },
+            }];
+            one_block(node.as_mut(), &events)[1][7]
+        };
+        assert_eq!(heard(0.25), 0.25);
+        assert_eq!(heard(f64::NAN), 0.0);
+        assert_eq!(heard(f64::INFINITY), 0.0);
+        assert_eq!(heard(1e30), LOUDEST);
     }
 
     #[test]

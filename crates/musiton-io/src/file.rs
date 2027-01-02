@@ -153,6 +153,11 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         }
         interleaved.resize(buf.samples_interleaved(), 0.0);
         buf.copy_to_slice_interleaved(&mut interleaved);
+        if !fits(out.frames(), ch) {
+            return Err(AudioFileError::Decode(
+                "it is longer than Musiton can hold in memory (about 3 hours)".into(),
+            ));
+        }
         for frame in interleaved.chunks_exact(ch) {
             for (dst, &s) in out.channels.iter_mut().zip(frame) {
                 dst.push(sane(s));
@@ -164,6 +169,12 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         return Err(AudioFileError::Decode("file contains no audio".into()));
     }
     Ok((out, true))
+}
+
+/// Whether a decoded file of `frames` still fits into memory (4 GB, three hours of stereo).
+/// A small file can hold days of silence, and a full memory ends the whole program.
+fn fits(frames: usize, channels: usize) -> bool {
+    frames.saturating_mul(channels) < 1 << 30
 }
 
 /// A sample as it may be played. Damaged files hold some that are no number or beyond
@@ -315,6 +326,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn three_hours_of_stereo_fit_and_days_do_not() {
+        let hour = 48_000 * 3600;
+        assert!(fits(3 * hour, 2));
+        assert!(!fits(48 * hour, 1) && !fits(usize::MAX, 8));
     }
 
     #[test]

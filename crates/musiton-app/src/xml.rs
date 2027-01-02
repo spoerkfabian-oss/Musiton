@@ -3,6 +3,10 @@
 /// Deepest nesting that is read: walking the tree must not overflow the stack.
 const MAX_DEPTH: usize = 200;
 
+/// Most elements and attributes read. Packed, hundreds of megabytes of them take little
+/// space in a file, but many gigabytes in memory.
+const MAX_PARTS: usize = 6_000_000;
+
 /// An XML element.
 #[derive(Debug, Default)]
 pub(crate) struct Node {
@@ -73,16 +77,24 @@ pub(crate) fn parse(xml: &str, root_name: &str) -> Result<Node, String> {
         Ok(node)
     };
     let mut stack: Vec<Node> = vec![Node::default()];
+    let mut parts = 0;
+    let mut counted = |node: Node| -> Result<Node, String> {
+        parts += 1 + node.attrs.len();
+        if parts > MAX_PARTS {
+            return Err("the file holds too much".to_owned());
+        }
+        Ok(node)
+    };
     loop {
         match reader.read_event().map_err(|e| e.to_string())? {
             Event::Start(e) => {
                 if stack.len() > MAX_DEPTH {
                     return Err("the file is damaged (nested too deeply)".to_owned());
                 }
-                stack.push(element(&e)?);
+                stack.push(counted(element(&e)?)?);
             }
             Event::Empty(e) => {
-                let node = element(&e)?;
+                let node = counted(element(&e)?)?;
                 if let Some(top) = stack.last_mut() {
                     top.children.push(node);
                 }
@@ -154,6 +166,14 @@ pub(crate) mod tests {
             parts[numbers[below(numbers.len())]] = ODD[below(ODD.len())];
         }
         parts.join("\"")
+    }
+
+    #[test]
+    fn a_file_with_endless_elements_is_refused() {
+        let text = format!("<Project>{}</Project>", "<a/>".repeat(MAX_PARTS + 1));
+        assert!(parse(&text, "Project").unwrap_err().contains("too much"));
+        let few = format!("<Project>{}</Project>", "<a b=\"1\"/>".repeat(1000));
+        assert_eq!(parse(&few, "Project").unwrap().children.len(), 1000);
     }
 
     #[test]

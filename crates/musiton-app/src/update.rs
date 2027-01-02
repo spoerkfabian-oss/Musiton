@@ -221,8 +221,11 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
         .asset(name)
         .ok_or_else(|| anyhow::anyhow!("the newest release has no {name}"))?;
     let part = dir.join(format!("{name}.part"));
+    // GitHub names a checksum for every file. Without one there is nothing to hold an
+    // update against, and it is installed with administrator rights on Linux.
+    let sum = checksum(asset)?;
     library::download(&agent, &asset.url, &part, job)?;
-    verify(&part, asset.sha256.as_deref())?;
+    verify(&part, Some(sum))?;
     match install {
         Install::Portable(_) => {
             job.set(Status::Unpacking(0, 0));
@@ -247,6 +250,16 @@ fn prepare(release: &Release, install: &Install, job: &Job) -> anyhow::Result<Re
             })
         }
     }
+}
+
+/// The published checksum of `asset`, which an update must have.
+fn checksum(asset: &Asset) -> anyhow::Result<&str> {
+    asset.sha256.as_deref().ok_or_else(|| {
+        anyhow::anyhow!(
+            "the release has no checksum for {}, so it is not installed",
+            asset.name
+        )
+    })
 }
 
 /// Checks a downloaded file against the SHA-256 GitHub published for it; a damaged or
@@ -653,6 +666,13 @@ mod tests {
         assert!(verify(&f, None).is_ok());
         assert!(verify(&f, Some(&good.replace('b', "c"))).is_err());
         assert!(!f.exists(), "a damaged download is deleted");
+    }
+
+    #[test]
+    fn an_update_without_a_checksum_is_not_installed() {
+        let r = parse_release(ANSWER).unwrap();
+        assert_eq!(checksum(r.asset(SETUP_ASSET).unwrap()).unwrap(), "abcdef");
+        assert!(checksum(r.asset(PORTABLE_ASSET).unwrap()).is_err());
     }
 
     #[test]
