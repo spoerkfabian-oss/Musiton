@@ -170,6 +170,9 @@ pub enum Edit {
     Restart,
 }
 
+/// Most edits waiting for the window; more only come from a plugin gone wild.
+const MAX_EDITS: usize = 65_536;
+
 /// Receives edits from the plugin's controller.
 #[derive(Default)]
 pub(crate) struct ComponentHandler {
@@ -183,7 +186,15 @@ impl Class for ComponentHandler {
 impl ComponentHandler {
     fn push(&self, e: Edit) -> tresult {
         if let Ok(mut edits) = self.edits.lock() {
-            edits.push(e);
+            let room = edits.len() < MAX_EDITS;
+            match (edits.last_mut(), &e) {
+                // Only the newest value of a movement counts.
+                (Some(Edit::Perform(last, value)), Edit::Perform(id, new)) if last == id => {
+                    *value = *new;
+                }
+                _ if room => edits.push(e),
+                _ => {}
+            }
         }
         kResultOk
     }

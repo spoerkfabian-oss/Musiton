@@ -163,6 +163,27 @@ pub fn to_edit(
     Some(Edit::Batch(edits))
 }
 
+/// The edit for a take whose track was deleted or frozen meanwhile: a new instrument track
+/// with what `take` makes for it. `None` if the take is empty.
+pub fn on_new_track(
+    project: &mut Project,
+    take: impl FnOnce(&mut Project, TrackId) -> Option<Edit>,
+) -> Option<Edit> {
+    use musiton_project::{DeviceSlot, TrackKind};
+    let mut with = project.clone();
+    let index = with.tracks.len();
+    let name = "Recording".to_owned();
+    let mut track = musiton_ui::arrange::new_track(&mut with, name, TrackKind::Instrument, index);
+    let synth = musiton_core::ids::DeviceId(with.alloc_id());
+    let synth = DeviceSlot::builtin(synth, musiton_devices::POLYSYNTH);
+    track.devices.push(synth);
+    with.tracks.push(track.clone());
+    let clip = take(&mut with, track.id)?;
+    project.next_id = with.next_id;
+    let track = Some(track);
+    Some(Edit::Batch(vec![Edit::AddTrack { index, track }, clip]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

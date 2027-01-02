@@ -539,6 +539,10 @@ impl App {
             return fail("stop recording first: takes are still being written".into());
         }
         let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
+        let moves = old_dir.is_some() && old_dir.as_deref() != target.parent();
+        if let Some(wait) = self.files_on_the_way().filter(|_| moves) {
+            return fail(wait.into());
+        }
         let saved = self.save_to(&target);
         if let (true, Some(old), Some(new)) = (saved, old_dir, target.parent()) {
             if let Err(e) = crate::document::copy_song_files(&self.doc.project, &old, new) {

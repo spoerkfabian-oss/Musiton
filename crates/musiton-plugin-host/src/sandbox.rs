@@ -86,7 +86,8 @@ fn audio_offset() -> usize {
 }
 
 fn shm_size(max_block: usize) -> usize {
-    audio_offset() + (IN_CHANNELS + OUT_CHANNELS) * max_block * std::mem::size_of::<f32>()
+    let channel = max_block.saturating_mul(std::mem::size_of::<f32>());
+    audio_offset().saturating_add(channel.saturating_mul(IN_CHANNELS + OUT_CHANNELS))
 }
 
 /// A mapped shared memory file.

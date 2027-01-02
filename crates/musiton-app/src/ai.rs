@@ -1397,10 +1397,8 @@ pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String
             preset,
         } => add_track_edit(p, name, instrument, preset)?,
         SongEdit::RemoveTrack { track } => (
-            Edit::RemoveTrack {
-                id: find_track(p, &track)?,
-                removed: None,
-            },
+            musiton_project::references::remove_track_edit(p, find_track(p, &track)?)
+                .ok_or("no such track")?,
             json!({}),
         ),
         SongEdit::SetInstrument {

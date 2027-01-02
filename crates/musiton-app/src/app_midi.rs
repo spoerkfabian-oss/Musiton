@@ -162,6 +162,10 @@ impl App {
 
     /// Opens an imported song once it is ready.
     pub(crate) fn update_song_import(&mut self) {
+        // The finished song waits until a recording in this one has ended.
+        if self.takes_busy() {
+            return;
+        }
         let Some(rx) = &self.jobs.song_import else {
             return;
         };
@@ -425,6 +429,7 @@ impl App {
         if self.midi.capture_song != self.doc.serial {
             self.midi.capture_song = self.doc.serial;
             self.midi.capture.clear();
+            self.rec.midi.clear();
         }
         for (track, rx) in &mut self.graph.midi_taps {
             let armed = self
@@ -462,9 +467,16 @@ impl App {
         let stop = shared.playhead();
         let overdub = self.transport.overdub;
         for (track, events) in std::mem::take(&mut self.rec.midi) {
+            let take = |p: &mut musiton_project::Project, track| {
+                midi_record::to_edit(p, track, &events, latency, stop, sr, overdub)
+            };
             let p = &mut self.doc.project;
-            let Some(edit) = midi_record::to_edit(p, track, &events, latency, stop, sr, overdub)
-            else {
+            let edit = if p.track(track).is_some_and(|t| t.frozen.is_none()) {
+                take(p, track)
+            } else {
+                midi_record::on_new_track(p, take)
+            };
+            let Some(edit) = edit else {
                 continue;
             };
             if let Err(e) = self.doc.perform(edit, false) {

@@ -199,8 +199,8 @@ pub fn read_smf(path: &Path) -> Result<SmfContent, MidiFileError> {
         // Start and velocity of the notes that still sound, by channel and key.
         let mut open: BTreeMap<(u8, u8), VecDeque<(i64, u8)>> = BTreeMap::new();
         for ev in track {
-            now += i64::from(ev.delta.as_int());
-            let tick = now * PPQ / ppq;
+            now = now.saturating_add(i64::from(ev.delta.as_int()));
+            let tick = now.saturating_mul(PPQ) / ppq;
             match ev.kind {
                 TrackEventKind::Meta(MetaMessage::TrackName(n)) => {
                     t.name = String::from_utf8_lossy(n).into_owned();

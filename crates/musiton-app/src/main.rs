@@ -533,6 +533,8 @@ struct GraphState {
     revision: Option<u64>,
     asset_gen: u64,
     structure: Option<engine_graph::Structure>,
+    /// When building it failed last; tried again a little later.
+    failed: Option<Instant>,
     info: engine_graph::GraphInfo,
     /// Parameter values already sent to the engine.
     sent: std::collections::HashMap<engine_graph::ParamKey, f32>,
@@ -948,8 +950,10 @@ impl App {
                 musiton_devices::POLYSYNTH,
             ));
         }
+        let ids: Vec<_> = moved.iter().map(|d| d.id).collect();
         dst_devices.extend(moved);
-        let edit = musiton_project::Edit::Batch(vec![
+        let mut edits = musiton_project::references::carry_controls_edits(p, from, to, &ids);
+        edits.extend([
             musiton_project::Edit::SetDevices {
                 track: from,
                 devices: src_devices,
@@ -959,7 +963,7 @@ impl App {
                 devices: dst_devices,
             },
         ]);
-        match self.doc.perform(edit, false) {
+        match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
             Ok(()) => self.set_status("Effect moved"),
             Err(e) => self.set_status(format!("Moving the effect failed: {e}")),
         }
@@ -1061,9 +1065,6 @@ impl App {
             };
             let track = musiton_core::ids::TrackId(take.key);
             let p = &mut self.doc.project;
-            if p.track(track).is_none() {
-                continue;
-            }
             let sr = f64::from(take.audio.sample_rate.max(1));
             let Some((start, end, skip)) =
                 assets::place_take(&p.tempo, take.start, take.audio.frames(), latency, sr)
@@ -1078,6 +1079,21 @@ impl App {
                     file: format!("audio/{}", take.file_name),
                 },
             ))];
+            // Its track was deleted or frozen meanwhile: the take gets a new one.
+            let track = match p.track(track).filter(|t| t.frozen.is_none()) {
+                Some(t) => t.id,
+                None => {
+                    let index = p.tracks.len();
+                    let kind = musiton_project::TrackKind::Audio;
+                    let new = musiton_ui::arrange::new_track(p, "Recording".into(), kind, index);
+                    let id = new.id;
+                    edits.push(musiton_project::Edit::AddTrack {
+                        index,
+                        track: Some(new),
+                    });
+                    id
+                }
+            };
             // Mute what the new take covers (older takes stay available).
             if let Some(t) = p.track(track) {
                 for c in &t.clips {
@@ -1116,7 +1132,12 @@ impl App {
                         ));
                     }
                 },
-                Err(e) => self.set_status(format!("Adding the recording failed: {e}")),
+                Err(e) => {
+                    self.error = Some(format!(
+                        "The recording could not be put into the song: {e}\n\nIt is kept as audio/{} in the song's folder.",
+                        take.file_name
+                    ));
+                }
             }
         }
     }
@@ -1190,6 +1211,14 @@ impl App {
     }
 
     fn run(&mut self, action: Pending) {
+        let leaves = matches!(
+            action,
+            Pending::New | Pending::Template(_) | Pending::Open(_)
+        );
+        if leaves && self.takes_busy() {
+            self.set_status("Stop recording first: the takes belong to this song");
+            return;
+        }
         match action {
             Pending::New => {
                 self.stop_and_rewind();
@@ -1297,9 +1326,8 @@ impl App {
     }
 
     fn save_as(&mut self) -> bool {
-        // Takes being written go into the current song folder: finish them first.
-        if self.takes_busy() {
-            self.set_status("Stop recording first: the takes are still being written");
+        if let Some(wait) = self.files_on_the_way() {
+            self.set_status(wait);
             return false;
         }
         let mut dialog = rfd::FileDialog::new()
@@ -1327,8 +1355,14 @@ impl App {
     }
 
     fn save_to(&mut self, path: &Path) -> bool {
+        let old_dir = self.doc.dir().map(Path::to_path_buf);
         match self.doc.save_to(path) {
             Ok(()) => {
+                if old_dir.as_deref() != self.doc.dir() {
+                    // Armed tracks record into the new folder from now on.
+                    self.graph.structure = None;
+                    self.graph.revision = None;
+                }
                 if let Some(dir) = plugin_set::states_dir(path) {
                     if let Err(e) = self.plugins.set.save_states(&self.doc.project, &dir) {
                         self.error = Some(format!("A plugin's settings could not be saved: {e}"));

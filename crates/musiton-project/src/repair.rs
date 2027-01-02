@@ -69,6 +69,7 @@ pub(crate) fn repair(p: &mut Project) -> Vec<String> {
         track(t, &mut report);
     }
     circles(p, &mut report);
+    folders(p, &mut report);
     let lines = report.0.into_iter();
     lines.map(|(what, n)| format!("{n} × {what}")).collect()
 }
@@ -301,6 +302,27 @@ fn circles(p: &mut Project, report: &mut Report) {
     }
 }
 
+/// Every track lies in a folder that is there and not inside itself.
+fn folders(p: &mut Project, report: &mut Report) {
+    for i in 0..p.tracks.len() {
+        let Some((id, Some(parent))) = p.tracks.get(i).map(|t| (t.id, t.parent)) else {
+            continue;
+        };
+        match p.track(parent).map(|t| t.kind) {
+            Some(TrackKind::Folder) if !p.ancestors(id).any(|a| a == id) => continue,
+            Some(_) => {
+                report.add("tracks in impossible folders");
+            }
+            // Older versions left tracks behind when their folder was deleted: no damage
+            // worth a message.
+            None => {}
+        }
+        if let Some(t) = p.tracks.get_mut(i) {
+            t.parent = None;
+        }
+    }
+}
+
 const CIRCLE: &str = "buses that fed themselves";
 
 #[cfg(test)]
@@ -319,6 +341,30 @@ mod tests {
             output,
             ..Track::default()
         }
+    }
+
+    #[test]
+    fn folders_that_hold_themselves_are_opened() {
+        let inside = |id, kind, parent: Option<u64>| Track {
+            id: TrackId(id),
+            kind,
+            parent: parent.map(TrackId),
+            ..Track::default()
+        };
+        let mut p = Project {
+            next_id: 10,
+            tracks: vec![
+                inside(1, TrackKind::Folder, Some(2)),
+                inside(2, TrackKind::Folder, Some(1)),
+                inside(3, TrackKind::Audio, Some(2)),
+                inside(4, TrackKind::Audio, Some(3)),
+                inside(5, TrackKind::Audio, Some(99)),
+            ],
+            ..Project::default()
+        };
+        assert_eq!(repair(&mut p), ["2 × tracks in impossible folders"]);
+        let parents: Vec<_> = p.tracks.iter().map(|t| t.parent.map(|x| x.0)).collect();
+        assert_eq!(parents, [None, Some(1), Some(2), None, None]);
     }
 
     #[test]

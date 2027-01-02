@@ -9,6 +9,7 @@ use musiton_core::audio::Peaks;
 use musiton_core::ids::{AssetId, ClipId, LinkId, TrackId};
 use musiton_core::params::ParamInfo;
 use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
+use musiton_project::references::remove_track_edit;
 use musiton_project::{
     AudioClip, AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, DeviceKind, Edit, MidiClip,
     ParamTarget, Project, Track, TrackKind,
@@ -931,13 +932,9 @@ impl Arrange {
             return;
         };
         if shortcut(Command::Delete) {
-            actions.push(UiAction::Edit {
-                edit: Edit::RemoveTrack {
-                    id: sel,
-                    removed: None,
-                },
-                merge: false,
-            });
+            if let Some(edit) = remove_track_edit(project, sel) {
+                actions.push(UiAction::Edit { edit, merge: false });
+            }
             self.selected = None;
         }
         if shortcut(Command::RenameTrack) {
@@ -1493,13 +1490,9 @@ impl Arrange {
         }
         self.folder_menu(ui, project, track, actions);
         if ui.button("Delete track (Del)").clicked() {
-            actions.push(UiAction::Edit {
-                edit: Edit::RemoveTrack {
-                    id: track.id,
-                    removed: None,
-                },
-                merge: false,
-            });
+            if let Some(edit) = remove_track_edit(project, track.id) {
+                actions.push(UiAction::Edit { edit, merge: false });
+            }
             ui.close();
         }
     }

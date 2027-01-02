@@ -1,7 +1,7 @@
 //! Undo steps for devices dropped from the browser and MIDI effects dragged between tracks.
 
 use musiton_core::ids::{DeviceId, TrackId};
-use musiton_project::{DeviceSlot, Edit, Project, Track, TrackKind};
+use musiton_project::{references, DeviceSlot, Edit, Project, Track, TrackKind};
 use musiton_ui::{DeviceDrop, DeviceRole};
 
 /// Makes a new scale or chord effect follow the song's key, unless it came with a key of its
@@ -118,7 +118,8 @@ pub fn move_midi_effect_edit(
     let slot = src_fx.remove(i);
     let mut dst_fx = dst.midi_effects.clone();
     dst_fx.push(slot);
-    Some(Edit::Batch(vec![
+    let mut edits = references::carry_controls_edits(p, from, to, &[device]);
+    edits.extend([
         Edit::SetMidiEffects {
             track: from,
             devices: src_fx,
@@ -127,7 +128,8 @@ pub fn move_midi_effect_edit(
             track: to,
             devices: dst_fx,
         },
-    ]))
+    ]);
+    Some(Edit::Batch(edits))
 }
 
 #[cfg(test)]

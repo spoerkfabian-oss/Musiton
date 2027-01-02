@@ -167,10 +167,7 @@ fn ctrl_t_adds_track_and_delete_removes_it_with_undo() {
     );
     assert!(matches!(
         actions.as_slice(),
-        [UiAction::Edit {
-            edit: Edit::RemoveTrack { .. },
-            ..
-        }]
+        [UiAction::Edit { edit, .. }] if edit.label() == "Delete track"
     ));
     for a in actions {
         if let UiAction::Edit { edit, merge } = a {

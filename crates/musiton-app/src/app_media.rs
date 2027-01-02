@@ -289,8 +289,13 @@ impl App {
             .reset(self.doc.path.as_deref().and_then(plugin_set::states_dir));
         self.arrange.selected_clips.clear();
         self.arrange.selected = None;
-        self.jobs.large_sfz.clear();
-        self.jobs.declined_sfz.clear();
+        // Work still running for the song before must not land in this one.
+        if self.jobs.importer.running() > 0 || self.win.relink.busy() {
+            let text = "The song before was still importing files. Import them there again.";
+            self.win.notices.info(text, None);
+        }
+        self.jobs.for_new_song();
+        self.win.relink = relink::RelinkDialog::default();
         self.win.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
         self.load_missing_sfz();
     }
@@ -859,6 +864,20 @@ pub(crate) struct MediaJobs {
     /// with a hint for the user, or why it failed.
     pub(crate) song_import:
         Option<std::sync::mpsc::Receiver<Result<(std::path::PathBuf, &'static str), String>>>,
+}
+
+impl MediaJobs {
+    /// Forgets all work for the audio of the song that was open: its results would reach
+    /// parts of the new song with the same numbers.
+    fn for_new_song(&mut self) {
+        self.importer = crate::Importer::default();
+        self.sfz_loader = crate::assets::SfzLoader::default();
+        self.large_sfz.clear();
+        self.declined_sfz.clear();
+        self.converting = None;
+        self.conversion_failed.clear();
+        self.warping = None;
+    }
 }
 
 /// A loop this near to the song tempo needs no warping.

@@ -18,6 +18,7 @@ pub mod note_edit;
 pub mod note_tools;
 mod pads;
 pub mod parallel;
+pub mod references;
 mod repair;
 pub mod score;
 pub mod snap;

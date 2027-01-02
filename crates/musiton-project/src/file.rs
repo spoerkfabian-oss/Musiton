@@ -123,6 +123,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             f.sync_all()
         })
         .and_then(|()| std::fs::rename(&tmp, path));
+    // The new name itself must survive a power cut, too (Windows writes it on its own).
+    #[cfg(unix)]
+    if let Some(Ok(dir)) = path.parent().map(std::fs::File::open) {
+        let _ = dir.sync_all();
+    }
     match written {
         Ok(()) => remove_leftovers(path),
         Err(_) => {

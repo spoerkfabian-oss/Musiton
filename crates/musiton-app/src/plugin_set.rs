@@ -162,6 +162,9 @@ pub struct PluginSet {
     /// The last settings each device's plugin is known to have had: saved instead when it
     /// crashed or does not hand them out.
     known: HashMap<DeviceId, Vec<u8>>,
+    /// What plugins that refused their saved settings started with instead: as long as they
+    /// still have that, the saved ones are kept.
+    refused: HashMap<DeviceId, Vec<u8>>,
     /// Trouble with settings of plugins that play otherwise, for the warning sign.
     problems: HashMap<DeviceId, String>,
     /// Devices whose plugin stopped working and about which the user was told.
@@ -184,6 +187,7 @@ impl Default for PluginSet {
             placeholders: HashMap::new(),
             starts: HashMap::new(),
             known: HashMap::new(),
+            refused: HashMap::new(),
             problems: HashMap::new(),
             told: HashSet::new(),
             installed: Vec::new(),
@@ -203,6 +207,7 @@ impl PluginSet {
         self.placeholders.clear();
         self.starts.clear();
         self.known.clear();
+        self.refused.clear();
         self.problems.clear();
         self.told.clear();
         self.state_dir = state_dir;
@@ -228,7 +233,10 @@ impl PluginSet {
             .collect();
         let old: Vec<(DeviceId, Plugin)> = self.instances.drain().collect();
         for (id, plugin) in old {
-            let state = plugin.state().ok().or_else(|| self.known.get(&id).cloned());
+            let state = self.settings_of(id, &plugin);
+            if let Some(state) = &state {
+                self.known.insert(id, state.clone());
+            }
             if let Some(kind) = kinds.get(&id) {
                 match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
                     Ok((p, problem)) => self.add(id, p, problem),
@@ -256,7 +264,7 @@ impl PluginSet {
             if self.kinds.get(&id).is_some_and(|k| k != kind) {
                 self.failed.remove(&id);
                 if let Some(old) = self.instances.remove(&id) {
-                    let state = old.state().ok().or_else(|| self.known.get(&id).cloned());
+                    let state = self.settings_of(id, &old);
                     if let Some(state) = state {
                         carried.insert(id, state);
                     }
@@ -312,10 +320,27 @@ impl PluginSet {
     fn add(&mut self, id: DeviceId, plugin: Plugin, problem: Option<String>) {
         self.instances.insert(id, plugin);
         self.told.remove(&id);
+        self.refused.remove(&id);
         match problem {
-            Some(p) => self.problems.insert(id, p),
+            Some(p) => {
+                if let Some(own) = self.instances.get(&id).and_then(|p| p.state().ok()) {
+                    self.refused.insert(id, own);
+                }
+                self.problems.insert(id, p)
+            }
             None => self.problems.remove(&id),
         };
+    }
+
+    /// The settings of device `id`'s `plugin`: its own, or the last known ones when it gives
+    /// none or still has those it started with after refusing the saved ones.
+    fn settings_of(&self, id: DeviceId, plugin: &Plugin) -> Option<Vec<u8>> {
+        let own = plugin.state().ok();
+        let known = || self.known.get(&id).cloned();
+        match &own {
+            Some(s) if self.refused.get(&id) != Some(s) => own,
+            _ => known().or(own),
+        }
     }
 
     /// What is wrong with device `id`'s plugin, for a warning sign next to its name.
@@ -371,7 +396,7 @@ impl PluginSet {
     /// duplicated track; the next [`PluginSet::sync`] loads `to` with them.
     pub fn copy_state(&mut self, from: DeviceId, to: DeviceId) {
         let state = match self.instances.get(&from) {
-            Some(p) => p.state().ok().or_else(|| self.known.get(&from).cloned()),
+            Some(p) => self.settings_of(from, p),
             None => self.placeholders.get(&from).cloned(),
         };
         if let Some(state) = state {
@@ -546,7 +571,11 @@ impl PluginSet {
                     {
                         self.problems.remove(&id);
                     }
-                    self.known.insert(id, state);
+                    // Settings the plugin refused stay until the user has made new ones.
+                    if self.refused.get(&id) != Some(&state) {
+                        self.refused.remove(&id);
+                        self.known.insert(id, state);
+                    }
                 }
                 Err(e) => {
                     errors.push(format!("{}: {e}", self.name(id)));
@@ -588,7 +617,7 @@ impl PluginSet {
             let Some(live) = self.instances.get(&id) else {
                 continue;
             };
-            let state = live.state().ok().or_else(|| self.known.get(&id).cloned());
+            let state = self.settings_of(id, live);
             match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
                 Ok((p, _)) => {
                     nodes.sources.insert(id, p.source());

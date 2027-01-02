@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// A graph that could not be built is tried again after this time.
+const BUILD_AGAIN: std::time::Duration = std::time::Duration::from_secs(2);
+
 impl App {
     /// Recording runs or takes are still being written or retried: no song switch now.
     pub(crate) fn takes_busy(&self) -> bool {
@@ -10,6 +13,19 @@ impl App {
             .as_ref()
             .is_some_and(|(_, e)| e.shared().recording());
         recording || self.rec.retry.is_some() || !self.rec.writers.iter().all(|w| w.settled())
+    }
+
+    /// Why the song cannot move to another folder now: files for its folder are on the way.
+    pub(crate) fn files_on_the_way(&self) -> Option<&'static str> {
+        if self.takes_busy() {
+            Some("Stop recording first: the takes are still being written")
+        } else if self.freeze.is_some() {
+            Some("Wait until the track has been rendered, then save under another name")
+        } else if self.jobs.importer.running() > 0 || self.win.relink.busy() {
+            Some("Wait until the import has finished, then save under another name")
+        } else {
+            None
+        }
     }
 
     /// Rebuilds the engine graph when the project structure or the loaded audio changed,
@@ -37,6 +53,10 @@ impl App {
             self.graph.structure = None;
             self.graph.revision = None;
         }
+        if self.graph.failed.is_some_and(|t| t.elapsed() > BUILD_AGAIN) {
+            self.graph.structure = None;
+            self.graph.revision = None;
+        }
         if self.graph.revision != Some(self.doc.revision)
             || self.graph.asset_gen != self.assets.generation
         {
@@ -52,6 +72,7 @@ impl App {
             {
                 self.graph.asset_gen = self.assets.generation;
                 self.graph.structure = Some(structure);
+                self.graph.failed = None;
                 match engine_graph::build(
                     &self.doc.project,
                     &self.assets,
@@ -112,7 +133,14 @@ impl App {
                         self.midi.capture.restart();
                         self.graph.info = built.info;
                     }
-                    Err(e) => tracing::error!("building the engine graph failed: {e}"),
+                    Err(e) => {
+                        tracing::error!("building the engine graph failed: {e}");
+                        self.graph.failed = Some(std::time::Instant::now());
+                        self.status = Some((
+                            format!("The last change cannot be heard yet: {e}"),
+                            std::time::Instant::now(),
+                        ));
+                    }
                 }
             }
         }

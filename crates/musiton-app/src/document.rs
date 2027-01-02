@@ -112,8 +112,9 @@ impl Document {
 
     /// Applies an undoable edit.
     pub fn perform(&mut self, edit: Edit, merge: bool) -> Result<(), EditError> {
+        self.undo.perform(&mut self.project, edit, merge)?;
         self.revision += 1;
-        self.undo.perform(&mut self.project, edit, merge)
+        Ok(())
     }
 
     /// The project folder (where `audio/` lives), once saved.
@@ -198,10 +199,19 @@ impl Document {
             .and_then(|()| musiton_project::write_file(&self.project, &path));
         if result.is_ok() {
             self.autosaved = Some(self.project.clone());
+        } else {
+            // A full disk or a folder that is away for a moment: try again soon.
+            let early = interval.saturating_sub(AUTOSAVE_AGAIN);
+            self.last_autosave = Instant::now()
+                .checked_sub(early)
+                .unwrap_or(self.last_autosave);
         }
         Some(result.map(|()| path))
     }
 }
+
+/// A failed autosave is tried again after this time.
+const AUTOSAVE_AGAIN: Duration = Duration::from_secs(30);
 
 /// Copies the damaged song file `path` to `<name> (before repair).musiton`, unless a copy of
 /// the same content is there already.
@@ -241,13 +251,24 @@ pub fn copy_song_files(
             return;
         }
         let (from, to) = (old.join(rel), new.join(rel));
-        if !from.exists() || to.exists() {
+        let size = |f: &Path| std::fs::metadata(f).map(|m| m.len()).ok();
+        if !from.exists() || size(&from) == size(&to) {
             return;
         }
+        if to.exists() {
+            errors.push(format!("{rel}: another file has this name there"));
+            return;
+        }
+        // Under another name first, so that a copy cut short never counts as the file.
+        let part = to.with_extension("part");
         let result = to
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::copy(&from, &to).map(|_| ()));
+            .and_then(|()| std::fs::copy(&from, &part))
+            .and_then(|_| std::fs::rename(&part, &to));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
         if let Err(e) = result {
             errors.push(format!("{rel}: {e}"));
         }
@@ -314,6 +335,31 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_autosave_is_tried_again_soon() {
+        let dir = std::env::temp_dir().join(format!("musiton-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the folder should be.
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, b"x").unwrap();
+        let mut doc = Document::default();
+        doc.perform(Edit::SetTempo(TempoMap::constant(90.0)), false)
+            .unwrap();
+        let soon = Duration::from_millis(1);
+        std::thread::sleep(soon * 5);
+        assert!(doc.autosave_if_due(Some(&blocked), soon).unwrap().is_err());
+        std::thread::sleep(soon * 5);
+        assert!(doc.autosave_if_due(Some(&dir), soon).unwrap().is_ok());
+        let revision = doc.revision;
+        let nothing = Edit::RemoveMarker {
+            id: musiton_core::ids::MarkerId(99),
+            removed: None,
+        };
+        assert!(doc.perform(nothing, false).is_err());
+        assert_eq!(doc.revision, revision);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn untitled_autosaves_to_the_windows_own_folder() {
         let doc = Document::default();
         assert_eq!(
@@ -347,6 +393,11 @@ mod copy_tests {
             });
         }
         copy_song_files(&p, &old, &new).unwrap();
+        // The same again is fine, another file of that name is not overwritten.
+        copy_song_files(&p, &old, &new).unwrap();
+        std::fs::write(new.join("audio/kick.wav"), b"another").unwrap();
+        let told = copy_song_files(&p, &old, &new).unwrap_err();
+        assert!(told.contains("kick.wav"), "{told}");
         assert!(new.join("audio/kick.wav").exists());
         assert!(!new.join("secret.txt").exists());
         use musiton_app::assets::inside_song;
