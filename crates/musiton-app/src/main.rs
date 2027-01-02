@@ -533,8 +533,8 @@ struct GraphState {
     revision: Option<u64>,
     asset_gen: u64,
     structure: Option<engine_graph::Structure>,
-    /// When building it failed last; tried again a little later.
-    failed: Option<Instant>,
+    /// When building it failed last, and why; tried again a little later.
+    failed: Option<(Instant, String)>,
     info: engine_graph::GraphInfo,
     /// Parameter values already sent to the engine.
     sent: std::collections::HashMap<engine_graph::ParamKey, f32>,

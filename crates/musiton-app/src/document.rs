@@ -234,6 +234,28 @@ fn keep_copy(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whether two files hold the same bytes.
+fn same_file_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader};
+    let (a, b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    loop {
+        let (x, y) = (a.fill_buf()?, b.fill_buf()?);
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return Ok(x.len() == y.len());
+        }
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        a.consume(n);
+        b.consume(n);
+    }
+}
+
 /// Copies the audio files the song uses from `old` to `new` after "Save as" into another
 /// folder (SFZ instruments are referenced by absolute paths and stay where they are).
 /// Files already there stay; paths outside the song folder are left alone.
@@ -251,11 +273,13 @@ pub fn copy_song_files(
             return;
         }
         let (from, to) = (old.join(rel), new.join(rel));
-        let size = |f: &Path| std::fs::metadata(f).map(|m| m.len()).ok();
-        if !from.exists() || size(&from) == size(&to) {
+        if !from.exists() {
             return;
         }
         if to.exists() {
+            if same_file_content(&from, &to).unwrap_or(false) {
+                return;
+            }
             errors.push(format!("{rel}: another file has this name there"));
             return;
         }
@@ -395,7 +419,7 @@ mod copy_tests {
         copy_song_files(&p, &old, &new).unwrap();
         // The same again is fine, another file of that name is not overwritten.
         copy_song_files(&p, &old, &new).unwrap();
-        std::fs::write(new.join("audio/kick.wav"), b"another").unwrap();
+        std::fs::write(new.join("audio/kick.wav"), b"riff").unwrap();
         let told = copy_song_files(&p, &old, &new).unwrap_err();
         assert!(told.contains("kick.wav"), "{told}");
         assert!(new.join("audio/kick.wav").exists());

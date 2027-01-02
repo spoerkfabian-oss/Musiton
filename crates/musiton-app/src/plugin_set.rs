@@ -573,8 +573,15 @@ impl PluginSet {
                     }
                     // Settings the plugin refused stay until the user has made new ones.
                     if self.refused.get(&id) != Some(&state) {
-                        self.refused.remove(&id);
-                        self.known.insert(id, state);
+                        let before = self.known.insert(id, state);
+                        // The refused ones stay beside them: a later version of the plugin
+                        // may read them.
+                        if let (Some(_), Some(old)) = (self.refused.remove(&id), before) {
+                            let beside = state_file(dir, id).with_extension("refused");
+                            if let Err(e) = musiton_project::write_atomic(&beside, &old) {
+                                errors.push(format!("{}: {e}", self.name(id)));
+                            }
+                        }
                     }
                 }
                 Err(e) => {

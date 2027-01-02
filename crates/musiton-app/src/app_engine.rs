@@ -53,7 +53,8 @@ impl App {
             self.graph.structure = None;
             self.graph.revision = None;
         }
-        if self.graph.failed.is_some_and(|t| t.elapsed() > BUILD_AGAIN) {
+        let failed = self.graph.failed.as_ref();
+        if failed.is_some_and(|(at, _)| at.elapsed() > BUILD_AGAIN) {
             self.graph.structure = None;
             self.graph.revision = None;
         }
@@ -72,7 +73,7 @@ impl App {
             {
                 self.graph.asset_gen = self.assets.generation;
                 self.graph.structure = Some(structure);
-                self.graph.failed = None;
+                let failed = self.graph.failed.take();
                 match engine_graph::build(
                     &self.doc.project,
                     &self.assets,
@@ -134,12 +135,14 @@ impl App {
                         self.graph.info = built.info;
                     }
                     Err(e) => {
-                        tracing::error!("building the engine graph failed: {e}");
-                        self.graph.failed = Some(std::time::Instant::now());
-                        self.status = Some((
-                            format!("The last change cannot be heard yet: {e}"),
-                            std::time::Instant::now(),
-                        ));
+                        let (now, why) = (std::time::Instant::now(), e.to_string());
+                        // Said once, not at every new try.
+                        if failed.is_none_or(|(_, before)| before != why) {
+                            tracing::error!("building the engine graph failed: {why}");
+                            let text = format!("The last change cannot be heard yet: {why}");
+                            self.status = Some((text, now));
+                        }
+                        self.graph.failed = Some((now, why));
                     }
                 }
             }

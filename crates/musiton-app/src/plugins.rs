@@ -79,15 +79,26 @@ pub fn run_process(
         .map_err(|e| format!("could not start the scanner: {e}"))?;
     // Read the pipes on threads so a chatty plugin cannot block on a full pipe.
     let read = |pipe: Option<Box<dyn Read + Send>>| {
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(p) = pipe {
-                let _ = p.take(MAX_OUTPUT).read_to_end(&mut bytes);
+            let Some(p) = pipe else { return };
+            let mut p = p.take(MAX_OUTPUT);
+            let mut part = [0; 8192];
+            while let Ok(n @ 1..) = p.read(&mut part) {
+                if tx.send(part[..n].to_vec()).is_err() {
+                    return;
+                }
             }
-            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
         });
         rx
+    };
+    // What has arrived until the pipe closes, or until the deadline.
+    let all = |rx: std::sync::mpsc::Receiver<Vec<u8>>, until: Instant| {
+        let mut bytes = Vec::new();
+        while let Ok(part) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            bytes.extend(part);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
     };
     let out = read(
         child
@@ -114,11 +125,8 @@ pub fn run_process(
             Err(e) => return Err(e.to_string()),
         }
     };
-    Ok((
-        status,
-        out.recv_timeout(LAST_OUTPUT).unwrap_or_default(),
-        err.recv_timeout(LAST_OUTPUT).unwrap_or_default(),
-    ))
+    let until = Instant::now() + LAST_OUTPUT;
+    Ok((status, all(out, until), all(err, until)))
 }
 
 /// Seconds since 1970 of the last change of `path` (0 if unknown).
@@ -421,7 +429,8 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "sleep 20 & echo done"]);
         let started = Instant::now();
-        let (status, ..) = run_process(cmd, Duration::from_secs(10)).unwrap();
+        let (status, out, _) = run_process(cmd, Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "done\n");
         assert!(status.is_some_and(|s| s.success()));
         assert!(started.elapsed() < Duration::from_secs(8));
     }

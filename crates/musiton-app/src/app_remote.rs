@@ -292,6 +292,9 @@ impl App {
                 self.redo();
                 Some(json!({"ok": true}))
             }
+            C::New { .. } if self.takes_busy() => {
+                fail("stop recording first: takes are still being written".into())
+            }
             C::New { template } => {
                 match template {
                     None => self.request(Pending::New),
