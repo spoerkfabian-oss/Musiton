@@ -143,16 +143,23 @@ fn pick_file(missing: &str) -> Option<PathBuf> {
 
 /// Deepest folder level searched below the chosen folder.
 const MAX_DEPTH: usize = 6;
+/// Files and folders it looks at: the window waits for it.
+const MAX_ENTRIES: usize = 200_000;
 
 /// Looks for files named like the missing ones below `dir`.
 pub fn search(dir: &Path, missing: &[(AssetId, String)]) -> Vec<(AssetId, PathBuf)> {
     let mut found = Vec::new();
     let mut stack = vec![(dir.to_path_buf(), 0)];
+    let mut seen = 0;
     while let Some((d, depth)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
             continue;
         };
         for path in entries.flatten().map(|e| e.path()) {
+            seen += 1;
+            if seen > MAX_ENTRIES || found.len() == missing.len() {
+                return found;
+            }
             if path.is_dir() {
                 if depth < MAX_DEPTH {
                     stack.push((path, depth + 1));

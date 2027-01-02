@@ -170,8 +170,9 @@ impl Range {
 }
 
 /// Events a block can carry to the plugin.
-/// A track sends up to 1024 events per block, and a note is two CLAP events.
-const MAX_EVENTS: usize = 4096;
+/// A track sends up to 1024 events per block, and "all notes off" is 16 CLAP events (one for
+/// each channel): with this much room no note-off is ever left out.
+const MAX_EVENTS: usize = MAX_CHANGES as usize + 16 * 1024;
 /// Room for parameter changes among them (the rest is for the notes).
 const MAX_CHANGES: u32 = 1024;
 

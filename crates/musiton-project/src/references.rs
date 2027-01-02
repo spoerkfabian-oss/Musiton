@@ -86,7 +86,7 @@ pub fn carry_controls_edits(
             m.targets.iter().cloned().partition(|t| moves(&t.target));
         if !targets.is_empty() {
             modulators.push(Modulator {
-                kind: m.kind.clone(),
+                kind: m.kind,
                 targets,
             });
             m.targets = rest;

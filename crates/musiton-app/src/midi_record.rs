@@ -222,6 +222,19 @@ mod tests {
     }
 
     #[test]
+    fn a_take_without_its_track_gets_a_new_one() {
+        let mut p = project();
+        let events = [ev(0, true, 60), ev(24_000, false, 60)];
+        let take = |p: &mut Project, t| to_edit(p, t, &events, 0, 48_000, 48_000.0, true);
+        assert!(take(&mut p, TrackId(99)).is_none());
+        let edit = on_new_track(&mut p, take).unwrap();
+        UndoStack::new().perform(&mut p, edit, false).unwrap();
+        let t = p.tracks.last().unwrap();
+        assert_eq!((p.tracks.len(), t.clips.len(), t.devices.len()), (2, 1, 1));
+        assert!(on_new_track(&mut p, |_, _| None).is_none());
+    }
+
+    #[test]
     fn notes_land_on_their_ticks_after_latency() {
         let mut p = project();
         // Played at beat 5 (bar 2) + 256 frames latency, held one beat; key 64 never released.

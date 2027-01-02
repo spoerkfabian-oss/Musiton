@@ -53,6 +53,12 @@ pub fn run_scanner<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Most output read of a process; one that prints more is stuck in a loop.
+const MAX_OUTPUT: u64 = 64 << 20;
+/// How long to wait for the output once the process has ended: a helper it started may keep
+/// the pipe open for ever.
+const LAST_OUTPUT: Duration = Duration::from_secs(2);
+
 /// Runs `cmd` with its output captured; kills it after `timeout`. Returns how it ended
 /// (`None`: killed after the timeout) and what it printed until then (stdout, stderr).
 pub fn run_process(
@@ -73,13 +79,15 @@ pub fn run_process(
         .map_err(|e| format!("could not start the scanner: {e}"))?;
     // Read the pipes on threads so a chatty plugin cannot block on a full pipe.
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_string(&mut s);
+            let mut bytes = Vec::new();
+            if let Some(p) = pipe {
+                let _ = p.take(MAX_OUTPUT).read_to_end(&mut bytes);
             }
-            s
-        })
+            let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+        });
+        rx
     };
     let out = read(
         child
@@ -108,8 +116,8 @@ pub fn run_process(
     };
     Ok((
         status,
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
+        out.recv_timeout(LAST_OUTPUT).unwrap_or_default(),
+        err.recv_timeout(LAST_OUTPUT).unwrap_or_default(),
     ))
 }
 
