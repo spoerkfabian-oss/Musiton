@@ -78,6 +78,7 @@ fn import_with(
         mut p, left_out, ..
     } = import;
     p.notepad = left_out.text(path, song);
+    musiton_project::repair(&mut p);
     Ok(p)
 }
 
@@ -1238,6 +1239,19 @@ mod tests {
             "Hello & bye\nTwo",
         ] {
             assert!(p.notepad.contains(line), "{line} not in\n{}", p.notepad);
+        }
+    }
+
+    #[test]
+    fn changed_numbers_never_stop_the_import() {
+        for seed in 1..=crate::xml::tests::rounds() {
+            let text = crate::xml::tests::with_odd_numbers(SONG, seed);
+            let run = || song(&format!("seed{seed}"), text.as_bytes());
+            let p = std::panic::catch_unwind(run);
+            let p = p.unwrap_or_else(|_| panic!("panic with seed {seed}"));
+            if let Ok(p) = p {
+                assert_eq!(musiton_project::damage(&p), [""; 0], "seed {seed}");
+            }
         }
     }
 

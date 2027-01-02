@@ -230,6 +230,9 @@ pub struct SongKeys(Vec<KeyMark>);
 impl From<Vec<KeyMark>> for SongKeys {
     /// Of several marks at one position the last one counts.
     fn from(mut marks: Vec<KeyMark>) -> Self {
+        for m in &mut marks {
+            m.tick = m.tick.max(Tick(0));
+        }
         marks.sort_by_key(|m| m.tick);
         marks.reverse();
         marks.dedup_by_key(|m| m.tick);

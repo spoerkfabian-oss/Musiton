@@ -68,6 +68,7 @@ impl App {
 
         let mut edits = Vec::new();
         let mut zones = Vec::new();
+        let (mut files, mut sounds) = (Vec::new(), Vec::new());
         let first = tempo.tick_to_sample(a.start.0 as f64, f64::from(rate));
         let frame = |t: Tick| {
             let at = tempo.tick_to_sample(t.0 as f64, f64::from(rate));
@@ -77,10 +78,15 @@ impl App {
             let till = cuts.get(i + 1).copied().unwrap_or(end);
             let part = part(&audio, frame(from), frame(till));
             let name = free_name(&dir, &format!("Slice {} {stem}", i + 1));
-            musiton_io::file::write_wav(&part, &dir.join(&name))
-                .map_err(|e| format!("Writing the slices failed: {e}"))?;
+            let file = dir.join(&name);
+            let written = musiton_io::file::write_wav(&part, &file);
+            files.push(file);
+            if let Err(e) = written {
+                remove_files(&files);
+                return Err(format!("Writing the slices failed: {e}"));
+            }
             let asset = AssetId(self.doc.project.alloc_id());
-            self.assets.insert(asset, part);
+            sounds.push((asset, part));
             zones.push(SampleZone::new(FIRST_KEY + i as u8, asset));
             edits.push(Edit::AddAsset(Some(Asset {
                 id: asset,
@@ -99,14 +105,28 @@ impl App {
             track,
             clip: Clip::Audio(AudioClip { muted: true, ..a }),
         });
-        let done = self.doc.perform(Edit::Batch(edits), false);
-        done.map_err(|e| format!("Slicing failed: {e}"))?;
+        if let Err(e) = self.doc.perform(Edit::Batch(edits), false) {
+            remove_files(&files);
+            return Err(format!("Slicing failed: {e}"));
+        }
+        for (asset, part) in sounds {
+            self.assets.insert(asset, part);
+        }
         self.arrange.selected = Some(id);
         self.set_status(format!(
             "Sliced into {} parts on a new track; the original clip is muted",
             cuts.len()
         ));
         Ok((id, cuts.len()))
+    }
+}
+
+/// Removes the parts of a slicing that failed (their names were new).
+fn remove_files(files: &[std::path::PathBuf]) {
+    for file in files {
+        if let Err(e) = std::fs::remove_file(file) {
+            tracing::warn!("cannot remove {}: {e}", file.display());
+        }
     }
 }
 

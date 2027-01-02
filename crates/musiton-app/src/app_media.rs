@@ -24,9 +24,8 @@ impl App {
         self.load_sample_file(track, key, &src, &dir);
     }
 
-    /// Copies `src` into the project folder `dir` and makes it the sample of the track's
-    /// sampler (pad `key` in drum mode) or of drum rack pad `key`; another instrument is
-    /// replaced by a sampler.
+    /// Starts copying `src` into the project folder `dir`, to make it the sample of the
+    /// track's sampler (pad `key` in drum mode) or of drum rack pad `key`.
     pub(crate) fn load_sample_file(
         &mut self,
         track: musiton_core::ids::TrackId,
@@ -34,7 +33,29 @@ impl App {
         src: &Path,
         dir: &Path,
     ) {
+        self.read_in_background(src, dir, ImportTarget::Sampler { track, key });
+    }
+
+    /// Reads `src` in the background; [`Self::finish_imports`] goes on.
+    fn read_in_background(&mut self, src: &Path, dir: &Path, target: ImportTarget) {
+        self.set_status(format!("Loading {}…", src.display()));
+        let rate = self.doc.project.sample_rate;
+        let (src, dir) = (src.to_path_buf(), dir.to_path_buf());
+        self.jobs.importer.start(src, dir, rate, target);
+    }
+
+    /// Makes `imported`, read from `src`, the sample of the track's sampler (pad `key` in
+    /// drum mode) or of drum rack pad `key`; another instrument is replaced by a sampler.
+    fn sample_arrived(
+        &mut self,
+        track: musiton_core::ids::TrackId,
+        key: Option<u8>,
+        src: &Path,
+        imported: musiton_io::file::Imported,
+        note: Option<musiton_dsp::analysis::Note>,
+    ) {
         let Some(t) = self.doc.project.track(track) else {
+            self.set_status("The track for the sample is gone.");
             return;
         };
         // A sample dropped on a drum rack goes onto its first pad that is off, else onto
@@ -50,14 +71,6 @@ impl App {
             }),
             _ => key,
         };
-        let imported = match musiton_io::file::import_audio(src, dir, self.doc.project.sample_rate)
-        {
-            Ok(i) => i,
-            Err(e) => {
-                self.set_status(format!("Loading the sample failed: {e}"));
-                return;
-            }
-        };
         let p = &mut self.doc.project;
         let Some(t) = p.track(track) else {
             return;
@@ -70,8 +83,6 @@ impl App {
         let new_id = musiton_core::ids::DeviceId(p.alloc_id());
         let asset = musiton_core::ids::AssetId(p.alloc_id());
         place_sample(&mut devices, key, asset, new_id);
-        let name = musiton_app::sample_index::file_name(src);
-        let note = musiton_app::sample_index::note_of(&imported.audio, &name);
         let root = tune_sampler(&mut devices, note, has_notes);
         let sampler = devices.first().map(|d| d.id);
         let edits = vec![
@@ -137,25 +148,27 @@ impl App {
         else {
             return;
         };
-        let rate = self.doc.project.sample_rate;
-        let imported = match musiton_io::file::import_audio(&src, &dir, rate) {
-            Ok(i) => i,
-            Err(e) => {
-                self.set_status(format!("Loading the recording failed: {e}"));
-                return;
-            }
-        };
+        self.read_in_background(&src, &dir, ImportTarget::Room { track, device });
+    }
+
+    /// Gives the recording `imported`, read from `src`, to the convolution reverb `device`.
+    fn room_arrived(
+        &mut self,
+        track: musiton_core::ids::TrackId,
+        device: musiton_core::ids::DeviceId,
+        src: &Path,
+        imported: musiton_io::file::Imported,
+    ) {
         let p = &mut self.doc.project;
         let asset = musiton_core::ids::AssetId(p.alloc_id());
-        let Some(mut devices) = p.track(track).map(|t| t.devices.clone()) else {
+        let mut devices = p.track(track).map_or(Vec::new(), |t| t.devices.clone());
+        let slot = devices.iter_mut().find(|d| d.id == device);
+        let Some(musiton_project::DeviceKind::Builtin { samples, .. }) = slot.map(|d| &mut d.kind)
+        else {
+            self.set_status("The reverb for the recording is gone.");
             return;
         };
-        let slot = devices.iter_mut().find(|d| d.id == device);
-        if let Some(musiton_project::DeviceKind::Builtin { samples, .. }) =
-            slot.map(|d| &mut d.kind)
-        {
-            *samples = vec![musiton_project::SampleZone::new(60, asset)];
-        }
+        *samples = vec![musiton_project::SampleZone::new(60, asset)];
         let edits = vec![
             musiton_project::Edit::AddAsset(Some(musiton_project::Asset {
                 id: asset,
@@ -645,7 +658,7 @@ impl App {
                     continue;
                 }
             }
-            let target = ImportTarget {
+            let target = ImportTarget::Clip {
                 track: if i == 0 { track } else { None },
                 at,
             };
@@ -655,13 +668,14 @@ impl App {
         }
     }
 
-    /// Turns finished imports into clips (one undo step per file).
+    /// Puts finished imports where they belong (one undo step per file).
     pub(crate) fn finish_imports(&mut self) {
         for ImportDone {
             source,
             target,
             result,
             heard,
+            note,
         } in self.jobs.importer.finished()
         {
             let from_video = video_view::is_extracted(&source);
@@ -675,13 +689,24 @@ impl App {
                     continue;
                 }
             };
+            let (track, at) = match target {
+                ImportTarget::Clip { track, at } => (track, at),
+                ImportTarget::Sampler { track, key } => {
+                    self.sample_arrived(track, key, &source, imported, note);
+                    continue;
+                }
+                ImportTarget::Room { track, device } => {
+                    self.room_arrived(track, device, &source, imported);
+                    continue;
+                }
+            };
             let p = &mut self.doc.project;
             let asset = musiton_core::ids::AssetId(p.alloc_id());
             let clip_id = musiton_core::ids::ClipId(p.alloc_id());
             let sr = f64::from(imported.audio.sample_rate);
             let end = musiton_project::clip_edit::tick_after_frames(
                 &p.tempo,
-                target.at,
+                at,
                 imported.audio.frames() as f64,
                 sr,
             );
@@ -691,7 +716,7 @@ impl App {
                     file: imported.rel_path.clone(),
                 },
             ))];
-            let track = match target.track.filter(|t| p.track(*t).is_some()) {
+            let track = match track.filter(|t| p.track(*t).is_some()) {
                 Some(t) => t,
                 None => {
                     let name = source
@@ -717,8 +742,8 @@ impl App {
                 clip: Some(musiton_project::Clip::Audio(musiton_project::AudioClip {
                     id: clip_id,
                     asset,
-                    start: target.at,
-                    length: musiton_core::Tick((end.0 - target.at.0).max(1)),
+                    start: at,
+                    length: musiton_core::Tick((end.0 - at.0).max(1)),
                     ..musiton_project::AudioClip::default()
                 })),
             });
@@ -727,7 +752,7 @@ impl App {
                 Ok(()) => {
                     self.set_status(format!("Imported {}", source.display()));
                     if let Some(heard) = heard.filter(|_| !from_video) {
-                        self.offer_warp(clip_id, target.at, &heard);
+                        self.offer_warp(clip_id, at, &heard);
                     }
                 }
                 Err(e) => self.set_status(format!("Import failed: {e}")),

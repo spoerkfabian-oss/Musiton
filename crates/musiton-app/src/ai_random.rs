@@ -1,6 +1,7 @@
 //! Random commands of the remote control (also senseless ones) on a whole song: each is
 //! refused or works, the song then saves and opens without a repair, plays without a broken
-//! sample, and undo leads back to the start. `MUSITON_ROUNDS` sets how long it tries.
+//! sample, and undo leads back to the start. A song file with changed numbers opens repaired
+//! and plays too. `MUSITON_ROUNDS` sets how long it tries.
 
 use std::sync::atomic::AtomicBool;
 
@@ -216,6 +217,71 @@ fn same(a: &Project, b: &Project, what: &str, log: &str) {
     }
 }
 
+/// Plays a piece of the song.
+fn plays(d: &mut Dice, p: &Project, assets: &AssetStore, log: &str) {
+    let run = std::panic::AssertUnwindSafe(|| {
+        let from = d.below(4) as u64 * 90_000;
+        let go = AtomicBool::new(false);
+        render_project(p, assets, &Default::default(), from, 24_000, &|_| (), &go)
+    });
+    let Ok(sound) = std::panic::catch_unwind(run) else {
+        panic!("panic while playing {log}")
+    };
+    let sound = sound.unwrap_or_else(|| panic!("does not play: {log}"));
+    let fine = sound.iter().flatten().all(|s| s.is_finite());
+    assert!(fine, "a sample that is no number: {log}");
+}
+
+/// Changes numbers in the song file; whatever still opens must be repaired for good and play.
+fn damaged_song(d: &mut Dice, p: &Project, assets: &AssetStore, log: &str) {
+    let dir = std::env::temp_dir().join(format!("musiton-damaged-song-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("song.musiton");
+    musiton_project::save(p, &path).unwrap();
+    let good = std::fs::read_to_string(&path).unwrap();
+    for _ in 0..4 {
+        let mut lines: Vec<String> = good.lines().map(str::to_owned).collect();
+        let mut changed = String::from(log);
+        for _ in 0..=d.below(5) {
+            let i = d.below(lines.len());
+            let Some((name, _)) = lines[i].split_once(": ") else {
+                continue;
+            };
+            let value = d.of(&[
+                "0",
+                "1",
+                "-1",
+                "255",
+                "-5",
+                "1e30",
+                "NaN",
+                "inf",
+                "0.0",
+                "99999999999",
+                "3",
+                "9223372036854775807",
+                "-9223372036854775808",
+                "18446744073709551615",
+            ]);
+            changed.push_str(&format!("\n  line {i}: {} -> {value}", lines[i].trim()));
+            lines[i] = format!("{name}: {value},");
+        }
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let Ok(opened) = std::panic::catch_unwind(|| musiton_project::load_repaired(&path)) else {
+            panic!("panic while opening {changed}")
+        };
+        let Ok((song, _)) = opened else {
+            continue;
+        };
+        musiton_project::save(&song, &path).unwrap();
+        let (again, left) = musiton_project::load_repaired(&path).unwrap();
+        assert!(left.is_empty(), "repaired twice: {left:?} in {changed}");
+        same(&song, &again, "opens as another song", &changed);
+        plays(d, &song, assets, &changed);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn round(seed: u64) {
     let mut d = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let (mut p, assets) = start();
@@ -250,17 +316,9 @@ fn round(seed: u64) {
     assert!(repaired.is_empty(), "{repaired:?} in {log}");
     same(&p, &loaded, "opens as another song", &log);
 
-    let run = std::panic::AssertUnwindSafe(|| {
-        let from = d.below(4) as u64 * 90_000;
-        let go = AtomicBool::new(false);
-        render_project(&p, &assets, &Default::default(), from, 24_000, &|_| (), &go)
-    });
-    let Ok(sound) = std::panic::catch_unwind(run) else {
-        panic!("panic while playing {log}")
-    };
-    let sound = sound.unwrap_or_else(|| panic!("does not play: {log}"));
-    let fine = sound.iter().flatten().all(|s| s.is_finite());
-    assert!(fine, "a sample that is no number: {log}");
+    plays(&mut d, &p, &assets, &log);
+
+    damaged_song(&mut d, &p, &assets, &log);
 
     while undo.undo(&mut p).unwrap().is_some() {}
     p.next_id = original.next_id;

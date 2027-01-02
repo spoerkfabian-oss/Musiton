@@ -5,7 +5,7 @@
 use musiton_core::ids::{AssetId, ClipId, MarkerId};
 use musiton_core::modulation::{Adsr, LfoRate, LfoShape};
 use musiton_core::time::{MeterChange, TempoPoint, TimeSig, BPM_RANGE};
-use musiton_core::{TempoMap, Tick, PPQ};
+use musiton_core::{TempoMap, Tick};
 use musiton_project::clip_edit;
 use musiton_project::snap::Snap;
 use musiton_project::{
@@ -560,6 +560,7 @@ pub fn import_audio(
 mod tests {
     use super::*;
     use crate::ai::{edit_for, SongEdit};
+    use musiton_core::PPQ;
 
     /// Does one edit of the assistant; the edit must be undoable.
     fn run(p: &mut Project, edit: Value) -> Result<Value, String> {

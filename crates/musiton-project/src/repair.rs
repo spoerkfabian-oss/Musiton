@@ -7,12 +7,16 @@ use std::collections::{BTreeMap, HashSet};
 use musiton_core::ids::{ClipId, DeviceId, MarkerId, TrackId};
 use musiton_core::{MeterChange, TempoMap, Tick, TimeSig, PPQ};
 
-use crate::{Clip, DeviceKind, MidiClip, ModKind, OutputRoute, Project, Track, TrackKind, Warp};
+use crate::{
+    ChannelStrip, Clip, DeviceKind, MidiClip, ModKind, OutputRoute, Project, Track, TrackKind, Warp,
+};
 
 /// Highest bar of a song: far beyond any real one, and far from any overflow.
 const LAST_BAR: i64 = 100_000;
 /// Farthest place, and longest length.
 const LAST_TICK: i64 = LAST_BAR * 4 * PPQ;
+/// Levels beyond this in either direction (dB) are damage.
+const LOUDEST_DB: f32 = 200.0;
 
 /// What was repaired: a description, and how often.
 #[derive(Default)]
@@ -37,6 +41,16 @@ impl Report {
         if !value.is_finite() {
             *value = default;
             self.add(NO_NUMBER);
+        }
+    }
+
+    /// Keeps a level (dB) within what can be calculated with.
+    fn level(&mut self, value: &mut f32, default: f32) {
+        self.number(value, default);
+        let inside = value.clamp(-LOUDEST_DB, LOUDEST_DB);
+        if inside != *value {
+            *value = inside;
+            self.add("levels out of reach");
         }
     }
 
@@ -65,11 +79,13 @@ pub fn damage(p: &Project) -> Vec<String> {
     repair(&mut p.clone())
 }
 
-/// Repairs `p`; returns a line for each kind of damage (empty: nothing was wrong).
-pub(crate) fn repair(p: &mut Project) -> Vec<String> {
+/// Brings what the rest of the program could not work with into reach, in a song from a file
+/// of ours or of another program; returns a line for each kind of damage (empty: nothing was wrong).
+pub fn repair(p: &mut Project) -> Vec<String> {
     let mut report = Report::default();
     ids(p, &mut report);
     song(p, &mut report);
+    strip(&mut p.master, &mut report);
     for t in &mut p.tracks {
         track(t, &mut report);
     }
@@ -165,12 +181,16 @@ fn song(p: &mut Project, report: &mut Report) {
     }
 }
 
-fn track(t: &mut Track, report: &mut Report) {
-    report.number(&mut t.strip.gain_db, 0.0);
-    report.number(&mut t.strip.pan, 0.0);
-    for s in &mut t.strip.sends {
-        report.number(&mut s.level_db, -6.0);
+fn strip(s: &mut ChannelStrip, report: &mut Report) {
+    report.level(&mut s.gain_db, 0.0);
+    report.number(&mut s.pan, 0.0);
+    for send in &mut s.sends {
+        report.level(&mut send.level_db, -6.0);
     }
+}
+
+fn track(t: &mut Track, report: &mut Report) {
+    strip(&mut t.strip, report);
     for c in &mut t.clips {
         match c {
             Clip::Midi(MidiClip {
@@ -192,8 +212,8 @@ fn track(t: &mut Track, report: &mut Report) {
                 for length in [&mut a.length, &mut a.fade_in, &mut a.fade_out, &mut a.decay] {
                     report.tick(length, 0);
                 }
-                report.number(&mut a.gain_db, 0.0);
-                report.number(&mut a.sustain_db, 0.0);
+                report.level(&mut a.gain_db, 0.0);
+                report.level(&mut a.sustain_db, 0.0);
                 if let Some(w) = &mut a.warp {
                     warp(w, report);
                 }
@@ -462,8 +482,10 @@ mod tests {
             secs,
             tick: Tick(tick),
         };
+        p.master.gain_db = f32::NAN;
+        p.master.pan = f32::INFINITY;
         let t = &mut p.tracks[0];
-        t.strip.gain_db = f32::NAN;
+        t.strip.gain_db = 1e30;
         t.strip.sends.push(SendRoute {
             target: TrackId(2),
             ..SendRoute::default()

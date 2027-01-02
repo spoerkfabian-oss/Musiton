@@ -52,6 +52,9 @@ jobs:
           if (-not $asset) { $asset = $rel.assets | Where-Object name -eq 'ffmpeg-master-latest-win64-lgpl.zip' }
           Write-Host "Using $($asset.name)"
           Invoke-WebRequest $asset.browser_download_url -OutFile ffmpeg.zip
+          # GitHub's own checksum of the file.
+          $sum = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLower()
+          if ($asset.digest -and $asset.digest -ne "sha256:$sum") { throw 'FFmpeg: the download does not match its checksum' }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dl
           $dir = Get-ChildItem ffmpeg-dl -Directory | Select-Object -First 1
           New-Item -ItemType Directory -Force target/release | Out-Null
@@ -69,6 +72,11 @@ jobs:
           # Only plugins under these licences are shipped (checked against GitHub's licence data).
           $free = 'GPL-3.0', 'GPL-3.0-or-later', 'GPL-2.0', 'GPL-2.0-or-later', 'LGPL-3.0', 'LGPL-2.1', 'MIT', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'Apache-2.0'
           $shipped = @()
+          function Test-Digest($asset, $file) {
+            if (-not $asset.digest) { Write-Host "no checksum for $($asset.name)"; return $true }
+            $sum = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+            return $asset.digest -eq "sha256:$sum"
+          }
           function Get-Plugin($name, $repo, $pattern, $licenceRepo, $only) {
             if (-not $licenceRepo) { $licenceRepo = $repo }
             try {
@@ -80,6 +88,8 @@ jobs:
               Write-Host "== $name $($rel.tag_name) ($licence): $($asset.name)"
               $dir = "dl\$($repo -replace '/','_')"
               Invoke-WebRequest $asset.browser_download_url -OutFile "$dir.zip"
+              # GitHub's own checksum of the file (older uploads have none).
+              if (-not (Test-Digest $asset "$dir.zip")) { Write-Warning "$name skipped: the download does not match its checksum"; return }
               Expand-Archive "$dir.zip" -DestinationPath $dir -Force
               $found = 0
               # A .vst3 is a folder (bundle) or a file; never look inside a bundle. Skip 32-bit builds.

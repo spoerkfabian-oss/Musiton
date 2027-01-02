@@ -426,6 +426,7 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
 
     read_clips(&root, &by_xml_id, &mut zip, &unpack, song_dir, rate, &mut p)?;
     let _ = std::fs::remove_dir_all(&unpack);
+    musiton_project::repair(&mut p);
     Ok(p)
 }
 
@@ -829,6 +830,36 @@ mod tests {
         p
     }
 
+    /// A file that holds only the song's XML.
+    fn pack(file: &Path, xml: &str) {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(file).unwrap());
+        zip.start_file("project.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn changed_numbers_never_stop_the_import() {
+        let dir = std::env::temp_dir().join(format!("musiton-dawodd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.dawproject");
+        export(&song(), None, "Song", &file).unwrap();
+        let mut xml = String::new();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut entry = zip.by_name("project.xml").unwrap();
+        entry.read_to_string(&mut xml).unwrap();
+        for seed in 1..=crate::xml::tests::rounds() {
+            pack(&file, &crate::xml::tests::with_odd_numbers(&xml, seed));
+            let p = std::panic::catch_unwind(|| import(&file, &dir.join("Song"), 48_000));
+            let p = p.unwrap_or_else(|_| panic!("panic with seed {seed}"));
+            if let Ok(p) = p {
+                assert_eq!(musiton_project::damage(&p), [""; 0], "seed {seed}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_song_survives_export_and_import() {
         let dir = std::env::temp_dir().join(format!("musiton-dawproject-{}", std::process::id()));
@@ -1035,13 +1066,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("bitwig.dawproject");
-        {
-            let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
-            zip.start_file("project.xml", zip::write::SimpleFileOptions::default())
-                .unwrap();
-            std::io::Write::write_all(&mut zip, xml.as_bytes()).unwrap();
-            zip.finish().unwrap();
-        }
+        pack(&file, xml);
         let p = import(&file, &dir.join("song"), 48_000).unwrap();
         assert!((p.tempo.bpm_at(0.0) - 149.0).abs() < 1e-6);
         let bass = p

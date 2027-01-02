@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use musiton_core::audio::{AudioData, Peaks};
-use musiton_core::ids::{AssetId, TrackId};
+use musiton_core::ids::{AssetId, DeviceId, TrackId};
 use musiton_core::{TempoMap, Tick};
 use musiton_devices::sfz_player::{CcMod, Crossfade, Looping, ModTarget, SfzRegion, SfzSetup};
 use musiton_io::file::{import_audio, Imported};
@@ -175,23 +175,42 @@ impl AssetStore {
 
 /// Where imported audio should go.
 #[derive(Debug, Clone, Copy)]
-pub struct ImportTarget {
-    /// Track to put the clip on; `None` creates a new audio track.
-    pub track: Option<TrackId>,
-    /// Start position of the clip.
-    pub at: Tick,
+pub enum ImportTarget {
+    /// A clip.
+    Clip {
+        /// Track to put it on; `None` creates a new audio track.
+        track: Option<TrackId>,
+        /// Its start.
+        at: Tick,
+    },
+    /// The sampler of a track, or a pad of its drum rack.
+    Sampler {
+        /// The track.
+        track: TrackId,
+        /// The key of the pad, when the user chose one.
+        key: Option<u8>,
+    },
+    /// The room of a convolution reverb.
+    Room {
+        /// Its track.
+        track: TrackId,
+        /// The reverb.
+        device: DeviceId,
+    },
 }
 
 /// A finished background import.
 pub struct ImportDone {
     /// The source file.
     pub source: PathBuf,
-    /// Where the clip goes.
+    /// Where it goes.
     pub target: ImportTarget,
     /// The result.
     pub result: Result<Imported, String>,
-    /// What the audio is (tempo, key).
+    /// What the audio of a clip is (tempo, key).
     pub heard: Option<musiton_dsp::analysis::Analysis>,
+    /// The note of a sample for a sampler.
+    pub note: Option<musiton_dsp::analysis::Note>,
 }
 
 /// Runs imports on worker threads so the UI never blocks.
@@ -209,8 +228,7 @@ impl Default for Importer {
 }
 
 impl Importer {
-    /// Starts importing `files` into `project_dir`. Several files go on consecutive tracks
-    /// when no track is given, or one after another on the same track otherwise.
+    /// Starts importing `source` into `project_dir` for `target`.
     pub fn start(
         &mut self,
         source: PathBuf,
@@ -224,15 +242,20 @@ impl Importer {
             .name("musiton-import".into())
             .spawn(move || {
                 let result = import_audio(&source, &project_dir, rate).map_err(|e| e.to_string());
-                let heard = result.as_ref().ok().map(|i| {
-                    let name = crate::sample_index::file_name(&source);
-                    crate::sample_index::listen(&i.audio, true, &name)
-                });
+                let name = crate::sample_index::file_name(&source);
+                let audio = result.as_ref().ok().map(|i| &i.audio);
+                let heard = audio
+                    .filter(|_| matches!(target, ImportTarget::Clip { .. }))
+                    .map(|a| crate::sample_index::listen(a, true, &name));
+                let note = audio
+                    .filter(|_| matches!(target, ImportTarget::Sampler { .. }))
+                    .and_then(|a| crate::sample_index::note_of(a, &name));
                 let _ = tx.send(ImportDone {
                     source,
                     target,
                     result,
                     heard,
+                    note,
                 });
             });
         if let Err(e) = spawned {

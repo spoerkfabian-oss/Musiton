@@ -112,8 +112,49 @@ pub(crate) fn parse(xml: &str, root_name: &str) -> Result<Node, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// How many changed files a test tries (`MUSITON_ROUNDS`).
+    pub(crate) fn rounds() -> u64 {
+        let rounds = std::env::var("MUSITON_ROUNDS").ok();
+        rounds.and_then(|r| r.parse().ok()).unwrap_or(60)
+    }
+
+    /// `text` with senseless values in some of its attributes that hold numbers.
+    pub(crate) fn with_odd_numbers(text: &str, seed: u64) -> String {
+        const ODD: [&str; 12] = [
+            "0",
+            "-1",
+            "1e30",
+            "-1e30",
+            "NaN",
+            "inf",
+            "255",
+            "99999999999",
+            "",
+            "x",
+            "1e-30",
+            "9223372036854775807",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut below = |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        // Every second part is the value of an attribute.
+        let mut parts: Vec<&str> = text.split('"').collect();
+        let numbers: Vec<usize> = (1..parts.len())
+            .step_by(2)
+            .filter(|i| parts[*i].parse::<f64>().is_ok())
+            .collect();
+        for _ in 0..=below(6) {
+            parts[numbers[below(numbers.len())]] = ODD[below(ODD.len())];
+        }
+        parts.join("\"")
+    }
 
     #[test]
     fn deep_nesting_is_an_error_and_not_a_crash() {

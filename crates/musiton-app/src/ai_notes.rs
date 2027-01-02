@@ -1,7 +1,6 @@
 //! The assistant's note tools: chopping, stretching and grooving the notes of a clip.
 
 use musiton_core::ids::ClipId;
-use musiton_core::PPQ;
 use musiton_project::groove::{Amount, Groove, READY};
 use musiton_project::note_tools::{chop, stretched, RHYTHMS};
 use musiton_project::{Clip, Edit, MidiClip, Project};
