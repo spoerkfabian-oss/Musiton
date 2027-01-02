@@ -147,14 +147,17 @@ struct Mode {
     r: f32,
     w: f32,
     /// 2 r cos(w) and r².
-    a1: f32,
-    a2: f32,
-    /// Input gain (level × sin(w), so every mode rings at its level).
+    /// `r` × cosine and sine of the angle: the rotation of one sample.
+    cos: f32,
+    sin: f32,
+    /// Level the mode rings at.
     gain: f32,
     /// Pan: share in the left channel (0..1).
     left: f32,
-    y1: f32,
-    y2: f32,
+    /// The swinging point; `y` is heard. Turning it keeps its distance from the middle, so a
+    /// mode that still rings stays as loud when its pitch changes.
+    x: f32,
+    y: f32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -255,17 +258,21 @@ impl Mallets {
                 *mode = Mode {
                     r,
                     w,
-                    a1: 2.0 * r * w.cos(),
-                    a2: r * r,
-                    gain: level * tilt * w.sin() * vel,
+                    cos: r * w.cos(),
+                    sin: r * w.sin(),
+                    gain: level * tilt * vel / r,
                     left: 0.5 + 0.5 * side * width * (k as f32 / MODES as f32).min(1.0),
-                    y1: mode.y1,
-                    y2: mode.y2,
+                    x: mode.x,
+                    y: mode.y,
                 };
             }
             count += 1;
         }
         v.count = count;
+        // Modes this note does not have must not ring on in a later one.
+        for mode in v.modes.iter_mut().skip(count) {
+            *mode = Mode::default();
+        }
         v.strike_len = ((pulse_ms / 1000.0 * sr) as u32).max(2);
         v.strike = v.strike_len;
         v.noise_level = m.noise * hard;
@@ -308,15 +315,17 @@ impl Mallets {
                 if v.tune.tick() {
                     let factor = v.tune.factor();
                     for m in v.modes.iter_mut().take(v.count) {
-                        m.a1 = 2.0 * m.r * (m.w * factor).min(TOP_ANGLE).cos();
+                        let (sin, cos) = (m.w * factor).min(TOP_ANGLE).sin_cos();
+                        (m.sin, m.cos) = (m.r * sin, m.r * cos);
                     }
                 }
                 let mut peak = 0.0_f32;
                 let (mut a, mut b) = (0.0, 0.0);
                 for m in v.modes.iter_mut().take(v.count) {
-                    let y = m.a1 * m.y1 - m.a2 * m.y2 + m.gain * input;
-                    m.y2 = m.y1 * v.damp;
-                    m.y1 = y * v.damp;
+                    let x = m.x + m.gain * input;
+                    let y = x * m.sin + m.y * m.cos;
+                    m.x = (x * m.cos - m.y * m.sin) * v.damp;
+                    m.y = y * v.damp;
                     peak = peak.max(y.abs());
                     a += y * m.left;
                     b += y * (1.0 - m.left);
@@ -382,8 +391,8 @@ impl AudioNode for Mallets {
     fn reset(&mut self) {
         for v in self.voices.all() {
             for m in &mut v.modes {
-                m.y1 = 0.0;
-                m.y2 = 0.0;
+                m.x = 0.0;
+                m.y = 0.0;
             }
             v.strike = 0;
             v.level = 0.0;

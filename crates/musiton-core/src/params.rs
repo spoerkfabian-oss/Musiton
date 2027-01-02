@@ -54,9 +54,13 @@ impl ParamInfo {
         }
     }
 
-    /// `v` limited to the parameter's range (min and max in either order).
+    /// `v` limited to the parameter's range (min and max in either order). A value that is
+    /// no number gives the default: it would silence a device until it is made again.
     #[inline]
     pub fn clamp(&self, v: f32) -> f32 {
+        if v.is_nan() {
+            return self.default;
+        }
         v.clamp(self.min.min(self.max), self.max.max(self.min))
     }
 
