@@ -300,6 +300,8 @@ MySong/
 - Every struct uses `#[serde(default)]`, so new fields need no migration. Optional new fields are left out of the file when unused, so files of older versions stay unchanged.
 - A file with a newer format version is refused with a clear message.
 - Missing audio files open the relink dialog. They never cause a crash.
+- Links between tracks and devices stay whole through `musiton-project/src/references.rs`: deleting a track removes the links to it, a device moved to another track takes its automation, modulation and MIDI links along, each in one undo step.
+- Results of background work belong to the song they were started for: `MediaJobs::for_new_song` drops them when another song opens.
 - Damage that can be repaired is, when a song is opened (`musiton-project/src/repair.rs`: ids used twice, clips and notes outside the possible range, broken warp points, buses that feed themselves …). Musiton says what it changed and keeps the file as it was: `<name> (before repair).musiton`. Files over 512 MB are refused.
 - A plugin that crashed or does not hand out its settings keeps the last known ones: they are written instead (`plugin_set.rs`), and the device shows a warning sign.
 
