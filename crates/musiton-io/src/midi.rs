@@ -183,11 +183,14 @@ pub fn read_smf(path: &Path) -> Result<SmfContent, MidiFileError> {
         return Err(MidiFileError::Parse("the file is too large".into()));
     }
     let bytes = std::fs::read(path)?;
+    let smpte = || MidiFileError::Parse("SMPTE-timed files are not supported".into());
+    // Checked before parsing: midly overflows on some damaged values of this kind.
+    if bytes.starts_with(b"MThd") && bytes.get(12).is_some_and(|b| b & 0x80 != 0) {
+        return Err(smpte());
+    }
     let smf = Smf::parse(&bytes).map_err(|e| MidiFileError::Parse(e.to_string()))?;
     let Timing::Metrical(ppq) = smf.header.timing else {
-        return Err(MidiFileError::Parse(
-            "SMPTE-timed files are not supported".into(),
-        ));
+        return Err(smpte());
     };
     let ppq = i64::from(ppq.as_int().max(1));
     let mut tempo: Vec<(i64, f64)> = Vec::new();

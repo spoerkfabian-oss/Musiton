@@ -39,13 +39,24 @@ pub fn is_audio_file(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Runs `read`. The libraries that read the formats stumble over some damaged files; that is
+/// an error like any other and must not end the thread that reads.
+fn guarded<T>(read: impl FnOnce() -> Result<T, AudioFileError>) -> Result<T, AudioFileError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+        .unwrap_or_else(|_| Err(AudioFileError::Decode("the file is damaged".into())))
+}
+
 /// Decodes a whole audio file into memory.
 pub fn decode_file(path: &Path) -> Result<AudioData, AudioFileError> {
-    decode(path, None).map(|(audio, _)| audio)
+    guarded(|| decode(path, None)).map(|(audio, _)| audio)
 }
 
 /// Bytes of memory the decoded file takes, from its header alone (`None`: it does not say).
 pub fn decoded_size(path: &Path) -> Option<u64> {
+    guarded(|| Ok(size_in_header(path))).ok()?
+}
+
+fn size_in_header(path: &Path) -> Option<u64> {
     let file = File::open(path).ok()?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -55,12 +66,19 @@ pub fn decoded_size(path: &Path) -> Option<u64> {
         .ok()?;
     let track = format.default_track(TrackType::Audio)?;
     let channels = track.codec_params.as_ref()?.audio()?.channels.as_ref()?;
-    Some(track.num_frames? * channels.count() as u64 * size_of::<f32>() as u64)
+    let frame = channels.count() as u64 * size_of::<f32>() as u64;
+    track.num_frames?.checked_mul(frame)
 }
+
+/// Largest sample of a file that is believed (+60 dB).
+const LOUDEST: f32 = 1_000.0;
+/// Sample rates of real files. Damaged ones claim others, and converting from billions of
+/// samples a second takes minutes.
+const RATES: std::ops::RangeInclusive<u32> = 1_000..=1_000_000;
 
 /// Decodes only the first `seconds` of a file; also says whether that is all of it.
 pub fn decode_start(path: &Path, seconds: f64) -> Result<(AudioData, bool), AudioFileError> {
-    decode(path, Some(seconds))
+    guarded(|| decode(path, Some(seconds)))
 }
 
 fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioFileError> {
@@ -123,6 +141,10 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         let spec = buf.spec();
         let ch = spec.channels().count().max(1);
         if out.channels.is_empty() {
+            if !RATES.contains(&spec.rate()) {
+                let text = format!("impossible sample rate {} Hz", spec.rate());
+                return Err(AudioFileError::Decode(text));
+            }
             out.sample_rate = spec.rate();
             out.channels = vec![Vec::new(); ch];
             if let Some(s) = seconds {
@@ -134,7 +156,7 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         buf.copy_to_slice_interleaved(&mut interleaved);
         for frame in interleaved.chunks_exact(ch) {
             for (dst, &s) in out.channels.iter_mut().zip(frame) {
-                dst.push(s);
+                dst.push(sane(s));
             }
         }
     }
@@ -143,6 +165,16 @@ fn decode(path: &Path, seconds: Option<f64>) -> Result<(AudioData, bool), AudioF
         return Err(AudioFileError::Decode("file contains no audio".into()));
     }
     Ok((out, true))
+}
+
+/// A sample as it may be played. Damaged files hold some that are no number or beyond
+/// anything a recording has; one of them would silence effects and stop the resampler.
+fn sane(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-LOUDEST, LOUDEST)
+    } else {
+        0.0
+    }
 }
 
 /// Cuts off what an encoder added around the sound.
