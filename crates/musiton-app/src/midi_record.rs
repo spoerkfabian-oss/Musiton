@@ -224,6 +224,7 @@ mod tests {
     #[test]
     fn a_take_without_its_track_gets_a_new_one() {
         let mut p = project();
+        p.next_id = 10;
         let events = [ev(0, true, 60), ev(24_000, false, 60)];
         let take = |p: &mut Project, t| to_edit(p, t, &events, 0, 48_000, 48_000.0, true);
         assert!(take(&mut p, TrackId(99)).is_none());
