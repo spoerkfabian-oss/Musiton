@@ -335,7 +335,10 @@ impl Arp {
                 }
             }
             EventKind::NoteOff { ch, key } => {
-                let Some(i) = self.notes().iter().position(|h| h.ch == ch && h.key == key) else {
+                // A key it holds on to after its release got its note-off already: another
+                // one belongs to a note from before the effect was on.
+                let its = |h: &Held| h.down && h.ch == ch && h.key == key;
+                let Some(i) = self.notes().iter().position(its) else {
                     return false;
                 };
                 if hold {

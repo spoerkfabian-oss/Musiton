@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use musiton_core::{MeterSegment, TempoMap, Tick};
+use musiton_core::{params::ParamInfo, MeterSegment, TempoMap, Tick};
 use musiton_devices::{create_midi_effect, MIDI_EFFECTS};
 use musiton_engine::midi_fx::{midi_fx_param, MIDI_FX_BYPASS};
 use musiton_engine::node::{AudioIo, AudioNode, Event, EventKind, ProcessContext};
@@ -128,10 +128,11 @@ fn round(seed: u64) {
             }
         }
         if block == 1_200 {
-            // A held arpeggio goes on by design.
+            // A held arpeggio goes on by design, and stretched notes ring for long.
             for (i, t) in types.iter().enumerate() {
-                for p in t.params.iter().filter(|p| p.name == "Hold") {
-                    track.set_param(midi_fx_param(i, p.id.0), 0.0);
+                let long = |p: &&ParamInfo| ["Hold", "Stretch"].contains(&p.name);
+                for p in t.params.iter().filter(long) {
+                    track.set_param(midi_fx_param(i, p.id.0), p.min);
                 }
             }
         }
