@@ -8,6 +8,8 @@ mod ai_chords;
 mod ai_generate;
 mod ai_notes;
 mod ai_paths;
+#[cfg(test)]
+mod ai_random;
 mod app_analyzer;
 mod app_audio;
 mod app_engine;

@@ -40,4 +40,5 @@ pub use model::{
 };
 pub use pads::{pads_shown, with_pad, Pad, PAD_COLUMNS};
 pub use parallel::{ParallelPath, PathRef};
+pub use repair::damage;
 pub use warp::{Warp, WarpMarker};

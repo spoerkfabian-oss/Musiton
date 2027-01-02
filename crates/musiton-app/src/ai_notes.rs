@@ -33,7 +33,7 @@ fn change_notes(
     let Some(Clip::Midi(old)) = t.clips.iter().find(|c| c.id() == id) else {
         return Err(format!("{} has no MIDI clip {}", t.name, part.clip));
     };
-    let beats = |b: f64| (b * PPQ as f64).round() as i64;
+    let beats = |b: f64| crate::ai::ticks_of(b);
     let from = part.from_beat.map_or(0, beats);
     let to = part.to_beat.map_or(old.length.0, beats);
     let inside = |n: &musiton_project::Note| (from..to).contains(&n.start.0);

@@ -320,6 +320,9 @@ impl Default for Meter {
     }
 }
 
+/// Bars are counted up to here.
+const FARTHEST_BAR: i64 = 1_000_000_000;
+
 impl Meter {
     /// One signature for the whole song.
     pub fn constant(sig: TimeSig) -> Self {
@@ -416,6 +419,8 @@ impl Meter {
 
     /// Start of bar `bar` (0-based).
     pub fn bar_tick(&self, bar: i64) -> Tick {
+        // Far beyond any song, but safe to count in ticks.
+        let bar = bar.clamp(-FARTHEST_BAR, FARTHEST_BAR);
         let s = self.segment_at_bar(bar);
         Tick(s.tick + (bar - s.bar) * s.sig.ticks_per_bar())
     }
@@ -437,6 +442,7 @@ impl Meter {
 
     /// Tick at a fractional bar position (0.0 = song start, 1.5 = middle of bar 2).
     pub fn at_bars(&self, bars: f64) -> Tick {
+        let bars = bars.clamp(-FARTHEST_BAR as f64, FARTHEST_BAR as f64);
         let whole = bars.floor() as i64;
         let start = self.bar_tick(whole).0;
         let len = self.sig_of_bar(whole).ticks_per_bar() as f64;

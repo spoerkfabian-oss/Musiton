@@ -91,6 +91,11 @@ impl NoteBend {
         self.vibrato.cents == 0 && self.points().iter().all(|p| p.cents == 0)
     }
 
+    /// Whether nothing was drawn, not even points that leave the pitch where it is.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0 && is_still(&self.vibrato)
+    }
+
     /// Adds a point, or moves the one at its position. Returns its index; `None` if the
     /// curve is full.
     pub fn set(&mut self, p: BendPoint) -> Option<usize> {

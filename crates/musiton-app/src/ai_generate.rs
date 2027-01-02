@@ -307,7 +307,7 @@ pub fn generate_edit(p: &Project, r: Request) -> Result<(Edit, Value), String> {
     let Some(Clip::Midi(old)) = t.clips.iter().find(|c| c.id() == ClipId(r.clip)) else {
         return Err(format!("{} has no MIDI clip {}", t.name, r.clip));
     };
-    let beats = |b: f64| (b * PPQ as f64).round() as i64;
+    let beats = |b: f64| crate::ai::ticks_of(b);
     let from = r.from_beat.map_or(0, beats);
     let to = r.to_beat.map_or(old.length.0, beats).min(old.length.0);
     if from < 0 || from >= to {

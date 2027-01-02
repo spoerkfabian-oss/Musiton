@@ -213,7 +213,7 @@ pub(crate) fn edit_clip(p: &mut Project, c: &ClipChange) -> Done {
         Clip::Audio(a) => {
             a.gain_db = c.gain_db.map_or(a.gain_db, |g| g.clamp(-60.0, 24.0));
             a.muted = c.muted.unwrap_or(a.muted);
-            let ticks = |beats: f64| (beats.clamp(0.0, 1e6) * PPQ as f64).round() as i64;
+            let ticks = |beats: f64| crate::ai::ticks_of(beats.max(0.0));
             // Both together never reach beyond the clip; the fade-in goes first.
             let fade_in = c.fade_in.map_or(a.fade_in.0, ticks).min(a.length.0);
             let fade_out = c.fade_out.map_or(a.fade_out.0, ticks);

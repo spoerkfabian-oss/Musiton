@@ -721,8 +721,8 @@ fn notes(specs: &[NoteSpec], length: i64) -> Result<Vec<Note>, String> {
     specs
         .iter()
         .map(|n| {
-            let start = (n.beat * PPQ as f64).round() as i64;
-            let len = (n.length * PPQ as f64).round().max(1.0) as i64;
+            let start = ticks_of(n.beat);
+            let len = ticks_of(n.length).max(1);
             if start < 0 || start >= length {
                 return Err(format!("note at beat {} is outside the clip", n.beat));
             }
@@ -831,6 +831,11 @@ fn named_param(
     })
 }
 
+/// `beats` in ticks, within what can still be added to a place.
+pub(crate) fn ticks_of(beats: f64) -> i64 {
+    (beats.clamp(-1e9, 1e9) * PPQ as f64).round() as i64
+}
+
 /// The start of bar `bar` (1 = song start).
 fn bar_tick(meter: &musiton_core::Meter, bar: f64) -> Result<Tick, String> {
     if !bar.is_finite() || bar < 1.0 {
@@ -847,8 +852,7 @@ pub(crate) fn beat_tick(meter: &musiton_core::Meter, bar: f64, beat: f64) -> Res
     if !(bar <= MAX_PLACE && beat <= MAX_PLACE) {
         return Err(format!("bar and beat go up to {MAX_PLACE}"));
     }
-    let beats = (beat * PPQ as f64).round() as i64;
-    Ok(Tick(bar_tick(meter, bar)?.0 + beats))
+    Ok(Tick(bar_tick(meter, bar)?.0 + ticks_of(beat)))
 }
 
 /// Last bar or beat understood; no song is that long.
@@ -1387,8 +1391,22 @@ pub fn samples_json(p: &Project, d: &DeviceSlot) -> Value {
         .collect()
 }
 
-/// The undo step for `edit` and what to tell the caller (new ids).
+/// The undo step for `edit` and what to tell the caller (new ids). Refused when the song
+/// would need a repair afterwards: places beyond the longest song or values that are no
+/// number, which opening it again would change.
 pub fn edit_for(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String> {
+    let before = musiton_project::damage(p);
+    let (edit, out) = build_edit(p, edit)?;
+    let mut after = p.clone();
+    edit.clone().apply(&mut after).map_err(|e| e.to_string())?;
+    let damage = musiton_project::damage(&after);
+    if damage != before {
+        return Err(format!("not possible: {}", damage.join(", ")));
+    }
+    Ok((edit, out))
+}
+
+fn build_edit(p: &mut Project, edit: SongEdit) -> Result<(Edit, Value), String> {
     let meter = p.meter();
     Ok(match edit {
         SongEdit::AddTrack {

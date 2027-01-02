@@ -1174,7 +1174,7 @@ pub struct Note {
     #[serde(default, skip_serializing_if = "Syllable::is_empty")]
     pub lyric: Syllable,
     /// How its pitch moves (slides, bends, vibrato).
-    #[serde(default, skip_serializing_if = "NoteBend::is_plain")]
+    #[serde(default, skip_serializing_if = "NoteBend::is_empty")]
     pub bend: NoteBend,
     /// How often it is left out when the song plays (percent; 0 = always played).
     #[serde(default, skip_serializing_if = "never_skipped")]

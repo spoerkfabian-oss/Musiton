@@ -60,6 +60,11 @@ impl Report {
 const NO_NUMBER: &str = "settings without a valid number";
 const SAME_ID: &str = "parts with the same internal number";
 
+/// What opening `p` again would repair (empty: nothing).
+pub fn damage(p: &Project) -> Vec<String> {
+    repair(&mut p.clone())
+}
+
 /// Repairs `p`; returns a line for each kind of damage (empty: nothing was wrong).
 pub(crate) fn repair(p: &mut Project) -> Vec<String> {
     let mut report = Report::default();
