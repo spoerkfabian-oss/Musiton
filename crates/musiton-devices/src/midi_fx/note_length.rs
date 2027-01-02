@@ -68,6 +68,8 @@ const RELEASING: u8 = 3;
 #[derive(Debug, Clone, Copy, Default)]
 struct Held {
     state: u8,
+    /// Note-offs still to come for notes on this key that ended because it was struck again.
+    drop: u8,
     /// Clock position of the note-on.
     start: u64,
 }
@@ -154,6 +156,11 @@ impl MidiEffect for NoteLength {
                     if state == SOUNDING || state == RELEASING {
                         self.end_now(ch, key, e.offset, out);
                     }
+                    if let Some(h) = self.held(ch, key) {
+                        if state == SOUNDING || state == ENDED {
+                            h.drop = h.drop.saturating_add(1);
+                        }
+                    }
                     if !self.ledger.emit(out, e.offset, e.kind) {
                         if let Some(h) = self.held(ch, key) {
                             h.state = ENDED;
@@ -161,10 +168,8 @@ impl MidiEffect for NoteLength {
                         continue;
                     }
                     if let Some(h) = self.held(ch, key) {
-                        *h = Held {
-                            state: SOUNDING,
-                            start: at,
-                        };
+                        h.state = SOUNDING;
+                        h.start = at;
                     }
                     if mode != STRETCH_MODE {
                         let end = if mode == TIME_MODE {
@@ -185,6 +190,12 @@ impl MidiEffect for NoteLength {
                     let Some(h) = self.held(ch, key).map(|h| *h) else {
                         continue;
                     };
+                    if h.drop > 0 {
+                        if let Some(h) = self.held(ch, key) {
+                            h.drop -= 1;
+                        }
+                        continue;
+                    }
                     match h.state {
                         SOUNDING if mode == STRETCH_MODE => {
                             let factor = f64::from(self.p.get(id::STRETCH as usize)) / 100.0;
@@ -203,15 +214,15 @@ impl MidiEffect for NoteLength {
                                 h.state = IDLE;
                             }
                         }
-                        IDLE => {
-                            out.push(*e);
-                        }
                         ENDED => {
                             if let Some(h) = self.held(ch, key) {
                                 h.state = IDLE;
                             }
                         }
-                        _ => {}
+                        // It started before the effect was on.
+                        _ => {
+                            out.push(*e);
+                        }
                     }
                 }
                 EventKind::AllNotesOff => {
@@ -231,7 +242,7 @@ impl MidiEffect for NoteLength {
         self.queue.clear();
         for h in self.notes.iter_mut().flatten() {
             h.state = match h.state {
-                SOUNDING => ENDED,
+                SOUNDING | ENDED => ENDED,
                 _ => IDLE,
             };
         }
@@ -241,7 +252,7 @@ impl MidiEffect for NoteLength {
         self.queue.clear();
         self.ledger.clear();
         for h in self.notes.iter_mut().flatten() {
-            h.state = IDLE;
+            *h = Held::default();
         }
     }
 }
