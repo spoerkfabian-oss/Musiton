@@ -12,27 +12,36 @@ use musiton_project::{CcEvent, Clip, Edit, MidiClip, Note, Project};
 pub type RecNote = (Tick, Tick, u8, u8, u8);
 
 /// Pairs the note-ons and note-offs of `events` into notes (in recording order of their
-/// ends); notes still held close at `end`.
+/// ends); notes still held close at `end`. A key that sounds again before its release starts
+/// a new note and ends the one before, as it is heard.
 pub fn notes_of(events: &[RecMidi], tick: &dyn Fn(u64) -> Tick, end: Tick) -> Vec<RecNote> {
     let mut open: HashMap<(u8, u8), (Tick, u8)> = HashMap::new();
     let mut notes = Vec::new();
+    let closed = |(ch, key): (u8, u8), (start, v): (Tick, u8), at: Tick| -> RecNote {
+        (start, at.max(Tick(start.0 + 1)), key, v, ch)
+    };
     for e in events {
         match e.kind {
             EventKind::NoteOn { ch, key, vel } => {
                 let v = (vel * 127.0).round().clamp(1.0, 127.0) as u8;
-                open.insert((ch, key), (tick(e.pos), v));
+                if let Some(old) = open.insert((ch, key), (tick(e.pos), v)) {
+                    notes.push(closed((ch, key), old, tick(e.pos)));
+                }
             }
             EventKind::NoteOff { ch, key } => {
-                if let Some((start, v)) = open.remove(&(ch, key)) {
-                    notes.push((start, tick(e.pos).max(Tick(start.0 + 1)), key, v, ch));
+                if let Some(note) = open.remove(&(ch, key)) {
+                    notes.push(closed((ch, key), note, tick(e.pos)));
                 }
+            }
+            EventKind::AllNotesOff => {
+                notes.extend(open.drain().map(|(k, note)| closed(k, note, tick(e.pos))));
             }
             _ => {}
         }
     }
     let mut held: Vec<RecNote> = open
         .into_iter()
-        .map(|((ch, key), (start, v))| (start, end.max(Tick(start.0 + 1)), key, v, ch))
+        .map(|(k, note)| closed(k, note, end))
         .collect();
     held.sort_by_key(|n| (n.0, n.2));
     notes.extend(held);
@@ -154,6 +163,27 @@ pub fn to_edit(
     Some(Edit::Batch(edits))
 }
 
+/// The edit for a take whose track was deleted or frozen meanwhile: a new instrument track
+/// with what `take` makes for it. `None` if the take is empty.
+pub fn on_new_track(
+    project: &mut Project,
+    take: impl FnOnce(&mut Project, TrackId) -> Option<Edit>,
+) -> Option<Edit> {
+    use musiton_project::{DeviceSlot, TrackKind};
+    let mut with = project.clone();
+    let index = with.tracks.len();
+    let name = "Recording".to_owned();
+    let mut track = musiton_ui::arrange::new_track(&mut with, name, TrackKind::Instrument, index);
+    let synth = musiton_core::ids::DeviceId(with.alloc_id());
+    let synth = DeviceSlot::builtin(synth, musiton_devices::POLYSYNTH);
+    track.devices.push(synth);
+    with.tracks.push(track.clone());
+    let clip = take(&mut with, track.id)?;
+    project.next_id = with.next_id;
+    let track = Some(track);
+    Some(Edit::Batch(vec![Edit::AddTrack { index, track }, clip]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +222,20 @@ mod tests {
     }
 
     #[test]
+    fn a_take_without_its_track_gets_a_new_one() {
+        let mut p = project();
+        p.next_id = 10;
+        let events = [ev(0, true, 60), ev(24_000, false, 60)];
+        let take = |p: &mut Project, t| to_edit(p, t, &events, 0, 48_000, 48_000.0, true);
+        assert!(take(&mut p, TrackId(99)).is_none());
+        let edit = on_new_track(&mut p, take).unwrap();
+        UndoStack::new().perform(&mut p, edit, false).unwrap();
+        let t = p.tracks.last().unwrap();
+        assert_eq!((p.tracks.len(), t.clips.len(), t.devices.len()), (2, 1, 1));
+        assert!(on_new_track(&mut p, |_, _| None).is_none());
+    }
+
+    #[test]
     fn notes_land_on_their_ticks_after_latency() {
         let mut p = project();
         // Played at beat 5 (bar 2) + 256 frames latency, held one beat; key 64 never released.
@@ -213,6 +257,24 @@ mod tests {
             (64, Tick(PPQ), Tick(PPQ))
         );
         assert_eq!(m.notes[0].velocity, 127);
+    }
+
+    #[test]
+    fn repeated_keys_and_all_notes_off_end_the_notes_before() {
+        let all_off = RecMidi {
+            kind: EventKind::AllNotesOff,
+            ..ev(30, false, 0)
+        };
+        let events = [
+            ev(0, true, 60),
+            ev(10, true, 60),
+            ev(20, false, 60),
+            ev(25, true, 62),
+            all_off,
+        ];
+        let notes = notes_of(&events, &|pos| Tick(pos as i64), Tick(1000));
+        let spans: Vec<_> = notes.iter().map(|n| (n.0 .0, n.1 .0, n.2)).collect();
+        assert_eq!(spans, [(0, 10, 60), (10, 20, 60), (25, 30, 62)]);
     }
 
     #[test]

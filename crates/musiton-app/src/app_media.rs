@@ -244,7 +244,8 @@ impl App {
         // The track gets the instrument now; it plays once the samples are read.
         if self.assets.sfz(&path_str).is_none() {
             self.jobs.sfz_problems.remove(&path_str);
-            self.jobs.sfz_loader.start(path_str.clone());
+            self.jobs.declined_sfz.remove(&path_str);
+            self.jobs.sfz_loader.start(path_str.clone(), false);
         }
         let p = &mut self.doc.project;
         let Some(t) = p.track(track) else {
@@ -288,10 +289,15 @@ impl App {
             .reset(self.doc.path.as_deref().and_then(plugin_set::states_dir));
         self.arrange.selected_clips.clear();
         self.arrange.selected = None;
-        self.win.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
-        for path in self.assets.missing_sfz(&self.doc.project) {
-            self.jobs.sfz_loader.start(path);
+        // Work still running for the song before must not land in this one.
+        if self.jobs.importer.running() > 0 || self.win.relink.busy() {
+            let text = "The song before was still importing files. Import them there again.";
+            self.win.notices.info(text, None);
         }
+        self.jobs.for_new_song();
+        self.win.relink = relink::RelinkDialog::default();
+        self.win.relink.missing = self.assets.load_project(&self.doc.project, self.doc.dir());
+        self.load_missing_sfz();
     }
 
     /// Loads audio files the song uses that are not loaded yet (after restoring a version
@@ -303,9 +309,7 @@ impl App {
                 self.win.relink.missing.push(f);
             }
         }
-        for path in self.assets.missing_sfz(&self.doc.project) {
-            self.jobs.sfz_loader.start(path);
-        }
+        self.load_missing_sfz();
     }
 
     /// File → Versions…: save the song as a named version, or restore one (undoable).
@@ -339,6 +343,18 @@ impl App {
         }
     }
 
+    /// Starts loading the sample instruments the song uses that are not there yet, except
+    /// those the user is being asked about or did not want.
+    pub(crate) fn load_missing_sfz(&mut self) {
+        for path in self.assets.missing_sfz(&self.doc.project) {
+            let asked = self.jobs.large_sfz.iter().any(|(p, _)| *p == path);
+            if !asked && !self.jobs.declined_sfz.contains(&path) {
+                self.jobs.sfz_problems.remove(&path);
+                self.jobs.sfz_loader.start(path, false);
+            }
+        }
+    }
+
     /// Adds SFZ instruments that finished loading (their tracks start to play).
     pub(crate) fn finish_sfz_loads(&mut self) {
         for (path, result) in self.jobs.sfz_loader.finished() {
@@ -348,15 +364,54 @@ impl App {
                 .unwrap_or_else(|| path.clone());
             match result {
                 Ok(loaded) => {
-                    self.set_status(format!("Loaded {name} ({} samples)", loaded.regions.len()));
+                    let left_out = match loaded.skipped {
+                        0 => String::new(),
+                        n => format!(", {n} left out: their sample file is missing or faulty"),
+                    };
+                    let n = loaded.regions.len();
+                    self.set_status(format!("Loaded {name} ({n} samples{left_out})"));
                     self.jobs.sfz_problems.remove(&path);
                     self.assets.insert_sfz(path, loaded);
                 }
                 Err(e) => {
                     tracing::error!("cannot load {path}: {e}");
                     self.set_status(format!("Loading {name} failed: {e}"));
-                    self.jobs.sfz_problems.insert(path, e);
+                    self.jobs.sfz_problems.insert(path.clone(), e.to_string());
+                    let asked = self.jobs.large_sfz.iter().any(|(p, _)| *p == path);
+                    if !asked && matches!(e, assets::SfzFail::Large { .. }) {
+                        self.jobs.large_sfz.push((path, format!("{name}: {e}.")));
+                    }
                 }
+            }
+        }
+    }
+
+    /// Asks whether an instrument that fills much of the memory should be loaded.
+    pub(crate) fn large_sfz_ui(&mut self, ctx: &egui::Context) {
+        let Some((_, text)) = self.jobs.large_sfz.first() else {
+            return;
+        };
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("large-sfz")).show(ctx, |ui| {
+            ui.heading("Very large instrument");
+            ui.label(text.as_str());
+            ui.label("When the memory is full, the whole computer becomes slow.");
+            ui.horizontal(|ui| {
+                if ui.button("Load it anyway").clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Do not load").clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if let Some(load) = choice {
+            let (path, _) = self.jobs.large_sfz.remove(0);
+            if load {
+                self.jobs.sfz_problems.remove(&path);
+                self.jobs.sfz_loader.start(path, true);
+            } else {
+                self.jobs.declined_sfz.insert(path);
             }
         }
     }
@@ -792,6 +847,10 @@ pub(crate) struct MediaJobs {
     pub(crate) sfz_loader: crate::assets::SfzLoader,
     /// Why a sample instrument (SFZ / SoundFont path) could not be loaded.
     pub(crate) sfz_problems: std::collections::HashMap<String, String>,
+    /// Sample instruments that fill much of the memory and wait for an answer: path, text.
+    pub(crate) large_sfz: Vec<(String, String)>,
+    /// Those the user did not want; picking one again asks again.
+    pub(crate) declined_sfz: std::collections::HashSet<String>,
     /// Background conversion of the project's audio to the device rate.
     pub(crate) converting: Option<std::sync::mpsc::Receiver<crate::assets::Converted>>,
     /// Assets whose conversion failed (not retried; they play interpolated).
@@ -805,6 +864,20 @@ pub(crate) struct MediaJobs {
     /// with a hint for the user, or why it failed.
     pub(crate) song_import:
         Option<std::sync::mpsc::Receiver<Result<(std::path::PathBuf, &'static str), String>>>,
+}
+
+impl MediaJobs {
+    /// Forgets all work for the audio of the song that was open: its results would reach
+    /// parts of the new song with the same numbers.
+    fn for_new_song(&mut self) {
+        self.importer = crate::Importer::default();
+        self.sfz_loader = crate::assets::SfzLoader::default();
+        self.large_sfz.clear();
+        self.declined_sfz.clear();
+        self.converting = None;
+        self.conversion_failed.clear();
+        self.warping = None;
+    }
 }
 
 /// A loop this near to the song tempo needs no warping.

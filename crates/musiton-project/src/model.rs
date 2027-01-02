@@ -130,6 +130,23 @@ impl Project {
         Meter::new(self.time_sig, &self.meter_changes)
     }
 
+    /// Moves the counter for new ids above every id in use.
+    pub fn count_ids(&mut self) {
+        let tracks = || self.tracks.iter();
+        let devices = || tracks().flat_map(|t| t.devices.iter().chain(&t.midi_effects));
+        let clips = || tracks().flat_map(|t| &t.clips);
+        let highest = tracks()
+            .map(|t| t.id.0)
+            .chain(devices().map(|d| d.id.0))
+            .chain(clips().map(|c| c.id().0))
+            .chain(clips().filter_map(Clip::link).map(|l| l.0))
+            .chain(self.assets.iter().map(|a| a.id.0))
+            .chain(self.markers.iter().map(|m| m.id.0))
+            .max()
+            .unwrap_or(0);
+        self.next_id = self.next_id.max(highest.saturating_add(1));
+    }
+
     /// Returns a fresh id number (never reused within this project).
     pub fn alloc_id(&mut self) -> u64 {
         let id = self.next_id;
@@ -168,23 +185,7 @@ impl Project {
             devices.push((d.id, new));
             d.id = new;
         }
-        for path in t.devices.iter_mut().filter_map(|d| d.path.as_mut()) {
-            if let Some((_, new)) = devices.iter().find(|(old, _)| *old == path.device) {
-                path.device = *new;
-            }
-        }
-        let targets = t.automation.iter_mut().map(|l| &mut l.target).chain(
-            t.modulators
-                .iter_mut()
-                .flat_map(|m| m.targets.iter_mut().map(|x| &mut x.target)),
-        );
-        for target in targets {
-            if let ParamTarget::Device { device, .. } = target {
-                if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
-                    *device = *new;
-                }
-            }
-        }
+        t.retarget(&devices);
         Some((t, devices))
     }
 
@@ -534,6 +535,28 @@ impl Modulator {
 }
 
 impl Track {
+    /// Points its automation, modulators and effect paths from old device ids to new ones:
+    /// `devices` holds (old, new).
+    pub(crate) fn retarget(&mut self, devices: &[(DeviceId, DeviceId)]) {
+        for path in self.devices.iter_mut().filter_map(|d| d.path.as_mut()) {
+            if let Some((_, new)) = devices.iter().find(|(old, _)| *old == path.device) {
+                path.device = *new;
+            }
+        }
+        let targets = self.automation.iter_mut().map(|l| &mut l.target).chain(
+            self.modulators
+                .iter_mut()
+                .flat_map(|m| m.targets.iter_mut().map(|x| &mut x.target)),
+        );
+        for target in targets {
+            if let ParamTarget::Device { device, .. } = target {
+                if let Some((_, new)) = devices.iter().find(|(old, _)| old == device) {
+                    *device = *new;
+                }
+            }
+        }
+    }
+
     /// The device with `id`: in the device chain or among the MIDI effects.
     pub fn device(&self, id: DeviceId) -> Option<&DeviceSlot> {
         self.devices

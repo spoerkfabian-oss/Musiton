@@ -1,5 +1,8 @@
 //! A MIDI track: turns clip notes and live MIDI into events for its instrument.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
 use musiton_core::bend::NoteBend;
 use musiton_core::ids::ParamId;
 use musiton_core::shade::NoteShade;
@@ -7,15 +10,13 @@ use musiton_core::Tick;
 
 use super::fx_slot::{SILENCE, SLEEP_AFTER_SECS};
 use crate::midi_fx::{
-    Clock, EventBuf, MidiEffect, NoteLedger, MIDI_FX_BYPASS, MIDI_FX_PARAM_BASE,
-    MIDI_FX_PARAM_STRIDE,
+    room_for, Clock, EventBuf, MidiEffect, NoteLedger, MIDI_FX_BYPASS, MIDI_FX_PARAM_BASE,
+    MIDI_FX_PARAM_STRIDE, NOTE_OFF_RESERVE,
 };
 use crate::node::{AudioIo, AudioNode, Event, EventKind, ParamInfo, ProcessContext, PITCH_BEND};
 
 /// Parameter: 1 = this track receives live MIDI (keyboard, preview), 0 = not.
 pub const MIDI_TRACK_LIVE: ParamId = ParamId(100);
-/// Parameter: 1 = send live MIDI to the tap even while not recording (a looper pad
-/// records), 0 = only while recording an armed track.
 /// Most events passed to the instrument per block.
 const MAX_EVENTS: usize = 1024;
 /// Samples between two pitch changes of a note that bends (about 1.3 ms). Counted from the
@@ -118,6 +119,8 @@ pub struct MidiTrack {
     events: Vec<Event>,
     live: bool,
     rec: Option<rtrb::Producer<RecMidi>>,
+    /// Counts the events that did not fit into `rec`.
+    lost: Arc<AtomicU64>,
     /// The track is armed: live MIDI goes to `rec` while recording.
     armed: bool,
     /// Samples processed so far.
@@ -347,6 +350,7 @@ impl MidiTrack {
             events: Vec::new(),
             live: false,
             rec,
+            lost: Arc::default(),
             armed: true,
             clock: 0,
             expected: None,
@@ -389,6 +393,12 @@ impl MidiTrack {
     /// Whether live MIDI counts as recorded while recording is on (default true).
     pub fn armed(mut self, armed: bool) -> Self {
         self.armed = armed;
+        self
+    }
+
+    /// Counts live events that could not be recorded in `lost`.
+    pub fn count_lost(mut self, lost: Arc<AtomicU64>) -> Self {
+        self.lost = lost;
         self
     }
 
@@ -435,7 +445,8 @@ impl MidiTrack {
     }
 
     fn push(&mut self, offset: usize, kind: EventKind) {
-        if self.events.len() < self.events.capacity() {
+        let free = self.events.capacity() - self.events.len();
+        if free > room_for(&kind, NOTE_OFF_RESERVE) {
             self.events.push(Event {
                 offset: offset as u32,
                 kind,
@@ -636,13 +647,18 @@ impl AudioNode for MidiTrack {
             for e in ctx.live_midi {
                 self.push(e.offset as usize, e.kind);
                 if let Some(tx) = self.rec.as_mut() {
-                    let _ = tx.push(RecMidi {
+                    let event = RecMidi {
                         pos: pos + u64::from(e.offset),
                         clock: self.clock + u64::from(e.offset),
                         playing: ctx.playing,
                         recorded: ctx.recording && self.armed,
                         kind: e.kind,
-                    });
+                    };
+                    // The app is busy and the ring nearly full: note-offs still fit.
+                    let fits = tx.slots() > room_for(&e.kind, tx.buffer().capacity() / 4);
+                    if !fits || tx.push(event).is_err() {
+                        self.lost.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         }

@@ -170,6 +170,9 @@ pub enum Edit {
     Restart,
 }
 
+/// Most edits waiting for the window; more only come from a plugin gone wild.
+const MAX_EDITS: usize = 65_536;
+
 /// Receives edits from the plugin's controller.
 #[derive(Default)]
 pub(crate) struct ComponentHandler {
@@ -183,7 +186,15 @@ impl Class for ComponentHandler {
 impl ComponentHandler {
     fn push(&self, e: Edit) -> tresult {
         if let Ok(mut edits) = self.edits.lock() {
-            edits.push(e);
+            let room = edits.len() < MAX_EDITS;
+            match (edits.last_mut(), &e) {
+                // Only the newest value of a movement counts.
+                (Some(Edit::Perform(last, value)), Edit::Perform(id, new)) if last == id => {
+                    *value = *new;
+                }
+                _ if room => edits.push(e),
+                _ => {}
+            }
         }
         kResultOk
     }
@@ -418,6 +429,9 @@ impl IParameterChangesTrait for ParameterChanges {
     }
 }
 
+/// Largest plugin state (1 GiB); more is a plugin gone wild.
+const MAX_STATE: usize = 1 << 30;
+
 /// A growable in-memory stream for plugin state (UI thread).
 #[derive(Default)]
 pub(crate) struct MemoryStream {
@@ -443,12 +457,14 @@ impl IBStreamTrait for MemoryStream {
         let data = self.data.borrow();
         let pos = self.pos.get().min(data.len());
         let n = usize::try_from(n).unwrap_or(0).min(data.len() - pos);
-        if n > 0 && buffer.is_null() {
-            return kInvalidArgument;
-        }
-        // SAFETY: the plugin gives a buffer of at least `n` bytes.
-        unsafe {
-            std::ptr::copy_nonoverlapping(data.as_ptr().add(pos), buffer.cast::<u8>(), n);
+        if n > 0 {
+            if buffer.is_null() {
+                return kInvalidArgument;
+            }
+            // SAFETY: the plugin gives a buffer of at least `n` bytes.
+            unsafe {
+                std::ptr::copy_nonoverlapping(data.as_ptr().add(pos), buffer.cast::<u8>(), n);
+            }
         }
         self.pos.set(pos + n);
         // SAFETY: optional out pointer.
@@ -459,18 +475,21 @@ impl IBStreamTrait for MemoryStream {
     }
     unsafe fn write(&self, buffer: *mut c_void, n: int32, written: *mut int32) -> tresult {
         let n = usize::try_from(n).unwrap_or(0);
-        if n > 0 && buffer.is_null() {
-            return kInvalidArgument;
-        }
-        let mut data = self.data.borrow_mut();
         let pos = self.pos.get();
-        if data.len() < pos + n {
-            data.resize(pos + n, 0);
+        let end = pos.saturating_add(n);
+        if n > 0 {
+            if buffer.is_null() || end > MAX_STATE {
+                return kInvalidArgument;
+            }
+            let mut data = self.data.borrow_mut();
+            if data.len() < end {
+                data.resize(end, 0);
+            }
+            // SAFETY: the plugin gives a buffer of `n` bytes.
+            let src = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), n) };
+            data[pos..end].copy_from_slice(src);
         }
-        // SAFETY: the plugin gives a buffer of `n` bytes.
-        let src = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), n) };
-        data[pos..pos + n].copy_from_slice(src);
-        self.pos.set(pos + n);
+        self.pos.set(end);
         // SAFETY: optional out pointer.
         if let Some(w) = unsafe { written.as_mut() } {
             *w = n as int32;
@@ -485,7 +504,7 @@ impl IBStreamTrait for MemoryStream {
             2 => len,
             _ => return kInvalidArgument,
         };
-        let new = (base + pos).max(0);
+        let new = base.saturating_add(pos).clamp(0, MAX_STATE as i64);
         self.pos.set(new as usize);
         // SAFETY: optional out pointer.
         if let Some(r) = unsafe { result.as_mut() } {

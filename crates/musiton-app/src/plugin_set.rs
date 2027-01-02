@@ -9,7 +9,7 @@
 //! placeholder: its saved state is kept in memory and written again on every save, and
 //! after the next plugin scan it is loaded again, also from a new install location.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use musiton_core::ids::DeviceId;
@@ -30,6 +30,24 @@ pub fn states_dir(song: &Path) -> Option<PathBuf> {
     Some(song.parent()?.join("plugins"))
 }
 
+/// Copies the plugin states next to the song file `from` to the song file `to`.
+pub fn copy_states(from: &Path, to: &Path) -> std::io::Result<()> {
+    let (Some(from), Some(to)) = (states_dir(from), states_dir(to)) else {
+        return Ok(());
+    };
+    if from == to || !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&to)?;
+    for entry in std::fs::read_dir(&from)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The plugin devices of `project`: (device, kind).
 fn plugin_devices(project: &Project) -> impl Iterator<Item = (DeviceId, &DeviceKind)> {
     project
@@ -42,13 +60,14 @@ fn plugin_devices(project: &Project) -> impl Iterator<Item = (DeviceId, &DeviceK
 
 /// Loads the plugin of `kind` and gives it the saved state from `state`, if any. When
 /// the plugin file is gone, an installed plugin with the same id from `installed` is used.
+/// Also returns what was wrong if the plugin did not take the state.
 fn instantiate(
     kind: &DeviceKind,
     state: Option<&[u8]>,
     rate: f64,
     block: usize,
     installed: &[PluginInfo],
-) -> Result<Plugin, String> {
+) -> Result<(Plugin, Option<String>), String> {
     let DeviceKind::Plugin {
         format,
         path,
@@ -98,12 +117,11 @@ fn instantiate(
             }
         }
     };
-    if let Some(state) = state {
-        if let Err(e) = plugin.set_state(state) {
-            tracing::warn!("restoring the state of {path} failed: {e}");
-        }
-    }
-    Ok(plugin)
+    let problem = state.and_then(|s| plugin.set_state(s).err()).map(|e| {
+        tracing::warn!("restoring the state of {path} failed: {e}");
+        format!("It did not accept its saved settings ({e}).")
+    });
+    Ok((plugin, problem))
 }
 
 /// Sets the parameters `preset` names in `plugin`, which nothing plays yet.
@@ -118,6 +136,9 @@ fn apply_preset(plugin: &mut Plugin, preset: &PluginPreset) {
     }
     plugin.set_params_idle(&values);
 }
+
+/// Begins the text about settings that could not be saved.
+const NOT_SAVED: &str = "Its settings could not be saved";
 
 /// Plugin instances of the song.
 pub struct PluginSet {
@@ -138,6 +159,16 @@ pub struct PluginSet {
     placeholders: HashMap<DeviceId, Vec<u8>>,
     /// Presets devices start with once their plugin is loaded.
     starts: HashMap<DeviceId, &'static PluginPreset>,
+    /// The last settings each device's plugin is known to have had: saved instead when it
+    /// crashed or does not hand them out.
+    known: HashMap<DeviceId, Vec<u8>>,
+    /// What plugins that refused their saved settings started with instead: as long as they
+    /// still have that, the saved ones are kept.
+    refused: HashMap<DeviceId, Vec<u8>>,
+    /// Trouble with settings of plugins that play otherwise, for the warning sign.
+    problems: HashMap<DeviceId, String>,
+    /// Devices whose plugin stopped working and about which the user was told.
+    told: HashSet<DeviceId>,
     /// The installed plugins from the last scan (to find plugins that moved).
     installed: Vec<PluginInfo>,
 }
@@ -155,6 +186,10 @@ impl Default for PluginSet {
             kinds: HashMap::new(),
             placeholders: HashMap::new(),
             starts: HashMap::new(),
+            known: HashMap::new(),
+            refused: HashMap::new(),
+            problems: HashMap::new(),
+            told: HashSet::new(),
             installed: Vec::new(),
         }
     }
@@ -171,6 +206,10 @@ impl PluginSet {
         self.kinds.clear();
         self.placeholders.clear();
         self.starts.clear();
+        self.known.clear();
+        self.refused.clear();
+        self.problems.clear();
+        self.told.clear();
         self.state_dir = state_dir;
     }
 
@@ -194,12 +233,13 @@ impl PluginSet {
             .collect();
         let old: Vec<(DeviceId, Plugin)> = self.instances.drain().collect();
         for (id, plugin) in old {
-            let state = plugin.state().ok();
+            let state = self.settings_of(id, &plugin);
+            if let Some(state) = &state {
+                self.known.insert(id, state.clone());
+            }
             if let Some(kind) = kinds.get(&id) {
                 match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
-                    Ok(p) => {
-                        self.instances.insert(id, p);
-                    }
+                    Ok((p, problem)) => self.add(id, p, problem),
                     Err(e) => {
                         if let Some(state) = state {
                             self.placeholders.insert(id, state);
@@ -224,7 +264,8 @@ impl PluginSet {
             if self.kinds.get(&id).is_some_and(|k| k != kind) {
                 self.failed.remove(&id);
                 if let Some(old) = self.instances.remove(&id) {
-                    if let Ok(state) = old.state() {
+                    let state = self.settings_of(id, &old);
+                    if let Some(state) = state {
                         carried.insert(id, state);
                     }
                     self.retired.push(old);
@@ -245,6 +286,9 @@ impl PluginSet {
                         .as_deref()
                         .and_then(|d| std::fs::read(state_file(d, id)).ok())
                 });
+            if let Some(state) = &state {
+                self.known.insert(id, state.clone());
+            }
             let loaded = instantiate(
                 &kind,
                 state.as_deref(),
@@ -253,11 +297,11 @@ impl PluginSet {
                 &self.installed,
             );
             match loaded {
-                Ok(mut p) => {
+                Ok((mut p, problem)) => {
                     if let Some(preset) = self.starts.remove(&id) {
                         apply_preset(&mut p, preset);
                     }
-                    self.instances.insert(id, p);
+                    self.add(id, p, problem);
                     added = true;
                 }
                 Err(e) => {
@@ -270,6 +314,65 @@ impl PluginSet {
             }
         }
         added
+    }
+
+    /// Takes over the freshly loaded plugin of device `id`.
+    fn add(&mut self, id: DeviceId, plugin: Plugin, problem: Option<String>) {
+        self.instances.insert(id, plugin);
+        self.told.remove(&id);
+        self.refused.remove(&id);
+        match problem {
+            Some(p) => {
+                if let Some(own) = self.instances.get(&id).and_then(|p| p.state().ok()) {
+                    self.refused.insert(id, own);
+                }
+                self.problems.insert(id, p)
+            }
+            None => self.problems.remove(&id),
+        };
+    }
+
+    /// The settings of device `id`'s `plugin`: its own, or the last known ones when it gives
+    /// none or still has those it started with after refusing the saved ones.
+    fn settings_of(&self, id: DeviceId, plugin: &Plugin) -> Option<Vec<u8>> {
+        let own = plugin.state().ok();
+        let known = || self.known.get(&id).cloned();
+        match &own {
+            Some(s) if self.refused.get(&id) != Some(s) => own,
+            _ => known().or(own),
+        }
+    }
+
+    /// What is wrong with device `id`'s plugin, for a warning sign next to its name.
+    pub fn problem(&self, id: DeviceId) -> Option<String> {
+        let stopped = || self.instances.get(&id).and_then(Plugin::failure);
+        let error = self.failed.get(&id).cloned().or_else(stopped);
+        error
+            .map(|e| format!("Not working: {e}"))
+            .or_else(|| self.problems.get(&id).cloned())
+    }
+
+    /// Plugins that stopped working since the last call: (name, why).
+    pub fn take_stopped(&mut self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        for (id, p) in &self.instances {
+            if self.told.contains(id) {
+                continue;
+            }
+            if let Some(why) = p.failure() {
+                self.told.insert(*id);
+                out.push((self.name(*id), why));
+            }
+        }
+        out
+    }
+
+    /// The name of device `id`'s plugin.
+    fn name(&self, id: DeviceId) -> String {
+        match self.kinds.get(&id) {
+            Some(DeviceKind::Plugin { name, .. }) => name.clone(),
+            _ => "A plugin".into(),
+        }
     }
 
     /// Lets device `id` (not loaded yet) start with `preset`.
@@ -293,7 +396,7 @@ impl PluginSet {
     /// duplicated track; the next [`PluginSet::sync`] loads `to` with them.
     pub fn copy_state(&mut self, from: DeviceId, to: DeviceId) {
         let state = match self.instances.get(&from) {
-            Some(p) => p.state().ok(),
+            Some(p) => self.settings_of(from, p),
             None => self.placeholders.get(&from).cloned(),
         };
         if let Some(state) = state {
@@ -385,9 +488,12 @@ impl PluginSet {
     }
 
     /// Loads device `id`'s plugin again (after it failed or its sandbox ended); it starts
-    /// from its last saved state.
+    /// from its last known state.
     pub fn restart(&mut self, id: DeviceId) {
         self.failed.remove(&id);
+        if let Some(state) = self.known.get(&id) {
+            self.placeholders.entry(id).or_insert_with(|| state.clone());
+        }
         if let Some(old) = self.instances.remove(&id) {
             self.retired.push(old);
         }
@@ -439,8 +545,9 @@ impl PluginSet {
         self.instances.values().filter_map(Plugin::next_poll).min()
     }
 
-    /// Writes the state of every plugin device of `project` into `dir`.
-    pub fn save_states(&self, project: &Project, dir: &Path) -> Result<(), String> {
+    /// Writes the state of every plugin device of `project` into `dir`. Of a plugin that
+    /// does not hand out its state the last known one is written, and that is an error too.
+    pub fn save_states(&mut self, project: &Project, dir: &Path) -> Result<(), String> {
         let ids: Vec<DeviceId> = plugin_devices(project).map(|(id, _)| id).collect();
         if ids.is_empty() {
             return Ok(());
@@ -454,11 +561,45 @@ impl PluginSet {
                 (None, Some(state)) => Ok(state.clone()),
                 (None, None) => continue,
             };
-            let written = state.and_then(|s| {
-                musiton_project::write_atomic(&state_file(dir, id), &s).map_err(|e| e.to_string())
+            match state {
+                Ok(state) => {
+                    // Trouble with an earlier save is over (not with loading: the sign stays).
+                    if self
+                        .problems
+                        .get(&id)
+                        .is_some_and(|p| p.starts_with(NOT_SAVED))
+                    {
+                        self.problems.remove(&id);
+                    }
+                    // Settings the plugin refused stay until the user has made new ones.
+                    if self.refused.get(&id) != Some(&state) {
+                        let before = self.known.insert(id, state);
+                        // The refused ones stay beside them: a later version of the plugin
+                        // may read them.
+                        if let (Some(_), Some(old)) = (self.refused.remove(&id), before) {
+                            let beside = state_file(dir, id).with_extension("refused");
+                            if let Err(e) = musiton_project::write_atomic(&beside, &old) {
+                                errors.push(format!("{}: {e}", self.name(id)));
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    errors.push(format!("{}: {e}", self.name(id)));
+                    let kept = if self.known.contains_key(&id) {
+                        "the ones from before were kept"
+                    } else {
+                        "it will start with its own"
+                    };
+                    let text = format!("{NOT_SAVED} ({e}); {kept}.");
+                    self.problems.insert(id, text);
+                }
+            }
+            let written = self.known.get(&id).map_or(Ok(()), |s| {
+                musiton_project::write_atomic(&state_file(dir, id), s)
             });
             if let Err(e) = written {
-                errors.push(e);
+                errors.push(format!("{}: {e}", self.name(id)));
             }
         }
         if errors.is_empty() {
@@ -483,9 +624,9 @@ impl PluginSet {
             let Some(live) = self.instances.get(&id) else {
                 continue;
             };
-            let state = live.state().ok();
+            let state = self.settings_of(id, live);
             match instantiate(kind, state.as_deref(), rate, block, &self.installed) {
-                Ok(p) => {
+                Ok((p, _)) => {
                     nodes.sources.insert(id, p.source());
                     keep.push(p);
                 }
@@ -529,6 +670,40 @@ mod tests {
             ..Track::default()
         });
         Some(p)
+    }
+
+    #[test]
+    fn known_settings_are_written_when_the_plugin_is_gone() {
+        let dir = std::env::temp_dir().join(format!("musiton-known-{}", std::process::id()));
+        let id = DeviceId(5);
+        let mut project = Project::default();
+        let kind = DeviceKind::Plugin {
+            format: "CLAP".into(),
+            path: "/nonexistent/X.clap".into(),
+            plugin_id: "x".into(),
+            name: "X".into(),
+            instrument: true,
+            sandbox: false,
+        };
+        project.tracks.push(Track {
+            kind: TrackKind::Instrument,
+            devices: vec![DeviceSlot::new(id, kind)],
+            ..Track::default()
+        });
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(state_file(&dir, id), b"settings").unwrap();
+        let mut set = PluginSet::default();
+        set.reset(Some(dir.clone()));
+        set.sync(&project);
+        assert!(set.problem(id).unwrap().starts_with("Not working"));
+        // A restart tries again with the settings it had, even if the file is gone.
+        std::fs::remove_file(state_file(&dir, id)).unwrap();
+        set.placeholders.clear();
+        set.restart(id);
+        set.sync(&project);
+        set.save_states(&project, &dir).unwrap();
+        assert_eq!(std::fs::read(state_file(&dir, id)).unwrap(), b"settings");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

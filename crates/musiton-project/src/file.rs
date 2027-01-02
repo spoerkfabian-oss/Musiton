@@ -12,6 +12,9 @@ pub const EXTENSION: &str = "musiton";
 /// Sub-folders created next to the project file.
 const SUBFOLDERS: [&str; 4] = ["audio", "peaks", "plugins", "autosave"];
 
+/// Largest project file that is read (big songs have a few megabytes; audio is not inside).
+const MAX_FILE: u64 = 512 * 1024 * 1024;
+
 /// Errors when loading or saving a project.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -24,6 +27,9 @@ pub enum ProjectError {
     /// Written by a newer Musiton.
     #[error("this project was made with a newer Musiton (format {0}); please update")]
     TooNew(u32),
+    /// Larger than any song.
+    #[error("the file is too large for a song")]
+    TooLarge,
 }
 
 /// Where Save As should put a project the user called `chosen` (e.g. `C:\Music\MySong.musiton`):
@@ -109,12 +115,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let (process, n) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     name.push(format!(".{process}-{n}.tmp"));
     let tmp = path.with_file_name(name);
-    let written = std::fs::File::create(&tmp)
+    // Left over from an earlier run with the same number; never written through a link.
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::File::create_new(&tmp)
         .and_then(|mut f| {
             f.write_all(bytes)?;
             f.sync_all()
         })
         .and_then(|()| std::fs::rename(&tmp, path));
+    // The new name itself must survive a power cut, too (Windows writes it on its own).
+    #[cfg(unix)]
+    if let Some(Ok(dir)) = path.parent().map(std::fs::File::open) {
+        let _ = dir.sync_all();
+    }
     match written {
         Ok(()) => remove_leftovers(path),
         Err(_) => {
@@ -124,8 +137,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// Reads a project, upgrading older formats via [`migrate`].
+/// Reads a project, upgrading older formats via [`migrate`]. Damage that can be repaired is.
 pub fn load(path: &Path) -> Result<Project, ProjectError> {
+    load_repaired(path).map(|(project, _)| project)
+}
+
+/// Like [`load`], and says what had to be repaired: a line for each kind of damage.
+pub fn load_repaired(path: &Path) -> Result<(Project, Vec<String>), ProjectError> {
+    if std::fs::metadata(path)?.len() > MAX_FILE {
+        return Err(ProjectError::TooLarge);
+    }
     let text = std::fs::read_to_string(path)?;
     let header: Header = ron::from_str(&text).map_err(|e| ProjectError::Parse(e.to_string()))?;
     if header.version > CURRENT_VERSION {
@@ -135,8 +156,9 @@ pub fn load(path: &Path) -> Result<Project, ProjectError> {
     let mut project: Project =
         ron::from_str(&text).map_err(|e| ProjectError::Parse(e.to_string()))?;
     project.version = CURRENT_VERSION;
+    let repaired = crate::repair::repair(&mut project);
     crate::links::repair(&mut project);
-    Ok(project)
+    Ok((project, repaired))
 }
 
 /// Just the version field of a project file (other fields are ignored).

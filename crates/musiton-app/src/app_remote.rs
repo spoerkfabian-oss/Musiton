@@ -292,6 +292,9 @@ impl App {
                 self.redo();
                 Some(json!({"ok": true}))
             }
+            C::New { .. } if self.takes_busy() => {
+                fail("stop recording first: takes are still being written".into())
+            }
             C::New { template } => {
                 match template {
                     None => self.request(Pending::New),
@@ -539,6 +542,10 @@ impl App {
             return fail("stop recording first: takes are still being written".into());
         }
         let old_dir = self.doc.dir().map(std::path::Path::to_path_buf);
+        let moves = old_dir.is_some() && old_dir.as_deref() != target.parent();
+        if let Some(wait) = self.files_on_the_way().filter(|_| moves) {
+            return fail(wait.into());
+        }
         let saved = self.save_to(&target);
         if let (true, Some(old), Some(new)) = (saved, old_dir, target.parent()) {
             if let Err(e) = crate::document::copy_song_files(&self.doc.project, &old, new) {
@@ -597,10 +604,7 @@ impl App {
                 match self.doc.perform(edit, false) {
                     Ok(()) => {
                         // A new sample instrument loads in the background.
-                        for path in self.assets.missing_sfz(&self.doc.project) {
-                            self.jobs.sfz_problems.remove(&path);
-                            self.jobs.sfz_loader.start(path);
-                        }
+                        self.load_missing_sfz();
                         let mut answer = json!({"ok": true});
                         if let (Some(a), Some(o)) = (answer.as_object_mut(), out.as_object()) {
                             a.extend(o.clone());
@@ -769,7 +773,7 @@ impl App {
                                 format!("{name} ({format})")
                             }
                         };
-                        let problem = self.plugins.set.view(d.id).and_then(|v| v.error);
+                        let problem = self.plugins.set.problem(d.id);
                         json!({"id": d.id.0, "name": name, "bypass": d.bypass, "problem": problem,
                             "paths": crate::ai_paths::paths_json(d),
                             "in_path": crate::ai_paths::in_path_json(t, d),

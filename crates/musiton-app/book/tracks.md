@@ -25,6 +25,9 @@ A **track** is one voice of the song. A **clip** is a piece of music on it.
 
 A common form for a pop song: intro 4, verse 16, chorus 8, verse 16, chorus 8, break 8, chorus 16 bars. For the dance floor: intro 16, build 16, drop 32, break 16, build 16, drop 32, end 16.
 
+## Name the parts
+Right-click the bar numbers and choose `Song part here…`, then a name such as Intro or Chorus. A coloured row under the bar numbers shows the parts: a click jumps to one, a double-click renames it, and a right-click offers `Loop this part`, so you can work on it while it repeats.
+
 > `Insert time` and `Duplicate time` in the `Edit` menu make room in the whole song at once, for the length of the loop.
 
 ## A slow computer

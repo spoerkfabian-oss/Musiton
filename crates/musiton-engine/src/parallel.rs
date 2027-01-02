@@ -163,7 +163,7 @@ impl Pool {
         let job = unsafe { &*job };
         if let Some(worker) = worker {
             let begun = Instant::now();
-            // A panicking node outputs whatever it left in its buffers.
+            // A panicking node outputs what it wrote before (the rest is silence).
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 crate::rt::no_alloc(|| (job.run)(index));
             }));

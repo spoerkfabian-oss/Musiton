@@ -146,12 +146,23 @@ struct Range {
 }
 
 impl Range {
+    /// A range that can be computed with, whatever the plugin says.
+    fn new(id: u32, min: f64, max: f64) -> Self {
+        let min = if min.is_finite() { min } else { 0.0 };
+        let max = if max.is_finite() { max.max(min) } else { min };
+        Self { id, min, max }
+    }
     fn plain(&self, normalized: f64) -> f64 {
         self.min + normalized.clamp(0.0, 1.0) * (self.max - self.min)
     }
     fn normalized(&self, plain: f64) -> f64 {
         if self.max > self.min {
-            ((plain - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+            let n = (plain - self.min) / (self.max - self.min);
+            if n.is_finite() {
+                n.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
         } else {
             0.0
         }
@@ -159,8 +170,9 @@ impl Range {
 }
 
 /// Events a block can carry to the plugin.
-/// A track sends up to 1024 events per block, and a note is two CLAP events.
-const MAX_EVENTS: usize = 4096;
+/// A track sends up to 1024 events per block, and "all notes off" is 16 CLAP events (one for
+/// each channel): with this much room no note-off is ever left out.
+const MAX_EVENTS: usize = MAX_CHANGES as usize + 16 * 1024;
 /// Room for parameter changes among them (the rest is for the notes).
 const MAX_CHANGES: u32 = 1024;
 
@@ -272,11 +284,7 @@ fn read_ranges(instance: &mut PluginInstance<ClapHost>) -> Vec<Range> {
     (0..ext.count(&handle))
         .filter_map(|i| {
             let p = ext.get_info(&handle, i, &mut buf)?;
-            Some(Range {
-                id: p.id.get(),
-                min: p.min_value,
-                max: p.max_value,
-            })
+            Some(Range::new(p.id.get(), p.min_value, p.max_value))
         })
         .collect()
 }
@@ -293,11 +301,7 @@ fn read_params(instance: &mut PluginInstance<ClapHost>) -> Vec<PluginParam> {
             if p.flags.contains(ParamInfoFlags::IS_HIDDEN) {
                 return None;
             }
-            let range = Range {
-                id: p.id.get(),
-                min: p.min_value,
-                max: p.max_value,
-            };
+            let range = Range::new(p.id.get(), p.min_value, p.max_value);
             Some(PluginParam {
                 id: p.id.get(),
                 name: String::from_utf8_lossy(p.name)
@@ -306,7 +310,7 @@ fn read_params(instance: &mut PluginInstance<ClapHost>) -> Vec<PluginParam> {
                 unit: String::new(),
                 default: range.normalized(p.default_value),
                 steps: if p.flags.contains(ParamInfoFlags::IS_STEPPED) {
-                    (p.max_value - p.min_value).round() as i32
+                    (range.max - range.min).round() as i32
                 } else {
                     0
                 },

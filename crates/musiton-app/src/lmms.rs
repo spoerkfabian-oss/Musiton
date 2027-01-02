@@ -83,6 +83,9 @@ fn import_with(
 
 /// The XML of a song file: plain, or packed behind its length (`.mmpz`).
 fn read_xml(path: &Path) -> Result<String, String> {
+    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_XML {
+        return Err("the file is too large".to_owned());
+    }
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let is_text = data
         .iter()

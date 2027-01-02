@@ -377,6 +377,8 @@ struct App {
     remote: app_remote::RemoteState,
     /// This session's crash-detection lock.
     session: Option<session::SessionLock>,
+    /// Where the autosave of an unsaved song of this window goes.
+    unsaved_dir: Option<PathBuf>,
     /// The profile recording the UI thread is registered for (see `profile::sync_thread`).
     profiled: u64,
     /// Transport state of the previous frame.
@@ -531,6 +533,8 @@ struct GraphState {
     revision: Option<u64>,
     asset_gen: u64,
     structure: Option<engine_graph::Structure>,
+    /// When building it failed last, and why; tried again a little later.
+    failed: Option<(Instant, String)>,
     info: engine_graph::GraphInfo,
     /// Parameter values already sent to the engine.
     sent: std::collections::HashMap<engine_graph::ParamKey, f32>,
@@ -644,6 +648,7 @@ impl App {
             broken: false,
             remote: app_remote::RemoteState::default(),
             session: None,
+            unsaved_dir: None,
             profiled: 0,
             was_playing: false,
         };
@@ -661,12 +666,14 @@ impl App {
         }
         let mut crashed = false;
         if let Some(dir) = Settings::data_dir() {
-            let autosave_for = |p: Option<&Path>| {
+            let autosave_for = |p: Option<&Path>, unsaved: &Path| {
                 let doc = Document::with_path(p.map(Path::to_path_buf));
-                doc.autosave_path(Some(&dir))
+                doc.autosave_path(Some(unsaved))
             };
             (app.recovery, crashed) = session::find_recoveries(&dir, &autosave_for);
-            app.session = session::SessionLock::acquire(&dir);
+            let id = session::new_id();
+            app.session = session::SessionLock::acquire(&dir, &id);
+            app.unsaved_dir = Some(session::unsaved_dir(&dir, &id));
         }
         app.restart_audio();
         // New or updated plugins are found in the background at every start.
@@ -943,8 +950,10 @@ impl App {
                 musiton_devices::POLYSYNTH,
             ));
         }
+        let ids: Vec<_> = moved.iter().map(|d| d.id).collect();
         dst_devices.extend(moved);
-        let edit = musiton_project::Edit::Batch(vec![
+        let mut edits = musiton_project::references::carry_controls_edits(p, from, to, &ids);
+        edits.extend([
             musiton_project::Edit::SetDevices {
                 track: from,
                 devices: src_devices,
@@ -954,7 +963,7 @@ impl App {
                 devices: dst_devices,
             },
         ]);
-        match self.doc.perform(edit, false) {
+        match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
             Ok(()) => self.set_status("Effect moved"),
             Err(e) => self.set_status(format!("Moving the effect failed: {e}")),
         }
@@ -1050,15 +1059,12 @@ impl App {
             let take = match take {
                 Ok(t) => t,
                 Err(e) => {
-                    self.set_status(format!("Recording failed: {e}"));
+                    self.error = Some(format!("Recording failed: {e}"));
                     continue;
                 }
             };
             let track = musiton_core::ids::TrackId(take.key);
             let p = &mut self.doc.project;
-            if p.track(track).is_none() {
-                continue;
-            }
             let sr = f64::from(take.audio.sample_rate.max(1));
             let Some((start, end, skip)) =
                 assets::place_take(&p.tempo, take.start, take.audio.frames(), latency, sr)
@@ -1073,6 +1079,21 @@ impl App {
                     file: format!("audio/{}", take.file_name),
                 },
             ))];
+            // Its track was deleted or frozen meanwhile: the take gets a new one.
+            let track = match p.track(track).filter(|t| t.frozen.is_none()) {
+                Some(t) => t.id,
+                None => {
+                    let index = p.tracks.len();
+                    let kind = musiton_project::TrackKind::Audio;
+                    let new = musiton_ui::arrange::new_track(p, "Recording".into(), kind, index);
+                    let id = new.id;
+                    edits.push(musiton_project::Edit::AddTrack {
+                        index,
+                        track: Some(new),
+                    });
+                    id
+                }
+            };
             // Mute what the new take covers (older takes stay available).
             if let Some(t) = p.track(track) {
                 for c in &t.clips {
@@ -1102,8 +1123,21 @@ impl App {
             });
             self.assets.insert(asset, take.audio);
             match self.doc.perform(musiton_project::Edit::Batch(edits), false) {
-                Ok(()) => self.set_status(format!("Recorded {}", take.file_name)),
-                Err(e) => self.set_status(format!("Adding the recording failed: {e}")),
+                Ok(()) => match take.problem {
+                    None => self.set_status(format!("Recorded {}", take.file_name)),
+                    Some(e) => {
+                        self.error = Some(format!(
+                            "The end of the recording {} could not be written: {e}\n\nWhat was saved is in the song, but the last part may be missing. Is the disk full?",
+                            take.file_name
+                        ));
+                    }
+                },
+                Err(e) => {
+                    self.error = Some(format!(
+                        "The recording could not be put into the song: {e}\n\nIt is kept as audio/{} in the song's folder.",
+                        take.file_name
+                    ));
+                }
             }
         }
     }
@@ -1177,6 +1211,14 @@ impl App {
     }
 
     fn run(&mut self, action: Pending) {
+        let leaves = matches!(
+            action,
+            Pending::New | Pending::Template(_) | Pending::Open(_)
+        );
+        if leaves && self.takes_busy() {
+            self.set_status("Stop recording first: the takes belong to this song");
+            return;
+        }
         match action {
             Pending::New => {
                 self.stop_and_rewind();
@@ -1261,6 +1303,12 @@ impl App {
                 self.save_settings();
                 self.set_status(format!("Opened {}", path.display()));
                 self.load_assets();
+                if !self.doc.repaired.is_empty() {
+                    self.error = Some(format!(
+                        "The song file was damaged and has been repaired:\n{}\n\nListen whether everything is right, then save. The old file is kept beside it with \"(before repair)\" in its name.",
+                        self.doc.repaired.join("\n")
+                    ));
+                }
             }
             Err(e) => {
                 tracing::error!("opening {} failed: {e}", path.display());
@@ -1278,9 +1326,8 @@ impl App {
     }
 
     fn save_as(&mut self) -> bool {
-        // Takes being written go into the current song folder: finish them first.
-        if self.takes_busy() {
-            self.set_status("Stop recording first: the takes are still being written");
+        if let Some(wait) = self.files_on_the_way() {
+            self.set_status(wait);
             return false;
         }
         let mut dialog = rfd::FileDialog::new()
@@ -1308,8 +1355,14 @@ impl App {
     }
 
     fn save_to(&mut self, path: &Path) -> bool {
+        let old_dir = self.doc.dir().map(Path::to_path_buf);
         match self.doc.save_to(path) {
             Ok(()) => {
+                if old_dir.as_deref() != self.doc.dir() {
+                    // Armed tracks record into the new folder from now on.
+                    self.graph.structure = None;
+                    self.graph.revision = None;
+                }
                 if let Some(dir) = plugin_set::states_dir(path) {
                     if let Err(e) = self.plugins.set.save_states(&self.doc.project, &dir) {
                         self.error = Some(format!("A plugin's settings could not be saved: {e}"));
@@ -1879,6 +1932,7 @@ impl App {
                     plugin_choices(&self.plugins.installed.cache.plugins, self.shown_genre());
                 let plugin_set = &self.plugins.set;
                 let plugin_view = |id| plugin_set.view(id);
+                let plugin_problem = |id| plugin_set.problem(id);
                 let chains = self.chain_choices();
                 let input = musiton_ui::device_panel::PanelInput {
                     song: self.doc.serial,
@@ -1895,6 +1949,7 @@ impl App {
                     playhead: self.playhead().0,
                     plugins: &plugin_choices,
                     plugin_view: &plugin_view,
+                    plugin_problem: &plugin_problem,
                 };
                 let project = &self.doc.project;
                 let mut actions = Vec::new();
@@ -2292,6 +2347,11 @@ impl App {
     /// Serves the plugins' own windows and takes over what was turned in them.
     fn poll_plugin_editors(&mut self) {
         let moves = self.plugins.set.poll();
+        for (name, why) in self.plugins.set.take_stopped() {
+            self.set_status(format!(
+                "{name} stopped working ({why}); \"Restart plugin\" in its device brings it back"
+            ));
+        }
         if !moves.is_empty() {
             self.doc.settings_changed();
             self.plugins.dirty = true;
@@ -2460,6 +2520,7 @@ impl App {
         }
         self.unsaved_dialog(ctx);
         self.relink_ui(ctx);
+        self.large_sfz_ui(ctx);
         self.versions_ui(ctx);
         self.controller_window(ctx);
     }
@@ -2469,7 +2530,7 @@ impl App {
         let interval = Duration::from_secs(u64::from(self.settings.ui.autosave_minutes) * 60);
         match self
             .doc
-            .autosave_if_due(Settings::data_dir().as_deref(), interval)
+            .autosave_if_due(self.unsaved_dir.as_deref(), interval)
         {
             Some(Ok(path)) => {
                 tracing::info!("autosaved to {}", path.display());
@@ -2480,7 +2541,7 @@ impl App {
             None => {
                 let due = !interval.is_zero() && self.plugins.autosaved.elapsed() >= interval;
                 if self.plugins.dirty && due {
-                    if let Some(path) = self.doc.autosave_path(Settings::data_dir().as_deref()) {
+                    if let Some(path) = self.doc.autosave_path(self.unsaved_dir.as_deref()) {
                         if path.is_file() {
                             self.autosave_plugin_states(&path);
                         }
@@ -2535,19 +2596,34 @@ impl App {
         });
         let Some(restore) = choice else { return };
         let r = self.recovery.remove(0);
-        if restore {
-            // Restoring replaces the open song, so further backups are not offered.
-            self.recovery.clear();
-            match Document::recover(&r.autosave, r.project) {
-                Ok(doc) => {
-                    self.stop_and_rewind();
-                    self.doc = doc;
-                    self.load_assets();
-                    self.plugins.set.reset(plugin_set::states_dir(&r.autosave));
-                    self.set_status("Backup restored – save to keep it.");
+        if !restore {
+            r.settle();
+            return;
+        }
+        match Document::recover(&r.autosave, r.project.clone()) {
+            Ok(doc) => {
+                self.stop_and_rewind();
+                self.doc = doc;
+                self.load_assets();
+                // It becomes this window's backup, so another crash right away does not lose
+                // it. Where that fails, the old one is offered again at the next start.
+                let own = self.doc.save_emergency(self.unsaved_dir.as_deref());
+                let own = own.filter(|o| plugin_set::copy_states(&r.autosave, o).is_ok());
+                let states = plugin_set::states_dir(own.as_ref().unwrap_or(&r.autosave));
+                self.plugins.set.reset(states);
+                if own.is_some() {
+                    r.settle();
                 }
-                Err(e) => self.error = Some(format!("The backup could not be restored: {e}")),
+                // Restoring replaced the open song, so further backups come at the next start.
+                let more = std::mem::take(&mut self.recovery).len();
+                self.set_status(match more {
+                    0 => "Backup restored – save to keep it.".to_owned(),
+                    n => format!(
+                        "Backup restored – save to keep it. {n} more will be offered at the next start."
+                    ),
+                });
             }
+            Err(e) => self.error = Some(format!("The backup could not be restored: {e}")),
         }
     }
 
@@ -2596,7 +2672,7 @@ impl App {
             tracing::error!("UI panic: {what}");
             self.broken = true;
             self.allow_close = true;
-            let saved = self.doc.save_emergency(Settings::data_dir().as_deref());
+            let saved = self.doc.save_emergency(self.unsaved_dir.as_deref());
             self.error = Some(match saved {
                 Some(p) => format!(
                     "Musiton hit an internal error ({what}).\n\nYour song was saved to\n{}\nPlease restart Musiton.",

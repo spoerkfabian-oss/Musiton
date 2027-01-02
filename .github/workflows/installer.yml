@@ -22,15 +22,19 @@ env:
   MUSITON_BUILD: ${{ github.run_number }}
 
 jobs:
+  checks:
+    # Format, Clippy and all tests on Windows and Linux.
+    uses: ./.github/workflows/ci.yml
+
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: installer
       - name: Install cargo-packager
@@ -135,7 +139,7 @@ jobs:
       - name: Build installer
         working-directory: crates/musiton-app
         run: cargo packager --release
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Musiton-setup
           path: target/packages/*.exe
@@ -157,7 +161,7 @@ jobs:
           Copy-Item target/release/plugins target/portable/plugins -Recurse
           Copy-Item scripts/test-mcp.ps1 target/portable/test-mcp.ps1
           ./scripts/make-claude-plugin.ps1 -Exe target/release/musiton-mcp.exe -Out target/portable/plugin
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Musiton-portable
           path: target/portable/
@@ -170,12 +174,12 @@ jobs:
     # and on Fedora 36 and newer.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - name: Install toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: linux-packages
       - name: Install Linux system libraries and package tools
@@ -194,7 +198,7 @@ jobs:
           cat run.log
           # Still running after 10 s (timeout = 124) means it started.
           test "${code:-0}" = 124
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Musiton-linux
           path: target/packages/*
@@ -204,13 +208,14 @@ jobs:
     # Collects every package into one download (artifact "Musiton-all") and, on main,
     # publishes them together as one GitHub release. A failed Linux build does not hold
     # back the Windows update: the release then has the Windows files only.
-    needs: [windows, linux]
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    # Nothing is published unless every check passed.
+    needs: [checks, windows, linux]
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           path: dl
       - name: Collect the files
@@ -226,7 +231,7 @@ jobs:
             echo "::warning::Linux build failed: this build has Windows files only"
           fi
           ls -l all
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: Musiton-all
           path: all/*

@@ -7,6 +7,7 @@
 //! between two graphs the instance is never processed twice per block.
 
 use std::cell::UnsafeCell;
+use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -111,9 +112,40 @@ struct Shared {
     latency: AtomicU32,
     /// Set while a node is inside `process` (guards against two threads at once).
     busy: AtomicBool,
+    /// The processing panicked; `busy` stays set, so nothing enters it again.
+    broken: AtomicBool,
     inputs: usize,
     outputs: usize,
 }
+
+/// Holds [`Shared::busy`] while a node is inside the plugin.
+struct Busy<'a>(&'a Shared);
+
+impl<'a> Busy<'a> {
+    /// `None` while another thread is inside. Never waits.
+    fn enter(shared: &'a Shared) -> Option<Self> {
+        shared
+            .busy
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self(shared))
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // What a panic left behind is not used again; the plugin can be restarted.
+            self.0.broken.store(true, Ordering::Release);
+        } else {
+            self.0.busy.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Longest delay a plugin may report, in frames (20 s at 48 kHz): a nonsense value would
+/// make the delay compensation ask for gigabytes.
+const MAX_LATENCY: u32 = 960_000;
 
 // SAFETY: the processor and the edit consumer are only touched inside `process`/`reset` of
 // a node that owns the instance and holds the `busy` flag, so never by two threads at
@@ -131,6 +163,8 @@ pub struct Plugin {
     shared: ManuallyDrop<Arc<Shared>>,
     controller: ManuallyDrop<Box<dyn Controller>>,
     edits_tx: rtrb::Producer<(u32, f64)>,
+    /// Edits that did not fit into `edits_tx` yet.
+    edits_waiting: VecDeque<(u32, f64)>,
     format: PluginFormat,
     /// The open editor window.
     editor: Option<crate::window::Window>,
@@ -144,7 +178,7 @@ impl Plugin {
         (inputs, outputs): (usize, usize),
     ) -> Self {
         let (tx, rx) = rtrb::RingBuffer::new(1024);
-        let latency = controller.latency();
+        let latency = controller.latency().min(MAX_LATENCY);
         Self {
             shared: ManuallyDrop::new(Arc::new(Shared {
                 processor: UnsafeCell::new(Some(processor)),
@@ -153,11 +187,13 @@ impl Plugin {
                 edits: UnsafeCell::new(rx),
                 latency: AtomicU32::new(latency),
                 busy: AtomicBool::new(false),
+                broken: AtomicBool::new(false),
                 inputs,
                 outputs,
             })),
             controller: ManuallyDrop::new(controller),
             edits_tx: tx,
+            edits_waiting: VecDeque::new(),
             format,
             editor: None,
         }
@@ -235,16 +271,18 @@ impl Plugin {
         for e in &edits {
             match e {
                 Edit::Perform(id, v) => {
-                    let _ = self.edits_tx.push((*id, *v));
+                    self.queue_param(*id, *v);
                 }
                 Edit::Restart => {
-                    self.shared
-                        .latency
-                        .store(self.controller.latency(), Ordering::Relaxed);
+                    self.shared.latency.store(
+                        self.controller.latency().min(MAX_LATENCY),
+                        Ordering::Relaxed,
+                    );
                 }
                 Edit::Begin(_) | Edit::End(_) => {}
             }
         }
+        self.send_waiting();
         edits
     }
 
@@ -361,8 +399,11 @@ impl Plugin {
         crate::sandbox::load(exe, format, path, id, sample_rate, max_block)
     }
 
-    /// Why the plugin stopped working, if it did (a sandboxed plugin that crashed).
+    /// Why the plugin stopped working, if it did (e.g. a sandboxed plugin that crashed).
     pub fn failure(&self) -> Option<String> {
+        if self.shared.broken.load(Ordering::Acquire) {
+            return Some("it failed while playing".into());
+        }
         self.controller.failure_text()
     }
 
@@ -375,7 +416,20 @@ impl Plugin {
     /// Hands a parameter value to the processing directly (like an edit in the
     /// plugin's own editor).
     pub fn queue_param(&mut self, id: u32, value: f64) {
-        let _ = self.edits_tx.push((id, value));
+        // Only the newest value of a parameter has to get there.
+        self.edits_waiting.retain(|e| e.0 != id);
+        self.edits_waiting.push_back((id, value));
+        self.send_waiting();
+    }
+
+    /// Hands waiting edits to the processing while it has room.
+    fn send_waiting(&mut self) {
+        while !self.edits_tx.is_full() {
+            let Some(edit) = self.edits_waiting.pop_front() else {
+                return;
+            };
+            let _ = self.edits_tx.push(edit);
+        }
     }
 
     /// Sets parameters of a plugin that no engine node uses (see [`Plugin::in_use`]): the
@@ -446,6 +500,12 @@ impl Drop for Plugin {
                 self.controller.shutdown(p.into_any());
             }
         }
+        if Arc::strong_count(&self.shared) > 1 {
+            // A node still has it: memory that stays taken is better than a plugin that is
+            // shut down on the wrong thread and takes Musiton with it. (Both fields are
+            // `ManuallyDrop`, so they simply stay.)
+            return;
+        }
         // SAFETY: both fields are dropped exactly once, here, and never used afterwards.
         unsafe {
             ManuallyDrop::drop(&mut self.shared);
@@ -472,6 +532,15 @@ impl NodeSource {
 
 /// Parameter changes a node can take per block.
 const MAX_PARAM_CHANGES: usize = 512;
+
+/// Adds `change`; in a full list it replaces an earlier one of the same parameter.
+fn push_change(list: &mut Vec<ParamChange>, change: ParamChange) {
+    if list.len() < MAX_PARAM_CHANGES {
+        list.push(change);
+    } else if let Some(old) = list.iter_mut().rev().find(|c| c.0 == change.0) {
+        *old = change;
+    }
+}
 
 /// Engine node of a [`Plugin`].
 pub struct PluginNode {
@@ -513,30 +582,25 @@ impl AudioNode for PluginNode {
             self.shared.owner.store(self.ticket, Ordering::Release);
         }
         // Only one thread may be inside the plugin at a time; never wait for it.
-        if self
-            .shared
-            .busy
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        let Some(_busy) = Busy::enter(&self.shared) else {
             Self::silence(io);
             return;
-        }
+        };
         self.changes.clear();
         self.changes.append(&mut self.pending);
         // SAFETY: only the owning node touches the consumer, on the audio thread.
         let edits = unsafe { &mut *self.shared.edits.get() };
-        while let Ok((id, v)) = edits.pop() {
-            if self.changes.len() < self.changes.capacity() {
-                self.changes.push((id, 0, v));
-            }
+        // What does not fit waits for the next block.
+        while self.changes.len() < MAX_PARAM_CHANGES {
+            let Ok((id, v)) = edits.pop() else {
+                break;
+            };
+            self.changes.push((id, 0, v));
         }
         for e in events {
             if let EventKind::Param { id, val } = e.kind {
-                if self.changes.len() < self.changes.capacity() {
-                    self.changes
-                        .push((id.0 as u32, e.offset as i32, f64::from(val)));
-                }
+                let change = (id.0 as u32, e.offset as i32, f64::from(val));
+                push_change(&mut self.changes, change);
             }
         }
         // SAFETY: see `Shared`: only the owning node, only on the audio thread.
@@ -544,23 +608,19 @@ impl AudioNode for PluginNode {
             Some(processor) => processor.process(ctx, io, events, &self.changes),
             None => Self::silence(io),
         }
-        self.shared.busy.store(false, Ordering::Release);
     }
 
     fn reset(&mut self) {
         let owner = self.shared.owner.load(Ordering::Acquire) == self.ticket;
-        if owner
-            && self
-                .shared
-                .busy
-                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-                .is_ok()
-        {
-            // SAFETY: as in `process`: owner and holder of the busy flag.
-            if let Some(p) = unsafe { &mut *self.shared.processor.get() } {
-                p.reset();
-            }
-            self.shared.busy.store(false, Ordering::Release);
+        if !owner {
+            return;
+        }
+        let Some(_busy) = Busy::enter(&self.shared) else {
+            return;
+        };
+        // SAFETY: as in `process`: owner and holder of the busy flag.
+        if let Some(p) = unsafe { &mut *self.shared.processor.get() } {
+            p.reset();
         }
     }
 
@@ -569,8 +629,158 @@ impl AudioNode for PluginNode {
     }
 
     fn set_param(&mut self, id: ParamId, value: f32) {
-        if self.pending.len() < self.pending.capacity() {
-            self.pending.push((id.0 as u32, 0, f64::from(value)));
+        push_change(&mut self.pending, (id.0 as u32, 0, f64::from(value)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// The fake panics when this parameter changes.
+    const BREAKS: u32 = u32::MAX;
+
+    /// Notes the changes it gets.
+    struct Fake(Arc<Mutex<Vec<(u32, f64)>>>);
+
+    impl Processor for Fake {
+        fn process(
+            &mut self,
+            _ctx: &ProcessContext,
+            _io: &mut AudioIo,
+            _events: &[Event],
+            params: &[ParamChange],
+        ) {
+            assert!(params.iter().all(|p| p.0 != BREAKS), "a broken plugin");
+            self.0
+                .lock()
+                .unwrap()
+                .extend(params.iter().map(|p| (p.0, p.2)));
         }
+        fn reset(&mut self) {}
+        fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+            self
+        }
+    }
+
+    /// Notes its shutdown.
+    struct Host(Arc<AtomicU32>);
+
+    impl Controller for Host {
+        fn params(&self) -> &[PluginParam] {
+            &[]
+        }
+        fn param_value(&self, _id: u32) -> f64 {
+            0.0
+        }
+        fn set_param(&self, _id: u32, _value: f64) {}
+        fn param_text(&self, _id: u32, _value: f64) -> String {
+            String::new()
+        }
+        fn param_from_text(&self, _id: u32, _text: &str) -> Option<f64> {
+            None
+        }
+        fn take_edits(&self) -> Vec<Edit> {
+            Vec::new()
+        }
+        fn state(&self) -> Result<Vec<u8>, PluginError> {
+            Ok(Vec::new())
+        }
+        fn set_state(&self, _state: &[u8]) -> Result<(), PluginError> {
+            Ok(())
+        }
+        fn latency(&self) -> u32 {
+            u32::MAX
+        }
+        fn shutdown(&self, _processor: Box<dyn std::any::Any>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+        fn has_editor(&self) -> bool {
+            false
+        }
+        fn attach_editor(
+            &self,
+            _parent: crate::window::Handle,
+        ) -> Result<((i32, i32), bool), PluginError> {
+            Err(PluginError::Failed("none".into()))
+        }
+        fn detach_editor(&self) {}
+        fn editor_size_request(&self) -> Option<(i32, i32)> {
+            None
+        }
+        fn editor_resized(&self, _width: i32, _height: i32) {}
+    }
+
+    type Heard = Arc<Mutex<Vec<(u32, f64)>>>;
+
+    fn plugin() -> (Plugin, Heard, Arc<AtomicU32>) {
+        let (heard, ended) = (Heard::default(), Arc::new(AtomicU32::new(0)));
+        let plugin = Plugin::new(
+            PluginFormat::Clap,
+            Box::new(Fake(heard.clone())),
+            Box::new(Host(ended.clone())),
+            (0, 2),
+        );
+        (plugin, heard, ended)
+    }
+
+    #[test]
+    fn many_edits_at_once_all_arrive() {
+        let (mut plugin, heard, _) = plugin();
+        let mut node = plugin.node();
+        for id in 0..3000_u32 {
+            plugin.queue_param(id, 0.25);
+        }
+        // Turned again before it was sent: the newest value counts.
+        plugin.queue_param(2999, 0.75);
+        for _ in 0..8 {
+            silent_block(node.as_mut());
+            plugin.take_edits();
+        }
+        let heard = heard.lock().unwrap();
+        assert_eq!(heard.len(), 3000);
+        assert!(heard.iter().enumerate().all(|(i, h)| h.0 == i as u32));
+        assert_eq!(heard.last(), Some(&(2999, 0.75)));
+    }
+
+    #[test]
+    fn a_full_list_keeps_the_newest_value() {
+        let mut list: Vec<ParamChange> = Vec::with_capacity(MAX_PARAM_CHANGES);
+        for id in 0..MAX_PARAM_CHANGES as u32 + 1 {
+            push_change(&mut list, (id, 0, 0.0));
+        }
+        push_change(&mut list, (7, 0, 1.0));
+        assert_eq!(list.len(), MAX_PARAM_CHANGES);
+        assert_eq!(list[7], (7, 0, 1.0));
+    }
+
+    #[test]
+    fn a_panic_is_reported_and_the_plugin_stays_silent() {
+        let (mut plugin, heard, ended) = plugin();
+        assert_eq!(plugin.latency(), MAX_LATENCY);
+        let mut node = plugin.node();
+        assert!(plugin.failure().is_none());
+        plugin.queue_param(BREAKS, 0.0);
+        let run = std::panic::AssertUnwindSafe(|| silent_block(node.as_mut()));
+        assert!(std::panic::catch_unwind(run).is_err());
+        assert!(plugin.failure().is_some());
+        plugin.queue_param(1, 0.0);
+        silent_block(node.as_mut());
+        assert!(heard.lock().unwrap().is_empty());
+        drop(node);
+        drop(plugin);
+        assert_eq!(ended.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_plugin_in_use_is_not_shut_down_by_the_last_node() {
+        let (plugin, heard, ended) = plugin();
+        let node = plugin.node();
+        drop(plugin);
+        std::thread::spawn(move || drop(node)).join().unwrap();
+        assert_eq!(ended.load(Ordering::Relaxed), 0);
+        // The processing half still exists: no other thread has dropped it.
+        assert_eq!(Arc::strong_count(&heard), 2);
     }
 }

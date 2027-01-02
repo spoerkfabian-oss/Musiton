@@ -101,7 +101,7 @@ impl App {
                 ui.separator();
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    format!("Recording: {lost} chunk(s) lost (disk too slow)"),
+                    format!("Recording: {lost} part(s) lost (computer or disk too slow)"),
                 );
             }
             if let Some((msg, at)) = &self.status {

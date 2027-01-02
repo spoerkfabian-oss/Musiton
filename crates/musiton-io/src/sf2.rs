@@ -474,6 +474,12 @@ impl SoundFont {
         })
     }
 
+    /// Number of frames sample `index` has.
+    pub fn sample_frames(&self, index: usize) -> u64 {
+        let s = self.samples.get(index);
+        s.map_or(0, |s| u64::from(s.end.saturating_sub(s.start)))
+    }
+
     /// Reads sample `index` from the file at `path` (mono, at its own rate).
     pub fn sample(&self, path: &Path, index: usize) -> Result<AudioData, Sf2Error> {
         let s = self

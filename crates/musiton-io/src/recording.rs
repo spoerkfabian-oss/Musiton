@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::BufWriter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -10,7 +10,7 @@ use std::time::Duration;
 use musiton_core::audio::AudioData;
 use musiton_engine::nodes::RecChunk;
 
-use crate::file::{decode_file, free_name};
+use crate::file::{decode_file, reserve_name};
 
 /// How often the disk thread checks for new audio.
 const POLL: Duration = Duration::from_millis(5);
@@ -45,6 +45,8 @@ pub struct RecordedTake {
     pub start: u64,
     /// The recorded audio.
     pub audio: AudioData,
+    /// Why the end of the file could not be written (`audio` is what could be read back).
+    pub problem: Option<String>,
 }
 
 struct OpenTake {
@@ -179,7 +181,7 @@ fn handle(
     }
     if take.is_none() {
         std::fs::create_dir_all(&job.dir).map_err(|e| e.to_string())?;
-        let path = free_name(&job.dir, &job.name);
+        let path = reserve_name(&job.dir, &job.name).map_err(|e| e.to_string())?;
         let spec = hound::WavSpec {
             channels: job.channels.clamp(1, 2),
             sample_rate: job.sample_rate,
@@ -225,19 +227,57 @@ fn finish(
         return;
     };
     // If the end cannot be written (disk full), the file is good up to the last flush.
-    if let Err(e) = t.writer.finalize() {
+    let ended = t.writer.finalize().map_err(|e| e.to_string());
+    if let Err(e) = &ended {
         tracing::warn!("cannot finish {}: {e}", t.path.display());
     }
-    let result = decode_file(&t.path)
-        .map_err(|e| e.to_string())
-        .map(|audio| RecordedTake {
-            key: job.key,
-            file_name: t
-                .path
+    let _ = tx.send(read_back(job.key, &t.path, t.start, ended));
+}
+
+/// The take in the file at `path`; `ended` says whether its end could be written.
+fn read_back(
+    key: u64,
+    path: &Path,
+    start: u64,
+    ended: Result<(), String>,
+) -> Result<RecordedTake, String> {
+    let problem = ended.err();
+    match decode_file(path) {
+        Ok(audio) => Ok(RecordedTake {
+            key,
+            file_name: path
                 .file_name()
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            start: t.start,
+            start,
             audio,
-        });
-    let _ = tx.send(result);
+            problem,
+        }),
+        Err(e) => Err(problem.unwrap_or_else(|| e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_take_whose_end_failed_keeps_the_readable_part_and_says_so() {
+        let dir = std::env::temp_dir().join(format!("musiton-take-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("take.wav");
+        let audio = AudioData {
+            sample_rate: 48_000,
+            channels: vec![vec![0.5; 480]],
+        };
+        crate::file::write_wav(&audio, &path).unwrap();
+        let full = || Err("disk full".to_owned());
+        let take = read_back(1, &path, 7, full()).unwrap();
+        assert_eq!((take.audio.frames(), take.start), (480, 7));
+        assert_eq!(take.problem.as_deref(), Some("disk full"));
+        assert_eq!(read_back(1, &path, 7, Ok(())).unwrap().problem, None);
+        // Nothing readable: the reason is the full disk, not the broken file.
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(read_back(1, &path, 7, full()).unwrap_err(), "disk full");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

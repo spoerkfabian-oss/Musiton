@@ -251,7 +251,26 @@ pub struct ExportDone {
 impl ExportTask {
     /// The result once finished: written files, or an error / "cancelled".
     pub fn result(&self) -> Option<Result<ExportDone, String>> {
-        self.rx.try_recv().ok()
+        match self.rx.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            // The thread never started or ended early.
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The export stopped.".into())),
+        }
+    }
+}
+
+/// What to say after a cancelled export that had written these files.
+fn cancelled(written: &[PathBuf]) -> String {
+    let names: Vec<_> = written
+        .iter()
+        .filter_map(|f| f.file_name())
+        .map(|n| n.to_string_lossy())
+        .collect();
+    if names.is_empty() {
+        "Export cancelled.".into()
+    } else {
+        format!("Export cancelled. Finished before: {}", names.join(", "))
     }
 }
 
@@ -380,7 +399,7 @@ fn run(
             cancel,
             job.realtime,
         )
-        .ok_or("Export cancelled.")?;
+        .ok_or_else(|| cancelled(&written))?;
         write_export(path, &audio, project.sample_rate, job.options).map_err(|e| e.to_string())?;
         written.push(path.clone());
         if !job.stems {
@@ -415,6 +434,20 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_export_that_never_ran_ends_with_an_error() {
+        let (tx, rx) = mpsc::channel();
+        let task = ExportTask {
+            progress: Arc::default(),
+            cancel: Arc::default(),
+            rx,
+        };
+        assert!(task.result().is_none());
+        drop(tx);
+        assert!(matches!(task.result(), Some(Err(_))));
+        assert!(cancelled(&["a/Kick.wav".into()]).ends_with("Kick.wav"));
+    }
     use musiton_io::export::ExportFormat;
 
     /// A frozen track sounds like the live one: instrument with look-ahead effect, device
@@ -998,7 +1031,7 @@ mod tests {
         println!("failed assets: {}", failed.len());
         for p in assets.missing_sfz(&project) {
             let t = std::time::Instant::now();
-            match crate::assets::load_sfz_file(Path::new(&p)) {
+            match crate::assets::load_sfz_file(Path::new(&p), true) {
                 Ok(l) => assets.insert_sfz(p.clone(), l),
                 Err(e) => println!("sfz {p}: {e}"),
             }

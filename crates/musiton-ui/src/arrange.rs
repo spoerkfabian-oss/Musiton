@@ -9,6 +9,7 @@ use musiton_core::audio::Peaks;
 use musiton_core::ids::{AssetId, ClipId, LinkId, TrackId};
 use musiton_core::params::ParamInfo;
 use musiton_core::{Meter, TempoMap, TempoPoint, Tick};
+use musiton_project::references::remove_track_edit;
 use musiton_project::{
     AudioClip, AutoMode, AutoPoint, AutomationLane, ChannelStrip, Clip, DeviceKind, Edit, MidiClip,
     ParamTarget, Project, Track, TrackKind,
@@ -186,6 +187,7 @@ pub struct Arrange {
     /// Whether the chord lane is shown.
     pub show_chords: bool,
     chord_lane: crate::chord_lane::ChordLane,
+    part_lane: crate::part_lane::PartLane,
     /// The popup of the key flags in the ruler.
     key_popup: crate::key_edit::KeyPopup,
     /// Where the ruler was last right-clicked (for "Key change here").
@@ -286,6 +288,15 @@ impl Arrange {
             &mut actions,
         );
 
+        self.part_lane.show(
+            ui,
+            project,
+            &self.view,
+            self.snap,
+            lane_left,
+            playhead,
+            &mut actions,
+        );
         if self.show_chords {
             self.chord_lane.show(
                 ui,
@@ -921,13 +932,9 @@ impl Arrange {
             return;
         };
         if shortcut(Command::Delete) {
-            actions.push(UiAction::Edit {
-                edit: Edit::RemoveTrack {
-                    id: sel,
-                    removed: None,
-                },
-                merge: false,
-            });
+            if let Some(edit) = remove_track_edit(project, sel) {
+                actions.push(UiAction::Edit { edit, merge: false });
+            }
             self.selected = None;
         }
         if shortcut(Command::RenameTrack) {
@@ -1103,6 +1110,13 @@ impl Arrange {
             if ui.button(label).clicked() {
                 if let Some((tick, at)) = self.ruler_click {
                     self.key_popup.open(&project.keys, tick, at);
+                }
+                ui.close();
+            }
+            let tip = "Name a part of the song: Intro, Chorus …";
+            if ui.button("Song part here…").on_hover_text(tip).clicked() {
+                if let Some((tick, at)) = self.ruler_click {
+                    self.part_lane.open(project, tick, at);
                 }
                 ui.close();
             }
@@ -1476,13 +1490,9 @@ impl Arrange {
         }
         self.folder_menu(ui, project, track, actions);
         if ui.button("Delete track (Del)").clicked() {
-            actions.push(UiAction::Edit {
-                edit: Edit::RemoveTrack {
-                    id: track.id,
-                    removed: None,
-                },
-                merge: false,
-            });
+            if let Some(edit) = remove_track_edit(project, track.id) {
+                actions.push(UiAction::Edit { edit, merge: false });
+            }
             ui.close();
         }
     }

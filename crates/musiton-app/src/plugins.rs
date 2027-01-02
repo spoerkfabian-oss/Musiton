@@ -53,6 +53,12 @@ pub fn run_scanner<T: serde::de::DeserializeOwned>(
     }
 }
 
+/// Most output read of a process; one that prints more is stuck in a loop.
+const MAX_OUTPUT: u64 = 64 << 20;
+/// How long to wait for the output once the process has ended: a helper it started may keep
+/// the pipe open for ever.
+const LAST_OUTPUT: Duration = Duration::from_secs(2);
+
 /// Runs `cmd` with its output captured; kills it after `timeout`. Returns how it ended
 /// (`None`: killed after the timeout) and what it printed until then (stdout, stderr).
 pub fn run_process(
@@ -73,13 +79,26 @@ pub fn run_process(
         .map_err(|e| format!("could not start the scanner: {e}"))?;
     // Read the pipes on threads so a chatty plugin cannot block on a full pipe.
     let read = |pipe: Option<Box<dyn Read + Send>>| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || {
-            let mut s = String::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_string(&mut s);
+            let Some(p) = pipe else { return };
+            let mut p = p.take(MAX_OUTPUT);
+            let mut part = [0; 8192];
+            while let Ok(n @ 1..) = p.read(&mut part) {
+                if tx.send(part[..n].to_vec()).is_err() {
+                    return;
+                }
             }
-            s
-        })
+        });
+        rx
+    };
+    // What has arrived until the pipe closes, or until the deadline.
+    let all = |rx: std::sync::mpsc::Receiver<Vec<u8>>, until: Instant| {
+        let mut bytes = Vec::new();
+        while let Ok(part) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            bytes.extend(part);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
     };
     let out = read(
         child
@@ -106,11 +125,8 @@ pub fn run_process(
             Err(e) => return Err(e.to_string()),
         }
     };
-    Ok((
-        status,
-        out.join().unwrap_or_default(),
-        err.join().unwrap_or_default(),
-    ))
+    let until = Instant::now() + LAST_OUTPUT;
+    Ok((status, all(out, until), all(err, until)))
 }
 
 /// Seconds since 1970 of the last change of `path` (0 if unknown).
@@ -405,6 +421,18 @@ mod tests {
             instrument: false,
             version: String::new(),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_keeps_the_output_open_does_not_hold_up_the_scan() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 20 & echo done"]);
+        let started = Instant::now();
+        let (status, out, _) = run_process(cmd, Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "done\n");
+        assert!(status.is_some_and(|s| s.success()));
+        assert!(started.elapsed() < Duration::from_secs(8));
     }
 
     #[test]

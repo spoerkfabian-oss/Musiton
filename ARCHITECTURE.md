@@ -45,7 +45,7 @@ musiton/
 │  │                        # (`analysis/`: tempo, key, note, melody, similarity). No threads, no I/O.
 │  ├─ musiton-engine/       # real-time engine: AudioNode trait, compiled graph (levels), transport,
 │  │                        # command queue (queue.rs: two lanes + waiting room), multi-core workers
-│  │                        # (parallel.rs, the only `unsafe` here), GC thread, automation, nodes (clip
+│  │                        # (parallel.rs, the only `unsafe` here), live MIDI input (live_midi.rs), GC thread, automation, nodes (clip
 │  │                        # player, MIDI track, strip, FX slot, …)
 │  ├─ musiton-devices/      # built-in instruments in instruments/ (polysynth, sampler, granular, SFZ player, FM,
 │  │                        #   wavetable, acid bass, organ, electric piano, plucked strings, string
@@ -58,7 +58,7 @@ musiton/
 │  ├─ musiton-project/      # project model (source of truth), RON save/load + migrations, Edit/undo;
 │  │                        # pure edit helpers clip_edit, time_edit, note_edit, note_tools (strokes, chop, stretch), groove, score (a track as notation: rhythm, voices, spelling; `score/layout.rs` places it on paper as lines, signs and texts), cc_edit, comp, snap; accompany (clips that follow the chord lane: `UndoStack` calls `follow` after every edit, undo and redo), links (linked clips: `Edit::ReplaceClip` writes shared content to all copies); keys (notes follow a key change); lyrics (`Syllable` on each `Note`, text ↔ notes ↔ MIDI lyric events); note generators (generate)
 │  ├─ musiton-ui/           # egui views: arrangement, piano roll, audio clip editor (`audio_view.rs`), mixer, device panel (+ device_picture:
-│  │                        # live pictures), step sequencer, sheet music (`score_view.rs`), chord lane, key flags and popup, looper pads, GM names;
+│  │                        # live pictures), step sequencer, sheet music (`score_view.rs`), chord lane, song parts (`part_lane.rs`), key flags and popup, looper pads, GM names;
 │  │                        # `keymap.rs`: commands and their keys (sets, own changes; views ask `keymap::pressed(ctx, Command)`, never for a key), `shortcuts.rs`: the window for them;
 │  │                        # `look.rs`: fonts, colours, spacing, knob and fader for every view, `icons.rs`: transport icons, `window_bar.rs`: window buttons, moving and resizing (no system frame), windows beside the main one (`own_window`), `prefs.rs`: the user's wishes that widgets read (`prefs::get(ctx)`: colour, track height, knob speed, new notes)
 │  ├─ musiton-plugin-host/  # VST3 + CLAP hosting (scanning, instances, sandbox); FFI `unsafe` lives here
@@ -300,13 +300,17 @@ MySong/
 - Every struct uses `#[serde(default)]`, so new fields need no migration. Optional new fields are left out of the file when unused, so files of older versions stay unchanged.
 - A file with a newer format version is refused with a clear message.
 - Missing audio files open the relink dialog. They never cause a crash.
+- Links between tracks and devices stay whole through `musiton-project/src/references.rs`: deleting a track removes the links to it, a device moved to another track takes its automation, modulation and MIDI links along, each in one undo step.
+- Results of background work belong to the song they were started for: `MediaJobs::for_new_song` drops them when another song opens.
+- Damage that can be repaired is, when a song is opened (`musiton-project/src/repair.rs`: ids used twice, clips and notes outside the possible range, broken warp points, buses that feed themselves …). Musiton says what it changed and keeps the file as it was: `<name> (before repair).musiton`. Files over 512 MB are refused.
+- A plugin that crashed or does not hand out its settings keeps the last known ones: they are written instead (`plugin_set.rs`), and the device shows a warning sign.
 
 Per-user folders (Windows paths shown; Linux uses the XDG equivalents):
 
 | Path | Content |
 |---|---|
 | `%APPDATA%\Musiton\config\settings.json` | audio/MIDI devices, all settings (look, editing, new songs, sound, program), last export choices and view, recent projects |
-| `%APPDATA%\Musiton\data\autosave\` | autosaves of songs that were never saved |
+| `%APPDATA%\Musiton\data\autosave\<session>\` | autosave of a song that was never saved, a folder per running window (`session.rs`), so two windows never share one |
 | `%APPDATA%\Musiton\data\presets\<type>\` | user presets |
 | `%APPDATA%\Musiton\data\sessions\` | one OS-locked file per running window; a stale one means a crash → recovery offer |
 | `Documents\Musiton Demo\` | the demo song, written on first "Help → Open demo song" |

@@ -20,6 +20,8 @@ pub struct Document {
     pub revision: u64,
     /// Counts undo, redo and jumps in the history.
     pub history_moves: u64,
+    /// What had to be repaired in the file when it was opened.
+    pub repaired: Vec<String>,
     /// Tells this document from every other one opened since the program started.
     pub serial: u64,
 }
@@ -44,6 +46,7 @@ impl Document {
             last_autosave: Instant::now(),
             revision: 0,
             history_moves: 0,
+            repaired: Vec::new(),
             serial: DOCUMENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -59,12 +62,19 @@ impl Document {
         Self::new(Project::default(), path)
     }
 
-    /// Opens a project file.
+    /// Opens a project file. A repaired one counts as changed, and the file as it was is
+    /// kept beside it.
     pub fn open(path: &Path) -> Result<Self, ProjectError> {
-        Ok(Self::new(
-            musiton_project::load(path)?,
-            Some(path.to_path_buf()),
-        ))
+        let (project, mut repaired) = musiton_project::load_repaired(path)?;
+        let mut doc = Self::new(project, Some(path.to_path_buf()));
+        if !repaired.is_empty() {
+            if let Err(e) = keep_copy(path) {
+                repaired.push(format!("No copy of the old file could be made ({e})"));
+            }
+            doc.settings_dirty = true;
+        }
+        doc.repaired = repaired;
+        Ok(doc)
     }
 
     /// Loads an autosave as the (unsaved) state of `project`.
@@ -75,8 +85,8 @@ impl Document {
     }
 
     /// Writes the current state to its autosave file right away (emergency save).
-    pub fn save_emergency(&mut self, data_dir: Option<&Path>) -> Option<PathBuf> {
-        let path = self.autosave_path(data_dir)?;
+    pub fn save_emergency(&mut self, unsaved_dir: Option<&Path>) -> Option<PathBuf> {
+        let path = self.autosave_path(unsaved_dir)?;
         std::fs::create_dir_all(path.parent()?).ok()?;
         musiton_project::write_file(&self.project, &path).ok()?;
         Some(path)
@@ -102,8 +112,9 @@ impl Document {
 
     /// Applies an undoable edit.
     pub fn perform(&mut self, edit: Edit, merge: bool) -> Result<(), EditError> {
+        self.undo.perform(&mut self.project, edit, merge)?;
         self.revision += 1;
-        self.undo.perform(&mut self.project, edit, merge)
+        Ok(())
     }
 
     /// The project folder (where `audio/` lives), once saved.
@@ -156,13 +167,13 @@ impl Document {
         Ok(())
     }
 
-    /// Where the autosave copy goes: `<project folder>/autosave/<name>.musiton`, or the app
-    /// data folder for an untitled song.
-    pub fn autosave_path(&self, data_dir: Option<&Path>) -> Option<PathBuf> {
+    /// Where the autosave copy goes: `<project folder>/autosave/<name>.musiton`, or for an
+    /// untitled song this window's own folder `unsaved_dir`.
+    pub fn autosave_path(&self, unsaved_dir: Option<&Path>) -> Option<PathBuf> {
         let file = format!("{}.{EXTENSION}", self.name());
         match &self.path {
             Some(p) => Some(p.parent()?.join("autosave").join(file)),
-            None => Some(data_dir?.join("autosave").join(file)),
+            None => Some(unsaved_dir?.join(file)),
         }
     }
 
@@ -170,7 +181,7 @@ impl Document {
     /// Returns the path written to.
     pub fn autosave_if_due(
         &mut self,
-        data_dir: Option<&Path>,
+        unsaved_dir: Option<&Path>,
         interval: Duration,
     ) -> Option<Result<PathBuf, ProjectError>> {
         if interval.is_zero() || self.last_autosave.elapsed() < interval {
@@ -180,7 +191,7 @@ impl Document {
         if self.autosaved.as_ref() == Some(&self.project) {
             return None;
         }
-        let path = self.autosave_path(data_dir)?;
+        let path = self.autosave_path(unsaved_dir)?;
         let result = path
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -188,8 +199,60 @@ impl Document {
             .and_then(|()| musiton_project::write_file(&self.project, &path));
         if result.is_ok() {
             self.autosaved = Some(self.project.clone());
+        } else {
+            // A full disk or a folder that is away for a moment: try again soon.
+            let early = interval.saturating_sub(AUTOSAVE_AGAIN);
+            self.last_autosave = Instant::now()
+                .checked_sub(early)
+                .unwrap_or(self.last_autosave);
         }
         Some(result.map(|()| path))
+    }
+}
+
+/// A failed autosave is tried again after this time.
+const AUTOSAVE_AGAIN: Duration = Duration::from_secs(30);
+
+/// Copies the damaged song file `path` to `<name> (before repair).musiton`, unless a copy of
+/// the same content is there already.
+fn keep_copy(path: &Path) -> std::io::Result<()> {
+    let old = std::fs::read(path)?;
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    for n in 1.. {
+        let number = if n == 1 {
+            String::new()
+        } else {
+            format!(" {n}")
+        };
+        let copy = path.with_file_name(format!("{stem} (before repair{number}).{EXTENSION}"));
+        match std::fs::read(&copy) {
+            Ok(there) if there == old => break,
+            Ok(_) => {}
+            Err(_) => return musiton_project::write_atomic(&copy, &old),
+        }
+    }
+    Ok(())
+}
+
+/// Whether two files hold the same bytes.
+fn same_file_content(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::io::{BufRead, BufReader};
+    let (a, b) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut a, mut b) = (BufReader::new(a), BufReader::new(b));
+    loop {
+        let (x, y) = (a.fill_buf()?, b.fill_buf()?);
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return Ok(x.len() == y.len());
+        }
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+        a.consume(n);
+        b.consume(n);
     }
 }
 
@@ -210,13 +273,26 @@ pub fn copy_song_files(
             return;
         }
         let (from, to) = (old.join(rel), new.join(rel));
-        if !from.exists() || to.exists() {
+        if !from.exists() {
             return;
         }
+        if to.exists() {
+            if same_file_content(&from, &to).unwrap_or(false) {
+                return;
+            }
+            errors.push(format!("{rel}: another file has this name there"));
+            return;
+        }
+        // Under another name first, so that a copy cut short never counts as the file.
+        let part = to.with_extension("part");
         let result = to
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::copy(&from, &to).map(|_| ()));
+            .and_then(|()| std::fs::copy(&from, &part))
+            .and_then(|_| std::fs::rename(&part, &to));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
         if let Err(e) = result {
             errors.push(format!("{rel}: {e}"));
         }
@@ -259,11 +335,60 @@ mod tests {
     }
 
     #[test]
-    fn untitled_autosaves_to_data_dir() {
+    fn a_damaged_song_is_repaired_and_the_old_file_kept() {
+        let dir = std::env::temp_dir().join(format!("musiton-repair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Song.musiton");
+        let damaged = "(version: 1, next_id: 1, tracks: [(id: 5, name: \"A\"), (id: 5)])";
+        std::fs::write(&path, damaged).unwrap();
+        // Opened twice without saving: one copy.
+        for _ in 0..2 {
+            let doc = Document::open(&path).unwrap();
+            assert!(doc.is_dirty() && !doc.repaired.is_empty());
+            assert_ne!(doc.project.tracks[0].id, doc.project.tracks[1].id);
+        }
+        let copy = dir.join("Song (before repair).musiton");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), damaged);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        let mut doc = Document::open(&path).unwrap();
+        doc.save_to(&path).unwrap();
+        let doc = Document::open(&path).unwrap();
+        assert!(!doc.is_dirty() && doc.repaired.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_autosave_is_tried_again_soon() {
+        let dir = std::env::temp_dir().join(format!("musiton-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A file where the folder should be.
+        let blocked = dir.join("blocked");
+        std::fs::write(&blocked, b"x").unwrap();
+        let mut doc = Document::default();
+        doc.perform(Edit::SetTempo(TempoMap::constant(90.0)), false)
+            .unwrap();
+        let soon = Duration::from_millis(1);
+        std::thread::sleep(soon * 5);
+        assert!(doc.autosave_if_due(Some(&blocked), soon).unwrap().is_err());
+        std::thread::sleep(soon * 5);
+        assert!(doc.autosave_if_due(Some(&dir), soon).unwrap().is_ok());
+        let revision = doc.revision;
+        let nothing = Edit::RemoveMarker {
+            id: musiton_core::ids::MarkerId(99),
+            removed: None,
+        };
+        assert!(doc.perform(nothing, false).is_err());
+        assert_eq!(doc.revision, revision);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_autosaves_to_the_windows_own_folder() {
         let doc = Document::default();
         assert_eq!(
-            doc.autosave_path(Some(Path::new("/data"))),
-            Some(PathBuf::from("/data/autosave/Untitled.musiton"))
+            doc.autosave_path(Some(Path::new("/data/autosave/s1"))),
+            Some(PathBuf::from("/data/autosave/s1/Untitled.musiton"))
         );
         assert_eq!(doc.autosave_path(None), None);
     }
@@ -292,6 +417,11 @@ mod copy_tests {
             });
         }
         copy_song_files(&p, &old, &new).unwrap();
+        // The same again is fine, another file of that name is not overwritten.
+        copy_song_files(&p, &old, &new).unwrap();
+        std::fs::write(new.join("audio/kick.wav"), b"riff").unwrap();
+        let told = copy_song_files(&p, &old, &new).unwrap_err();
+        assert!(told.contains("kick.wav"), "{told}");
         assert!(new.join("audio/kick.wav").exists());
         assert!(!new.join("secret.txt").exists());
         use musiton_app::assets::inside_song;

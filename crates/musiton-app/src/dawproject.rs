@@ -394,6 +394,9 @@ fn strip(channel: Option<&Node>) -> ChannelStrip {
     s
 }
 
+/// Largest `project.xml` that is read (256 MiB).
+const MAX_XML: u64 = 256 << 20;
+
 /// Reads the DAWproject file at `path` into a new song in `song_dir` (its audio files are
 /// converted into `song_dir/audio/` at `rate`).
 pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String> {
@@ -402,8 +405,12 @@ pub fn import(path: &Path, song_dir: &Path, rate: u32) -> Result<Project, String
     let mut xml = String::new();
     zip.by_name("project.xml")
         .map_err(|_| "no project.xml in the file".to_owned())?
+        .take(MAX_XML + 1)
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
+    if xml.len() as u64 > MAX_XML {
+        return Err("its project.xml is too large".to_owned());
+    }
     let root = parse(&xml, "Project")?;
     std::fs::create_dir_all(song_dir).map_err(|e| e.to_string())?;
     let unpack = song_dir.join(".dawproject-import");
@@ -651,7 +658,9 @@ fn read_clips(
                         .map_or("audio.wav".into(), |n| n.to_string_lossy().into_owned());
                     std::fs::create_dir_all(unpack).map_err(|e| e.to_string())?;
                     let tmp = unpack.join(&name);
-                    let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                    // A new file, never one (or a link) that lies there already.
+                    let _ = std::fs::remove_file(&tmp);
+                    let mut out = std::fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
                     std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
                     drop(out);
                     let done = musiton_io::file::import_audio(&tmp, song_dir, rate)

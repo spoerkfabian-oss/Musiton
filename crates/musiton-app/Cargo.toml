@@ -60,7 +60,7 @@ default = ["profiling"]
 # Ableton Link tempo / start-stop sync. Link is GPL-2.0-or-later, so a build with this
 # feature is GPL as a whole; the default build (MIT OR Apache-2.0) leaves it out.
 link = ["dep:rusty_link"]
-# Timesaver can watch Musiton (see README "Timesaver"); part of every release.
+# Timesaver can watch Musiton (see docs/GUIDE.md "Timesaver"); part of every release.
 profiling = ["musiton-core/profiling"]
 
 [lints]
